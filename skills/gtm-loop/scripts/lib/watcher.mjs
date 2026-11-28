@@ -6,6 +6,7 @@ import { checkRelease, recordRelease } from './release.mjs';
 import { SKILL_DIR } from './paths.mjs';
 import { loadState, updateState } from './store.mjs';
 import { readProfile } from './profile.mjs';
+import { loadOverlay } from './overlay.mjs';
 import { claimActive, notifyLine, settleClaims, unclaimedDue, waitingSet, workList } from './work.mjs';
 import { logWake } from './runlog.mjs';
 
@@ -56,7 +57,7 @@ export async function tick(ctx) {
   const tokens = act.map((i) => `${i.key}:${i.reason}:${i.v}`).sort();
   const st = loadState().watcher || { sent: [], fingerprint: null, notify: null };
   const fresh = tokens.filter((t) => !st.sent.includes(t));
-  const notify = notifyLine(wl.items);
+  const notify = notifyLine(wl.items, loadOverlay());
   const newNotify = Boolean(notify && notify !== st.notify);
   const wsNow = waitingSet(loadState(), now);
   const wsPrev = st.waiting || {};

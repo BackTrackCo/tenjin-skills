@@ -232,6 +232,27 @@ test('what waits for the person never wakes the model: one notify wake for a new
   assert.equal(G('notify', 'result', 'sent').json.recorded, 'sent');
   assert.equal(store.loadState().pushSent, true);
   assert.match(G('notify', 'result', 'maybe').json.error, /notify result/);
+  // An attended command lifts the not_sent stop on notify-only wakes; notify_off suppresses notifications until removed.
+  assert.equal(G('notify', 'result', 'not_sent', '--reason', 'off').json.recorded, 'not_sent');
+  assert.equal(G('report').code, 0);
+  assert.equal(store.loadState().watcher.notifyResult, null, 'attended turn lifts not_sent');
+  store.applyOps([{ op: 'signal', kind: 'waiting' }]);
+  const r3 = await watcher.runWatcher({ write: (l) => lines.push(l), maxTicks: 3, tickMs: 1, sleep: async () => {}, ctx: {} });
+  assert.equal(r3.reason, 'due', 'notify-only wake resumes after attended turn');
+  assert.match(lines.at(-1), /notify: 3 drafts parked/);
+  const rule = G('rules', 'add', '--effect', 'notify_off', '--words', 'no push notifications').json.rule;
+  assert.equal(wk.workList({ commit: false }).notify, null, 'notify_off suppresses notify in workList');
+  store.applyOps([{ op: 'signal', kind: 'waiting' }]);
+  const r4 = await watcher.runWatcher({ write: (l) => lines.push(l), maxTicks: 3, tickMs: 1, sleep: async () => {}, ctx: {} });
+  assert.equal(r4.reason, 'max_ticks', 'notify_off suppresses notify-only watcher wakes');
+  assert.equal(G('rules', 'remove', rule.id).json.removed, 1);
+  assert.match(wk.workList({ commit: false }).notify || '', /4 drafts parked/);
+  // G start record and G rc set return the /rc reminder when needed.
+  store.updateState((st) => { st.pushSent = false; st.rc = 'unknown'; });
+  const rcUnknown = G('rc', 'set', 'unknown').json;
+  assert.match(rcUnknown.reminder || '', /Type \/rc/);
+  const rec = G('start', 'record', '--email-mode', 'drafts', '--frequency', 'daily', '--sources', 'all').json;
+  assert.match(rec.reminder || '', /Type \/rc/);
   void items;
 });
 

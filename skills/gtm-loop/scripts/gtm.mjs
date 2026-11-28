@@ -31,7 +31,7 @@ import { buildCandidate, approveEmail, nextEmail, markSent, resolveUnknown, repl
 import { resolveAddress } from './lib/lookup.mjs';
 import { recordEmailConsent, revokeConsent, confirmDryRun, consentStatus } from './lib/consent.mjs';
 import { suppressPerson, suppressDomain, resolvePerson, compact } from './lib/dedupe.mjs';
-import { emailQuestion, rcAtPush } from './lib/questions.mjs';
+import { emailQuestion, rcAtPush, rcReminder } from './lib/questions.mjs';
 import { followUpCandidates, startFollowUp, skipFollowUp, followUpQuestions, recordSocialReply } from './lib/followup.mjs';
 import { prepUnattended } from './lib/email-prep.mjs';
 import { checkRelease, applyUpdate, recordRelease } from './lib/release.mjs';
@@ -253,7 +253,7 @@ register('start', ({ sub, flags }) => {
       if (!Object.keys(patch).length) {
         updateState((s) => { s.start = { ...(s.start || {}), at: (s.start && s.start.at) || new Date().toISOString(), searchesPerRound: v }; });
         const st = loadState();
-        return { recorded: st.start, ...setupFollowup(readProfile(), st) };
+        return { recorded: st.start, reminder: rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), ...setupFollowup(readProfile(), st) };
       }
     }
     if (flags.sources) patch.sources = flags.sources === 'all' ? ['x', 'reddit', 'linkedin', 'hn', 'web'] : flags.sources === 'social' ? ['x', 'reddit', 'linkedin'] : flags.sources === 'free' ? ['hn', 'web'] : fail('sources is all, social or free');
@@ -261,7 +261,7 @@ register('start', ({ sub, flags }) => {
     const next = setProfile(patch);
     updateState((s) => { s.start = { at: new Date().toISOString(), emailMode: next.emailMode || null, frequency: next.frequency || null, sources: next.sources || null }; });
     const st = loadState();
-    return { recorded: st.start, ...setupFollowup(next, st) };
+    return { recorded: st.start, reminder: rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), ...setupFollowup(next, st) };
   }
   const stale = updateState((s) => dropStaleHolds(s));
   updateState((s) => writeDrafts(s, profile));
@@ -497,7 +497,11 @@ register('notify', ({ sub, args, flags }) => {
 });
 register('rc', ({ sub, args }) => {
   if (sub !== 'set' || !['on', 'unknown'].includes(args[1])) return fail('rc set on|unknown');
-  return updateState((s) => { s.rc = args[1]; return { rc: args[1] }; });
+  return updateState((s) => {
+    s.rc = args[1];
+    if (args[1] === 'on' && s.watcher && s.watcher.notifyResult === 'not_sent') s.watcher.notifyResult = null;
+    return { rc: args[1], reminder: rcReminder({ rc: args[1], pushSent: s.pushSent === true, settings: pushSettings() }) };
+  });
 });
 register('release', async ({ sub, flags }) => {
   if (sub === 'check') {
@@ -637,6 +641,11 @@ export async function main(argv = process.argv.slice(2)) {
   if (isActive(Date.now(), state)) touchBatch();
   try {
     const res = await commands[cmd]({ cmd, sub, rest, flags, args: _.slice(1) });
+    // The person's next attended turn lifts the "not sent" stop on notify-only wakes.
+    const unattended = flags.unattended === true || (isActive(Date.now(), state) && batchMode(state) === 'unattended');
+    if (!unattended && ['report', 'start', 'ask', 'pick', 'open', 'sent', 'consent', 'offers', 'phrases', 'queries', 'rules', 'drafts'].includes(cmd)) {
+      updateState((st) => { if (st.watcher && st.watcher.notifyResult === 'not_sent') st.watcher.notifyResult = null; });
+    }
     out(res === undefined ? { ok: true } : res);
     return 0;
   } catch (e) {

@@ -48,7 +48,8 @@ export function waitingSet(state, now = Date.now()) {
   const items = itemsOf(state, readProfile(), loadOverlay(), now).filter((i) => i.waitsForPerson);
   return Object.fromEntries(items.map((i) => [`${i.reason}:${i.key}`, i.v]));
 }
-export function notifyLine(items) {
+export function notifyLine(items, overlay = null) {
+  if (overlay && (overlay.rules || []).some((r) => r.effect === 'notify_off')) return null;
   const waiting = items.filter((i) => i.waitsForPerson);
   if (!waiting.length) return null;
   const n = {};
@@ -64,7 +65,7 @@ export function workList({ now = Date.now(), commit = false } = {}) {
     const items = itemsOf(state, profile, overlay, now);
     const out = commit ? unclaimedDue(state, items, now) : [];
     if (commit) for (const i of out) state.claims[i.key] = { v: i.v, at: new Date(now).toISOString() };
-    return { items, handed: out, notify: notifyLine(items) };
+    return { items, handed: out, notify: notifyLine(items, overlay) };
   };
   return commit ? updateState(run) : run(loadState());
 }
