@@ -72,3 +72,23 @@ test('rules list and removal through the CLI; a bad effect exits 2', () => {
   assert.equal(runJobs(home, ['rules', 'add', '--effect', 'unattended', '--value', 'true', '--words', 'go']).code, 2);
   assert.equal(runJobs(home, ['rules', 'remove', add.json.id]).json.removed, 1);
 });
+
+test('rules consolidate per decision with history instead of appending stale duplicates', () => {
+  const home = tmpHome();
+  runJobs(home, ['rules', 'add', '--effect', 'period_max', '--value', '5', '--words', 'at most 5 a day']);
+  runJobs(home, ['rules', 'add', '--effect', 'period_max', '--value', '10', '--words', 'up to 10 a day']);
+  const caps = runJobs(home, ['rules']).json.filter((r) => r.effect === 'period_max');
+  assert.equal(caps.length, 1);
+  assert.equal(caps[0].value, 10);
+  assert.equal(caps[0].history[0].words, 'at most 5 a day');
+  assert.equal(caps[0].history[0].value, 5);
+
+  runJobs(home, ['rules', 'add', '--effect', 'exclude_company', '--value', 'Acme', '--words', 'skip Acme']);
+  runJobs(home, ['rules', 'add', '--effect', 'exclude_company', '--value', 'acme', '--words', 'never apply to Acme']);
+  runJobs(home, ['rules', 'add', '--effect', 'exclude_company', '--value', 'Globex', '--words', 'skip Globex']);
+  const ex = runJobs(home, ['rules']).json.filter((r) => r.effect === 'exclude_company');
+  assert.equal(ex.length, 2);
+  const acme = ex.find((r) => r.value.toLowerCase() === 'acme');
+  assert.equal(acme.words, 'never apply to Acme');
+  assert.equal(acme.history[0].words, 'skip Acme');
+});

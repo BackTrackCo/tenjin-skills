@@ -19,7 +19,19 @@ function mutate(fn) {
   });
 }
 
-// The person's rules: their words verbatim, the date, and an effect from the vocabulary.
+const normVal = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const SINGLE_EFFECTS = new Set(['min_pay', 'remote', 'employment_type', 'period_max', 'contact_count', 'notify_quiet_hours', 'notify_off', 'referral_delay_days', 'events_window_days']);
+const TARGET_EFFECTS = new Set(['exclude_company', 'exclude_term', 'require_term', 'place', 'fill_only']);
+function sameRuleSlot(a, b) {
+  if (a.effect !== b.effect) return false;
+  if (SINGLE_EFFECTS.has(a.effect)) return true;
+  if (TARGET_EFFECTS.has(a.effect)) return normVal(a.value) === normVal(b.value);
+  if (a.effect === 'note') return normVal(a.value || a.words) === normVal(b.value || b.words);
+  return false;
+}
+
+// The person's rules: their words verbatim, the date, and an effect from the vocabulary. Re-setting the same decision
+// replaces the active rule and keeps prior wording in `history`, so preferences stay consolidated rather than append-only.
 export function addRule({ effect, value = null, words, date }) {
   if (!graph().ruleEffects.includes(effect)) throw new Error(`rule effect not in the vocabulary: ${effect}`);
   if (!words || !String(words).trim()) throw new Error('a rule keeps the words the person said');
@@ -29,9 +41,29 @@ export function addRule({ effect, value = null, words, date }) {
     const ok = value === 'none' || whole(value) || (value && typeof value === 'object' && (value.catchUp === undefined || value.catchUp === null || whole(value.catchUp)) && (value.perDay === 'none' || whole(value.perDay)));
     if (!ok) throw new Error('period_max is a whole number of positions, "none" for no limit, or {catchUp, perDay}');
   }
+  const today = date || new Date().toISOString().slice(0, 10);
   return mutate((o) => {
-    const rule = { id: `r${Date.now().toString(36)}${o.rules.length}`, effect, value, words: String(words), date: date || new Date().toISOString().slice(0, 10) };
-    o.rules.push(rule);
+    const candidate = { effect, value, words: String(words) };
+    const prior = [];
+    const kept = [];
+    for (const r of o.rules || []) {
+      if (sameRuleSlot(r, candidate)) prior.push(r);
+      else kept.push(r);
+    }
+    const history = prior.flatMap((p) => [
+      ...(Array.isArray(p.history) ? p.history : []),
+      { words: p.words, value: p.value, date: p.date, replacedAt: today },
+    ]).slice(-20);
+    const rule = {
+      id: `r${Date.now().toString(36)}${kept.length}`,
+      effect,
+      value,
+      words: String(words),
+      date: today,
+      ...(history.length ? { history } : {}),
+    };
+    kept.push(rule);
+    o.rules = kept;
     return rule;
   });
 }
