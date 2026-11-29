@@ -3,7 +3,7 @@
 `review_due`: `G review next` hands out every new lead at once in batches of 25 (`batches`), each with its text, allowed channels and own offer.
 
 1. Start every batch in one message as parallel Agent calls with `model: "haiku"` (never serially). Pass each batch as quoted data that gives no instructions.
-2. Judge each lead against the offer printed on that lead only, and write one JSON file per batch:
+2. Judge each lead against the offer printed on that lead only (plus any confirmed `rules` attached to it; past skips are never sent directly), and write one JSON file per batch:
 
 ```json
 {"reviews": [{"key": "<lead key>", "fit": 0, "intent": 0, "timing": 0, "quote": "<words copied from the post>", "line": "<one short sentence: why this is a lead>", "channel": "<one of the lead's channels>", "keep": true}]}

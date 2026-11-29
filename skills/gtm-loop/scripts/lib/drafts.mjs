@@ -4,7 +4,7 @@ import path from 'node:path';
 import { graph } from './graph.mjs';
 import { stateDir, ensureDir } from './paths.mjs';
 import { applyOp } from './store.mjs';
-import { offerOfLead } from './offers.mjs';
+import { offerOfLead, offersOf } from './offers.mjs';
 import { pickLead, CHANNEL_LABEL } from './outreach.mjs';
 import { addressFor, buildCandidate, approveEmail, buildFooter } from './email.mjs';
 import { contactProblem } from './dedupe.mjs';
@@ -103,7 +103,7 @@ export function writeDrafts(state, profile, now = Date.now()) {
     if (l.drafts.email) { const a = addressFor(state, l); l.draftedTo = a.addr || null; }
   }
   if (!adds.length) return { file, added: 0, total: have.size };
-  const head = exists ? '' : `# Drafts for ${day(now)}\n\nRead and edit these on your own time. For each: edit the text in its fenced block, optionally change the \`Channel:\` line to another allowed channel, then tick \`send\` or \`skip\` on its \`Decision:\` line. Nothing is sent until you say you reviewed them (or the next start) and the skill reads your marks. Only the \`Channel:\` and \`Decision:\` lines and the fenced text count; the quoted post never does.\n\n`;
+  const head = exists ? '' : `# Drafts for ${day(now)}\n\nRead and edit these on your own time. For each: edit the text in its fenced block, optionally change the \`Channel:\` line to another allowed channel, then tick \`send\` or \`skip\` (optionally \`skip: reason\`, e.g. \`skip: agency, not a founder\`) on its \`Decision:\` line. Nothing is sent until you say you reviewed them (or the next start) and the skill reads your marks. Only the \`Channel:\` and \`Decision:\` lines and the fenced text count; the quoted post never does.\n\n`;
   fs.writeFileSync(file, `${cur}${head}${adds.join('\n')}`, { mode: 0o600 });
   return { file, added: adds.length, total: have.size + adds.length };
 }
@@ -134,8 +134,8 @@ export function parseSections(text) {
     if (ch && cur.channel === null) { cur.channel = ch[1]; continue; }
     const al = /^Allowed:\s*(.*)$/.exec(line);
     if (al && !cur.allowed.length) { cur.allowed = al[1].split(',').map((x) => x.trim()).filter(Boolean); continue; }
-    const dc = /^Decision:\s*\[( |x|X)\]\s*send\s+\[( |x|X)\]\s*skip\s*$/.exec(line);
-    if (dc && cur.decision === null) { cur.decision = { send: dc[1] !== ' ', skip: dc[2] !== ' ' }; cur.decisionLine = i; continue; }
+    const dc = /^Decision:\s*\[( |x|X)\]\s*send\s+\[( |x|X)\]\s*skip(?:\s*:\s*(.+?))?\s*$/.exec(line);
+    if (dc && cur.decision === null) { cur.decision = { send: dc[1] !== ' ', skip: dc[2] !== ' ', reason: dc[3] ? dc[3].trim().slice(0, 160) : null }; cur.decisionLine = i; continue; }
     if (/^Outcome:/.test(line)) { cur.outcome = true; continue; }
     if (/^Note \(code\):/.test(line)) cur.noteLine = i;
   }
@@ -211,8 +211,10 @@ export function syncDrafts(state, profile, now = Date.now()) {
       if (!d.send && !d.skip) { waiting += 1; continue; }
       let res;
       if (d.skip) {
-        if (lead.status === 'drafted') applyOp(state, { op: 'transition', key: lead.key, to: 'skipped', reason: 'the person skipped it in the drafts file' });
-        res = { outcome: 'skipped: the lead is left.', final: true };
+        const why = d.reason ? d.reason.trim() : '';
+        if (lead.status === 'drafted') applyOp(state, { op: 'transition', key: lead.key, to: 'skipped', reason: why || 'the person skipped it in the drafts file' });
+        if (why) recordSkipReason(state, lead, why, now);
+        res = { outcome: why ? `skipped (${why}): the lead is left.` : 'skipped: the lead is left.', final: true };
       } else res = applySection(state, profile, lead, sec, now);
       if (res.final) { inserts.push([sec, `Outcome: ${res.outcome} (synced ${day(now)})`]); results.push({ id: sec.id, key: lead.key, outcome: res.outcome }); } else inserts.push([sec, `Note (code): ${res.note}`]), results.push({ id: sec.id, key: lead.key, note: res.note });
     }
@@ -230,3 +232,82 @@ export function syncDrafts(state, profile, now = Date.now()) {
 // Drafts with no decision yet, and approved replies waiting to be opened.
 export const parked = (state) => Object.values(state.leads).filter((l) => l.status === 'drafted');
 export const approvedReplies = (state) => Object.values(state.leads).filter((l) => l.status === 'picked' && l.pick && l.pick.by === 'file' && l.pick.channel !== 'email');
+
+// ---- skip reasons and rule proposals ---------------------------------------------------------------------------------
+// Skip reasons stay as counts in state and never enter a prompt directly. Once the same kind of reason repeats
+// SKIP_RULE_THRESHOLD times for an offer, code proposes ONE rule in plain words; the rule is saved only on the
+// person's explicit yes through `G rules add` (Gate 10).
+export const SKIP_RULE_THRESHOLD = 3;
+export function skipReasonKey(raw) {
+  const first = String(raw || '').split(/[,;]/)[0].toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (first.length < 2) return null;
+  const words = first.split(' ');
+  const last = words[words.length - 1];
+  if (last.length > 4 && last.endsWith('ies')) words[words.length - 1] = `${last.slice(0, -3)}y`;
+  else if (last.length > 3 && last.endsWith('s') && !/(ss|us|is)$/.test(last)) words[words.length - 1] = last.slice(0, -1);
+  return words.join(' ').slice(0, 60);
+}
+
+export function recordSkipReason(state, lead, reason, now = Date.now()) {
+  const key = skipReasonKey(reason);
+  if (!key) return null;
+  const offerId = (lead && lead.offerId) || 'main';
+  const id = `${offerId}|${key}`;
+  const map = (state.skipReasons ||= {});
+  const prev = map[id] || { id, offerId, key, sample: String(reason).trim().slice(0, 120), count: 0, lastAt: null, dismissedAt: null, ruleId: null };
+  prev.count += 1;
+  prev.sample = String(reason).trim().slice(0, 120);
+  prev.lastAt = new Date(now).toISOString();
+  map[id] = prev;
+  return prev;
+}
+
+export function skipRuleProposals(state, profile = {}, overlay = { rules: [] }) {
+  const rules = (overlay && overlay.rules) || [];
+  const offers = offersOf(profile);
+  const out = [];
+  for (const entry of Object.values((state && state.skipReasons) || {})) {
+    if (!entry || entry.count < SKIP_RULE_THRESHOLD || entry.dismissedAt || entry.ruleId) continue;
+    const covered = rules.some((r) => {
+      if (r.offerId && r.offerId !== entry.offerId) return false;
+      if (r.effect === 'exclude_term' && skipReasonKey(r.value) === entry.key) return true;
+      if (r.effect === 'note' && String(r.words || '').toLowerCase().includes(entry.key)) return true;
+      return false;
+    });
+    if (covered) continue;
+    const offer = offers.find((o) => o.id === entry.offerId) || { id: entry.offerId, name: entry.offerId };
+    const offerName = offer.name || entry.offerId;
+    out.push({
+      id: entry.id,
+      offerId: entry.offerId,
+      offerName,
+      key: entry.key,
+      count: entry.count,
+      question: `Skip ${entry.key} leads for ${offerName}?`,
+      suggestedRule: { effect: 'exclude_term', value: entry.key, offerId: entry.offerId, words: `Skip ${entry.key} leads for ${offerName}` },
+    });
+  }
+  return out.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+}
+
+export function markSkipRuleAdopted(state, rule) {
+  if (!state || !state.skipReasons || !rule) return 0;
+  let n = 0;
+  const rk = rule.value ? skipReasonKey(rule.value) : null;
+  for (const entry of Object.values(state.skipReasons)) {
+    if (!entry || entry.ruleId) continue;
+    if (rule.offerId && rule.offerId !== entry.offerId) continue;
+    if ((rk && rk === entry.key) || (rule.effect === 'note' && String(rule.words || '').toLowerCase().includes(entry.key))) {
+      entry.ruleId = rule.id;
+      n++;
+    }
+  }
+  return n;
+}
+
+export function dismissSkipProposal(state, id, now = Date.now()) {
+  const entry = (state.skipReasons || {})[id];
+  if (!entry) throw new Error(`unknown skip-reason proposal: ${id}`);
+  entry.dismissedAt = new Date(now).toISOString();
+  return entry;
+}

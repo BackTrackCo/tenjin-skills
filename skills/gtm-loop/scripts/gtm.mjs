@@ -31,7 +31,8 @@ import { buildCandidate, approveEmail, nextEmail, markSent, resolveUnknown, repl
 import { resolveAddress } from './lib/lookup.mjs';
 import { recordEmailConsent, revokeConsent, confirmDryRun, consentStatus } from './lib/consent.mjs';
 import { suppressPerson, suppressDomain, resolvePerson, compact } from './lib/dedupe.mjs';
-import { emailQuestion, rcAtPush, rcReminder } from './lib/questions.mjs';
+import { emailQuestion, rcAtPush, rcReminder, skipRuleQuestion } from './lib/questions.mjs';
+import { pruneResults } from './lib/router.mjs';
 import { followUpCandidates, startFollowUp, skipFollowUp, followUpQuestions, recordSocialReply } from './lib/followup.mjs';
 import { prepUnattended } from './lib/email-prep.mjs';
 import { checkRelease, applyUpdate, recordRelease } from './lib/release.mjs';
@@ -44,7 +45,7 @@ import { testQuery, testQueries } from './lib/qtest.mjs';
 import { addQuery, removeQuery, pinQuery, queriesTable } from './lib/queryset.mjs';
 import { searchOptions } from './lib/searchopts.mjs';
 import { showRepair, applyRepair, listRepairs } from './lib/repairs.mjs';
-import { writeDrafts, syncDrafts, checkDraftsDir, draftsDir, parked, approvedReplies } from './lib/drafts.mjs';
+import { writeDrafts, syncDrafts, checkDraftsDir, draftsDir, parked, approvedReplies, recordSkipReason, skipRuleProposals, markSkipRuleAdopted, dismissSkipProposal } from './lib/drafts.mjs';
 
 // G is this file. Every command prints one JSON object. State, rules and profile live in ~/.tenjin-skills/gtm-loop/.
 export function parseArgs(argv) {
@@ -128,18 +129,25 @@ register('rules', ({ sub, rest, flags }) => {
   if (!sub) return { rules: loadOverlay().rules };
   if (sub === 'add') {
     if (!flags.effect || !flags.words) return fail('rules add needs --effect and --words');
-    return { rule: addRule({ effect: flags.effect, value: flags.value === undefined ? null : flags.value, words: flags.words }) };
+    const rule = addRule({ effect: flags.effect, value: flags.value === undefined ? null : flags.value, words: flags.words, offerId: typeof flags.offer === 'string' ? flags.offer : null });
+    updateState((s) => markSkipRuleAdopted(s, rule));
+    return { rule };
+  }
+  if (sub === 'dismiss-skip') {
+    if (!rest[0]) return fail('rules dismiss-skip <proposal id>');
+    return { dismissed: updateState((s) => dismissSkipProposal(s, rest[0])) };
   }
   if (sub === 'remove') return { removed: removeRule(rest[0]) };
-  return fail('rules, rules add, rules remove <id>');
+  return fail('rules, rules add, rules remove <id>, rules dismiss-skip <id>');
 });
 register('state', () => view(loadState()));
 register('work', ({ flags }) => {
   cleanupStale();
   // A turn the watcher woke is unattended: nobody can say yes in it, so code refuses every command that needs a person's yes.
   if (flags.unattended) openBatch({ mode: 'unattended' });
-  // Old finished leads go; the suppression lists and the contacted ledger never do.
-  updateState((s) => compact(s));
+  // Old finished leads and aged logs go; the suppression lists and the contacted ledger never do.
+  const compacted = updateState((s) => { compact(s); return s; });
+  try { pruneResults(compacted); } catch {}
   const staleHolds = updateState((s) => dropStaleHolds(s));
   // Drafts from before the file existed (or written by a round that did not reach it) get their section first, then the marks are read.
   updateState((s) => writeDrafts(s, readProfile()));
@@ -305,6 +313,17 @@ register('ask', ({ sub, args, flags }) => {
     for (const g of groups) { const bad = validateAsk(g); if (bad.length) return fail(bad.join('; ')); }
     return { groups, note: 'Make one AskUserQuestion call per group, in order. Record each answer with G pick <key> <channel|skip>: the channel is labels[key][<the label without (Recommended)>].' };
   }
+  if (sub === 'rule') {
+    const st = loadState();
+    if (isActive(Date.now(), st) && batchMode(st) === 'unattended') return fail('no questions in an unattended turn');
+    const proposals = skipRuleProposals(st, readProfile(), loadOverlay());
+    if (!proposals.length) return { proposals: [], note: 'no skip-reason rule proposals waiting' };
+    const p = proposals[0];
+    const ask = skipRuleQuestion(p);
+    const bad = validateAsk(ask);
+    if (bad.length) return fail(bad.join('; '));
+    return { ...ask, proposal: p, remaining: proposals.length - 1, next: `On yes: G rules add --effect ${p.suggestedRule.effect} --value "${p.suggestedRule.value}" --offer "${p.suggestedRule.offerId}" --words "${p.suggestedRule.words}". On no: G rules dismiss-skip "${p.id}".` };
+  }
   return fail(`unknown ask: ${sub}`);
 });
 
@@ -332,10 +351,18 @@ register('drafts', ({ sub }) => {
   const st = loadState();
   return { dir: draftsDir(profile), parked: parked(st).length, approvedReplies: approvedReplies(st).length };
 });
-register('pick', ({ args }) => {
+register('pick', ({ args, flags }) => {
   const [key, channel] = args;
   if (!key || !channel) return fail('pick <key> <channel|skip>');
-  return updateState((s) => pickLead(s, key, channel));
+  return updateState((s) => {
+    const r = pickLead(s, key, channel);
+    if (channel === 'skip' && typeof flags.reason === 'string' && flags.reason.trim()) {
+      const why = flags.reason.trim().slice(0, 160);
+      if (s.leads[key]) s.leads[key].skipReason = why;
+      recordSkipReason(s, s.leads[key], why);
+    }
+    return r;
+  });
 });
 register('open', ({ args, flags }) => {
   // --approved: the next reply the person ticked in the drafts file. Attended turns only; the person presses send.
@@ -598,8 +625,8 @@ register('ingest', ({ flags }) => {
 });
 register('review', ({ sub, flags }) => {
   if (sub === 'next') {
-    const leads = updateState((s) => reviewHandout(s, readProfile()));
-    return { batches: batchesOf(leads), count: leads.length, note: 'Start every batch in ONE message as parallel Agent calls with model "haiku", one review file per batch. Each lead has its own offer: judge it against that offer only. Write {"reviews": [...]} per batch, then G review ingest --file <file> for each. Report the counts and reasons G prints; do not re-read the posts.' };
+    const leads = updateState((s) => reviewHandout(s, readProfile(), undefined, loadOverlay()));
+    return { batches: batchesOf(leads), count: leads.length, note: 'Start every batch in ONE message as parallel Agent calls with model "haiku", one review file per batch. Each lead has its own offer: judge it against that offer only (and honor any active rules on it). Write {"reviews": [...]} per batch, then G review ingest --file <file> for each. Report the counts and reasons G prints; do not re-read the posts.' };
   }
   if (sub === 'ingest') {
     if (!flags.file) return fail('review ingest needs --file');
@@ -613,7 +640,7 @@ register('review', ({ sub, flags }) => {
 register('report', ({ flags }) => {
   const st = loadState();
   const profile = readProfile();
-  const r = report(st, profile);
+  const r = report(st, profile, Date.now(), loadOverlay());
   const loop = startStatus(profile, st).loop;
   return flags.all ? { ...r, loop, held: st.held } : { ...r, loop };
 });

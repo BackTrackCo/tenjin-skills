@@ -56,6 +56,9 @@ export function emptyState() {
     reviewBatchOf: {},
     writeHand: [],
     consentLog: [],
+    skipReasons: {},
+    archived: { leads: {}, spend: { count: 0, cents: 0, leads: 0 }, rounds: 0, companies: 0 },
+    lastCompactAt: null,
   };
 }
 

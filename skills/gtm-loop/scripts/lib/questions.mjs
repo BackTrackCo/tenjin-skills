@@ -114,3 +114,13 @@ export function emailQuestion({ cand, via }) {
     ])],
   };
 }
+
+// One plain-words rule proposal after the same skip reason repeats for an offer. Only saved on the person's yes (Gate 10).
+export function skipRuleQuestion(proposal) {
+  return {
+    questions: [q('Rule', `${proposal.question} You skipped ${proposal.count} leads with that reason.`, [
+      { label: 'Yes, add rule (Recommended)', description: `Save one rule to skip ${proposal.key} leads for ${proposal.offerName} in future rounds.` },
+      { label: 'No, keep scoring normally', description: 'Dismiss this suggestion and do not ask about it again.' },
+    ])],
+  };
+}

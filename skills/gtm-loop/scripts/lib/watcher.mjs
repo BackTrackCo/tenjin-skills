@@ -5,6 +5,8 @@ import { ALIVE_MS, TICK_MS, beat, claimLease, heartbeat, leaseFresh, releaseLeas
 import { checkRelease, recordRelease } from './release.mjs';
 import { SKILL_DIR } from './paths.mjs';
 import { loadState, updateState } from './store.mjs';
+import { compact } from './dedupe.mjs';
+import { pruneResults } from './router.mjs';
 import { readProfile } from './profile.mjs';
 import { loadOverlay } from './overlay.mjs';
 import { claimActive, notifyLine, settleClaims, unclaimedDue, waitingSet, workList } from './work.mjs';
@@ -44,6 +46,12 @@ export async function tick(ctx) {
     }
   }
   const s2 = loadState();
+  if (!s2.lastCompactAt || now - Date.parse(s2.lastCompactAt) >= DAY) {
+    try {
+      const after = updateState((st) => { compact(st, { now }); return st; });
+      pruneResults(after, now);
+    } catch {}
+  }
   if (profile.updates !== false && fetchImpl && (!s2.update.lastCheckAt || now - Date.parse(s2.update.lastCheckAt) >= DAY)) {
     recordRelease(await checkRelease({ fetchImpl, runner, now }), now);
   }

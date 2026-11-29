@@ -163,7 +163,7 @@ for (const kind of ['x_posts', 'reddit_posts', 'linkedin_posts', 'web_research']
 
 // `only`: the held key of one need (G search route --need "<key>"): that search only, whatever it was held for, and the round's
 // schedule is left alone.
-export async function runPostRound({ profile, overlay, client = new RouterClient(), now = Date.now(), save, only = null }) {
+export async function runPostRound({ profile, overlay, client = new RouterClient(), now = Date.now(), save, only = null, lock }) {
   const roundsCap = capOf(overlay, 'rounds_per_day');
   if (!only && roundsCap !== null && (loadState().rounds || []).filter((r) => now - Date.parse(r.at) < DAY).length >= roundsCap) return { skipped: 'rounds_per_day', needs: 0, added: 0 };
   if (!only) updateState((s) => { retireStale(s, profile, now); });
@@ -181,10 +181,11 @@ export async function runPostRound({ profile, overlay, client = new RouterClient
   });
   let added = 0;
   const out = await runRound(needs, {
-    client, save,
+    client, save, lock,
     onResult: (need, r) => updateState((state) => { added += ingestPostResult(state, need, r, { profile, overlay, now }); }),
   });
-  if (!only) {
+  const busy = out.length > 0 && out.every((r) => r.status === 'router_busy');
+  if (!only && !busy) {
     updateState((state) => {
       state.routed.lastSearchAt = new Date(now).toISOString();
       state.search.lastAt = state.routed.lastSearchAt;

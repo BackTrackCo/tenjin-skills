@@ -170,6 +170,7 @@ const POST_TEXT = 1000;
 export const excludedBy = (rules, lead, person) => {
   const text = lower(`${lead.text} ${lead.author}`);
   for (const r of rules || []) {
+    if (r.offerId && lead.offerId && r.offerId !== lead.offerId) continue;
     const v = lower(r.value);
     if (!v) continue;
     if (r.effect === 'exclude_term' && text.includes(v)) return `rule:exclude_term:${r.id}`;
@@ -244,20 +245,98 @@ export function addFitLead(state, { key, person, source = 'people', text = '', l
   return { added: true };
 }
 
-// Compaction: old finished leads go; the suppression lists and the contacted ledger never do.
-export function compact(state, { now = Date.now(), keepDays = 60 } = {}) {
-  const cutoff = now - keepDays * 86400000;
+// Compaction: old finished leads and aged logs are pruned and rolled into compact counts; suppression lists and the contacted
+// ledger never drop anything.
+const FINAL_DRAFT = new Set(['sent', 'drafted', 'shown', 'skipped']);
+export function compact(state, { now = Date.now(), keepDays = 60, logKeepDays = 90 } = {}) {
+  const leadCutoff = now - keepDays * 86400000;
+  const logCutoff = now - logKeepDays * 86400000;
+  const arch = (state.archived ||= { leads: {}, spend: { count: 0, cents: 0, leads: 0 }, rounds: 0, companies: 0 });
+  arch.leads ||= {};
+  arch.spend ||= { count: 0, cents: 0, leads: 0 };
   let dropped = 0;
-  for (const [k, l] of Object.entries(state.leads)) {
-    if (graph().terminal.includes(l.status) && Date.parse(l.statusAt || l.lastSeen || l.firstSeen) < cutoff) {
+  for (const [k, l] of Object.entries(state.leads || {})) {
+    const ts = Date.parse(l.statusAt || l.lastSeen || l.firstSeen || '');
+    if (!Number.isFinite(ts)) continue;
+    const oldTerminal = graph().terminal.includes(l.status) && ts < leadCutoff;
+    const oldContacted = l.status === 'contacted' && ts < logCutoff;
+    if (oldTerminal || oldContacted) {
+      arch.leads[l.status] = (arch.leads[l.status] || 0) + 1;
       delete state.leads[k];
       dropped++;
     }
   }
-  const live = new Set(Object.values(state.leads).map((l) => l.personKey));
-  for (const [k, p] of Object.entries(state.people)) {
+  const live = new Set(Object.values(state.leads || {}).map((l) => l.personKey));
+  for (const [k, p] of Object.entries(state.people || {})) {
     const kept = live.has(k) || p.ids.some((i) => state.suppress.ids[i] || state.contacted[i]);
     if (!kept) { for (const i of p.ids) delete state.ids[i]; delete state.people[k]; }
   }
-  return { dropped };
+  if (state.draftIds) {
+    for (const [id, leadKey] of Object.entries(state.draftIds)) {
+      if (!state.leads[leadKey]) delete state.draftIds[id];
+    }
+  }
+  let draftsPruned = 0;
+  if (state.emails && state.emails.drafts) {
+    for (const [id, d] of Object.entries(state.emails.drafts)) {
+      if (!d || !FINAL_DRAFT.has(d.status)) continue;
+      const ts = Date.parse(d.at || d.sentAt || d.approvedAt || '');
+      if (Number.isFinite(ts) && ts < logCutoff && (!d.leadKey || !state.leads[d.leadKey])) {
+        delete state.emails.drafts[id];
+        draftsPruned++;
+      }
+    }
+  }
+  let archivedLogs = 0;
+  if (Array.isArray(state.spend)) {
+    const kept = [];
+    for (const entry of state.spend) {
+      const ts = Date.parse((entry && entry.at) || '');
+      if (Number.isFinite(ts) && ts < logCutoff) {
+        arch.spend.count += 1;
+        arch.spend.cents = Math.round((arch.spend.cents + (entry.cents || 0)) * 1000) / 1000;
+        arch.spend.leads += entry.leads || 0;
+        archivedLogs++;
+      } else kept.push(entry);
+    }
+    if (kept.length > 600) {
+      for (const extra of kept.splice(0, kept.length - 600)) {
+        arch.spend.count += 1;
+        arch.spend.cents = Math.round((arch.spend.cents + (extra.cents || 0)) * 1000) / 1000;
+        arch.spend.leads += extra.leads || 0;
+        archivedLogs++;
+      }
+    }
+    state.spend = kept;
+  }
+  if (Array.isArray(state.rounds)) {
+    const before = state.rounds.length;
+    state.rounds = state.rounds.filter((r) => { const ts = Date.parse((r && r.at) || ''); return !Number.isFinite(ts) || ts >= logCutoff; });
+    if (state.rounds.length > 200) state.rounds = state.rounds.slice(-200);
+    const diff = before - state.rounds.length;
+    if (diff > 0) { arch.rounds = (arch.rounds || 0) + diff; archivedLogs += diff; }
+  }
+  for (const field of ['wakes', 'runs', 'handouts', 'outreach']) {
+    if (!Array.isArray(state[field])) continue;
+    const before = state[field].length;
+    state[field] = state[field].filter((x) => { const ts = Date.parse((x && x.at) || ''); return !Number.isFinite(ts) || ts >= logCutoff; });
+    if (state[field].length > 300) state[field] = state[field].slice(-300);
+    archivedLogs += before - state[field].length;
+  }
+  if (state.emails && Array.isArray(state.emails.log)) {
+    const before = state.emails.log.length;
+    state.emails.log = state.emails.log.filter((x) => { const ts = Date.parse((x && x.at) || ''); return !Number.isFinite(ts) || ts >= logCutoff; });
+    if (state.emails.log.length > 300) state.emails.log = state.emails.log.slice(-300);
+    archivedLogs += before - state.emails.log.length;
+  }
+  for (const [domain, c] of Object.entries(state.companies || {})) {
+    const ts = Date.parse((c && c.peopleDoneAt) || '');
+    if (Number.isFinite(ts) && ts < logCutoff) {
+      delete state.companies[domain];
+      arch.companies = (arch.companies || 0) + 1;
+      archivedLogs++;
+    }
+  }
+  state.lastCompactAt = new Date(now).toISOString();
+  return { dropped, archivedLogs, draftsPruned };
 }

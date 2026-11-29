@@ -52,16 +52,20 @@ const CHANNELS_BY_SOURCE = {
 };
 export const channelsFor = (lead) => CHANNELS_BY_SOURCE[lead.source] || ['email'];
 
-// Every new lead is handed out at once, in batches of 25, each with the offer it belongs to. The model starts every batch in one
-// message as parallel calls, and each batch has its own review file that must cover the whole batch.
-export const reviewHandout = (state, profile = {}, batchSize = graph().reviewBatch) => {
+const REVIEW_RULE_EFFECTS = new Set(['exclude_term', 'exclude_domain', 'exclude_person', 'note', 'min_score']);
+// Every new lead is handed out at once, in batches of 25, each with the offer it belongs to (and active confirmed rules for that
+// offer, never raw skip-reason history). The model starts every batch in one message as parallel calls, and each batch has its own
+// review file that must cover the whole batch.
+export const reviewHandout = (state, profile = {}, batchSize = graph().reviewBatch, overlay = null) => {
   const keys = Object.values(state.leads).filter((l) => l.status === 'new').map((l) => l.key);
   state.reviewHand = keys;
   state.reviewBatchOf = Object.fromEntries(keys.map((k, i) => [k, Math.floor(i / batchSize)]));
+  const allRules = ((overlay && overlay.rules) || []).filter((r) => r && REVIEW_RULE_EFFECTS.has(r.effect));
   return keys.map((k, i) => {
     const l = state.leads[k];
     const o = offerOfLead(profile, l);
-    return { key: k, batch: Math.floor(i / batchSize), dated: Boolean(l.postedAt), reply: l.source === 'web' ? 'the person opens the page and answers there' : null, source: l.source, kind: l.kind, author: l.author, postedAt: l.postedAt, text: l.text, phrase: l.phrase, offer: { id: o.id, name: o.name, what: o.what, who: o.who }, channels: channelsFor(l) };
+    const rules = allRules.filter((r) => !r.offerId || r.offerId === o.id).map((r) => ({ effect: r.effect, value: r.value, words: r.words }));
+    return { key: k, batch: Math.floor(i / batchSize), dated: Boolean(l.postedAt), reply: l.source === 'web' ? 'the person opens the page and answers there' : null, source: l.source, kind: l.kind, author: l.author, postedAt: l.postedAt, text: l.text, phrase: l.phrase, offer: { id: o.id, name: o.name, what: o.what, who: o.who }, channels: channelsFor(l), ...(rules.length ? { rules } : {}) };
   });
 };
 export const batchesOf = (leads) => {
