@@ -172,11 +172,12 @@ export async function runPostRound({ profile, overlay, client = new RouterClient
     needs = needs.filter((n) => heldKey(n) === only);
     if (!needs.length) throw new Error(`no search has the key ${only}: use a key from G report --all`);
   } else needs = needs.filter((n) => !skippedToday(loadState(), n, now));
+  let prevFunnel = null;
   updateState((s) => {
     s.held = liveHeld(s.held, profile);
     s.held = s.held.filter((h) => h.status !== 'query_refused');
     for (const r of queryRefusals(profile, s)) s.held.push({ key: `need:query:${r.id}`, reason: 'need_held', status: 'query_refused', codeId: codeId(), detail: `the ${r.src} query ${r.id} was refused: ${r.bad.join('; ')}. Remove it (G queries remove) or add a corrected variant (G queries add)` });
-    if (!only) { s.search.roundAdded = 0; s.funnel = { at: new Date(now).toISOString(), sources: (s.funnel && s.funnel.sources && s.funnel.sources.hn) ? { hn: s.funnel.sources.hn } : {} }; }
+    if (!only) { prevFunnel = s.funnel || null; s.search.roundAdded = 0; s.funnel = { at: new Date(now).toISOString(), sources: (s.funnel && s.funnel.sources && s.funnel.sources.hn) ? { hn: s.funnel.sources.hn } : {} }; }
     for (const o of noSubreddits(profile)) { s.held = s.held.filter((h) => h.key !== `need:reddit_posts:${o.id}`); s.held.push({ key: `need:reddit_posts:${o.id}`, reason: 'need_held', status: 'no_subreddits', codeId: codeId(), detail: `reddit_posts (${o.name || o.id}): no subreddits yet, so Reddit is not searched for this offer` }); }
   });
   let added = 0;
@@ -185,6 +186,9 @@ export async function runPostRound({ profile, overlay, client = new RouterClient
     onResult: (need, r) => updateState((state) => { added += ingestPostResult(state, need, r, { profile, overlay, now }); }),
   });
   const busy = out.length > 0 && out.every((r) => r.status === 'router_busy');
+  if (!only && busy && prevFunnel) {
+    updateState((state) => { state.funnel = prevFunnel; });
+  }
   if (!only && !busy) {
     updateState((state) => {
       state.routed.lastSearchAt = new Date(now).toISOString();
@@ -194,7 +198,7 @@ export async function runPostRound({ profile, overlay, client = new RouterClient
       if (state.rounds.length > 200) state.rounds.splice(0, state.rounds.length - 200);
     });
   }
-  return { needs: needs.length, ok: out.filter((r) => r.ok).length, held: out.filter((r) => !r.ok).map((r) => ({ need: r.need, status: r.status, reason: r.reason })), added };
+  return { needs: needs.length, ok: out.filter((r) => r.ok).length, held: out.filter((r) => !r.ok).map((r) => ({ need: r.need, status: r.status, reason: r.reason })), added, ...(busy ? { busy: true } : {}) };
 }
 
 // ---- the identity reads ----------------------------------------------------------------------------------------------
@@ -210,7 +214,7 @@ export function identityNeed(state, lead) {
   return null;
 }
 
-export function applyIdentity(state, lead, result) {
+export function applyIdentity(state, lead, result, now = Date.now()) {
   const p = state.people[lead.personKey];
   if (!p) return;
   if (result.name && !p.name) p.name = result.name;
@@ -221,19 +225,20 @@ export function applyIdentity(state, lead, result) {
     const slug = linkedinSlugOf(l);
     if (slug) linkIdentity(state, p.key, `linkedin:${slug}`, 'x_profile_link');
   }
+  p.identityReadAt = new Date(now).toISOString();
   lead.identityRead = true;
 }
 
 // One profile read, into state: a held read marks the lead, a good one fills the person and is paid for.
-export function ingestIdentityResult(s, lead, need, r, now) {
+export function ingestIdentityResult(s, lead, need, r, now, { charge = true } = {}) {
   if (!r.ok) {
-    lead.identityHeld = r.status;
+    if (r.status !== 'router_busy') lead.identityHeld = r.status;
     return recordHeld(s, need, r);
   }
   clearHeld(s, need);
   delete lead.identityHeld;
-  applyIdentity(s, lead, r.ingest);
-  s.spend.push({ at: new Date(now).toISOString(), kind: need.kind, cents: centsOf(r.cost), cost: r.cost, leads: 0 });
+  applyIdentity(s, lead, r.ingest, now);
+  if (charge) s.spend.push({ at: new Date(now).toISOString(), kind: need.kind, cents: centsOf(r.cost), cost: r.cost, leads: 0 });
 }
 for (const kind of ['x_profile', 'linkedin_profile']) {
   registerReplay(kind, (state, need, r, { now }) => {
@@ -244,18 +249,33 @@ for (const kind of ['x_profile', 'linkedin_profile']) {
   });
 }
 
-export async function runIdentityReads({ client = new RouterClient(), now = Date.now(), save } = {}) {
+export async function runIdentityReads({ client = new RouterClient(), now = Date.now(), save, lock } = {}) {
   const state = loadState();
-  const todo = Object.values(state.leads).filter((l) => l.status === 'reviewed' && !l.identityRead && !l.identityHeld).map((l) => ({ lead: l, need: identityNeed(state, l) }));
+  const todo = Object.values(state.leads).filter((l) => l.status === 'reviewed' && !l.identityRead && !l.identityHeld).map((l) => {
+    const p = state.people[l.personKey];
+    const cached = Boolean(p && p.identityReadAt);
+    return { lead: l, cached, need: cached ? null : identityNeed(state, l) };
+  });
   const withNeed = todo.filter((t) => t.need);
-  updateState((s) => { for (const t of todo.filter((x) => !x.need)) s.leads[t.lead.key].identityRead = true; });
+  updateState((s) => { for (const t of todo.filter((x) => !x.need)) if (s.leads[t.lead.key]) s.leads[t.lead.key].identityRead = true; });
   if (!withNeed.length) return { reads: 0 };
-  const byNeed = new Map(withNeed.map((t) => [t.need.text, t.lead.key]));
-  const out = await runRound(withNeed.map((t) => t.need), {
-    client, save,
+  const uniqueNeeds = [];
+  const byNeed = new Map();
+  for (const t of withNeed) {
+    if (!byNeed.has(t.need.text)) {
+      byNeed.set(t.need.text, []);
+      uniqueNeeds.push(t.need);
+    }
+    byNeed.get(t.need.text).push(t.lead.key);
+  }
+  const out = await runRound(uniqueNeeds, {
+    client, save, lock,
     onResult: (need, r) => updateState((s) => {
-      const lead = s.leads[byNeed.get(need.text)];
-      if (lead) ingestIdentityResult(s, lead, need, r, now);
+      const keys = byNeed.get(need.text) || [];
+      keys.forEach((key, idx) => {
+        const lead = s.leads[key];
+        if (lead) ingestIdentityResult(s, lead, need, r, now, { charge: idx === 0 });
+      });
     }),
   });
   return { reads: out.length, ok: out.filter((r) => r.ok).length };

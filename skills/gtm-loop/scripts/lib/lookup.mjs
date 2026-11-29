@@ -26,14 +26,14 @@ export function lookupNeeds(state, lead) {
   return { enrich: fillNeed('person_enrichment', { name, domain: p.domain }) };
 }
 
-export async function resolveAddress({ leadKey, client = new RouterClient(), now = Date.now(), save }) {
+export async function resolveAddress({ leadKey, client = new RouterClient(), now = Date.now(), save, lock }) {
   const lead = loadState().leads[leadKey];
   if (!lead) throw new Error(`unknown lead: ${leadKey}`);
   let plan = lookupNeeds(loadState(), lead);
   const out = { lookups: 0 };
   if (plan.enrich) {
     const need = plan.enrich;
-    const [r] = await runRound([need], { client, save });
+    const [r] = await runRound([need], { client, save, lock });
     out.lookups++;
     updateState((s) => {
       const p = s.people[lead.personKey];
@@ -49,7 +49,7 @@ export async function resolveAddress({ leadKey, client = new RouterClient(), now
   }
   if (plan.check) {
     const need = fillNeed('email_check', { email: plan.check });
-    const [r] = await runRound([need], { client, save });
+    const [r] = await runRound([need], { client, save, lock });
     out.lookups++;
     updateState((s) => {
       const p = s.people[lead.personKey];

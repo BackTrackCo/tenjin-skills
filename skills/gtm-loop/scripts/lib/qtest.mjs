@@ -40,7 +40,7 @@ function finalizeResult({ profile, overlay, offer, source, text, posts, cost, dr
   return { ran: true, ok: true, source, offer: offer.id, returned: posts.length + droppedOld, passFilters: f.sentToReview, dropped: f.dropped, outsideList: outside, samples: f.samples, cost, cents: cost === 'free' ? 0 : centsOf(cost), verdict: posts.length + droppedOld === 0 ? 'empty: rewrite it (looser: fewer words, fewer operators)' : f.sentToReview === 0 ? 'only noise: every result dropped by a filter; rewrite it' : 'results pass the filters' };
 }
 
-export async function testQuery({ profile, overlay, offerId, source, query = null, client = new RouterClient(), fetch = globalThis.fetch, now = Date.now(), save }) {
+export async function testQuery({ profile, overlay, offerId, source, query = null, client = new RouterClient(), fetch = globalThis.fetch, now = Date.now(), save, lock }) {
   const offer = offersOf(profile).find((o) => o.id === offerId);
   if (!offer) throw new Error(`no offer with id ${offerId}`);
   const text = query === null ? offer.queries[source] : query;
@@ -54,7 +54,7 @@ export async function testQuery({ profile, overlay, offerId, source, query = nul
     return finalizeResult({ profile, overlay, offer, source, text, posts, cost: 'free', droppedOld: 0, now });
   }
   const need = buildNeed(offer, source, text, since);
-  const [r] = await runRound([need], { client, save });
+  const [r] = await runRound([need], { client, save, lock });
   if (!r.ok) {
     updateState((s) => recordHeld(s, need, r));
     return { ran: true, ok: false, status: r.status, reason: r.reason, cost: null };
@@ -65,7 +65,7 @@ export async function testQuery({ profile, overlay, offerId, source, query = nul
 
 // Batch test: runs all valid paid queries sequentially through ONE `tenjin mcp` process, so setup never spawns
 // overlapping router processes or hits wallet channel contention.
-export async function testQueries({ profile, overlay, items, client = new RouterClient(), fetch = globalThis.fetch, now = Date.now(), save }) {
+export async function testQueries({ profile, overlay, items, client = new RouterClient(), fetch = globalThis.fetch, now = Date.now(), save, lock }) {
   const offers = offersOf(profile);
   const since = sinceOf(loadState(), now);
   const results = new Array(items.length);
@@ -89,7 +89,7 @@ export async function testQueries({ profile, overlay, items, client = new Router
     }
   }
   if (paid.length) {
-    const out = await runRound(paid.map((p) => p.need), { client, save });
+    const out = await runRound(paid.map((p) => p.need), { client, save, lock });
     for (let k = 0; k < paid.length; k++) {
       const { i, offer, source, text, need } = paid[k];
       const r = out[k];

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ROOT, runGtm, tmpHome } from './helpers/env.mjs';
+import { ROOT, fixture, runGtm, tmpHome } from './helpers/env.mjs';
+import { fake, runAnswer, specAnswer } from './helpers/fake-router.mjs';
 
 const home = tmpHome();
 const S = '../../skills/gtm-loop/scripts/lib/';
@@ -16,6 +17,9 @@ const wk = await import(`${S}work.mjs`);
 const rep = await import(`${S}report.mjs`);
 const router = await import(`${S}router.mjs`);
 const routed = await import(`${S}routed.mjs`);
+const search = await import(`${S}search.mjs`);
+const fit = await import(`${S}fit.mjs`);
+const geo = await import(`${S}geo.mjs`);
 const w = await import(`${S}writing.mjs`);
 await import(`${S}steps.mjs`);
 
@@ -270,4 +274,156 @@ test('busy router.lock records router_busy hold without stamping lastSearchAt or
   } finally {
     fs.rmSync(lockFile, { force: true });
   }
+});
+
+test('withRouterLock refreshes its timestamp during a long round and cleans up cleanly', async () => {
+  const lockFile = path.join(process.env.TENJIN_SKILLS_DIR, 'refresh-test.lock');
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  fs.rmSync(lockFile, { force: true });
+  let firstAt = 0;
+  let laterAt = 0;
+  let contenderBlocked = false;
+  await router.withRouterLock(async () => {
+    firstAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
+    await new Promise((r) => setTimeout(r, 90));
+    laterAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
+    // Even though 90ms > staleMs (60ms), periodic refresh kept the lock live so a contender cannot steal it.
+    await assert.rejects(
+      () => router.withRouterLock(async () => 'stolen', { lockFile, staleMs: 60, timeoutMs: 30, pollMs: 10 }),
+      (e) => e instanceof router.RouterError && e.code === 'router_busy',
+    );
+    contenderBlocked = true;
+  }, { lockFile, staleMs: 60, refreshMs: 20, timeoutMs: 200, pollMs: 10 });
+  assert.ok(laterAt > firstAt, `lock timestamp refreshed (${firstAt} -> ${laterAt})`);
+  assert.equal(contenderBlocked, true);
+  assert.equal(fs.existsSync(lockFile), false, 'refreshed lock unlinked in finally');
+});
+
+test('searchStep, identity reads, company profiles, and fit recent posts do not permanently park on router_busy', async () => {
+  reset();
+  store.updateState((s) => {
+    s.tenjin = { status: 'ready' };
+    dd.addPosts(s, [{ url: 'https://x.com/busy_user/status/1', author: 'busy_user', text: 'Anyone know how to find customers?', postedAt: new Date(NOW - 3600000).toISOString(), source: 'x' }], { profile, overlay: { rules: [] }, phrase: 'how to find customers', offerId: 'gtm', now: NOW });
+    const k = Object.keys(s.leads)[0];
+    s.leads[k].status = 'reviewed';
+    s.companies['busy.example'] = { domain: 'busy.example', name: null, offerId: 'gtm', source: 'person', foundAt: new Date(NOW).toISOString(), peopleDoneAt: null };
+    const fp = dd.resolvePerson(s, ['linkedin:fit-busy'], { name: 'Fit Busy', now: new Date(NOW).toISOString() });
+    dd.addFitLead(s, { key: 'fit:busy.example:fit-busy', person: { ...fp, name: 'Fit Busy', profileUrl: 'https://www.linkedin.com/in/fit-busy' }, source: 'people', text: '', phrase: null, offerId: 'gtm', now: NOW });
+  });
+  const lockFile = path.join(process.env.TENJIN_SKILLS_DIR, 'router.lock');
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, token: 'busy', at: Date.now() }));
+  const busyLock = { lockFile, timeoutMs: 25, pollMs: 10 };
+  try {
+    const stepOut = await search.searchStep({ profile, overlay: { rules: [] }, now: NOW, routerClient: new router.RouterClient({ bin: null }), lock: busyLock });
+    assert.equal(stepOut.routed.busy, true);
+    assert.equal(store.loadState().search.lastAt, null, 'searchStep does not stamp search.lastAt when routed search is router_busy');
+
+    await routed.runIdentityReads({ client: new router.RouterClient({ bin: null }), now: NOW, lock: busyLock });
+    const postKey = Object.keys(store.loadState().leads).find((k) => !k.startsWith('fit:'));
+    assert.equal(store.loadState().leads[postKey].identityHeld, undefined, 'identityHeld not permanently set on router_busy');
+
+    await fit.runCompanyProfiles({ client: new router.RouterClient({ bin: null }), now: NOW, lock: busyLock });
+    assert.equal(store.loadState().companies['busy.example'].profileHeld, undefined, 'profileHeld not permanently set on router_busy');
+
+    await fit.runRecentPosts({ client: new router.RouterClient({ bin: null }), now: NOW, lock: busyLock });
+    assert.equal(store.loadState().leads['fit:busy.example:fit-busy'].postsRead, undefined, 'postsRead not permanently set on router_busy');
+  } finally {
+    fs.rmSync(lockFile, { force: true });
+  }
+});
+
+test('runIdentityReads deduplicates same-person leads in one round and caches identityReadAt across rounds', async () => {
+  reset();
+  const xp = fixture('router/x-profile.json');
+  const result = { user: { ...xp.result.user, username: 'same_person', name: 'Pat Rivera', location: 'San Francisco, CA' } };
+  const f = fake({ answers: [specAnswer(xp.host), runAnswer(xp.host, result)] });
+  const cli = (fk) => new router.RouterClient({ bin: fk.bin, timeouts: { ...router.TIMEOUTS, shutdown: 500, collect: 40, poll: 10 } });
+  store.updateState((s) => {
+    dd.addPosts(s, [
+      { url: 'https://x.com/same_person/status/1', author: 'same_person', text: 'Anyone know how to find customers for offer A?', postedAt: new Date(NOW - 3600000).toISOString(), source: 'x' },
+      { url: 'https://x.com/same_person/status/2', author: 'same_person', text: 'Anyone know how to find customers for offer B?', postedAt: new Date(NOW - 1800000).toISOString(), source: 'x' },
+    ], { profile, overlay: { rules: [] }, phrase: 'how to find customers', offerId: 'gtm', now: NOW });
+    for (const l of Object.values(s.leads)) l.status = 'reviewed';
+  });
+  const r1 = await routed.runIdentityReads({ client: cli(f), now: NOW });
+  assert.equal(r1.reads, 1, 'two leads for the same person produce one identity lookup');
+  assert.equal(r1.ok, 1, 'single lookup succeeded');
+  const st1 = store.loadState();
+  const leads1 = Object.values(st1.leads);
+  assert.equal(leads1.length, 2);
+  assert.ok(leads1.every((l) => l.identityRead), 'both leads marked identityRead');
+  const p = st1.people[leads1[0].personKey];
+  assert.equal(p.country, 'US', 'San Francisco, CA parsed as US');
+  assert.ok(p.identityReadAt, 'person records identityReadAt cache timestamp');
+  assert.equal(st1.spend.length, 1, 'spend counted once for shared person lookup');
+
+  // A third lead for the same person in a later round reuses cached identity without paying again.
+  store.updateState((s) => {
+    dd.addPosts(s, [
+      { url: 'https://x.com/same_person/status/3', author: 'same_person', text: 'Anyone know how to find customers again?', postedAt: new Date(NOW - 600000).toISOString(), source: 'x' },
+    ], { profile, overlay: { rules: [] }, phrase: 'how to find customers', offerId: 'gtm', now: NOW });
+    for (const l of Object.values(s.leads)) if (l.status === 'new') l.status = 'reviewed';
+  });
+  const r2 = await routed.runIdentityReads({ client: cli(fake({ answers: [] })), now: NOW + 60000 });
+  assert.equal(r2.reads, 0, 'cached person skips paid lookup on later round');
+  assert.ok(Object.values(store.loadState().leads).every((l) => l.identityRead), 'new lead marked identityRead from cache');
+});
+
+test('geo.countryFrom handles US states, CA/AU provinces, and avoids CA/DE/IN/IL false collisions', () => {
+  assert.equal(geo.countryFrom('San Francisco, CA'), 'US');
+  assert.equal(geo.countryFrom('Palo Alto, CA'), 'US');
+  assert.equal(geo.countryFrom('Los Angeles, CA'), 'US');
+  assert.equal(geo.countryFrom('Austin, TX 78701'), 'US');
+  assert.equal(geo.countryFrom('Denver, CO'), 'US');
+  assert.equal(geo.countryFrom('Wilmington, DE'), 'US');
+  assert.equal(geo.countryFrom('Indianapolis, IN'), 'US');
+  assert.equal(geo.countryFrom('Remote (US)'), 'US');
+  assert.equal(geo.countryFrom('Waterloo, ON'), 'CA');
+  assert.equal(geo.countryFrom('Victoria, BC'), 'CA');
+  assert.equal(geo.countryFrom('Toronto, CA'), 'CA');
+  assert.equal(geo.countryFrom('Adelaide, SA'), 'AU');
+  assert.equal(geo.countryFrom('Newcastle, NSW'), 'AU');
+  assert.equal(geo.countryFrom('Berlin, DE'), 'DE');
+  assert.equal(geo.countryFrom('Stuttgart, DE'), 'DE');
+  assert.equal(geo.countryFrom('Mumbai, IN'), 'IN');
+  assert.equal(geo.countryFrom('Remote (UK)'), 'GB');
+  // Ambiguous or non-matching strings safely return null (never misclassified).
+  assert.equal(geo.countryFrom('SmallTown, CA'), null);
+  assert.equal(geo.countryFrom('Tel Aviv, IL'), null);
+  assert.equal(geo.countryFrom('Built for us'), null);
+  assert.equal(geo.countryFrom('Paris, or London'), null);
+  assert.equal(geo.countryFrom('Berlin / Toronto'), null);
+});
+
+test('writing passes grounded buyer title/company context and warns non-blockingly on generic drafts', () => {
+  reset();
+  let key;
+  store.updateState((s) => {
+    s.companies['acme-data.example'] = { domain: 'acme-data.example', name: 'Acme Data', size: '50-200', country: 'US', foundAt: new Date(NOW).toISOString(), peopleDoneAt: new Date(NOW).toISOString() };
+    const p = dd.resolvePerson(s, ['linkedin:vp-eng'], { name: 'Dana Chen', now: new Date(NOW).toISOString() });
+    p.company = 'Acme Data';
+    p.domain = 'acme-data.example';
+    key = 'fit:acme-data.example:vp-eng';
+    dd.addFitLead(s, { key, person: { ...p, name: 'Dana Chen', profileUrl: 'https://www.linkedin.com/in/vp-eng' }, source: 'people', text: '', phrase: null, offerId: 'gtm', now: NOW });
+    s.leads[key].title = 'VP of Platform Engineering';
+    s.leads[key].status = 'reviewed';
+    s.leads[key].channelProposed = 'linkedin_note';
+    s.leads[key].identityRead = true;
+  });
+  const s = store.loadState();
+  const { request } = w.buildRoundRequest({ state: s, profile, now: NOW });
+  assert.match(request.prompt, /VP of Platform Engineering/, 'grounded title passed in writer prompt');
+  assert.match(request.prompt, /acme-data\.example/, 'grounded company_info passed in writer prompt');
+  assert.match(request.prompt, /50-200/, 'company size passed in writer prompt');
+
+  // Generic draft (>80 chars, mentions neither Acme Data nor Platform Engineering) gets a non-blocking warning, still saved.
+  const genericText = 'Hi there, I wanted to share LoopA with you because our team builds software that helps growing businesses reach more buyers every single week.';
+  const outGeneric = w.applyWriteResult(s, { leads: { [key]: { linkedin_note: { text: genericText }, email: { subject: 'LoopA', text: genericText } } } }, { keys: [key], profile, now: NOW });
+  assert.deepEqual(outGeneric.written, [key], 'generic draft is not blocked');
+  assert.ok((outGeneric.warnings[key] || []).some((msg) => /generic draft/.test(msg)), `expected generic warning, got ${JSON.stringify(outGeneric.warnings)}`);
+
+  // Tailored draft mentioning company / role triggers zero warnings.
+  const tailored = 'Hi Dana, we built LoopA for teams like Acme Data doing Platform Engineering outreach without manual digging every week.';
+  assert.deepEqual(w.draftSpecificityWarnings(s.leads[key], 'linkedin_note', { text: tailored }, s, profile), []);
 });

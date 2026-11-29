@@ -49,28 +49,32 @@ export function searchItems({ state, profile, now }) {
 }
 
 // The watcher's search step. Marks the round, runs HN, then the routed round when Tenjin is ready; otherwise leaves the free step.
-export async function searchStep({ profile, overlay, fetchImpl, now, routerClient, save, sleep }) {
+export async function searchStep({ profile, overlay, fetchImpl, now, routerClient, save, sleep, lock }) {
   const state = loadState();
   if (setupActive(state, profile, now)) return { ran: false };
   if (!searchDue(state, profile, now) || (state.search || {}).modelDue) return { ran: false };
   const out = { ran: true };
   if (fetchImpl && (!profile.sources || profile.sources.includes('hn'))) out.hn = await runHn({ fetch: fetchImpl, profile, overlay, now, sleep });
+  let routedBusy = false;
   if (loadState().tenjin.status === 'ready') {
-    out.routed = await runPostRound({ profile, overlay, client: routerClient || new RouterClient(), now, save });
-    try {
-      out.reads = await runIdentityReads({ client: routerClient || new RouterClient(), now, save });
-    } catch {}
-    if (hasBuyer(profile)) {
+    out.routed = await runPostRound({ profile, overlay, client: routerClient || new RouterClient(), now, save, lock });
+    routedBusy = Boolean(out.routed && out.routed.busy);
+    if (!routedBusy) {
       try {
-        out.fit = await runFitRound({ profile, overlay, client: routerClient || new RouterClient(), now, save });
-      } catch (e) {
-        updateState((st) => { st.held = [...st.held.filter((h) => !String(h.detail).startsWith('fit:')), { reason: 'source_empty', detail: `fit: ${e.message}` }]; });
+        out.reads = await runIdentityReads({ client: routerClient || new RouterClient(), now, save, lock });
+      } catch {}
+      if (hasBuyer(profile)) {
+        try {
+          out.fit = await runFitRound({ profile, overlay, client: routerClient || new RouterClient(), now, save, lock });
+        } catch (e) {
+          updateState((st) => { st.held = [...st.held.filter((h) => !String(h.detail).startsWith('fit:')), { reason: 'source_empty', detail: `fit: ${e.message}` }]; });
+        }
       }
     }
   } else {
     updateState((s) => { s.search.modelDue = true; s.search.round = (s.search.round || 0) + 1; s.search.roundAdded = 0; });
   }
-  updateState((s) => { s.search.lastAt = new Date(now).toISOString(); });
+  if (!routedBusy) updateState((s) => { s.search.lastAt = new Date(now).toISOString(); });
   return out;
 }
 

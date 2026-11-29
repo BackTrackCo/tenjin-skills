@@ -36,28 +36,28 @@ registerReplay('company_list', (state, need, r, { now }) => { ingestCompanyList(
 
 // Phase 1: one company list per offer with a buyer, only when no company of that offer waits for its people search (a list costs
 // more than a people search).
-export async function runCompanyList({ profile, client, now, save }) {
+export async function runCompanyList({ profile, client, now, save, lock }) {
   const offers = buyerOffers(profile).filter((o) => !unprocessed(loadState(), o.id).length);
   if (!offers.length) return { ran: false };
   const needs = offers.map(companyListNeed);
   const out = await runRound(needs, {
-    client, save,
+    client, save, lock,
     onResult: (need, r) => updateState((s) => ingestCompanyList(s, need, r, now)),
   });
   return { ran: true, ok: out.every((r) => r.ok), companies: out.reduce((n, r) => n + (r.ok ? r.ingest.companies.length : 0), 0), held: out.filter((r) => !r.ok).map((r) => ({ status: r.status, reason: r.reason }))[0] || null };
 }
 
 // A company the person named by its domain (G companies add): its profile fills the name, the LinkedIn page and the country.
-export async function runCompanyProfiles({ client, now, save }) {
+export async function runCompanyProfiles({ client, now, save, lock }) {
   const todo = Object.values(loadState().companies).filter((c) => !c.name && !c.profileHeld);
   if (!todo.length) return { reads: 0 };
   const needs = todo.map((c) => fillNeed('company_profile', { domain: c.domain }));
   await runRound(needs, {
-    client, save,
+    client, save, lock,
     onResult: (need, r) => updateState((s) => {
       const c = s.companies[need.fields.domain];
       if (!c) return;
-      if (!r.ok) { c.profileHeld = r.status; return recordHeld(s, need, r); }
+      if (!r.ok) { if (r.status !== 'router_busy') c.profileHeld = r.status; return recordHeld(s, need, r); }
       clearHeld(s, need);
       Object.assign(c, { name: r.ingest.name || c.domain, linkedinUrl: r.ingest.linkedinUrl, size: r.ingest.size, country: r.ingest.country });
       spend(s, need, r, now);
@@ -92,7 +92,7 @@ export function ingestPeople(s, need, r, now, overlay) {
 registerReplay('people_search', (state, need, r, { now }) => { const n = ingestPeople(state, need, r, now, loadOverlay()); return `re-read the saved search: ${n} new lead${n === 1 ? '' : 's'}`; });
 
 // Phase 2: the people at each waiting company, by role. The person's own `companies_per_search` rule cuts the list; none by default.
-export async function runPeopleSearch({ profile, overlay, client, now, save }) {
+export async function runPeopleSearch({ profile, overlay, client, now, save, lock }) {
   const cap = capOf(overlay, 'companies_per_search');
   const withOwner = unprocessed(loadState()).map((c) => ({ c, owner: ownerOf(profile, c) })).filter((x) => x.owner && (x.owner.buyer.roles || []).length);
   const todo = withOwner.slice(0, cap === null ? undefined : cap).map((x) => x.c);
@@ -100,17 +100,20 @@ export async function runPeopleSearch({ profile, overlay, client, now, save }) {
   const needs = todo.map((c) => fillNeed('people_search', { role: ownerOf(profile, c).buyer.roles.join(' or '), domain: c.domain, offerId: ownerOf(profile, c).id }));
   let added = 0;
   await runRound(needs, {
-    client, save,
+    client, save, lock,
     onResult: (need, r) => updateState((s) => { added += ingestPeople(s, need, r, now, overlay); }),
   });
   return { searched: todo.length, added };
 }
 
-export function ingestRecentPosts(s, lead, need, r, now) {
+export function ingestRecentPosts(s, lead, need, r, now, { charge = true } = {}) {
+  if (!r.ok) {
+    if (r.status !== 'router_busy') lead.postsRead = true;
+    return recordHeld(s, need, r);
+  }
   lead.postsRead = true;
-  if (!r.ok) return recordHeld(s, need, r);
   clearHeld(s, need);
-  spend(s, need, r, now);
+  if (charge) spend(s, need, r, now);
   const recent = r.ingest.posts.filter((p) => p.text && (!p.postedAt || now - Date.parse(p.postedAt) < 60 * DAY)).sort((a, b) => Date.parse(b.postedAt || 0) - Date.parse(a.postedAt || 0))[0];
   if (!recent) return;
   lead.text = recent.text;
@@ -128,7 +131,7 @@ registerReplay('linkedin_author_posts', (state, need, r, { now }) => {
 
 // Phase 3: the recent post of each new fit lead, the reason to write now. A person with no LinkedIn posts but an X handle gets
 // their X timeline. The newest post within 60 days becomes the lead's signal; with none the lead has "no signal".
-export async function runRecentPosts({ client, now, save }) {
+export async function runRecentPosts({ client, now, save, lock }) {
   const state = loadState();
   const todo = Object.values(state.leads).filter((l) => l.kind === 'fit' && l.status === 'new' && !l.postsRead);
   if (!todo.length) return { reads: 0 };
@@ -136,23 +139,37 @@ export async function runRecentPosts({ client, now, save }) {
     const url = (state.people[l.personKey].ids.find((i) => i.startsWith('linkedin:')) || '').slice(9);
     return { key: l.key, need: url ? fillNeed('linkedin_author_posts', { url: `https://www.linkedin.com/in/${url}` }) : null };
   }).filter((x) => x.need);
-  const byText = new Map(items.map((x) => [x.need.text, x.key]));
+  const uniqueNeeds = [];
+  const byText = new Map();
+  for (const x of items) {
+    if (!byText.has(x.need.text)) {
+      byText.set(x.need.text, []);
+      uniqueNeeds.push(x.need);
+    }
+    byText.get(x.need.text).push(x.key);
+  }
   updateState((s) => { for (const l of todo) if (!items.some((x) => x.key === l.key)) s.leads[l.key].postsRead = true; });
-  await runRound(items.map((x) => x.need), {
-    client, save,
-    onResult: (need, r) => updateState((s) => { const lead = s.leads[byText.get(need.text)]; if (lead) ingestRecentPosts(s, lead, need, r, now); }),
+  await runRound(uniqueNeeds, {
+    client, save, lock,
+    onResult: (need, r) => updateState((s) => {
+      const keys = byText.get(need.text) || [];
+      keys.forEach((key, idx) => {
+        const lead = s.leads[key];
+        if (lead) ingestRecentPosts(s, lead, need, r, now, { charge: idx === 0 });
+      });
+    }),
   });
-  return { reads: items.length };
+  return { reads: uniqueNeeds.length };
 }
 
 
-export async function runFitRound({ profile, overlay, client = new RouterClient(), now = Date.now(), save }) {
+export async function runFitRound({ profile, overlay, client = new RouterClient(), now = Date.now(), save, lock }) {
   if (!hasBuyer(profile)) return { skipped: 'no buyer' };
   const out = {};
-  out.list = await runCompanyList({ profile, client, now, save });
-  out.profiles = await runCompanyProfiles({ client, now, save });
-  out.people = await runPeopleSearch({ profile, overlay, client, now, save });
-  out.posts = await runRecentPosts({ client, now, save });
+  out.list = await runCompanyList({ profile, client, now, save, lock });
+  out.profiles = await runCompanyProfiles({ client, now, save, lock });
+  out.people = await runPeopleSearch({ profile, overlay, client, now, save, lock });
+  out.posts = await runRecentPosts({ client, now, save, lock });
   return out;
 }
 
