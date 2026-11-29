@@ -2,7 +2,7 @@ import { canonical } from './overlay.mjs';
 import { eeoTextOf } from './profile.mjs';
 import { sha } from './dedupe.mjs';
 import { employerName } from './employer.mjs';
-import { EMPLOYEE_OPTION, REFERRED_BY } from './referral.mjs';
+import { EMPLOYEE_OPTION, REFERRED_BY, recordOf } from './referral.mjs';
 import { normLabel } from './store.mjs';
 import { matchAnswer } from './answers.mjs';
 import { hasParts, matchParts } from './parts.mjs';
@@ -73,7 +73,7 @@ export const TAGS = ['fact', 'upload', 'answer', 'record', 'ack', 'new_writing']
 // (earlier answers are matched before this), and a free-text field gets a short phrase of the source, not new writing. With no
 // matching option the question stays a normal new question. "Referral" only on the person's word; an AI-assistant option is
 // never the default.
-const HEARD = /\b(hear|heard|find out|found out|learn|learned|come across|discover)\b.*\b(role|position|job|us|opportunity|company|vacancy)\b|\bhow did you (hear|find|learn)\b|\bsource\b.*\b(applicant|application)\b|\breferral source\b/i;
+export const HEARD = /\b(hear|heard|find out|found out|learn|learned|come across|discover)\b.*\b(role|position|job|us|opportunity|company|vacancy)\b|\bhow did you (hear|find|learn)\b|\bsource\b.*\b(applicant|application)\b|\breferral source\b/i;
 const WORDS = {
   employer: [['company website', 'careers page', 'company careers', 'career page', 'careers site', 'company site', 'corporate website', 'job board', 'job boards', 'other job boards', 'other']],
   posting: [['job board', 'job boards', 'other job boards', 'online job board', 'other']],
@@ -163,7 +163,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       const earlier = matchAnswer(q, answers);
       const hit = FACTS.find(([re]) => re.test(nl));
       // A referral field gets the referrer's name the person gave, never a guess; it wins over the where-you-heard mapping.
-      const rec = ((profile.referrals || {})[employerName(job.company)]) || {};
+      const rec = recordOf(profile, job.company) || {};
       const referrer = rec.referrer && ['pending', 'in'].includes(rec.status) ? rec.referrer : null;
       const employeeOption = referrer && HEARD.test(q.label) && Array.isArray(q.options) ? q.options.find((o) => EMPLOYEE_OPTION.test(o)) : null;
       if (referrer && (REFERRED_BY.test(q.label) || employeeOption)) {

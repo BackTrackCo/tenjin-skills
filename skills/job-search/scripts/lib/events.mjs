@@ -206,5 +206,30 @@ export function saveEvents(state, items, now = Date.now()) {
 export const confirmedEvents = (state) => Object.values((state.events || {}).items || {}).filter((x) => x.status === 'confirmed');
 export const candidateEvents = (state) => Object.values((state.events || {}).items || {}).filter((x) => x.status === 'candidate');
 export const unseenEvents = (state) => confirmedEvents(state).filter((x) => !((state.events || {}).shown || []).includes(x.event.id));
+export const pendingEventPages = (state) => (state.events && Array.isArray(state.events.pages) ? state.events.pages : []);
+export function clearEventPages(state, { urls = null, company = null, all = false } = {}) {
+  const ev = state.events;
+  if (!ev || !Array.isArray(ev.pages) || !ev.pages.length) return 0;
+  const before = ev.pages.length;
+  if (all) { ev.pages = []; return before; }
+  const urlSet = Array.isArray(urls) && urls.length ? new Set(urls.map((u) => String(u).trim())) : null;
+  const coKey = company ? employerName(company) : null;
+  ev.pages = ev.pages.filter((p) => {
+    if (urlSet && urlSet.has(String(p.url || '').trim())) return false;
+    if (coKey && p.company && employerName(p.company) === coKey) return false;
+    return true;
+  });
+  return before - ev.pages.length;
+}
 // Due when the person asked for events and the last read is a week old (or none yet).
 export const eventsDue = (state, profile, now = Date.now()) => Boolean(profile.events === true && planTargets(state, profile).length && (!(state.events || {}).lastAt || now - Date.parse(state.events.lastAt) >= graph().events.recheckDays * DAY));
+// Routed event search is due when eventsDue is true, or right after a due `J events run` in the same round (before routeEvents runs).
+const ROUTE_WINDOW_MS = 30 * 60000;
+export function eventsRouteDue(state, profile, now = Date.now()) {
+  if (profile.events !== true || !planTargets(state, profile).length) return false;
+  const ev = state.events || {};
+  const routeFresh = Boolean(ev.lastRouteAt && now - Date.parse(ev.lastRouteAt) < graph().events.recheckDays * DAY);
+  if (routeFresh) return false;
+  if (eventsDue(state, profile, now)) return true;
+  return Boolean(ev.routeWindowAt && now - Date.parse(ev.routeWindowAt) < ROUTE_WINDOW_MS);
+}

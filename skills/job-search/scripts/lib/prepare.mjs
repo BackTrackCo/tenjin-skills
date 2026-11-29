@@ -1,10 +1,11 @@
-import { applyOp, loadState, updateState } from './store.mjs';
-import { buildSheet, checkSheet, parseGreenhouseQuestions } from './sheet.mjs';
+import { applyOp, bump, loadState, updateState } from './store.mjs';
+import { HEARD, buildSheet, checkSheet, parseGreenhouseQuestions } from './sheet.mjs';
 import { loadAnswers } from './answers.mjs';
 import { guardedFetch } from './net.mjs';
 import { park, plannedJobs, unpark } from './work.mjs';
 import { loadOverlay } from './overlay.mjs';
-import { parseWritingResult } from './writing.mjs';
+import { draftSpecificityWarnings, parseWritingResult } from './writing.mjs';
+import { EMPLOYEE_OPTION, REFERRED_BY, recordOf, referralHold } from './referral.mjs';
 
 // The sheet check, shared by `J sheet check` and the prepare step: a passing sheet moves a prepared job to apply_ready; a
 // failing one parks the job with the reason and the names of what is missing.
@@ -99,7 +100,7 @@ export async function prepareInCode({ fetch, profile }) {
 // The round's writer result for the sheets: each job's drafts are checked, the sheet is rebuilt and checked, and a passing
 // sheet moves on. A failed answer stops that job and goes in the report.
 export function applyRoundDrafts(state, answers, profile) {
-  const res = { written: 0, stopped: 0 };
+  const res = { written: 0, stopped: 0, genericDrafts: [] };
   const known = loadAnswers().entries;
   for (const [key, obj] of Object.entries(answers || {})) {
     const j = state.jobs[key];
@@ -114,6 +115,11 @@ export function applyRoundDrafts(state, answers, profile) {
       res.stopped++;
       continue;
     }
+    const sw = draftSpecificityWarnings(r.drafts, j);
+    if (sw.length) {
+      j.draftWarnings = sw.map((x) => x.warning);
+      res.genericDrafts.push({ key, company: j.company, warnings: j.draftWarnings });
+    } else delete j.draftWarnings;
     j.needsWriting = false;
     const sheet = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts });
     j.sheet = { ...sheet, passed: false };
@@ -122,4 +128,60 @@ export function applyRoundDrafts(state, answers, profile) {
     res.written++;
   }
   return res;
+}
+
+// Reconcile live jobs whenever referral state changes: lift referral_pending holds that no longer apply, rebuild sheets
+// whose referral fields changed, and drop stale approvals/handouts when a sheet hash changes.
+export function syncReferralState(state, profile) {
+  const answers = loadAnswers().entries;
+  let unparked = 0;
+  let rebuilt = 0;
+  for (const j of Object.values(state.jobs || {})) {
+    if (!['shortlisted', 'prepared', 'apply_ready'].includes(j.status)) continue;
+    let changed = false;
+    if (j.parked && Array.isArray(j.parked.reasons) && j.parked.reasons.includes('referral_pending') && !referralHold(profile, j)) {
+      const rem = j.parked.reasons.filter((r) => r !== 'referral_pending');
+      if (rem.length) j.parked = { key: `${j.key}@${j.hash}`, reasons: rem };
+      else unpark(j);
+      unparked++;
+      changed = true;
+    }
+    const hasRefField = (j.sheet && Array.isArray(j.sheet.fields) && j.sheet.fields.some((f) => REFERRED_BY.test(f.label) || HEARD.test(f.label) || (f.tag === 'fact' && EMPLOYEE_OPTION.test(String(f.value || '')))))
+      || (Array.isArray(j.questions) && j.questions.some((q) => REFERRED_BY.test(q.label) || HEARD.test(q.label)));
+    if (hasRefField && j.sheet && j.questions) {
+      const prevHash = j.sheet.hash;
+      const nextSheet = buildSheet({ job: j, questions: j.questions, profile, answers, drafts: j.drafts || {} });
+      if (nextSheet.hash !== prevHash) {
+        delete (state.approvals || {})[j.key];
+        j.submitNow = null;
+        j.approvalShown = null;
+        j.inFlight = null;
+        if (j.status === 'apply_ready') j.status = 'prepared';
+        j.sheet = { ...nextSheet, passed: false };
+        checkJobSheet(j, null, profile);
+        rebuilt++;
+        changed = true;
+      }
+    } else if (j.sheet && Array.isArray(j.sheet.fields)) {
+      const rec = recordOf(profile, j.company) || {};
+      const referrer = rec.referrer && ['pending', 'in'].includes(rec.status) ? rec.referrer : null;
+      const stale = j.sheet.fields.some((f) => {
+        if (REFERRED_BY.test(f.label)) return String(f.value || '') !== String(referrer || '');
+        if (f.tag === 'fact' && EMPLOYEE_OPTION.test(String(f.value || ''))) return !referrer;
+        return false;
+      });
+      if (stale) {
+        delete (state.approvals || {})[j.key];
+        j.submitNow = null;
+        j.approvalShown = null;
+        j.inFlight = null;
+        j.sheet.passed = false;
+        if (j.status === 'apply_ready') j.status = 'prepared';
+        rebuilt++;
+        changed = true;
+      }
+    }
+    if (changed) bump(j);
+  }
+  return { unparked, rebuilt };
 }

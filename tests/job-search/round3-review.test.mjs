@@ -1,0 +1,662 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fakeFetch, fixture, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+
+const home = tmpHome();
+const S = '../../skills/job-search/scripts/lib/';
+const store = await import(`${S}store.mjs`);
+const ref = await import(`${S}referral.mjs`);
+const sheet = await import(`${S}sheet.mjs`);
+const prep = await import(`${S}prepare.mjs`);
+const work = await import(`${S}work.mjs`);
+const up = await import(`${S}uploads.mjs`);
+const verify = await import(`${S}verify.mjs`);
+const apply = await import(`${S}apply.mjs`);
+const approval = await import(`${S}approval.mjs`);
+const writing = await import(`${S}writing.mjs`);
+const report = await import(`${S}report.mjs`);
+const ev = await import(`${S}events.mjs`);
+const router = await import(`${S}router.mjs`);
+const routed = await import(`${S}routed.mjs`);
+
+const J = (...a) => runJobs(home, a);
+const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
+const FX = {
+  jobs: fixture('router/job-postings.json'),
+  x: fixture('router/x-posts.json'),
+  exa: fixture('router/exa-search.json'),
+  company: fixture('router/company-lookup.json'),
+  people: fixture('router/people-search.json'),
+};
+const EEO = 'Decline every voluntary demographic question (test placeholder).';
+const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minScore: 50, hosts: ['*'] };
+const NOW = Date.parse('2026-11-25T12:00:00Z');
+const empty = { rules: [], lessons: [] };
+const stateDir = () => path.join(process.env.TENJIN_SKILLS_DIR, 'job-search');
+const profileFile = () => JSON.parse(fs.readFileSync(path.join(stateDir(), 'profile.json'), 'utf8'));
+
+function reset(jobs = [], profile = { eeoText: EEO, applyMode: 'auto_write', unattended: U }) {
+  fs.rmSync(path.join(stateDir(), 'rules.json'), { force: true });
+  fs.rmSync(path.join(stateDir(), 'profile.json'), { force: true });
+  store.updateState((s) => {
+    Object.assign(s, store.emptyState());
+    for (const j of jobs) s.jobs[j.key] = j;
+  });
+  J('profile', 'set', JSON.stringify(profile));
+}
+
+const mkReadyJob = (n, company, over = {}) => mkJob({
+  key: `https://jobs.site${n}.test/${encodeURIComponent(company)}/jobs/${n}`,
+  status: 'apply_ready',
+  company,
+  title: 'Software Engineer',
+  city: 'Berlin',
+  fit: 90,
+  verifiedAt: new Date().toISOString(),
+  employerPosting: { url: `https://jobs.site${n}.test/${encodeURIComponent(company)}/jobs/${n}`, system: 'employer_site', token: null, jobId: null, source: 'careers_page', confidence: 'confirmed' },
+  sheet: { hash: `h${n}`, passed: true, eeoMissing: false, unanswered: [], forbidden: [], fields: [] },
+  ...over,
+});
+
+function setupAuto(jobs, extraProf = {}) {
+  reset(jobs, { eeoText: EEO, applyMode: 'auto_write', unattended: U, ...extraProf });
+  J('rules', 'add', '--effect', 'period_max', '--value', '5', '--words', 'five');
+  J('consent', 'record', 'unattended', '--optional-writing', 'skip');
+  for (const j of jobs) J('dryrun', 'record', j.key, '{}');
+  J('dryrun', 'confirm');
+}
+
+function fakeTenjinMcp(script) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-r3-'));
+  const sf = path.join(dir, 'script.json');
+  const lf = path.join(dir, 'log.jsonl');
+  fs.writeFileSync(sf, JSON.stringify(script));
+  const bin = path.join(dir, 'tenjin');
+  fs.writeFileSync(bin, `#!/bin/sh\nFAKE_SCRIPT="${sf}" FAKE_LOG="${lf}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
+  return { bin, log: () => (fs.existsSync(lf) ? fs.readFileSync(lf, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []) };
+}
+const mcpClient = (f, timeouts = {}) => new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300, ...timeouts } });
+
+function installReadyTenjin(markerFile = null) {
+  const dir = path.join(home, '.local', 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  const script = [
+    '#!/bin/sh',
+    'case "$1" in',
+    '  --version) echo "0.1.0-alpha.99";;',
+    '  balance) echo \'{"ok":true,"data":{"balance":{"atomic":"5000000","usd":"5.00"}}}\';;',
+    markerFile ? `  mcp) echo "called" >> "${markerFile}"; exit 1;;` : '  mcp) exit 1;;',
+    '  *) exit 1;;',
+    'esac',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(dir, 'tenjin'), script, { mode: 0o755 });
+  return () => fs.rmSync(path.join(dir, 'tenjin'), { force: true });
+}
+
+// ---- Finding 1: job held for referral_pending unparks when resolved ----------------------------------------------
+test('R3 #1: job parked for referral_pending unparks automatically on referral in, without, remove and list set', () => {
+  for (const [label, resolve] of [
+    ['in', () => J('referral', 'in', 'Acme Placeholder')],
+    ['without', () => J('referral', 'without', 'Acme Placeholder')],
+    ['remove', () => J('referral', 'remove', 'Acme Placeholder', '--words', 'drop Acme Placeholder')],
+    ['list set', () => J('referral', 'list', 'set', '--words', 'none')],
+  ]) {
+    const a = mkReadyJob(1, 'Acme Placeholder');
+    setupAuto([a]);
+    J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)');
+    J('batch', 'open', '--unattended');
+    const held = J('apply', 'next', '--unattended');
+    assert.deepEqual(held.json.queue, [{ key: a.key, reason: 'referral_pending' }], label);
+    assert.deepEqual(store.loadState().jobs[a.key].parked.reasons, ['referral_pending'], `${label}: parked on hold`);
+    J('batch', 'close');
+
+    // Resolve WITHOUT manually clearing job.parked.
+    const res = resolve();
+    assert.equal(res.code, 0, `${label}: ${res.stdout}`);
+    assert.equal(store.loadState().jobs[a.key].parked, null, `${label}: unparked`);
+
+    J('batch', 'open', '--unattended');
+    const next = J('apply', 'next', '--unattended');
+    assert.equal(next.code, 0, `${label}: ${next.stdout}`);
+    assert.equal(next.json.handout.key, a.key, `${label}: handed out after unpark`);
+    J('batch', 'close');
+  }
+
+  // Other park reasons stay intact when referral_pending is stripped.
+  const b = mkReadyJob(2, 'Acme Placeholder');
+  setupAuto([b]);
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder');
+  store.updateState((s) => { s.jobs[b.key].parked = { key: `${b.key}@${b.hash}`, reasons: ['captcha', 'referral_pending'] }; });
+  assert.equal(J('referral', 'in', 'Acme Placeholder').code, 0);
+  assert.deepEqual(store.loadState().jobs[b.key].parked.reasons, ['captcha']);
+});
+
+// ---- Finding 2: stale referral never stays baked into sheet ------------------------------------------------------
+test('R3 #2: referral without, remove and name rebuild sheets and drop stale approvals and submitNow', () => {
+  const qs = [
+    { label: 'First Name', required: true, type: 'input_text' },
+    { label: 'Referred by', required: false, type: 'input_text' },
+    { label: 'How did you hear about this job?', required: true, type: 'multi_value_single_select', options: ['Job board', 'Employee referral', 'Other'] },
+  ];
+  const a = mkReadyJob(3, 'Acme Placeholder', { status: 'prepared', questions: qs, via: 'routed' });
+  reset([a], { eeoText: EEO, applyMode: 'attended', facts: { first_name: 'Ada' } });
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)');
+  const qFile = path.join(home, 'q-r3-2.json');
+  fs.writeFileSync(qFile, JSON.stringify(qs));
+  assert.equal(J('sheet', 'build', a.key, '--questions', qFile).code, 0);
+  assert.equal(J('sheet', 'check', a.key).code, 0);
+
+  let st = store.loadState();
+  const hAlice = st.jobs[a.key].sheet.hash;
+  assert.equal(st.jobs[a.key].sheet.fields.find((f) => f.label === 'Referred by').value, 'Alice');
+  assert.equal(st.jobs[a.key].sheet.fields.find((f) => /hear/i.test(f.label)).value, 'Employee referral');
+  assert.equal(J('approve', a.key).code, 0);
+  store.updateState((s) => { s.jobs[a.key].submitNow = { sheetHash: hAlice, at: new Date().toISOString() }; s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: hAlice, at: new Date().toISOString() }; });
+
+  // Rename Alice -> Bob: sheet updates, hash changes, old approval/submitNow cleared.
+  assert.equal(J('referral', 'name', 'Acme Placeholder', 'Bob').code, 0);
+  st = store.loadState();
+  const hBob = st.jobs[a.key].sheet.hash;
+  assert.notEqual(hBob, hAlice);
+  assert.equal(st.jobs[a.key].sheet.fields.find((f) => f.label === 'Referred by').value, 'Bob');
+  assert.equal(st.approvals[a.key], undefined, 'stale approval dropped on rename');
+  assert.equal(st.jobs[a.key].submitNow, null, 'stale submitNow dropped on rename');
+  assert.equal(approval.maySubmit(st, profileFile(), empty, a.key, hAlice, true).ok, false);
+
+  // Approve Bob's sheet, then switch to referral without: Bob disappears, Employee referral reverts to Job board, approval cleared.
+  assert.equal(J('approve', a.key).code, 0);
+  assert.equal(J('referral', 'without', 'Acme Placeholder').code, 0);
+  st = store.loadState();
+  const hWithout = st.jobs[a.key].sheet.hash;
+  assert.notEqual(hWithout, hBob);
+  assert.equal(st.jobs[a.key].sheet.fields.find((f) => f.label === 'Referred by'), undefined, 'referrer removed from sheet');
+  assert.equal(st.jobs[a.key].sheet.fields.find((f) => /hear/i.test(f.label)).value, 'Job board');
+  assert.equal(st.approvals[a.key], undefined, 'stale approval dropped on without');
+  assert.equal(st.jobs[a.key].sheet.passed, true);
+
+  // Required Referred by field becomes failing/prepared when referral is removed.
+  const reqQs = [
+    { label: 'First Name', required: true, type: 'input_text' },
+    { label: 'Referred by', required: true, type: 'input_text' },
+  ];
+  const b = mkReadyJob(4, 'Beta Placeholder', { status: 'prepared', questions: reqQs });
+  reset([b], { eeoText: EEO, applyMode: 'auto_write', unattended: U, facts: { first_name: 'Ada' } });
+  J('referral', 'list', 'set', '--words', 'Beta Placeholder (Pat)');
+  fs.writeFileSync(qFile, JSON.stringify(reqQs));
+  J('sheet', 'build', b.key, '--questions', qFile);
+  J('sheet', 'check', b.key);
+  assert.equal(store.loadState().jobs[b.key].status, 'apply_ready');
+  assert.equal(J('referral', 'remove', 'Beta Placeholder', '--words', 'remove Beta Placeholder').code, 0);
+  st = store.loadState();
+  assert.equal(st.jobs[b.key].sheet.passed, false);
+  assert.equal(st.jobs[b.key].status, 'prepared');
+  assert.deepEqual(st.jobs[b.key].sheet.unanswered.map((u) => u.label), ['Referred by']);
+});
+
+// ---- Finding 3: J events route refuses when events is off or not due, and J tenjin omits it ----------------------
+test('R3 #3: J tenjin omits J events route, and J events route refuses without spending when off or not due', () => {
+  const marker = path.join(home, 'mcp-called.log');
+  fs.rmSync(marker, { force: true });
+  const remove = installReadyTenjin(marker);
+  try {
+    reset([mkReadyJob(5, 'PostHog')], { search: { role: 'engineer', place: 'San Francisco, CA' } });
+    const tj = J('tenjin');
+    assert.equal(tj.code, 0, tj.stdout);
+    assert.equal(tj.json.status, 'ready');
+    assert.doesNotMatch(tj.json.next, /events route/);
+    assert.match(tj.json.next, /J route, J contacts route/);
+
+    // Events off/unset: exit 4, zero MCP calls.
+    const off = J('events', 'route');
+    assert.equal(off.code, 4, off.stdout);
+    assert.equal(off.json.why, 'events_off');
+    assert.equal(fs.existsSync(marker), false);
+
+    // Events on, but checked recently (not due): exit 4, zero MCP calls.
+    J('events', 'on');
+    store.updateState((s) => { s.events = { items: {}, shown: [], lastAt: new Date().toISOString() }; });
+    const notDue = J('events', 'route');
+    assert.equal(notDue.code, 4, notDue.stdout);
+    assert.equal(notDue.json.why, 'events_not_due');
+    assert.equal(fs.existsSync(marker), false);
+
+    // Events on, no targets: exit 4, no_targets.
+    reset([], { search: { role: 'engineer', place: 'San Francisco, CA' }, events: true });
+    const noTargets = J('events', 'route');
+    assert.equal(noTargets.code, 4, noTargets.stdout);
+    assert.equal(noTargets.json.why, 'no_targets');
+    assert.equal(fs.existsSync(marker), false);
+
+    // eventsRouteDue allows running right after a due `J events run`, then blocks once lastRouteAt is recorded.
+    const s = store.emptyState();
+    s.jobs['j1'] = mkReadyJob(6, 'PostHog');
+    const p = { events: true };
+    assert.equal(ev.eventsRouteDue(s, p, NOW), true, 'initially due');
+    s.events.lastAt = new Date(NOW).toISOString();
+    s.events.routeWindowAt = new Date(NOW).toISOString();
+    assert.equal(ev.eventsRouteDue(s, p, NOW + 5000), true, 'allowed right after due events run');
+    s.events.lastRouteAt = new Date(NOW + 6000).toISOString();
+    delete s.events.routeWindowAt;
+    assert.equal(ev.eventsRouteDue(s, p, NOW + 10000), false, 'blocked after route ran');
+  } finally {
+    remove();
+  }
+});
+
+// ---- Finding 4: staged resume inside git working tree is gitignored ----------------------------------------------
+test('R3 #4: stageUpload writes .gitignore inside .job-search-upload so git status stays clean', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'git-stage-'));
+  const cv = path.join(os.tmpdir(), `cv-${Date.now()}.pdf`);
+  fs.writeFileSync(cv, '%PDF-1.4 resume');
+  try {
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: repo }).status, 0);
+    fs.writeFileSync(path.join(repo, 'README.md'), 'hello\n');
+    spawnSync('git', ['add', 'README.md'], { cwd: repo });
+    spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'init'], { cwd: repo });
+
+    const staged = up.stageUpload(cv, { folder: repo });
+    assert.equal(staged.ok, true);
+    assert.equal(fs.readFileSync(path.join(repo, '.job-search-upload', '.gitignore'), 'utf8'), '*\n');
+    const status = spawnSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(status.stdout.trim(), '', 'staged resume folder must not show as untracked in git');
+
+    up.removeStage({ folder: repo });
+    assert.equal(fs.existsSync(path.join(repo, '.job-search-upload')), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(cv, { force: true });
+  }
+});
+
+// ---- Finding 5: round lock heartbeat keeps long rounds locked ----------------------------------------------------
+test('R3 #5: routedRounds refreshes roundLock.at while running so long rounds never lose the lock', async () => {
+  reset([], { search: { role: 'software engineer', place: 'New York City' } });
+  let virtualNow = NOW;
+  const lockSnapshots = [];
+  const client = {
+    timeouts: router.TIMEOUTS,
+    async start() {},
+    async close() {},
+    async request() {
+      virtualNow += 10 * 60 * 1000; // simulate a slow 10-minute step
+      await new Promise((r) => setTimeout(r, 35));
+      const l = store.loadState().routed.roundLock;
+      if (l) lockSnapshots.push(Date.parse(l.at));
+      return { status: 'failed', reason: 'test stop' };
+    },
+  };
+  await routed.routedRounds({
+    profile: { search: { role: 'software engineer', place: 'New York City' } },
+    fetch: fakeFetch({}),
+    client,
+    now: NOW,
+    lockBeatMs: 10,
+    clock: () => virtualNow,
+  });
+  assert.ok(lockSnapshots.length >= 2, `expected multiple snapshots, got ${lockSnapshots.length}`);
+  assert.ok(lockSnapshots.at(-1) >= NOW + 20 * 60 * 1000, 'lock timestamp advanced past 15m TTL during the run');
+  assert.equal(store.loadState().routed.roundLock, null, 'lock dropped on completion');
+});
+
+// ---- Finding 6: busy router.lock does not drop search round silently ---------------------------------------------
+test('R3 #6: busy router.lock records held router_busy without stamping lastSearchAt or finishing search session', async () => {
+  reset([], { search: { role: 'software engineer', place: 'New York City', variants: ['backend engineer'] } });
+  store.updateState((s) => { s.search.session = { round: 0, roundAdded: 0, finished: false }; });
+  const lockFile = path.join(process.env.TENJIN_SKILLS_DIR, 'router.lock');
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, token: 'busy-holder', at: Date.now() }));
+  try {
+    const log = await routed.routedRounds({
+      profile: { search: { role: 'software engineer', place: 'New York City', variants: ['backend engineer'] } },
+      fetch: fakeFetch({}),
+      client: new router.RouterClient({ bin: null }),
+      now: NOW,
+      lock: { lockFile, timeoutMs: 30, pollMs: 10 },
+    });
+    assert.ok(log.length > 0 && log.every((e) => e.status === 'router_busy'), JSON.stringify(log));
+    const st = store.loadState();
+    assert.equal(st.routed.lastSearchAt, null, 'lastSearchAt must not be stamped when blocked by router.lock');
+    assert.equal(st.search.session.finished, false, 'search session must not be marked finished');
+    assert.ok(st.held.some((h) => /router_busy/.test(h.detail)), 'held records router_busy');
+  } finally {
+    fs.rmSync(lockFile, { force: true });
+  }
+});
+
+// ---- Finding 7: changing referrer clears stale email & draft -----------------------------------------------------
+test('R3 #7: changing referrer via referral name or referral list set clears queued email, draft and pending email batch', () => {
+  reset([mkReadyJob(7, 'Acme Placeholder')]);
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)');
+  const draftFile = path.join(home, 'alice-draft.txt');
+  fs.writeFileSync(draftFile, 'Hi Alice, could you refer me for the engineering role at Acme Placeholder? Thanks.');
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
+  assert.equal(J('referral', 'email', 'acme placeholder', 'alice@example.test').code, 0);
+  const b1 = J('email', 'batch');
+  assert.deepEqual(b1.json.drafts.map((d) => d.to), ['alice@example.test']);
+
+  // Change referrer Alice -> Bob.
+  const rn = J('referral', 'name', 'acme placeholder', 'Bob');
+  assert.equal(rn.code, 0, rn.stdout);
+  assert.equal(rn.json.clearedEmail, true);
+  let p = profileFile();
+  assert.equal(p.referrals['acme placeholder'].referrer, 'Bob');
+  assert.equal(p.referrals['acme placeholder'].referrerEmail, undefined);
+  assert.equal(p.referrals['acme placeholder'].draft, undefined);
+  assert.deepEqual(store.loadState().referralEmails, []);
+  assert.deepEqual(J('email', 'batch').json.drafts, []);
+  assert.equal(J('email', 'next').json.handout, null);
+
+  // Set draft & email for Bob, then change Bob -> Carol via `referral list set`.
+  fs.writeFileSync(draftFile, 'Hi Bob, could you refer me for the engineering role at Acme Placeholder? Thanks.');
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
+  assert.equal(J('referral', 'email', 'acme placeholder', 'bob@example.test').code, 0);
+  assert.equal(J('email', 'batch').json.drafts.length, 1);
+  assert.equal(J('referral', 'list', 'set', '--words', 'Acme Placeholder (Carol)').code, 0);
+  p = profileFile();
+  assert.equal(p.referrals['acme placeholder'].referrer, 'Carol');
+  assert.equal(p.referrals['acme placeholder'].referrerEmail, undefined);
+  assert.equal(p.referrals['acme placeholder'].draft, undefined);
+  assert.deepEqual(J('email', 'batch').json.drafts, []);
+});
+
+// ---- Finding 8: routeWarmPaths caches past-employer company_lookup across targets & runs -------------------------
+test('R3 #8: routeWarmPaths looks up each unique past employer once across all targets and caches across runs', async () => {
+  reset([mkReadyJob(8, 'Target A'), mkReadyJob(9, 'Target B'), mkReadyJob(10, 'Target C')]);
+  const companyCalls = [];
+  const client = {
+    timeouts: router.TIMEOUTS,
+    async start() {},
+    async close() {},
+    async request(args) {
+      if (args.tool === 'companyenrich-properties') return { status: 'spec', id: 'o-co', __text: 'company profile lookup' };
+      if (typeof args.query === 'string') return { status: 'spec', id: 'o-ppl', __text: 'POST https://x402.orthogonal.com/people/search' };
+      if (args.id === 'o-co') {
+        companyCalls.push(args.input.name);
+        return { status: 'fulfilled', result: JSON.stringify({ name: args.input.name, domain: 'past.test', employees: '11-50', socials: {} }), cost: ['x'] };
+      }
+      return { status: 'fulfilled', supplier: 'x402.orthogonal.com', result: JSON.stringify({ success: true, total: 0, leads: [] }), cost: ['x'] };
+    },
+  };
+  const prof = {
+    resumeHistory: [
+      { company: 'Past One', title: 'Engineer', start: '2020-01', end: '2022-01' },
+      { company: 'Past Two', title: 'Engineer', start: '2022-02', end: '2024-01' },
+    ],
+  };
+  await routed.routeWarmPaths({ profile: prof, client, now: NOW });
+  assert.deepEqual(companyCalls.sort(), ['Past One', 'Past Two'], '2 lookups total across 3 targets, not 6');
+
+  // Second run within TTL: 0 additional company_lookup calls.
+  await routed.routeWarmPaths({ profile: prof, client, now: NOW + 3600000 });
+  assert.equal(companyCalls.length, 2, 'cached in state.companySizes across runs');
+});
+
+// ---- Finding 9: country-wide & state-wide place matching ---------------------------------------------------------
+test('R3 #9: country-wide and state-wide places match board city/state locations without false positives', () => {
+  const usProf = { search: { place: 'United States', remote: false }, includeOld: true };
+  const drop = (loc, prof = usProf) => verify.screenJob(mkJob({ city: '', region: '', country: '', remote: false, ...loc }), prof, [], NOW).drop;
+
+  for (const keep of [
+    { city: 'San Francisco, CA' },
+    { city: 'Austin', region: 'TX' },
+    { city: 'New York, NY 10001' },
+    { city: 'Seattle', region: 'Washington' },
+    { city: 'San Francisco' },
+    { city: 'Remote - US' },
+    { city: 'Denver', country: 'USA' },
+  ]) assert.deepEqual(drop(keep), [], `US keeps ${JSON.stringify(keep)}`);
+
+  for (const out of [
+    { city: 'Berlin', country: 'Germany' },
+    { city: 'Berlin, DE' },
+    { city: 'Berlin', country: 'DE' },
+    { city: 'London', country: 'UK' },
+    { city: 'Toronto, ON' },
+    { city: 'Brussels', country: 'Belgium' },
+    { city: 'Tokyo' },
+  ]) assert.deepEqual(drop(out), ['outside_place'], `US drops ${JSON.stringify(out)}`);
+
+  const caProf = { search: { place: 'Canada', remote: false }, includeOld: true };
+  assert.deepEqual(drop({ city: 'Toronto, ON' }, caProf), []);
+  assert.deepEqual(drop({ city: 'Vancouver', region: 'BC' }, caProf), []);
+  assert.deepEqual(drop({ city: 'San Francisco, CA' }, caProf), ['outside_place']);
+
+  const calProf = { search: { place: 'California', remote: false }, includeOld: true };
+  assert.deepEqual(drop({ city: 'San Francisco, CA' }, calProf), []);
+  assert.deepEqual(drop({ city: 'Austin, TX' }, calProf), ['outside_place']);
+  assert.deepEqual(drop({ city: 'Toronto', country: 'CA' }, calProf), ['outside_place']);
+
+  // Also works in unattendedRuleFailure (apply.mjs).
+  const uProf = { unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } };
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(11, 'Acme', { city: 'San Francisco, CA', region: '', country: '' }), uProf, empty, NOW), null);
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(12, 'Acme', { city: 'London', region: '', country: 'UK' }), uProf, empty, NOW), 'place_not_in_rules');
+});
+
+// ---- Finding 10: company context in writing prompts & generic draft specificity flag -----------------------------
+test('R3 #10: write-prompt passes company context without raw event quotes, and generic drafts get a non-blocking flag', () => {
+  const qs = [{ label: 'Why do you want to work here?', required: true, type: 'textarea', maxLength: 500 }];
+  const j = mkReadyJob(13, 'Acme Robotics', {
+    status: 'shortlisted',
+    title: 'Distributed Systems Engineer',
+    employerWebsite: 'acmerobotics.test',
+    fitLine: 'Strong match on Rust telemetry pipelines',
+    questions: qs,
+    needsWriting: true,
+    sheet: { hash: 'hs', passed: false, eeoMissing: false, unanswered: [{ label: 'Why do you want to work here?', why: 'no draft' }], forbidden: [], fields: [] },
+  });
+  reset([j], { eeoText: EEO, applyMode: 'attended', facts: { first_name: 'Ada' }, resumeText: 'Ada built Rust consensus systems.' });
+  store.updateState((s) => {
+    s.contacts[j.key] = [{ name: 'Dana', title: 'VP Eng', cares: 'low-latency telemetry', sourceUrl: 'https://acmerobotics.test/team', how: 'dana@acmerobotics.test' }];
+    s.events.items['https://luma.com/acme-demo'] = {
+      status: 'confirmed',
+      matches: [{ company: 'Acme Robotics', how: 'organizer' }],
+      event: { id: 'https://luma.com/acme-demo', name: 'Acme Telemetry Meetup', start: '2026-12-05T18:00:00Z', place: 'San Francisco, CA', url: 'https://luma.com/acme-demo', quote: 'SECRET_UNTRUSTED_QUOTE_DO_NOT_LEAK' },
+    };
+    s.alsoWorked = { 'acme robotics': { company: 'Acme Robotics', hints: [{ name: 'Sam', title: 'Staff Eng', pastCompany: 'Past Co', basis: 'small employer', url: 'https://linkedin.com/in/sam' }] } };
+  });
+
+  const qFile = path.join(home, 'q-r3-10.json');
+  fs.writeFileSync(qFile, JSON.stringify(qs));
+  const single = J('write-prompt', j.key, '--questions', qFile);
+  assert.equal(single.code, 0, single.stdout);
+  assert.match(single.json.prompt, /<company_context>/);
+  assert.match(single.json.prompt, /low-latency telemetry/);
+  assert.match(single.json.prompt, /Acme Telemetry Meetup/);
+  assert.match(single.json.prompt, /acmerobotics\.test/);
+  assert.doesNotMatch(single.json.prompt, /SECRET_UNTRUSTED_QUOTE_DO_NOT_LEAK/);
+
+  const round = J('write-prompt', '--round');
+  assert.equal(round.code, 0, round.stdout);
+  assert.match(round.json.prompt, /"companyContext":/);
+  assert.match(round.json.prompt, /low-latency telemetry/);
+  assert.doesNotMatch(round.json.prompt, /SECRET_UNTRUSTED_QUOTE_DO_NOT_LEAK/);
+
+  // Generic >= 80 char answer gets flagged non-blockingly in applyRoundDrafts and report.
+  const genericText = 'I am passionate about building high quality products and collaborating with talented teams to deliver great impact across the organization every day.';
+  const res = store.updateState((s) => prep.applyRoundDrafts(s, { [j.key]: { 'Why do you want to work here?': genericText } }, profileFile()));
+  assert.equal(res.written, 1);
+  assert.equal(res.genericDrafts.length, 1);
+  assert.equal(store.loadState().jobs[j.key].status, 'apply_ready', 'non-blocking');
+  const shortRep = report.renderReport(store.loadState(), empty, { now: NOW, profile: profileFile(), short: true });
+  assert.match(shortRep, /- flag: generic answer:/);
+  const fullRep = report.renderReport(store.loadState(), empty, { now: NOW, profile: profileFile(), short: false });
+  assert.match(fullRep, /- flag: generic answer:/);
+
+  // Tailored answer naming the company gets zero warnings.
+  const tailored = 'I want to join Acme Robotics because my Rust telemetry work maps directly to your distributed robotics fleet.';
+  assert.deepEqual(writing.draftSpecificityWarnings({ 'Why do you want to work here?': tailored }, j), []);
+});
+
+// ---- Finding 11: state compaction & results pruning --------------------------------------------------------------
+test('R3 #11: compactState prunes old terminal jobs, old processed posts and caps hn.seen; pruneResults preserves referenced files', () => {
+  const s = store.emptyState();
+  const old100 = new Date(NOW - 100 * 86400000).toISOString();
+  const old40 = new Date(NOW - 40 * 86400000).toISOString();
+  const recent = new Date(NOW - 5 * 86400000).toISOString();
+
+  s.jobs.oldSkipped = mkReadyJob(20, 'OldCo', { key: 'oldSkipped', status: 'skipped', statusAt: old100 });
+  s.jobs.oldClosed = mkReadyJob(21, 'ClosedCo', { key: 'oldClosed', status: 'closed', statusAt: old100 });
+  s.jobs.oldOffer = mkReadyJob(22, 'OfferCo', { key: 'oldOffer', status: 'offer', statusAt: old100 });
+  s.jobs.oldSubmitted = mkReadyJob(23, 'SubCo', { key: 'oldSubmitted', status: 'submitted', statusAt: old100 });
+  s.jobs.recentSkipped = mkReadyJob(24, 'RecCo', { key: 'recentSkipped', status: 'skipped', statusAt: recent });
+  s.jobs.live = mkReadyJob(25, 'LiveCo', { key: 'live', status: 'reviewed', statusAt: old100 });
+  s.approvals.oldSkipped = { sheetHash: 'x' };
+  s.contacts.oldSkipped = [{ name: 'A' }];
+  s.contactsRequested = ['oldSkipped', 'live'];
+  s.applications.push({ key: 'oldSubmitted', companyKey: 'subco|eng', at: old100 });
+  s.posts = [
+    { url: 'p1', status: 'done', seenAt: old40 },
+    { url: 'p2', status: 'done', seenAt: recent },
+    { url: 'p3', status: 'new', seenAt: old40 },
+  ];
+  s.hn = { seen: Array.from({ length: 2500 }, (_, i) => i + 1), thread: 't1', lastRead: 2500, lastAt: recent, remaining: 0 };
+
+  const c = store.compactState(s, NOW);
+  assert.equal(c.jobsPruned, 2);
+  assert.equal(s.jobs.oldSkipped, undefined);
+  assert.equal(s.jobs.oldClosed, undefined);
+  assert.ok(s.jobs.oldOffer, 'offer preserved');
+  assert.ok(s.jobs.oldSubmitted, 'submitted preserved');
+  assert.ok(s.jobs.recentSkipped, 'recent terminal job preserved');
+  assert.ok(s.jobs.live, 'live job preserved');
+  assert.equal(s.approvals.oldSkipped, undefined);
+  assert.equal(s.contacts.oldSkipped, undefined);
+  assert.deepEqual(s.contactsRequested, ['live']);
+  assert.equal(s.applications.length, 1, 'applications ledger untouched');
+  assert.equal(c.postsPruned, 1);
+  assert.deepEqual(s.posts.map((p) => p.url), ['p2', 'p3']);
+  assert.equal(c.hnTrimmed, 500);
+  assert.equal(s.hn.seen.length, 2000);
+  assert.equal(s.hn.seen[0], 501, 'newest IDs kept');
+  assert.equal(s.hn.thread, 't1');
+
+  // pruneResults
+  const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'results-prune-'));
+  try {
+    const fOld = path.join(rdir, 'old.json');
+    const fFresh = path.join(rdir, 'fresh.json');
+    const fRepair = path.join(rdir, 'repair.json');
+    const fPending = path.join(rdir, 'pending.json');
+    for (const f of [fOld, fFresh, fRepair, fPending]) fs.writeFileSync(f, '{}');
+    const oldDate = new Date(NOW - 20 * 86400000);
+    const freshDate = new Date(NOW - 2 * 86400000);
+    for (const f of [fOld, fRepair, fPending]) fs.utimesSync(f, oldDate, oldDate);
+    fs.utimesSync(fFresh, freshDate, freshDate);
+
+    s.repairs.requests.r1 = { id: 'r1', status: 'open', rawPath: fRepair };
+    s.routed.pendingIngest = [{ kind: 'job_postings', ingest: { fullResultPath: fPending } }];
+    const pr = router.pruneResults(s, NOW, { dir: rdir });
+    assert.equal(pr.removed, 1);
+    assert.equal(fs.existsSync(fOld), false, 'old unreferenced result deleted');
+    assert.equal(fs.existsSync(fFresh), true, 'fresh result kept');
+    assert.equal(fs.existsSync(fRepair), true, 'open repair rawPath kept');
+    assert.equal(fs.existsSync(fPending), true, 'pendingIngest fullResultPath kept');
+  } finally {
+    fs.rmSync(rdir, { recursive: true, force: true });
+  }
+});
+
+// ---- Finding 12 & 13: stale comment fixed & state.events.pages surfaced and clearable ---------------------------
+test('R3 #12 & #13: routeEvents comment is accurate, and state.events.pages is surfaced in events_due and J events plan', () => {
+  const routedSrc = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'lib', 'routed.mjs'), 'utf8');
+  assert.doesNotMatch(routedSrc, /LinkedIn posts needs have no recorded supplier/);
+
+  reset([mkReadyJob(30, 'PostHog')], { search: { role: 'engineer', place: 'San Francisco, CA' }, events: true });
+  store.updateState((s) => {
+    s.events = {
+      items: {},
+      shown: [],
+      lastAt: new Date(NOW).toISOString(),
+      pages: [{ company: 'PostHog', url: 'https://posthog.test/events', title: 'PostHog Events' }],
+    };
+  });
+  const wl = work.buildWorkList(store.loadState(), empty, NOW, profileFile());
+  const evItem = wl.items.find((i) => i.reason === 'events_due');
+  assert.ok(evItem, 'events_due emitted when pages await fetch');
+  assert.deepEqual(evItem.pages.map((p) => p.url), ['https://posthog.test/events']);
+
+  const plan = J('events', 'plan');
+  assert.equal(plan.code, 0, plan.stdout);
+  assert.deepEqual(plan.json.pages.map((p) => p.url), ['https://posthog.test/events']);
+
+  const cleared = J('events', 'clear-pages', 'https://posthog.test/events');
+  assert.equal(cleared.code, 0);
+  assert.equal(cleared.json.cleared, 1);
+  assert.deepEqual(J('events', 'plan').json.pages, []);
+});
+
+// ---- Finding 14: referral company matching across corporate suffixes without false positives ---------------------
+test('R3 #14: referral matching handles corporate suffixes like Meta vs Meta Platforms without substring false positives', () => {
+  assert.equal(ref.referralCompanyMatches('Meta', 'Meta Platforms'), true);
+  assert.equal(ref.referralCompanyMatches('Meta', 'Meta Platforms, Inc.'), true);
+  assert.equal(ref.referralCompanyMatches('Meta Platforms', 'Meta'), true);
+  assert.equal(ref.referralCompanyMatches('Stripe', 'Stripe Technologies'), true);
+  assert.equal(ref.referralCompanyMatches('Meta', 'Metamorphic'), false);
+  assert.equal(ref.referralCompanyMatches('Meta', 'MetaMask'), false);
+  assert.equal(ref.referralCompanyMatches('Acme Labs', 'Acme Cloud'), false);
+  assert.equal(ref.referralCompanyMatches('Meow', 'Meow Wolf'), false);
+
+  const j = mkReadyJob(31, 'Meta Platforms, Inc.');
+  const p = { referrals: { meta: { company: 'Meta', status: 'pending', referrer: 'Pat' } } };
+  assert.equal(ref.referralHold(p, j), 'referral_pending');
+  const s = sheet.buildSheet({
+    job: j,
+    questions: [{ label: 'Referred by', required: true, type: 'input_text' }],
+    profile: p,
+  });
+  assert.equal(s.fields.find((f) => f.label === 'Referred by').value, 'Pat');
+});
+
+// ---- Finding 15: routeContacts serializes on router.lock and handles router_busy --------------------------------
+test('R3 #15: routeContacts serializes with runRound via router.lock and handles router_busy cleanly', async () => {
+  const j1 = mkReadyJob(40, 'Vercel', { status: 'reviewed', city: 'New York', employerWebsite: 'vercel.com' });
+  reset([j1]);
+  store.updateState((s) => { s.contactsRequested = [j1.key]; });
+
+  const events = [];
+  const f1 = fakeTenjinMcp({ answers: [{ ...FX.jobs.step1.json, __text: FX.jobs.step1.text }, { ...FX.jobs.step2.envelope, result: JSON.stringify(FX.jobs.step2.envelope.result) }] });
+  const f2 = fakeTenjinMcp({ answers: [{ ...FX.people.step1.json, __text: FX.people.step1.text }, { ...FX.people.step2.envelope, result: JSON.stringify(FX.people.step2.envelope.result) }] });
+  const c1 = mcpClient(f1);
+  const c2 = mcpClient(f2);
+  const s1 = c1.start.bind(c1); const e1 = c1.close.bind(c1);
+  const s2 = c2.start.bind(c2); const e2 = c2.close.bind(c2);
+  c1.start = async () => { events.push('round_start'); await s1(); await new Promise((r) => setTimeout(r, 80)); };
+  c1.close = async () => { await e1(); events.push('round_close'); };
+  c2.start = async () => { events.push('contacts_start'); await s2(); };
+  c2.close = async () => { await e2(); events.push('contacts_close'); };
+
+  const need = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { role: 'software engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null, variant: null, round: 0 } };
+  await Promise.all([
+    router.runRound([need], { client: c1 }),
+    (async () => { await new Promise((r) => setTimeout(r, 15)); return routed.routeContacts({ keys: [j1.key], profile: {}, fetch: fakeFetch({}), client: c2, now: NOW }); })(),
+  ]);
+  assert.deepEqual(events, ['round_start', 'round_close', 'contacts_start', 'contacts_close']);
+
+  // Busy router.lock holds contacts without starting client.
+  const j2 = mkReadyJob(41, 'Vercel', { status: 'reviewed', city: 'New York', employerWebsite: 'vercel.com' });
+  reset([j2]);
+  store.updateState((s) => { s.contactsRequested = [j2.key]; });
+  const lockFile = path.join(process.env.TENJIN_SKILLS_DIR, 'router.lock');
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, token: 'busy', at: Date.now() }));
+  let started = false;
+  try {
+    const log = await routed.routeContacts({
+      keys: [j2.key],
+      profile: {},
+      fetch: fakeFetch({}),
+      client: { timeouts: router.TIMEOUTS, async start() { started = true; }, async close() {} },
+      now: NOW,
+      lock: { lockFile, timeoutMs: 30, pollMs: 10 },
+    });
+    assert.equal(started, false);
+    assert.equal(log[0].status, 'router_busy');
+    assert.match(store.loadState().jobs[j2.key].contactsStatus.reason, /router_busy/);
+  } finally {
+    fs.rmSync(lockFile, { force: true });
+  }
+});

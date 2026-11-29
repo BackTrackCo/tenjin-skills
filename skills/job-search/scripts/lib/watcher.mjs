@@ -4,7 +4,8 @@ import path from 'node:path';
 import { ALIVE_MS, TICK_MS, beat, claimLease, heartbeat, leaseFresh, releaseLease } from './lease.mjs';
 import { checkRelease, recordRelease } from './release.mjs';
 import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
-import { loadState, updateState } from './store.mjs';
+import { compactState, loadState, updateState } from './store.mjs';
+import { pruneResults } from './router.mjs';
 import { loadOverlay } from './overlay.mjs';
 import { persist, runSweep, sweepDue } from './sweep.mjs';
 import { claimActive, settleClaims, unclaimedDue, waitingSet, workList } from './work.mjs';
@@ -68,6 +69,12 @@ export async function tick(ctx) {
     }
   }
   const s2 = loadState();
+  if (!s2.lastCompactAt || now - Date.parse(s2.lastCompactAt) >= DAY) {
+    try {
+      const after = updateState((st) => { compactState(st, now); return st; });
+      pruneResults(after, now);
+    } catch {}
+  }
   if (profile.updates !== false && fetchImpl && (!s2.update.lastCheckAt || now - Date.parse(s2.update.lastCheckAt) >= DAY)) {
     const result = await checkRelease({ fetchImpl, runner, now });
     recordRelease(result, now); // the line goes to the report and the notify set, with no wake of its own

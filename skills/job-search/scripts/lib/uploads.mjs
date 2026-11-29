@@ -46,12 +46,15 @@ export function stageUpload(src, { folder = workingFolder() } = {}) {
   if (!src || !fs.existsSync(src)) return { ok: false, why: 'the file to upload is missing' };
   try {
     if (!st) fs.mkdirSync(dir, { mode: 0o700 });
+    // Keep staged resumes untracked inside a git working tree: "*" ignores both the copy and .gitignore itself.
+    const ignore = path.join(dir, '.gitignore');
+    if (!lstatOrNull(ignore)) fs.writeFileSync(ignore, '*\n', { mode: 0o600 });
     const dest = stagedPathFor(src, folder);
     fs.copyFileSync(src, dest);
     fs.chmodSync(dest, 0o600);
     return { ok: true, path: dest, name: path.basename(src) };
   } catch (e) {
-    try { if (!st) fs.rmdirSync(dir); } catch {}
+    try { if (!st) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
     return { ok: false, why: `the working folder cannot be written (${e.code || e.message})` };
   }
 }

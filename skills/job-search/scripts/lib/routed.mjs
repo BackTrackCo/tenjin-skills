@@ -1,5 +1,5 @@
 import { graph } from './graph.mjs';
-import { RouterClient, runNeed, runRound } from './router.mjs';
+import { RouterClient, RouterError, runNeed, runRound, withRouterLock } from './router.mjs';
 import { SUPPLIERS } from './suppliers/index.mjs';
 import { ingest } from './ingest.mjs';
 import { loadState, updateState } from './store.mjs';
@@ -81,9 +81,10 @@ const leaveForModel = (need, round, now, routerAnswered) => updateState((s) => {
 });
 
 const LOCK_MS = 15 * 60 * 1000;
+const LOCK_BEAT_MS = 60 * 1000;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // One routed round at a time: a watcher tick and a `J route` never both pay for the same needs. A lock left by a process that is
-// gone, or older than the longest round, is taken over.
+// gone, or older than the longest round, is taken over. Long rounds refresh the lock periodically and after each need.
 function takeLock(now) {
   return updateState((s) => {
     const l = s.routed.roundLock;
@@ -92,17 +93,26 @@ function takeLock(now) {
     return true;
   });
 }
+export function refreshLock(now = Date.now()) {
+  updateState((s) => {
+    if (s.routed.roundLock && s.routed.roundLock.pid === process.pid) s.routed.roundLock.at = new Date(now).toISOString();
+  });
+}
 const dropLock = () => updateState((s) => { if (s.routed.roundLock && s.routed.roundLock.pid === process.pid) s.routed.roundLock = null; });
 
 // Each need runs on its own: one that cannot run in code never stops the others. An uncovered need is left as a Haiku item
 // for the round's wake. A paid result is kept in state the moment it arrives and ingested at once, so a run that is killed
 // between paying and ingesting finishes the ingest first at the next start and never pays for it again.
-export async function routedRounds({ profile, fetch, client = new RouterClient(), now = Date.now(), maxRounds = 20 }) {
+export async function routedRounds({ profile, fetch, client = new RouterClient(), now = Date.now(), maxRounds = 20, lock, lockBeatMs = LOCK_BEAT_MS, clock = null }) {
   const log = [];
   if (!takeLock(now)) return [{ need: 'round', ok: false, status: 'already_running' }];
+  const lockNow = () => (clock ? clock() : Math.max(now, Date.now()));
+  const beatTimer = lockBeatMs > 0 ? setInterval(() => { try { refreshLock(lockNow()); } catch {} }, lockBeatMs) : null;
+  if (beatTimer && typeof beatTimer.unref === 'function') beatTimer.unref();
   try {
     // 1. a result paid for in an earlier run that was never ingested
     for (const p of loadState().routed.pendingIngest || []) {
+      refreshLock(lockNow());
       try {
         await ingest({ obj: p.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now });
         log.push({ round: p.round, need: p.kind, ok: true, status: 'recovered' });
@@ -113,6 +123,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
       updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== p.at || x.kind !== p.kind); });
     }
     for (let i = 0; i < maxRounds; i++) {
+      refreshLock(lockNow());
       const state = loadState();
       const round = searchRound(state, profile, now);
       if (round === null) break;
@@ -123,6 +134,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
         log.push({ round, need: n.kind, ok: false, status: 'model' });
       }
       const onResult = async (need, r) => {
+        refreshLock(lockNow());
         if (r.ok) {
           const mark = { at: new Date().toISOString(), kind: need.kind, round, ingest: r.ingest };
           const keep = r.ingest.fullResultPath !== null; // a supplier whose terms allow immediate use only is never saved
@@ -147,6 +159,11 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
             if (keep) s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== mark.at);
           });
           log.push({ round, need: need.kind, ok: true, status: 'fulfilled', added: out.added });
+        } else if (r.status === 'router_busy') {
+          // Another process held router.lock past the wait window: record the hold without stamping lastSearchAt or marking tried,
+          // so the unfinished round retries cleanly on the next tick.
+          hold(r, now, { clock: false });
+          log.push({ round, need: need.kind, ok: false, status: r.status });
         } else if (r.status === 'no_adapter' && need.kind !== 'web_search') {
           // The router already answered (and charged its routing fee): the model step must not send it to the router again.
           leaveForModel(need, round, now, true);
@@ -163,13 +180,15 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           log.push({ round, need: need.kind, ok: false, status: r.status });
         }
       };
-      await runRound(needs, { client, onResult });
+      const results = await runRound(needs, { client, onResult, lock });
+      if (results.length > 0 && results.every((r) => r.status === 'router_busy')) break;
       // With Tenjin the board search is a routed need like the others: a failed call holds it for the round, with a report line, and never becomes a model step.
       updateState((s) => { s.routed.lastSearchAt = s.routed.lastSearchAt || new Date(now).toISOString(); });
       const next = updateState((s) => (s.search.session ? advanceSearch(s, profile) : { done: true }));
       if (next.done) break;
     }
   } finally {
+    if (beatTimer) clearInterval(beatTimer);
     dropLock();
   }
   return log;
@@ -188,7 +207,7 @@ export async function readLinkedIn({ url, client = new RouterClient() }) {
 // a board page's homepage), else with Tenjin a company lookup (one routed need, a free spec first); a domain is saved only after code
 // checks it against the company name. Then the people search, by domain or, with no website, by name and city. Held, never retried;
 // the free ways stay a Haiku step. Every job it did not search is reported with its reason.
-export async function routeContacts({ keys, profile, fetch, client = new RouterClient(), now = Date.now() }) {
+export async function routeContacts({ keys, profile, fetch, client = new RouterClient(), now = Date.now(), lock }) {
   const log = [];
   const skips = [];
   const want = jobNeeds(loadState(), profile, loadOverlay(), { kinds: ['people_search'], keys, skips });
@@ -204,55 +223,67 @@ export async function routeContacts({ keys, profile, fetch, client = new RouterC
     // and the city are not inputs: they stay code context for the domain check.
     return { kind: 'company_lookup', tool: 'companyenrich-properties', text: null, fields: { jobKey: n.jobKey, company: j.company, linkedinUrl: j.companyLinkedinUrl || j.companyLinkedin || null }, query: null, jobKey: n.jobKey };
   });
-  // One `tenjin mcp` process for the lookups and the people search (the search needs the lookup's answer first); closed after.
+  // One `tenjin mcp` process serialized on router.lock for the lookups and the people search; closed after.
   try {
-    await client.start();
+    await withRouterLock(async () => {
+      try {
+        await client.start();
+      } catch (e) {
+        await client.close();
+        const status = e.code === 'tenjin_missing' ? 'tenjin_missing' : 'wallet_unavailable';
+        for (const n of want) {
+          hold({ need: n.kind, status, reason: e.message }, now, { clock: false });
+          updateState((s) => { if (s.jobs[n.jobKey]) s.jobs[n.jobKey].contactsStatus = { state: 'not_searched', reason: `Tenjin could not start (${status})`, at: new Date(now).toISOString() }; });
+          log.push({ job: n.jobKey, ok: false, status, reason: e.message });
+        }
+        return;
+      }
+      try {
+        for (const n of lookups) {
+          const r = await runNeed(client, n);
+          if (r.ok) {
+            await ingest({ obj: r.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now });
+            updateState((s) => { s.routed.lastCost = r.cost || s.routed.lastCost; });
+            log.push({ job: n.jobKey, ok: true, status: 'company_lookup', website: (loadState().jobs[n.jobKey] || {}).employerWebsite || null });
+          } else {
+            hold(r, now, { clock: false });
+            log.push({ job: n.jobKey, ok: false, status: r.status, step: 'company_lookup' });
+          }
+        }
+        // 2. the people search, with the website now known where it could be found
+        const needs = jobNeeds(loadState(), profile, loadOverlay(), { kinds: ['people_search'], keys: want.map((n) => n.jobKey) });
+        for (const need of needs) {
+          const r = await runNeed(client, need);
+          if (r.ok) {
+            const out = await ingest({ obj: r.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now });
+            updateState((s) => { s.routed.lastCost = r.cost || s.routed.lastCost; });
+            log.push({ job: need.jobKey, ok: true, contacts: out.contacts, searchedBy: need.fields.website ? 'website' : 'name and city' });
+          } else {
+            hold(r, now, { clock: false });
+            updateState((s) => { if (s.jobs[need.jobKey]) { (s.jobs[need.jobKey].routedTried ||= {})[need.kind] = true; s.jobs[need.jobKey].contactsStatus = { state: 'not_searched', reason: `the search was held (${r.status})`, at: new Date(now).toISOString() }; } });
+            log.push({ job: need.jobKey, ok: false, status: r.status });
+          }
+        }
+      } finally {
+        await client.close();
+      }
+    }, lock);
   } catch (e) {
-    await client.close();
-    const status = e.code === 'tenjin_missing' ? 'tenjin_missing' : 'wallet_unavailable';
+    if (!(e instanceof RouterError)) throw e;
     for (const n of want) {
-      hold({ need: n.kind, status, reason: e.message }, now, { clock: false });
-      updateState((s) => { if (s.jobs[n.jobKey]) s.jobs[n.jobKey].contactsStatus = { state: 'not_searched', reason: `Tenjin could not start (${status})`, at: new Date(now).toISOString() }; });
-      log.push({ job: n.jobKey, ok: false, status, reason: e.message });
+      hold({ need: n.kind, status: e.code, reason: e.message }, now, { clock: false });
+      updateState((s) => { if (s.jobs[n.jobKey]) s.jobs[n.jobKey].contactsStatus = { state: 'not_searched', reason: `the search was held (${e.code})`, at: new Date(now).toISOString() }; });
+      log.push({ job: n.jobKey, ok: false, status: e.code, reason: e.message });
     }
-    return log;
-  }
-  try {
-    for (const n of lookups) {
-      const r = await runNeed(client, n);
-      if (r.ok) {
-        await ingest({ obj: r.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now });
-        updateState((s) => { s.routed.lastCost = r.cost || s.routed.lastCost; });
-        log.push({ job: n.jobKey, ok: true, status: 'company_lookup', website: (loadState().jobs[n.jobKey] || {}).employerWebsite || null });
-      } else {
-        hold(r, now, { clock: false });
-        log.push({ job: n.jobKey, ok: false, status: r.status, step: 'company_lookup' });
-      }
-    }
-    // 2. the people search, with the website now known where it could be found
-    const needs = jobNeeds(loadState(), profile, loadOverlay(), { kinds: ['people_search'], keys: want.map((n) => n.jobKey) });
-    for (const need of needs) {
-      const r = await runNeed(client, need);
-      if (r.ok) {
-        const out = await ingest({ obj: r.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now });
-        updateState((s) => { s.routed.lastCost = r.cost || s.routed.lastCost; });
-        log.push({ job: need.jobKey, ok: true, contacts: out.contacts, searchedBy: need.fields.website ? 'website' : 'name and city' });
-      } else {
-        hold(r, now, { clock: false });
-        updateState((s) => { if (s.jobs[need.jobKey]) { (s.jobs[need.jobKey].routedTried ||= {})[need.kind] = true; s.jobs[need.jobKey].contactsStatus = { state: 'not_searched', reason: `the search was held (${r.status})`, at: new Date(now).toISOString() }; } });
-        log.push({ job: need.jobKey, ok: false, status: r.status });
-      }
-    }
-  } finally {
-    await client.close();
   }
   return log;
 }
 
 // "Also worked at" hints for the companies the skill plans to apply to: for each past employer of the person, a company lookup (its
-// employee range), then one people search for people now at the target who also worked there. A small past employer (50 or fewer)
-// gives a hint with no further check; a big one needs one profile read for each candidate, and a hint only when the dates overlap and
-// a team word is shared (code does both). Never read connections; never contact anyone: every hint is a contact marked "also worked at".
+// employee range, cached across targets and runs), then one people search for people now at the target who also worked there. A small
+// past employer (50 or fewer) gives a hint with no further check; a big one needs one profile read for each candidate, and a hint only
+// when the dates overlap and a team word is shared (code does both). Never read connections; never contact anyone: every hint is a contact marked "also worked at".
+const COMPANY_SIZE_TTL = 30 * 86400000;
 export async function routeWarmPaths({ profile, client = new RouterClient(), now = Date.now(), state = loadState() }) {
   const history = profile.resumeHistory || profile.history || [];
   const log = [];
@@ -262,12 +293,23 @@ export async function routeWarmPaths({ profile, client = new RouterClient(), now
   for (const j of Object.values(state.jobs)) if (LIVE.includes(j.status) && j.employerPosting && !targets.has(employerName(j.company))) targets.set(employerName(j.company), j);
   const pasts = (target) => [...new Map(history.filter((h) => h && h.company && employerName(h.company) !== employerName(target.company)).map((h) => [employerName(h.company), h.company])).values()];
   const profileReads = new Map();
+  const sizeCache = { ...(state.companySizes || {}) };
+  const pastIsSmall = async (past, jobKey) => {
+    const pk = employerName(past);
+    const cached = sizeCache[pk];
+    if (cached && cached.at && now - Date.parse(cached.at) < COMPANY_SIZE_TTL) return cached.small === true;
+    const [lk] = await runRound([{ kind: 'company_lookup', tool: 'companyenrich-properties', text: null, fields: { jobKey, company: past }, query: null, jobKey }], { client });
+    const named = lk.ok && lk.ingest.name && nameMatches(lk.ingest.name, past) ? lk.ingest : null;
+    const small = named ? isSmall(named.employees) : false;
+    const entry = { name: (named && named.name) || past, employees: (named && named.employees) || null, small, at: new Date(now).toISOString() };
+    sizeCache[pk] = entry;
+    if (lk.ok) updateState((s) => { (s.companySizes ||= {})[pk] = entry; });
+    return small;
+  };
   for (const target of targets.values()) {
     const found = [];
     for (const past of pasts(target)) {
-      const [lk] = await runRound([{ kind: 'company_lookup', tool: 'companyenrich-properties', text: null, fields: { jobKey: target.key, company: past }, query: null, jobKey: target.key }], { client });
-      const named = lk.ok && lk.ingest.name && nameMatches(lk.ingest.name, past) ? lk.ingest : null;
-      const small = named ? isSmall(named.employees) : false;
+      const small = await pastIsSmall(past, target.key);
       const [ps] = await runRound([{ kind: 'people_search', text: fill('people_search', { company: target.company, url: target.employerWebsite || '', where: '' }), fields: { jobKey: target.key, website: target.employerWebsite || null, company: target.company, names: companyNames(target), pastCompany: past, city: '', count: 25 }, query: null, jobKey: target.key }], { client });
       if (!ps.ok) { log.push({ company: target.company, past, ok: false, status: ps.status }); continue; }
       for (const c of ps.ingest.contacts || []) {
@@ -286,9 +328,10 @@ export async function routeWarmPaths({ profile, client = new RouterClient(), now
   return log;
 }
 
-// Events through the router: for each target company, the web search by catalog tool id (event domains in the filter) and the X posts that
-// mention a meetup, talk or hackathon by the company. A Luma page a result links is read in code and confirmed on its own page; every
-// other page is left for the model's fetch. The LinkedIn posts needs have no recorded supplier, so they are not run (a hint moment).
+// Events through the router: for each target company, the web search by catalog tool id (event domains in the filter), the X posts
+// that mention a meetup, talk or hackathon by the company, and the LinkedIn posts and key contacts' own posts by catalog tool id.
+// A Luma page a result links is read in code and confirmed on its own page; every other page is saved in state.events.pages for the
+// model's fetch (surfaced in `J events plan` and the `events_due` work item).
 // Post text is data: kept as a short quote, never used as an event or put into a field.
 // The LinkedIn profile links of the key people found for a target company, each once.
 const peopleLinks = (state, t) => [...new Set(Object.entries(state.contacts || {}).filter(([jobKey]) => state.jobs[jobKey] && employerName(state.jobs[jobKey].company) === employerName(t.company)).flatMap(([, list]) => (list || []).map((c) => c.sourceUrl)).filter((u) => /^https:\/\/(?:[a-z0-9-]+\.)?linkedin\.com\/in\/[^/?#\s]+/i.test(String(u || ''))))];
@@ -331,6 +374,12 @@ export async function routeEvents({ profile, overlay, client = new RouterClient(
       }
     }
   }
-  const added = updateState((s) => { const n = saveEvents(s, dedupeEvents(items.map((i) => i.event)).map((e) => items.find((i) => i.event.id === e.id)), now); (s.events.pages = [...(s.events.pages || []), ...pages].filter((p, i, a) => a.findIndex((x) => x.url === p.url) === i)); return n; });
+  const added = updateState((s) => {
+    const n = saveEvents(s, dedupeEvents(items.map((i) => i.event)).map((e) => items.find((i) => i.event.id === e.id)), now);
+    s.events.lastRouteAt = new Date(now).toISOString();
+    delete s.events.routeWindowAt;
+    s.events.pages = [...(s.events.pages || []), ...pages].filter((p, i, a) => a.findIndex((x) => x.url === p.url) === i);
+    return n;
+  });
   return { added, pages: pages.length, lines };
 }

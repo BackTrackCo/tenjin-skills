@@ -62,6 +62,8 @@ export function emptyState() {
     tenjinSetup: null,
     claims: {},
     claimEpochs: {},
+    companySizes: {},
+    lastCompactAt: null,
   };
 }
 
@@ -271,5 +273,57 @@ export function view(state, { keys, limit = 30 } = {}) {
     lease: state.lease,
     update: { status: state.update.status, waiting: state.update.waiting },
   };
+}
+
+// Keep state.json bounded over long runs without touching the applications ledger, live jobs, or active offers/interviews.
+const PRUNE_STATUSES = new Set(['skipped', 'closed', 'rejected', 'withdrawn']);
+const PRUNE_JOB_MS = 90 * 86400000;
+const PRUNE_POST_MS = 30 * 86400000;
+const MAX_HN_SEEN = 2000;
+const MAX_LOG_ENTRIES = 500;
+export function compactState(state, now = Date.now()) {
+  let jobsPruned = 0;
+  let postsPruned = 0;
+  let hnTrimmed = 0;
+  const prunedKeys = new Set();
+  for (const [key, j] of Object.entries(state.jobs || {})) {
+    if (!j || !PRUNE_STATUSES.has(j.status)) continue;
+    const ts = Date.parse(j.statusAt || j.lastSeen || j.firstSeen || '');
+    if (!Number.isFinite(ts) || now - ts <= PRUNE_JOB_MS) continue;
+    delete state.jobs[key];
+    prunedKeys.add(key);
+    jobsPruned++;
+  }
+  if (prunedKeys.size) {
+    for (const key of prunedKeys) {
+      if (state.approvals) delete state.approvals[key];
+      if (state.contacts) delete state.contacts[key];
+      for (const map of [state.shown, state.notified]) {
+        if (!map) continue;
+        for (const prefix of ['park:', 'yes:', 'fill:']) delete map[`${prefix}${key}`];
+      }
+    }
+    if (Array.isArray(state.contactsRequested)) {
+      state.contactsRequested = state.contactsRequested.filter((k) => !prunedKeys.has(k));
+    }
+  }
+  if (Array.isArray(state.posts)) {
+    const before = state.posts.length;
+    state.posts = state.posts.filter((p) => {
+      if (!p || p.status === 'new') return true;
+      const ts = Date.parse(p.reviewedAt || p.seenAt || p.at || p.postedAt || '');
+      return !Number.isFinite(ts) || now - ts <= PRUNE_POST_MS;
+    });
+    postsPruned = before - state.posts.length;
+  }
+  if (state.hn && Array.isArray(state.hn.seen) && state.hn.seen.length > MAX_HN_SEEN) {
+    hnTrimmed = state.hn.seen.length - MAX_HN_SEEN;
+    state.hn.seen = state.hn.seen.slice(-MAX_HN_SEEN);
+  }
+  for (const k of ['wakes', 'runs', 'handouts']) {
+    if (Array.isArray(state[k]) && state[k].length > MAX_LOG_ENTRIES) state[k] = state[k].slice(-MAX_LOG_ENTRIES);
+  }
+  state.lastCompactAt = new Date(now).toISOString();
+  return { jobsPruned, postsPruned, hnTrimmed };
 }
 

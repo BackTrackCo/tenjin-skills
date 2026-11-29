@@ -95,7 +95,8 @@ test('the staged copy keeps the original name, sits in a hidden folder of the wo
     assert.equal(r.json.name, 'Ada Lovelace Resume.pdf');
     assert.equal(fs.readFileSync(r.json.staged, 'utf8'), '%PDF-1.4 ada');
     assert.equal(fs.statSync(r.json.staged).mode & 0o777, 0o600);
-    assert.deepEqual(snapshot(dir), [...before, '.job-search-upload', '.job-search-upload/Ada Lovelace Resume.pdf'].sort());
+    assert.deepEqual(snapshot(dir), [...before, '.job-search-upload', '.job-search-upload/.gitignore', '.job-search-upload/Ada Lovelace Resume.pdf'].sort());
+    assert.equal(fs.readFileSync(path.join(dir, '.job-search-upload', '.gitignore'), 'utf8'), '*\n');
     assert.equal(J('uploads', 'unstage', job.key).code, 0);
     assert.deepEqual(snapshot(dir), before, 'nothing else in the working folder changed');
     assert.equal(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8'), 'mine');

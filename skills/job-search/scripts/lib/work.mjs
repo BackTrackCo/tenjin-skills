@@ -16,7 +16,7 @@ import { tenjinAsk as tenjinAskQuestion } from './questions.mjs';
 import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
-import { candidateEvents, eventsDue, unseenEvents } from './events.mjs';
+import { candidateEvents, eventsDue, pendingEventPages, unseenEvents } from './events.mjs';
 import { repairItems } from './repairs.mjs';
 import path from 'node:path';
 
@@ -374,7 +374,8 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     for (const g of rw.due) items.push({ key: `referral:${g.id}`, reason: 'referral_pending', title: `Referral at ${g.company}`, company: g.company, gate: GATES.referral_pending, rv: `due:${(profile.referrals[g.id] || {}).pendingAt || ''}` });
     if (referralListWaiting(profile)) items.push({ key: 'referral:list', reason: 'referral_list', title: 'Which companies can you get a referral at?', company: '', gate: GATES.referral_list, rv: 'list' }); }
   { const cand = candidateEvents(state);
-    if (profile.events === true && (eventsDue(state, profile, now) || cand.length)) items.push({ key: 'events', reason: 'events_due', title: 'Events by your target companies', company: '', gate: GATES.events_due, rv: `${(state.events || {}).lastAt || 'new'}:${cand.map((c) => c.event.id).sort().join(',').length}:${cand.length}`, candidates: cand.map((c) => ({ id: c.event.id, name: c.event.name, url: c.event.url, start: c.event.start, place: c.event.place, organizers: c.event.organizers, companies: c.matches.map((m) => m.company), quote: c.event.quote || null })), hint: tenjinHint(state, 'events') }); }
+    const pages = pendingEventPages(state);
+    if (profile.events === true && (eventsDue(state, profile, now) || cand.length || pages.length)) items.push({ key: 'events', reason: 'events_due', title: 'Events by your target companies', company: '', gate: GATES.events_due, rv: `${(state.events || {}).lastAt || 'new'}:${cand.map((c) => c.event.id).sort().join(',').length}:${cand.length}:${pages.length}`, candidates: cand.map((c) => ({ id: c.event.id, name: c.event.name, url: c.event.url, start: c.event.start, place: c.event.place, organizers: c.event.organizers, companies: c.matches.map((m) => m.company), quote: c.event.quote || null })), ...(pages.length ? { pages } : {}), hint: tenjinHint(state, 'events') }); }
   // A routed need whose service changed its input or its answer: the agent is told once (references/repair.md).
   items.push(...repairItems(state));
   const mail = pendingEmails(state);

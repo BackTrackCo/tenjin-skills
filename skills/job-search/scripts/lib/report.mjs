@@ -90,6 +90,7 @@ function renderShort(state, overlay, { since, now, profile }) {
     for (const j of readyYes) {
       L.push(`- ${j.company}, ${j.title}${j.awaitingApproval ? `: also needs ${(j.missingFacts || []).map((f) => f.replace(/_/g, ' ')).join(', ')}` : ''}`);
       for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+      for (const w of j.draftWarnings || []) L.push(`  - flag: ${w}`);
     }
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
@@ -99,7 +100,10 @@ function renderShort(state, overlay, { since, now, profile }) {
     L.push('', '## Waiting on you');
     for (const j of stuck) {
       L.push(`- ${j.company}, ${j.title}: ${j.parked.reasons.join(', ')}`);
-      if (j.parked.reasons.includes('writing_needs_yes')) for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+      if (j.parked.reasons.includes('writing_needs_yes')) {
+        for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+        for (const w of j.draftWarnings || []) L.push(`  - flag: ${w}`);
+      }
     }
   }
   if (referralListWaiting(profile)) L.push('', REFERRAL_LIST_LINE);
@@ -203,6 +207,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     for (const j of readyYes) {
       L.push(`- ${j.fit ?? '?'} | ${j.company}, ${j.title}${j.fitLine ? ` | ${j.fitLine}` : ''}`);
       for (const f of (j.sheet.fields || []).filter((x) => x.tag === 'new_writing')) L.push(`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+      for (const w of j.draftWarnings || []) L.push(`  - flag: ${w}`);
     }
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
@@ -239,7 +244,10 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     for (const j of stuck) {
       L.push(`- ${j.company}, ${j.title}: ${j.parked ? j.parked.reasons.join(', ') : 'needs your yes'}`);
       // a draft held for the person's yes is shown in full: only the submit waits, the answer is already written
-      if (j.parked && j.parked.reasons.includes('writing_needs_yes')) for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+      if (j.parked && j.parked.reasons.includes('writing_needs_yes')) {
+        for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+        for (const w of j.draftWarnings || []) L.push(`  - flag: ${w}`);
+      }
     }
   }
   if (referralListWaiting(profile)) L.push('', REFERRAL_LIST_LINE);

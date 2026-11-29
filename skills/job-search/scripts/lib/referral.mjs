@@ -1,4 +1,4 @@
-import { employerName } from './employer.mjs';
+import { employerName, employerWords } from './employer.mjs';
 import { ruleValue } from './overlay.mjs';
 
 // Referrals: the person lists once, at the start, the companies where they can get a referral (a plain question, never a choice). A job
@@ -6,8 +6,38 @@ import { ruleValue } from './overlay.mjs';
 // asked about. The skill never reads LinkedIn connections. The list is profile.referralList = {answeredAt, words}; one record per listed
 // company is kept in profile.referrals: {company, status, referrer, listedAt, pendingAt, draft}.
 //   pending: someone can refer the person, who waits for it    in: the referral is in, apply now    without: apply without it
+const LEGAL_WORDS = new Set(['inc', 'incorporated', 'llc', 'ltd', 'limited', 'corp', 'corporation', 'co', 'company', 'plc', 'gmbh', 'ag', 'sa', 'bv', 'oy', 'ab', 'pte', 'pty']);
+const CORP_SUFFIXES = new Set([
+  ...LEGAL_WORDS,
+  'platforms', 'platform', 'technologies', 'technology', 'tech', 'labs', 'lab', 'systems', 'software', 'cloud',
+  'ai', 'group', 'holdings', 'services', 'solutions', 'networks', 'financial', 'health', 'bio', 'robotics',
+  'hq', 'global', 'international', 'usa', 'us',
+]);
+function refWords(company) {
+  const w = [...employerWords(company)];
+  while (w.length > 1 && LEGAL_WORDS.has(w[w.length - 1])) w.pop();
+  return w;
+}
+export function referralCompanyMatches(a, b) {
+  const wa = refWords(a);
+  const wb = refWords(b);
+  if (!wa.length || !wb.length) return false;
+  if (wa.length === wb.length) return wa.every((w, i) => w === wb[i]);
+  const [short, long] = wa.length < wb.length ? [wa, wb] : [wb, wa];
+  if (!short.every((w, i) => w === long[i])) return false;
+  return long.slice(short.length).every((w) => CORP_SUFFIXES.has(w));
+}
 export const referralKey = (company) => employerName(company);
-export const recordOf = (profile, company) => ((profile && profile.referrals) || {})[referralKey(company)] || null;
+export function referralEntry(profile, company) {
+  const map = (profile && profile.referrals) || {};
+  const exactKey = referralKey(company);
+  if (exactKey && map[exactKey]) return { key: exactKey, record: map[exactKey] };
+  for (const [key, record] of Object.entries(map)) {
+    if (record && referralCompanyMatches(record.company || key, company)) return { key, record };
+  }
+  return null;
+}
+export const recordOf = (profile, company) => (referralEntry(profile, company) || {}).record || null;
 export const DEFAULT_DELAY_DAYS = 7;
 // A timing default, not a cap: the person can change the delay in their own words (a referral_delay_days rule).
 export const delayDays = (overlay) => { const v = Number(ruleValue(overlay || { rules: [] }, 'referral_delay_days')); return Number.isFinite(v) && v > 0 ? v : DEFAULT_DELAY_DAYS; };
@@ -68,9 +98,10 @@ export function referralWaiting(state, profile, overlay, now = Date.now()) {
   const groups = new Map();
   for (const j of Object.values(state.jobs)) {
     if (!planned(j)) continue;
-    const k = referralKey(j.company);
-    const r = recordOf(profile, j.company);
-    if (!r || r.status !== 'pending') continue;
+    const hit = referralEntry(profile, j.company);
+    if (!hit || hit.record.status !== 'pending') continue;
+    const k = hit.key;
+    const r = hit.record;
     const g = groups.get(k) || { id: k, company: r.company || j.company, jobs: [], since: Infinity };
     g.jobs.push(j.key);
     const t = Date.parse(j.firstSeen);

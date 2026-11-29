@@ -362,6 +362,34 @@ export function saveResult(kind, text) {
   return file;
 }
 
+// Delete raw paid result JSON files older than maxAgeDays that are no longer referenced by any open repair or pending ingest.
+export function pruneResults(state = {}, now = Date.now(), { maxAgeDays = 14, dir = path.join(stateDir(), 'results') } = {}) {
+  if (!fs.existsSync(dir)) return { removed: 0 };
+  const keep = new Set();
+  for (const r of Object.values((state.repairs || {}).requests || {})) {
+    if (r && r.status !== 'applied' && r.rawPath) keep.add(path.resolve(r.rawPath));
+  }
+  for (const p of (state.routed && state.routed.pendingIngest) || []) {
+    if (p && p.ingest && p.ingest.fullResultPath) keep.add(path.resolve(p.ingest.fullResultPath));
+  }
+  const cutoff = now - maxAgeDays * 86400000;
+  let removed = 0;
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue;
+    const full = path.resolve(dir, name);
+    if (keep.has(full)) continue;
+    try {
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink() || !st.isFile()) continue;
+      if (st.mtimeMs < cutoff) {
+        fs.unlinkSync(full);
+        removed++;
+      }
+    } catch {}
+  }
+  return { removed };
+}
+
 // A whole round: serialized across sibling processes on the shared wallet channel, one process, needs one at a time, then shutdown.
 export async function runRound(needs, { client = new RouterClient(), save, onResult = null, lock } = {}) {
   if (!needs.length) return [];
@@ -372,7 +400,9 @@ export async function runRound(needs, { client = new RouterClient(), save, onRes
         await client.start();
       } catch (e) {
         await client.close();
-        return needs.map((n) => held(n, e.code === 'tenjin_missing' ? 'tenjin_missing' : 'wallet_unavailable', e.message));
+        const failed = needs.map((n) => held(n, e.code === 'tenjin_missing' ? 'tenjin_missing' : 'wallet_unavailable', e.message));
+        if (onResult) for (let i = 0; i < needs.length; i++) await onResult(needs[i], failed[i]);
+        return failed;
       }
       try {
         for (const need of needs) {
@@ -386,7 +416,11 @@ export async function runRound(needs, { client = new RouterClient(), save, onRes
       return out;
     }, lock);
   } catch (e) {
-    if (e instanceof RouterError) return needs.map((n) => held(n, e.code, e.message));
+    if (e instanceof RouterError) {
+      const failed = needs.map((n) => held(n, e.code, e.message));
+      if (onResult) for (let i = 0; i < needs.length; i++) await onResult(needs[i], failed[i]);
+      return failed;
+    }
     throw e;
   }
 }
