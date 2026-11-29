@@ -28,6 +28,17 @@ export async function latestHiringThread(fetchImpl) {
   return hit && /who is hiring/i.test(hit.title || '') ? { id: String(hit.objectID), title: hit.title, createdAt: hit.created_at_i } : null;
 }
 
+// The newest "Ask HN: Freelancer? Seeking freelancer?" story of the whoishiring account (optional freelance track).
+export async function latestFreelancerThread(fetchImpl) {
+  const r = await getJson(`${ALGOLIA}/search_by_date?tags=story,author_whoishiring&query=%22seeking%20freelancer%22&hitsPerPage=1`, fetchImpl);
+  const hit = (r.hits || [])[0];
+  return hit && /seeking freelancer/i.test(hit.title || '') ? { id: String(hit.objectID), title: hit.title, createdAt: hit.created_at_i } : null;
+}
+
+// Skip freelancer self-promotion ("SEEKING WORK") unless the comment also seeks a freelancer.
+export const isFreelancerClientPost = (body) => !(/\bseeking work\b/i.test(body) && !/\bseeking freelancer\b/i.test(body));
+const FREELANCE_RE = /\b(freelance|freelancer|contract|contractor|fractional|consultant|consulting)\b/i;
+
 // A code prefilter: the post names a role word (search.roleWords widens the list) and the person's place or "remote".
 export function keepPost(body, profile) {
   const words = roleWords(profile);
@@ -57,6 +68,28 @@ export async function readThread({ fetch, profile, lastRead = 0, threadSeen = nu
     const body = text(h.comment_text);
     if (!keepPost(body, profile)) continue;
     kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'comment' });
+  }
+  return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
+}
+
+// Freelancer thread comments: same Algolia search, skipping self-promotion ("SEEKING WORK") comments.
+export async function readFreelancerThread({ fetch, profile, lastRead = 0, threadSeen = null }) {
+  const thread = await latestFreelancerThread(fetch);
+  if (!thread) return { thread: null, kept: [], lastRead };
+  const since = threadSeen === thread.id ? lastRead : 0;
+  const byId = new Map();
+  for (const word of roleWords(profile)) {
+    const filter = since > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${since}`)}` : '';
+    const r = await getJson(`${ALGOLIA}/search?tags=comment,story_${thread.id}&query=${encodeURIComponent(word)}&hitsPerPage=1000${filter}`, fetch);
+    for (const h of r.hits || []) if (String(h.parent_id) === thread.id && !byId.has(h.objectID)) byId.set(h.objectID, h);
+  }
+  let newest = since;
+  const kept = [];
+  for (const h of byId.values()) {
+    newest = Math.max(newest, h.created_at_i || 0);
+    const body = text(h.comment_text);
+    if (!keepPost(body, profile) || !isFreelancerClientPost(body)) continue;
+    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'freelancer' });
   }
   return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
 }
@@ -109,6 +142,8 @@ export function persistHn(chunk, now = Date.now()) {
       seen: [...new Set([...(prev.seen || []), ...(chunk.newIds || [])])], // job story ids only
       thread: chunk.thread !== undefined ? chunk.thread : prev.thread || null,
       lastRead: chunk.lastRead !== undefined ? chunk.lastRead : prev.lastRead || 0, // seconds, the thread's cursor
+      ...(chunk.freelancerThread !== undefined || prev.freelancerThread !== undefined ? { freelancerThread: chunk.freelancerThread !== undefined ? chunk.freelancerThread : prev.freelancerThread || null } : {}),
+      ...(chunk.freelancerLastRead !== undefined || prev.freelancerLastRead !== undefined ? { freelancerLastRead: chunk.freelancerLastRead !== undefined ? chunk.freelancerLastRead : prev.freelancerLastRead || 0 } : {}),
       remaining,
       lastAt: chunk.complete ? new Date(now).toISOString() : prev.lastAt || null,
     };
@@ -116,16 +151,29 @@ export function persistHn(chunk, now = Date.now()) {
   });
 }
 
-// One run: the thread through Algolia (no budget, a handful of requests), then the job stories (time-boxed).
+// One run: the thread through Algolia (no budget, a handful of requests), optional freelancer thread, then job stories (time-boxed).
 export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now = Date.now(), gapMs }) {
   const prev = state.hn || {};
+  const fl = profile.freelance || 'off';
   const t = await readThread({ fetch, profile, lastRead: prev.lastRead || 0, threadSeen: prev.thread || null });
+  const threadKept = fl === 'only' ? t.kept.filter((p) => FREELANCE_RE.test(p.text)) : t.kept;
   let fetched = 0;
-  let kept = t.kept.length;
-  persistHn({ thread: t.thread, lastRead: t.lastRead, kept: t.kept, newIds: [], remaining: prev.remaining || 0 }, now);
+  let kept = threadKept.length;
+  let freelancerThread = prev.freelancerThread || null;
+  persistHn({ thread: t.thread, lastRead: t.lastRead, kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
+  if (fl === 'also' || fl === 'only') {
+    const ft = await readFreelancerThread({ fetch, profile, lastRead: prev.freelancerLastRead || 0, threadSeen: prev.freelancerThread || null });
+    freelancerThread = ft.thread;
+    kept += ft.kept.length;
+    persistHn({ freelancerThread: ft.thread, freelancerLastRead: ft.lastRead, kept: ft.kept, newIds: [], remaining: prev.remaining || 0 }, now);
+  }
+  if (fl === 'only') {
+    persistHn({ newIds: [], kept: [], remaining: 0, complete: true }, now);
+    return { thread: t.thread, freelancerThread, fetched, kept, remaining: 0, done: true };
+  }
   const r = await readJobStories({ fetch, seen: prev.seen || [], profile, budgetMs, sleep, clock, gapMs, save: (chunk) => { const x = persistHn(chunk, now); fetched += x.fetched; kept += x.kept; } });
   persistHn({ newIds: [], kept: [], remaining: r.remaining, complete: r.remaining === 0 }, now);
-  return { thread: t.thread, fetched, kept, remaining: r.remaining, done: r.remaining === 0 };
+  return { thread: t.thread, ...(fl === 'also' ? { freelancerThread } : {}), fetched, kept, remaining: r.remaining, done: r.remaining === 0 };
 }
 
 export const hnDue = (state, profile, now) => Boolean(profile.search && profile.search.role && profile.hn !== false && (!state.hn || !state.hn.lastAt || (state.hn.remaining || 0) > 0 || now - Date.parse(state.hn.lastAt) >= INTERVAL_MS[frequencyOf(profile)] - 4 * 3600000));

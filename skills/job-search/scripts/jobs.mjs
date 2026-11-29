@@ -1010,6 +1010,7 @@ const commands = {
     if (flags.where !== undefined && !['employer', 'site', 'ask'].includes(flags.where)) return out({ error: 'where must be employer, site or ask' }, 2);
     if (!['attended', 'auto_no_new', 'auto_write', 'fill_only', 'open_only'].includes(flags.mode || 'attended')) return out({ error: 'mode must be attended, auto_no_new, auto_write, fill_only or open_only' }, 2);
     if (flags.frequency && !FREQUENCIES.includes(flags.frequency)) return out({ error: 'frequency must be daily, twice_daily or weekly' }, 2);
+    if (flags.freelance !== undefined && !['off', 'also', 'only'].includes(flags.freelance)) return out({ error: 'freelance must be off, also or only' }, 2);
     const mode = flags.mode || 'attended';
     const frequency = flags.frequency || 'daily';
     // No answer to the count means no limit: nothing is recorded. A catch-up and a daily number are one rule.
@@ -1027,20 +1028,23 @@ const commands = {
     }
     // No answer to where means the employer's site, recorded as the person's own setting.
     const where = flags.where || 'employer';
-    writeJsonAtomic(profileFile(), { ...profile, applyMode: mode, frequency, frequencySource: 'person', apply: { where, source: 'person' } });
+    const nextProfile = { ...profile, applyMode: mode, frequency, frequencySource: 'person', apply: { where, source: 'person' }, ...(flags.freelance !== undefined ? { freelance: flags.freelance } : {}) };
+    writeJsonAtomic(profileFile(), nextProfile);
     const now = new Date().toISOString();
     // The referral question is a plain message, never part of the question call: asked once at the start in every mode, and again only
     // for an auto mode while the list is still unanswered.
-    const askReferral = !referralListAnswered(profile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
+    const askReferral = !referralListAnswered(nextProfile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
+    const askFreelance = nextProfile.freelance === undefined;
     updateState((s) => {
       s.start = { ...(s.start || {}), modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);
+    const freelanceStep = askFreelance ? 'ask whether they also want freelance and contract work searched (J ask freelance -> J freelance set off|also|only), ' : '';
     const next = ['attended', 'fill_only', 'open_only'].includes(mode)
-      ? 'Do not stop after recording start choices: send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.'
-      : 'Do not stop after recording start choices: show the unattended rules back for consent, send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.';
-    return out({ recorded: { mode, frequency, positions, where }, ...(askReferral ? { referral: qs.referralQuestion().plain } : {}), reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
+      ? `Do not stop after recording start choices: ${freelanceStep}send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`
+      : `Do not stop after recording start choices: ${freelanceStep}show the unattended rules back for consent, send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`;
+    return out({ recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, ...(askFreelance ? { askFreelance: qs.freelanceQuestion() } : {}), ...(askReferral ? { referral: qs.referralQuestion().plain } : {}), reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
   },
   // The payload for Claude Code's question tool, so the questions are asked as choices, never as a list in prose.
   async ask([kind], flags) {
@@ -1082,8 +1086,8 @@ const commands = {
       return out(qs.appliedQuestion(job));
     }
     if (kind === 'eeo') return out({ error: 'EEO is never a choice question and never goes through the question tool: ask the plain question J eeo question --key <job> prints, then save the answer with J eeo set' }, 2);
-    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), tenjin: () => qs.tenjinAsk(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
-    if (!make) return out({ error: 'ask start | auto | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | tenjin --json {line,status} | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
+    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), tenjin: () => qs.tenjinAsk(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
+    if (!make) return out({ error: 'ask start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | tenjin --json {line,status} | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
     if (p.plain) return out(p); // a plain question: ask it in words, with the guess in its text
@@ -1094,6 +1098,13 @@ const commands = {
     if (sub !== 'set' || !FREQUENCIES.includes(f)) return out({ error: 'frequency set daily|twice_daily|weekly' }, 2);
     writeJsonAtomic(profileFile(), { ...readProfile(), frequency: f, frequencySource: 'person' });
     return out({ frequency: f });
+  },
+  async freelance([sub, v]) {
+    if (!sub || sub === 'get') return out({ freelance: readProfile().freelance || 'off' });
+    if (sub !== 'set' || !['off', 'also', 'only'].includes(v)) return out({ error: 'freelance get | set off|also|only' }, 2);
+    ensureDir(stateDir());
+    writeJsonAtomic(profileFile(), { ...readProfile(), freelance: v });
+    return out({ freelance: v, next: v === 'off' ? 'regular job search only' : 'freelance and contract search enabled (finding only; never auto-applies on freelance marketplaces)' });
   },
   // A form fact the person gave: kept in the profile, and the jobs that waited for it go back in the queue.
   // A routed need whose service changed its input or its answer: the request, then the agent's mapping (data), checked against the saved answer.

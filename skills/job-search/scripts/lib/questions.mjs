@@ -86,6 +86,17 @@ export function autoModeQuestion({ chromeOff = false } = {}) {
   ], { chromeOff, needs: ['Auto apply', 'Fully auto'] })] };
 }
 
+// Optional freelance/contract search track: same search settings and cadence, finding only (never auto-applies on ban-risk marketplaces).
+export function freelanceQuestion() {
+  return {
+    questions: [q('Freelance', 'Should I also search for freelance and contract work?', [
+      { label: 'Regular roles only (Recommended)', description: 'Search regular job postings only.' },
+      { label: 'Yes, also search freelance', description: 'Find freelance and contract work alongside regular jobs, using the same settings. Never auto-applies on freelance marketplaces.' },
+      { label: 'Freelance & contract only', description: 'Find freelance, contract and fractional gigs only, using the same settings. Never auto-applies on freelance marketplaces.' },
+    ])],
+  };
+}
+
 // The role, place or remote, only when the resume really leaves it open: the guess first, the next best second.
 export function resumeChoiceQuestion({ header, question, guess, next, source = 'resume' }) {
   const from = source === 'LinkedIn' ? 'LinkedIn' : 'resume';

@@ -23,11 +23,23 @@ const SEARCH_KINDS = ['job_postings', 'x_hiring_posts'];
 export function roundNeeds(profile, state, now, round) {
   const since = state.routed && state.routed.lastSearchAt ? new Date(Math.max(Date.parse(state.routed.lastSearchAt) - 86400000, now - 14 * 86400000)) : new Date(now - 14 * 86400000);
   const days = Math.max(1, Math.ceil((now - since.getTime()) / 86400000));
+  const fl = profile.freelance || 'off';
   const base = { role: profile.search.role, place: profile.search.place || '', remote: profile.search.remote === true, since: since.toISOString().slice(0, 10), variant: variantFor(profile, round), round };
-  const searchNeeds = SEARCH_KINDS.map((kind) => ({ kind, text: needText(kind, { ...base, days }), fields: { ...base, days: Math.min(days, 14), role: base.variant || base.role }, query: base }));
+  const roleWord = base.variant || base.role;
+  const freelanceNeeds = SEARCH_KINDS.map((kind) => ({
+    kind,
+    text: needText(kind, { ...base, days, role: `freelance or contract ${roleWord}` }),
+    fields: { ...base, days: Math.min(days, 14), role: roleWord, freelance: true },
+    query: base,
+  }));
+  if (fl === 'only') {
+    const web = { kind: 'web_search', tool: 'exa-search', text: null, fields: { ...base, role: `freelance contract ${roleWord}` }, query: base };
+    return [...freelanceNeeds, web];
+  }
+  const searchNeeds = SEARCH_KINDS.map((kind) => ({ kind, text: needText(kind, { ...base, days }), fields: { ...base, days: Math.min(days, 14), role: roleWord }, query: base }));
   // The board search is one need per round, run through the catalog's search tool by id (no `{query}` route, no seller named).
-  const web = { kind: 'web_search', tool: 'exa-search', text: null, fields: { ...base, role: base.variant || base.role }, query: base };
-  return [...searchNeeds, web];
+  const web = { kind: 'web_search', tool: 'exa-search', text: null, fields: { ...base, role: roleWord }, query: base };
+  return fl === 'also' && round === 0 ? [...searchNeeds, ...freelanceNeeds, web] : [...searchNeeds, web];
 }
 
 // Needs for one job: the employer's careers page for a reviewed job with no employer posting, and the people search for a

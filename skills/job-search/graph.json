@@ -33,7 +33,15 @@
     "ycombinator.com",
     "workatastartup.com",
     "x.com",
-    "twitter.com"
+    "twitter.com",
+    "reddit.com",
+    "upwork.com",
+    "fiverr.com",
+    "freelancer.com",
+    "toptal.com",
+    "contra.com",
+    "guru.com",
+    "peopleperhour.com"
   ],
   "events": {
     "windowDays": 60,

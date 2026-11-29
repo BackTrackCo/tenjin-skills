@@ -79,7 +79,7 @@ export function validateIngest(o) {
       for (const k of ['title', 'company', 'city', 'region', 'country', 'snippet', 'author']) if (r[k] !== undefined && typeof r[k] !== 'string') return `${at}: ${k} must be text`;
       if (r.remote !== undefined && typeof r.remote !== 'boolean') return `${at}: remote must be true or false`;
       if (r.postedAt !== undefined && r.postedAt !== null && (!isStr(r.postedAt) || Number.isNaN(Date.parse(r.postedAt)))) return `${at}: postedAt must be a date or null`;
-      if (!resultKind(r.url).board && !resultKind(r.url).x && !(isStr(r.title) && isStr(r.company))) return `${at}: a result that is not a board link or an X post needs title and company`;
+      if (!resultKind(r.url).board && !resultKind(r.url).x && !resultKind(r.url).reddit && !(isStr(r.title) && isStr(r.company))) return `${at}: a result that is not a board link or an X/Reddit post needs title and company`;
     }
     return null;
   }
@@ -127,7 +127,7 @@ export function validateIngest(o) {
 // platform results. A result that is none of those and has no title and company from the model cannot be used and is dropped.
 export function normalizeWeb(o) {
   if (!o || o.need !== 'web_search' || !Array.isArray(o.raw)) return o;
-  const rank = (r) => { const k = resultKind(r.url); return k.board ? 0 : k.x ? 1 : 2; };
+  const rank = (r) => { const k = resultKind(r.url); return k.board ? 0 : (k.x || k.reddit) ? 1 : 2; };
   const all = flattenRaw(o.raw);
   const usable = all.filter((r) => rank(r) < 2 || (isStr(r.title) && isStr(r.company)));
   return { ...o, results: usable.sort((a, b) => rank(a) - rank(b)), droppedRaw: all.length - usable.length };
@@ -141,7 +141,7 @@ export function resultKind(url) {
     host = new URL(url).hostname.toLowerCase();
   } catch {}
   const board = boardTarget([{ url }]);
-  return { board, x: /(^|\.)(x|twitter)\.com$/.test(host), platform: isNeverAutomated(url) };
+  return { board, x: /(^|\.)(x|twitter)\.com$/.test(host), reddit: /(^|\.)reddit\.com$/.test(host), platform: isNeverAutomated(url) };
 }
 
 const salaryText = (s) => (s ? `${s.min ?? ''}-${s.max ?? ''} ${s.currency}/${s.period}` : null);
@@ -321,10 +321,10 @@ async function webPostings(results, getBoard, state) {
   const known = new Set((state.posts || []).map((p) => p.url));
   for (const r of results) {
     const k = resultKind(r.url);
-    if (k.x) {
+    if (k.x || k.reddit) {
       if (!known.has(r.url) && !postSeen(state, { url: r.url, text: String(r.snippet || r.title || '').slice(0, 1000) })) {
         known.add(r.url);
-        out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text: String(r.snippet || r.title || '').slice(0, 1000), status: 'new', source: 'x' });
+        out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text: String(r.snippet || r.title || '').slice(0, 1000), status: 'new', source: k.x ? 'x' : 'reddit' });
       }
       continue;
     }

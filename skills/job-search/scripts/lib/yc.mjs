@@ -94,7 +94,7 @@ export function toPosting(j, website) {
   return { title: j.title, employer: j.company, employerWebsite: website || null, city: /^remote/i.test(first) ? '' : first, region: '', country: '', employmentType: j.type || '', remote: /\bremote\b/i.test(j.location), postedAt: null, salary: null, applyLinks: [{ url, publisher: 'Y Combinator' }], description: '', sourceUrl: url };
 }
 
-export const ycDue = (state, profile, now) => Boolean(profile.search && profile.search.role && profile.yc !== false && ycRoleSlug(profile) && (!state.yc || !state.yc.lastAt || (state.yc.remaining || 0) > 0 || now - Date.parse(state.yc.lastAt) >= INTERVAL_MS[frequencyOf(profile)] - 4 * 3600000));
+export const ycDue = (state, profile, now) => Boolean(profile.search && profile.search.role && profile.yc !== false && profile.freelance !== 'only' && ycRoleSlug(profile) && (!state.yc || !state.yc.lastAt || (state.yc.remaining || 0) > 0 || now - Date.parse(state.yc.lastAt) >= INTERVAL_MS[frequencyOf(profile)] - 4 * 3600000));
 
 // One run. One request at a time with the fixed pace between them; a page that fails or changes
 // shape is skipped with one line, never retried; the time budget leaves the rest for the next run.

@@ -33,7 +33,7 @@ export const linkedinOf = (links) => (links || []).map((l) => (typeof l === 'str
 // The job sites: the never-automated sites where a job can be applied to. A job's link on one is shown and opened in the
 // person's own browser for them; the skill does nothing on the page. One link per site, in the order the job's links came
 // (the site it was found on first).
-const JOB_SITES = [['linkedin.com', 'LinkedIn'], ['indeed.com', 'Indeed'], ['glassdoor.com', 'Glassdoor'], ['ziprecruiter.com', 'ZipRecruiter'], ['monster.com', 'Monster'], ['simplyhired.com', 'SimplyHired'], ['careerbuilder.com', 'CareerBuilder'], ['dice.com', 'Dice'], ['wellfound.com', 'Wellfound']];
+const JOB_SITES = [['linkedin.com', 'LinkedIn'], ['indeed.com', 'Indeed'], ['glassdoor.com', 'Glassdoor'], ['ziprecruiter.com', 'ZipRecruiter'], ['monster.com', 'Monster'], ['simplyhired.com', 'SimplyHired'], ['careerbuilder.com', 'CareerBuilder'], ['dice.com', 'Dice'], ['wellfound.com', 'Wellfound'], ['upwork.com', 'Upwork'], ['fiverr.com', 'Fiverr'], ['freelancer.com', 'Freelancer'], ['toptal.com', 'Toptal'], ['contra.com', 'Contra'], ['guru.com', 'Guru'], ['peopleperhour.com', 'PeoplePerHour']];
 export function jobSiteOf(url) {
   let u;
   try {

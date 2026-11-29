@@ -15,9 +15,9 @@ Input: up to 20 jobs from `J work` (title, company, place, description excerpt, 
   Every dropped job and its reason appear in the report.
 - **Warnings (never drop for these):**
   - Layoff or hiring freeze in the last 3 months (one free web search per job, only for jobs that pass review).
-  - Stealth or unnamed company, recruiter post, contract role, or vague responsibilities.
+  - Stealth or unnamed company, recruiter post, contract role (only warn when `profile.freelance` is off/unset), or vague responsibilities.
   - Keep `"not confirmed open"` on any job not listed on an employer board; never remove it.
-- **X hiring posts:** keep as a job only when there is an employer, a role and an apply link on an allowed host; otherwise drop.
+- **X, HN & Reddit hiring posts:** keep as a job when there is an employer, a role and an apply link on an allowed host; when there is no employer ATS link (especially freelance/contract client posts asking for a DM or email), keep genuine hiring asks as a reach-out `lead` ("People hiring") instead of dropping them.
 
 ## Output
 

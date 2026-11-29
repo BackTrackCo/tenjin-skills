@@ -9,9 +9,10 @@ const shortPlace = (place) => {
   return w.length >= 2 && w.length <= 4 ? w.map((x) => x[0].toUpperCase()).join('') : null;
 };
 
-export function mapper({ role, place, since }) {
+export function mapper({ role, place, since, freelance }) {
   const where = place ? ` ("${place}"${shortPlace(place) ? ` OR ${shortPlace(place)}` : ''})` : '';
-  return { query: `hiring "${role}"${where}${since ? ` since:${since}` : ''}`, sort: 'latest' };
+  const head = freelance === true ? `("looking for" OR hiring) (freelance OR contract) "${role}"` : `hiring "${role}"`;
+  return { query: `${head}${where}${since ? ` since:${since}` : ''}`, sort: 'latest' };
 }
 
 const str = (v) => (typeof v === 'string' ? v : '');
