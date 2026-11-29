@@ -4,6 +4,7 @@ import { loadOverlay } from './overlay.mjs';
 import { reviewItems, searchItems, searchStep } from './search.mjs';
 import { approveItems, openItems, writeItems } from './outreach.mjs';
 import { runIdentityReads } from './routed.mjs';
+import { runThreadReads } from './threads.mjs';
 import { needVariants } from './queryset.mjs';
 import { emailItems } from './email-items.mjs';
 import { followUpItems } from './followup.mjs';
@@ -20,9 +21,10 @@ registerStep('search', ({ profile, now, fetchImpl, routerClient }) => searchStep
 registerCollector(writeItems);
 registerCollector(approveItems);
 registerCollector(openItems);
-// The profile reads of kept leads run in code once a search round is over, with Tenjin ready.
-registerStep('reads', async ({ routerClient, now }) => {
+// The profile reads and kept-thread comment reads run in code once review keeps leads.
+registerStep('reads', async ({ profile, routerClient, fetchImpl, now }) => {
   if (loadState().tenjin.status === 'ready') await runIdentityReads({ client: routerClient, now });
+  await runThreadReads({ profile, overlay: loadOverlay(), fetch: fetchImpl, client: routerClient, now });
 });
 registerCollector(emailItems);
 registerCollector(followUpItems);

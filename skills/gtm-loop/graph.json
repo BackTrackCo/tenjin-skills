@@ -163,7 +163,8 @@
   ],
   "sweep": {
     "defaultHour": 7,
-    "maxDaysBack": 14
+    "maxDaysBack": 14,
+    "firstRoundDays": 90
   },
   "reviewBatch": 25,
   "followUp": {
@@ -287,6 +288,12 @@
         "subreddits"
       ]
     },
+    "reddit_thread": {
+      "text": "Read the public Reddit thread and its comments at {url}. Return the comments with each comment's URL, text, author and date.",
+      "fields": [
+        "url"
+      ]
+    },
     "linkedin_posts": {
       "text": "Search recent public LinkedIn posts for the keywords: {query}. Return each post's URL, text, author and date. Posts since {since}.",
       "fields": [
@@ -368,6 +375,9 @@
       },
       "reddit_posts": {
         "estimateCents": 1.2
+      },
+      "reddit_thread": {
+        "estimateCents": 0.6
       },
       "linkedin_posts": {
         "estimateCents": 0.3

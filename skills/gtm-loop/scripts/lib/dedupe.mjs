@@ -167,6 +167,29 @@ export function contactProblem(state, personKey, { followUp = null, now = Date.n
 
 // ---- leads ----------------------------------------------------------------------------------------------------------
 const POST_TEXT = 1000;
+export function textNorm(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/(?:^|\s)(?:@|u\/|r\/)[\w-]+/gi, ' ')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+export function textFingerprint(text) {
+  const n = textNorm(text);
+  if (n.length < 40 || n.split(' ').length < 7) return null;
+  return sha(`text:${n}`).slice(0, 16);
+}
+export function isCrossPostText(aText, bText) {
+  const a = textNorm(aText);
+  const b = textNorm(bText);
+  if (a.length < 40 || b.length < 40) return false;
+  if (a.split(' ').length < 7 || b.split(' ').length < 7) return false;
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 60 && long.includes(short);
+}
 export const excludedBy = (rules, lead, person) => {
   const text = lower(`${lead.text} ${lead.author}`);
   for (const r of rules || []) {
@@ -192,27 +215,41 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
   let repeated = 0;
   const mine = ownHandles(profile);
   const iso = new Date(now).toISOString();
+  const findDuplicate = (key, postText) => {
+    if (state.leads[key]) return state.leads[key];
+    const fp = textFingerprint(postText);
+    if (!fp) return null;
+    return Object.values(state.leads).find((l) => l && l.kind === 'post' && ((l.textFp && l.textFp === fp) || isCrossPostText(l.text, postText))) || null;
+  };
   for (const post of posts) {
     const key = normalizeUrl(post.url);
     const facts = postFacts(post);
     const ids = identitiesOf(post);
-    const existing = state.leads[key];
+    const existing = findDuplicate(key, post.text);
     if (existing) {
       repeated++;
       existing.lastSeen = iso;
       if (phrase && !(existing.phrases || []).includes(phrase)) existing.phrases = [...(existing.phrases || []), phrase];
-      if (post.sellerUrl && !(existing.alsoAt || []).includes(post.sellerUrl)) existing.alsoAt = [...(existing.alsoAt || []), post.sellerUrl];
+      for (const u of [post.url, post.sellerUrl]) {
+        if (u && u !== existing.url && !(existing.alsoAt || []).includes(u)) existing.alsoAt = [...(existing.alsoAt || []), u];
+      }
       continue;
     }
     if (ids.some((i) => mine.includes(i))) { dropped.push({ url: post.url, reason: 'own_post' }); continue; }
-    // Filters in code, before review: a post that is only links, a web page that is not a discussion, a Reddit post from outside the
-    // offer's subreddits.
+    // Filters in code, before review: a post that is only links, an unmistakable broadcast/promo, a web page that is not a
+    // discussion, a Reddit post from outside the offer's subreddits.
     if (kind === 'post' && linkOnly(post.text)) { dropped.push({ url: post.url, reason: 'link_only' }); continue; }
     if (kind === 'post' && !isAsk(post.text)) { dropped.push({ url: post.url, reason: 'not_an_ask' }); continue; }
     if (kind === 'post' && post.source === 'web' && !isDiscussion(post.url)) { dropped.push({ url: post.url, reason: 'not_discussion' }); continue; }
     if (kind === 'post' && post.source === 'reddit' && subreddits !== null && !subreddits.includes(String(post.subreddit || subredditOf(post.url) || '').toLowerCase())) { dropped.push({ url: post.url, reason: 'outside_subreddits' }); continue; }
     const text = String(post.text || '').slice(0, POST_TEXT);
-    const lead = { key, url: post.url, source: post.source, kind, author: post.author || null, text, postedAt: post.postedAt || null, phrase, phrases: phrase ? [phrase] : [], links: facts.links, emailFromPost: facts.emailFromPost, offerId, status: 'new', v: 1, firstSeen: iso, lastSeen: iso, warnings: [] };
+    const textFp = textFingerprint(text);
+    const lead = {
+      key, url: post.url, source: post.source, kind, author: post.author || null, text, ...(textFp ? { textFp } : {}),
+      postedAt: post.postedAt || null, phrase, phrases: phrase ? [phrase] : [], links: facts.links, emailFromPost: facts.emailFromPost,
+      offerId, status: 'new', v: 1, firstSeen: iso, lastSeen: iso, warnings: [],
+      ...(post.parentLeadKey ? { parentLeadKey: post.parentLeadKey, isComment: true, ...(post.threadContext ? { threadContext: String(post.threadContext).slice(0, 240) } : {}) } : {}),
+    };
     lead.hash = contentHash(lead);
     // The person: one per identity, merged on shared identity. A post with no identity is its own person.
     const person = resolvePerson(state, ids, { seed: key, now: iso, name: post.name || null });

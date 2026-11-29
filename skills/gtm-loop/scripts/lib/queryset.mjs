@@ -1,5 +1,5 @@
 import { offersOf } from './offers.mjs';
-import { checkQuery, SOURCES } from './querycheck.mjs';
+import { checkQueryEntry, normalizeQuerySpec, SOURCES } from './querycheck.mjs';
 
 // A set of queries per offer and source, not one. Each records its author (the person or the model), when it was added, whether it is
 // pinned, whether it is active or retired, and its counts per round (kept in state.queryYield by its label). The person's own query
@@ -10,11 +10,25 @@ export const RETIRE_AFTER_ROUNDS = 2;
 export const KEPT = ['reviewed', 'drafted', 'picked', 'approved', 'contacted', 'replied'];
 export const labelOf = (id) => `query:${id}`;
 
-// Every query of every offer: the person's per-source queries from the profile, then the set in state.
+// Every query of every offer: the person's per-source queries from the profile (string, {text, window?, sort?}, or list),
+// then the set in state.
 export function querySetOf(profile, state) {
   const out = [];
   for (const o of offersOf(profile)) {
-    for (const [src, text] of Object.entries(o.queries || {})) out.push({ id: `${o.id}:${src}`, offerId: o.id, source: src, text, author: 'person', addedAt: null, pinned: true, status: 'active', fromProfile: true });
+    for (const [src, raw] of Object.entries(o.queries || {})) {
+      const list = Array.isArray(raw) ? raw : [raw];
+      list.forEach((item, idx) => {
+        const spec = normalizeQuerySpec(item);
+        if (!spec || !spec.text) return;
+        const id = idx === 0 ? `${o.id}:${src}` : `${o.id}:${src}:p${idx + 1}`;
+        out.push({
+          id, offerId: o.id, source: src, text: spec.text,
+          ...(spec.window ? { window: spec.window } : {}),
+          ...(spec.sort ? { sort: spec.sort } : {}),
+          author: 'person', addedAt: null, pinned: true, status: 'active', fromProfile: true,
+        });
+      });
+    }
   }
   const offerIds = new Set(offersOf(profile).map((o) => o.id));
   for (const q of Object.values((state && state.queries) || {})) if (offerIds.has(q.offerId)) out.push({ ...q, fromProfile: false });
@@ -34,19 +48,26 @@ export function outcomeOf(state, label) {
   };
 }
 
-export function addQuery(state, profile, { offerId, source, text, author = 'model', pinned = false, now = Date.now() }) {
+export function addQuery(state, profile, { offerId, source, text, window = null, sort = null, author = 'model', pinned = false, now = Date.now() }) {
   const offer = offersOf(profile).find((o) => o.id === offerId);
   if (!offer) throw new Error(`no offer with id ${offerId}`);
   if (!SOURCES.includes(source)) throw new Error(`source is one of ${SOURCES.join(', ')}`);
   if (!['model', 'person'].includes(author)) throw new Error('author is model or person');
-  const bad = checkQuery(source, text, offer);
+  const normWin = window ? String(window).toLowerCase() : null;
+  const normSort = sort ? String(sort).toLowerCase() : null;
+  const bad = checkQueryEntry(source, { text, window: normWin, sort: normSort }, offer);
   if (bad.length) throw new Error(`refused, rewrite: ${bad.join('; ')}`);
   const all = querySetOf(profile, state);
-  if (all.some((q) => q.offerId === offerId && q.source === source && q.text.trim().toLowerCase() === text.trim().toLowerCase() && q.status === 'active')) throw new Error('that query is already in the set');
+  if (all.some((q) => q.offerId === offerId && q.source === source && q.text.trim().toLowerCase() === text.trim().toLowerCase() && (q.window || null) === normWin && (q.sort || null) === normSort && q.status === 'active')) throw new Error('that query is already in the set');
   state.queries ||= {};
   state.queryCounter = (state.queryCounter || 0) + 1;
   const id = `${offerId}:${source}:${state.queryCounter}`;
-  state.queries[id] = { id, offerId, source, text: text.trim(), author, addedAt: new Date(now).toISOString(), pinned: Boolean(pinned) || author === 'person', status: 'active', addedRound: (state.rounds || []).length };
+  state.queries[id] = {
+    id, offerId, source, text: text.trim(),
+    ...(normWin ? { window: normWin } : {}),
+    ...(normSort ? { sort: normSort } : {}),
+    author, addedAt: new Date(now).toISOString(), pinned: Boolean(pinned) || author === 'person', status: 'active', addedRound: (state.rounds || []).length,
+  };
   return state.queries[id];
 }
 
@@ -116,7 +137,7 @@ export function queriesTable(state, profile) {
     queries: rows.filter((q) => q.offerId === o.id).map((q) => {
       const y = (state.queryYield || {})[labelOf(q.id)] || {};
       const oc = outcomeOf(state, labelOf(q.id));
-      return { id: q.id, source: q.source, text: q.text, author: q.author, addedAt: q.addedAt, pinned: q.pinned, status: q.status, retiredWhy: q.retiredWhy || null, rounds: y.rounds || 0, results: y.found || 0, passed: y.passed || {}, toReview: oc.toReview, kept: oc.kept, sent: oc.sent, replied: oc.replied, perRound: (y.history || []).slice(-5) };
+      return { id: q.id, source: q.source, text: q.text, ...(q.window ? { window: q.window } : {}), ...(q.sort ? { sort: q.sort } : {}), author: q.author, addedAt: q.addedAt, pinned: q.pinned, status: q.status, retiredWhy: q.retiredWhy || null, rounds: y.rounds || 0, results: y.found || 0, passed: y.passed || {}, toReview: oc.toReview, kept: oc.kept, sent: oc.sent, replied: oc.replied, perRound: (y.history || []).slice(-5) };
     }),
   }));
 }

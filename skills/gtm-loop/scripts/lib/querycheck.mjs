@@ -5,6 +5,8 @@
 // the web search (plain text, no operators), LinkedIn and Hacker News (key words).
 export const SOURCES = ['x', 'reddit', 'linkedin', 'web', 'hn'];
 export const LIMITS = { x: 400, reddit: 300, web: 400, linkedin: 200, hn: 100 };
+export const WINDOWS = ['day', 'week', 'month', 'year', 'all'];
+export const SORTS = { x: ['top', 'latest'], reddit: ['relevance', 'new', 'top', 'hot', 'comments'] };
 const MAX_WORDS = { linkedin: 8, hn: 6 };
 const words = (t) => String(t).trim().split(/\s+/).filter(Boolean);
 
@@ -60,11 +62,49 @@ export function checkQuery(source, text, offer = {}) {
   return [...new Set(bad)];
 }
 
-// Every stored query of an offer, checked against that offer. `queries` is {source: text}.
+// Normalize a stored query spec: string or {text, window?, sort?}.
+export function normalizeQuerySpec(raw) {
+  if (typeof raw === 'string') return { text: raw };
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return {
+      text: typeof raw.text === 'string' ? raw.text : '',
+      ...(raw.window !== undefined && raw.window !== null && raw.window !== '' ? { window: String(raw.window).toLowerCase() } : {}),
+      ...(raw.sort !== undefined && raw.sort !== null && raw.sort !== '' ? { sort: String(raw.sort).toLowerCase() } : {}),
+    };
+  }
+  return null;
+}
+
+export function checkQueryOptions(source, { window = null, sort = null } = {}) {
+  const bad = [];
+  if (window !== undefined && window !== null && window !== '') {
+    const w = String(window).toLowerCase();
+    if (!WINDOWS.includes(w)) bad.push(`window must be one of ${WINDOWS.join(', ')}`);
+  }
+  if (sort !== undefined && sort !== null && sort !== '') {
+    const s = String(sort).toLowerCase();
+    const allowed = SORTS[source];
+    if (!allowed) bad.push(`${source} does not support a sort option`);
+    else if (!allowed.includes(s)) bad.push(`${source} sort must be one of ${allowed.join(', ')}`);
+  }
+  return bad;
+}
+
+export function checkQueryEntry(source, raw, offer = {}) {
+  const spec = normalizeQuerySpec(raw);
+  if (!spec) return ['query must be text or {text, window?, sort?}'];
+  return [...new Set([...checkQuery(source, spec.text, offer), ...checkQueryOptions(source, spec)])];
+}
+
+// Every stored query of an offer, checked against that offer. `queries` is {source: text | {text, window?, sort?} | Array}.
 export function checkQueries(queries, offer) {
   const bad = [];
   if (queries === undefined || queries === null) return bad;
-  if (typeof queries !== 'object' || Array.isArray(queries)) return ['queries is an object of source to text'];
-  for (const [src, text] of Object.entries(queries)) for (const b of checkQuery(src, text, offer)) bad.push(`${src}: ${b}`);
+  if (typeof queries !== 'object' || Array.isArray(queries)) return ['queries is an object of source to query or list of queries'];
+  for (const [src, raw] of Object.entries(queries)) {
+    const list = Array.isArray(raw) ? raw : [raw];
+    if (Array.isArray(raw) && !raw.length) { bad.push(`${src}: query list is empty`); continue; }
+    for (const item of list) for (const b of checkQueryEntry(src, item, offer)) bad.push(`${src}: ${b}`);
+  }
   return bad;
 }

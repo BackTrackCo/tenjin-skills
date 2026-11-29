@@ -370,7 +370,11 @@ export function pruneResults(state = {}, now = Date.now(), { maxAgeDays = 14, di
   return { removed };
 }
 
+const SEARCH_KINDS = new Set(['x_posts', 'reddit_posts', 'linkedin_posts', 'web_research']);
+const isPaid404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\b404\b/.test(`${r.status} ${r.reason}`) || r.status === 'not_found'));
+
 // A whole round: serialized across sibling processes on the shared wallet channel, one process, needs one at a time, then shutdown.
+// Once a paid search kind answers 404, later needs of that same kind in the same round are held without paying again.
 export async function runRound(needs, { client = new RouterClient(), save, onResult = null, lock } = {}) {
   if (!needs.length) return [];
   try {
@@ -385,8 +389,15 @@ export async function runRound(needs, { client = new RouterClient(), save, onRes
         return failed;
       }
       try {
+        const paid404Kinds = new Set();
         for (const need of needs) {
-          const r = await runNeed(client, need, { save });
+          let r;
+          if (SEARCH_KINDS.has(need.kind) && paid404Kinds.has(need.kind)) {
+            r = held(need, 'paid_404', `${need.kind} already answered 404 in this round; held without paying again`);
+          } else {
+            r = await runNeed(client, need, { save });
+            if (SEARCH_KINDS.has(need.kind) && isPaid404(r)) paid404Kinds.add(need.kind);
+          }
           out.push(r);
           if (onResult) await onResult(need, r); // the caller keeps a paid result at once, before the next need is started
         }

@@ -1,9 +1,9 @@
 import { RouterClient, runRound } from './router.mjs';
 import { loadState, updateState } from './store.mjs';
 import { offersOf } from './offers.mjs';
-import { checkQuery } from './querycheck.mjs';
+import { checkQueryEntry, normalizeQuerySpec } from './querycheck.mjs';
 import { addPosts } from './dedupe.mjs';
-import { fillNeed, sinceOf, recordHeld, clearHeld, queryLabel, FUNNEL_DROPS } from './routed.mjs';
+import { fillNeed, sinceOf, windowSince, recordHeld, clearHeld, queryLabel, FUNNEL_DROPS, is404, recordPaid404 } from './routed.mjs';
 import { searchHn } from './hn.mjs';
 import { centsOf } from './prices.mjs';
 import { subredditOf } from './queries.mjs';
@@ -12,6 +12,7 @@ import { subredditOf } from './queries.mjs';
 // results came back, how many pass each code filter and three short sample lines (cut short, with no handles and no links), and what the
 // test cost. No lead is stored. The model rewrites a query that returns 0 or only noise and tests again; the person stops when satisfied.
 const KIND = { x: 'x_posts', reddit: 'reddit_posts', linkedin: 'linkedin_posts', web: 'web_research' };
+const WIN_DAYS = { day: 1, week: 7, month: 30, year: 365 };
 const clip = (t) => String(t).replace(/https?:\/\/\S+/g, ' ').replace(/@\w+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
 
 // What the filters do to a set of posts, on a copy of the state: nothing is stored.
@@ -24,12 +25,32 @@ export function funnelOf(state, posts, { profile, overlay, offerId, subreddits, 
   return { sentToReview: r.added.length, dropped, samples: r.added.slice(0, 3).map((k) => clip(copy.leads[k].text)) };
 }
 
-function buildNeed(offer, source, text, since) {
+function buildNeed(offer, source, spec, since, now) {
   const kind = KIND[source];
-  const base = { since, offerId: offer.id, phrase: queryLabel(offer.id, source), query: text };
+  const base = {
+    since: windowSince(spec.window, since, now),
+    offerId: offer.id,
+    phrase: queryLabel(offer.id, source),
+    query: spec.text,
+    ...(spec.window ? { window: spec.window } : {}),
+    ...(spec.sort ? { sort: spec.sort } : {}),
+  };
   return kind === 'reddit_posts'
     ? fillNeed(kind, { ...base, subreddits: offer.subreddits.join(', ') })
     : fillNeed(kind, { ...base, ...(kind === 'web_research' ? { mode: 'discussion' } : {}) });
+}
+
+function storedSpec(offer, source) {
+  const raw = (offer.queries || {})[source];
+  if (raw === undefined || raw === null) return null;
+  return normalizeQuerySpec(Array.isArray(raw) ? raw[0] : raw);
+}
+
+function hnSinceTs(spec, fallbackSince, now) {
+  if (!spec.window) return Date.parse(fallbackSince) / 1000;
+  const w = String(spec.window).toLowerCase();
+  if (w === 'all') return 0;
+  return w in WIN_DAYS ? (now - WIN_DAYS[w] * 86400000) / 1000 : Date.parse(fallbackSince) / 1000;
 }
 
 function finalizeResult({ profile, overlay, offer, source, text, posts, cost, droppedOld, now }) {
@@ -40,27 +61,30 @@ function finalizeResult({ profile, overlay, offer, source, text, posts, cost, dr
   return { ran: true, ok: true, source, offer: offer.id, returned: posts.length + droppedOld, passFilters: f.sentToReview, dropped: f.dropped, outsideList: outside, samples: f.samples, cost, cents: cost === 'free' ? 0 : centsOf(cost), verdict: posts.length + droppedOld === 0 ? 'empty: rewrite it (looser: fewer words, fewer operators)' : f.sentToReview === 0 ? 'only noise: every result dropped by a filter; rewrite it' : 'results pass the filters' };
 }
 
-export async function testQuery({ profile, overlay, offerId, source, query = null, client = new RouterClient(), fetch = globalThis.fetch, now = Date.now(), save, lock }) {
+export async function testQuery({ profile, overlay, offerId, source, query = null, window = null, sort = null, client = new RouterClient(), fetch = globalThis.fetch, now = Date.now(), save, lock }) {
   const offer = offersOf(profile).find((o) => o.id === offerId);
   if (!offer) throw new Error(`no offer with id ${offerId}`);
-  const text = query === null ? offer.queries[source] : query;
-  if (!text) throw new Error(`the offer has no stored ${source} query: write one first (G queries set)`);
-  const bad = checkQuery(source, text, offer);
+  const stored = storedSpec(offer, source);
+  const spec = query === null
+    ? stored && { ...stored, ...(window ? { window } : {}), ...(sort ? { sort } : {}) }
+    : normalizeQuerySpec({ text: query, ...(window ? { window } : {}), ...(sort ? { sort } : {}) });
+  if (!spec || !spec.text) throw new Error(`the offer has no stored ${source} query: write one first (G queries set)`);
+  const bad = checkQueryEntry(source, spec, offer);
   if (bad.length) return { ran: false, refused: bad };
   const state = loadState();
   const since = sinceOf(state, now);
   if (source === 'hn') {
-    const posts = await searchHn({ fetch, phrase: text, query: text, sinceTs: Date.parse(since) / 1000 });
-    return finalizeResult({ profile, overlay, offer, source, text, posts, cost: 'free', droppedOld: 0, now });
+    const posts = await searchHn({ fetch, phrase: spec.text, query: spec.text, sinceTs: hnSinceTs(spec, since, now) });
+    return finalizeResult({ profile, overlay, offer, source, text: spec.text, posts, cost: 'free', droppedOld: 0, now });
   }
-  const need = buildNeed(offer, source, text, since);
+  const need = buildNeed(offer, source, spec, since, now);
   const [r] = await runRound([need], { client, save, lock });
   if (!r.ok) {
-    updateState((s) => recordHeld(s, need, r));
-    return { ran: true, ok: false, status: r.status, reason: r.reason, cost: null };
+    updateState((s) => (is404(r) ? recordPaid404(s, need, r, now) : recordHeld(s, need, r)));
+    return { ran: true, ok: false, status: is404(r) ? 'paid_404' : r.status, reason: r.reason, cost: null };
   }
   updateState((s) => { clearHeld(s, need); s.spend.push({ at: new Date(now).toISOString(), kind: 'query_test', cents: centsOf(r.cost), cost: r.cost, leads: 0 }); });
-  return finalizeResult({ profile, overlay, offer, source, text, posts: r.ingest.posts, cost: r.cost, droppedOld: r.ingest.droppedOld || 0, now });
+  return finalizeResult({ profile, overlay, offer, source, text: spec.text, posts: r.ingest.posts, cost: r.cost, droppedOld: r.ingest.droppedOld || 0, now });
 }
 
 // Batch test: runs all valid paid queries sequentially through ONE `tenjin mcp` process, so setup never spawns
@@ -77,15 +101,18 @@ export async function testQueries({ profile, overlay, items, client = new Router
     const offer = offers.find((o) => o.id === offerId);
     if (!offer) { results[i] = { ran: false, offer: offerId || null, source: source || null, refused: [`no offer with id ${offerId}`] }; continue; }
     if (!source || !(source === 'hn' || KIND[source])) { results[i] = { ran: false, offer: offer.id, source: source || null, refused: [`unknown source: ${source}`] }; continue; }
-    const text = item.query === undefined || item.query === null ? offer.queries[source] : item.query;
-    if (!text) { results[i] = { ran: false, offer: offer.id, source, refused: [`the offer has no stored ${source} query`] }; continue; }
-    const bad = checkQuery(source, text, offer);
+    const stored = storedSpec(offer, source);
+    const spec = item.query === undefined || item.query === null
+      ? stored && { ...stored, ...(item.window ? { window: item.window } : {}), ...(item.sort ? { sort: item.sort } : {}) }
+      : normalizeQuerySpec({ text: item.query, ...(item.window ? { window: item.window } : {}), ...(item.sort ? { sort: item.sort } : {}) });
+    if (!spec || !spec.text) { results[i] = { ran: false, offer: offer.id, source, refused: [`the offer has no stored ${source} query`] }; continue; }
+    const bad = checkQueryEntry(source, spec, offer);
     if (bad.length) { results[i] = { ran: false, offer: offer.id, source, refused: bad }; continue; }
     if (source === 'hn') {
-      const posts = await searchHn({ fetch, phrase: text, query: text, sinceTs: Date.parse(since) / 1000 });
-      results[i] = finalizeResult({ profile, overlay, offer, source, text, posts, cost: 'free', droppedOld: 0, now });
+      const posts = await searchHn({ fetch, phrase: spec.text, query: spec.text, sinceTs: hnSinceTs(spec, since, now) });
+      results[i] = finalizeResult({ profile, overlay, offer, source, text: spec.text, posts, cost: 'free', droppedOld: 0, now });
     } else {
-      paid.push({ i, offer, source, text, need: buildNeed(offer, source, text, since) });
+      paid.push({ i, offer, source, text: spec.text, need: buildNeed(offer, source, spec, since, now) });
     }
   }
   if (paid.length) {
@@ -94,8 +121,8 @@ export async function testQueries({ profile, overlay, items, client = new Router
       const { i, offer, source, text, need } = paid[k];
       const r = out[k];
       if (!r.ok) {
-        updateState((s) => recordHeld(s, need, r));
-        results[i] = { ran: true, ok: false, offer: offer.id, source, status: r.status, reason: r.reason, cost: null };
+        updateState((s) => (is404(r) ? recordPaid404(s, need, r, now) : recordHeld(s, need, r)));
+        results[i] = { ran: true, ok: false, offer: offer.id, source, status: is404(r) ? 'paid_404' : r.status, reason: r.reason, cost: null };
       } else {
         updateState((s) => { clearHeld(s, need); s.spend.push({ at: new Date(now).toISOString(), kind: 'query_test', cents: centsOf(r.cost), cost: r.cost, leads: 0 }); });
         results[i] = finalizeResult({ profile, overlay, offer, source, text, posts: r.ingest.posts, cost: r.cost, droppedOld: r.ingest.droppedOld || 0, now });

@@ -24,10 +24,14 @@
     "size": "string",
     "country": "string",
     "email": "email",
-    "status": "string"
+    "status": "string",
+    "score": "string",
+    "id": "string"
   },
   "names": {
     "url": ["url", "link", "permalink", "postUrl", "tweetUrl", "href"],
+    "id": ["id", "comment_id", "commentId"],
+    "score": ["score", "ups", "upvotes", "points"],
     "title": ["title", "headline", "name"],
     "text": ["text", "fullText", "full_text", "body", "content", "selftext", "snippet", "summary", "description", "highlights"],
     "author": ["authorUsername", "author", "username", "screenName", "handle", "user"],
@@ -67,10 +71,11 @@
     "place": ["location", "place", "country", "city"]
   },
   "needs": {
-    "x_posts": { "shape": "list", "out": "posts", "source": "x", "fields": ["url", "text", "author", "postedAt", "links"], "required": ["url", "text"], "inputs": ["query", "since", "days"], "loop": "each post: its link, its text, and if present the author handle, the date and the links in it" },
-    "reddit_posts": { "shape": "list", "out": "posts", "source": "reddit", "fields": ["url", "text", "author", "postedAt", "links", "subreddit"], "required": ["url", "text"], "inputs": ["query", "since", "days", "subreddits"], "loop": "each post: its link, its title and body as one text, and if present the author, the date and the subreddit" },
-    "linkedin_posts": { "shape": "list", "out": "posts", "source": "linkedin", "fields": ["url", "text", "author", "authorUrl", "name", "postedAt", "links"], "required": ["url", "text"], "inputs": ["query", "since", "days"], "loop": "each post: its link, its text, and if present the author name, the author profile link and the date" },
-    "web_research": { "shape": "list", "out": "posts", "source": "web", "fields": ["url", "text", "author", "postedAt", "links"], "required": ["url", "text"], "inputs": ["query", "since", "days", "mode", "hosts"], "loop": "each page: its link, its title and a short text as one text, and if present the date" },
+    "x_posts": { "shape": "list", "out": "posts", "source": "x", "fields": ["url", "text", "author", "postedAt", "links"], "required": ["url", "text"], "inputs": ["query", "since", "days", "sort", "window"], "loop": "each post: its link, its text, and if present the author handle, the date and the links in it" },
+    "reddit_posts": { "shape": "list", "out": "posts", "source": "reddit", "fields": ["url", "text", "author", "postedAt", "links", "subreddit"], "required": ["url", "text"], "inputs": ["query", "since", "days", "subreddits", "sort", "window", "timeRange"], "loop": "each post: its link, its title and body as one text, and if present the author, the date and the subreddit" },
+    "reddit_thread": { "shape": "list", "out": "posts", "source": "reddit", "fields": ["url", "id", "text", "author", "postedAt", "links", "score"], "required": ["text"], "minShare": 0.5, "inputs": ["url"], "loop": "each comment in the Reddit thread: its text, and if present its link, id, author, score and date" },
+    "linkedin_posts": { "shape": "list", "out": "posts", "source": "linkedin", "fields": ["url", "text", "author", "authorUrl", "name", "postedAt", "links"], "required": ["url", "text"], "inputs": ["query", "since", "days", "window"], "loop": "each post: its link, its text, and if present the author name, the author profile link and the date" },
+    "web_research": { "shape": "list", "out": "posts", "source": "web", "fields": ["url", "text", "author", "postedAt", "links"], "required": ["url", "text"], "inputs": ["query", "since", "days", "mode", "hosts", "window"], "loop": "each page: its link, its title and a short text as one text, and if present the date" },
     "x_timeline": { "shape": "list", "out": "posts", "source": "x", "fields": ["url", "text", "author", "postedAt", "links"], "required": ["url", "text"], "inputs": ["handle"], "loop": "each post: its link, its text, and if present the date" },
     "linkedin_author_posts": { "shape": "list", "out": "posts", "source": "linkedin", "fields": ["url", "text", "postedAt", "links"], "required": ["url"], "inputs": ["url"], "loop": "each post: its link and its text, and if present the date" },
     "company_list": { "shape": "list", "out": "companies", "fields": ["name", "domain", "linkedinUrl", "size", "country"], "required": ["name", "domain"], "minShare": 0.5, "inputs": ["industry", "size", "place"], "loop": "each company: its name and its web domain, and if present the LinkedIn page, the size and the country" },

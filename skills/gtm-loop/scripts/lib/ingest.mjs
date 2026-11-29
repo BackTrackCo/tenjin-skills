@@ -65,7 +65,13 @@ export const reviewHandout = (state, profile = {}, batchSize = graph().reviewBat
     const l = state.leads[k];
     const o = offerOfLead(profile, l);
     const rules = allRules.filter((r) => !r.offerId || r.offerId === o.id).map((r) => ({ effect: r.effect, value: r.value, words: r.words }));
-    return { key: k, batch: Math.floor(i / batchSize), dated: Boolean(l.postedAt), reply: l.source === 'web' ? 'the person opens the page and answers there' : null, source: l.source, kind: l.kind, author: l.author, postedAt: l.postedAt, text: l.text, phrase: l.phrase, offer: { id: o.id, name: o.name, what: o.what, who: o.who }, channels: channelsFor(l), ...(rules.length ? { rules } : {}) };
+    return {
+      key: k, batch: Math.floor(i / batchSize), dated: Boolean(l.postedAt), reply: l.source === 'web' ? 'the person opens the page and answers there' : null,
+      source: l.source, kind: l.kind, author: l.author, postedAt: l.postedAt, text: l.text, phrase: l.phrase,
+      offer: { id: o.id, name: o.name, what: o.what, who: o.who }, channels: channelsFor(l),
+      ...(l.isComment ? { isComment: true, parentLeadKey: l.parentLeadKey, ...(l.threadContext ? { threadContext: l.threadContext } : {}) } : {}),
+      ...(rules.length ? { rules } : {}),
+    };
   });
 };
 export const batchesOf = (leads) => {
@@ -105,12 +111,22 @@ export function checkReview(obj, state) {
   return bad;
 }
 
+export const MAX_COMMENTERS_PER_THREAD = 2;
+const KEPT_STATUSES = new Set(['reviewed', 'drafted', 'picked', 'approved', 'contacted', 'replied']);
+
 // The review, in code: scores, then the status. Below the person's own min_score a lead is skipped; a post that addresses an agent is
-// stopped. Anyone suppressed or contacted since the lead was found is dropped now (suppression is checked at review).
+// stopped. Anyone suppressed or contacted since the lead was found is dropped now (suppression is checked at review). At most
+// MAX_COMMENTERS_PER_THREAD commenters are kept per thread (highest score wins).
 export function applyReview(state, obj, { overlay = { rules: [] }, now = Date.now() } = {}) {
   const min = ruleValue(overlay, 'min_score');
   const out = { kept: [], skipped: [], stopped: [], suppressed: [] };
-  for (const r of obj.reviews) {
+  const threadKept = {};
+  for (const l of Object.values(state.leads || {})) {
+    if (l && l.parentLeadKey && KEPT_STATUSES.has(l.status)) threadKept[l.parentLeadKey] = (threadKept[l.parentLeadKey] || 0) + 1;
+  }
+  // Order reviews by descending average score so if a batch keeps more than 2 commenters from the same thread, the top 2 win.
+  const ordered = [...obj.reviews].sort((a, b) => ((b.fit + b.intent + b.timing) - (a.fit + a.intent + a.timing)));
+  for (const r of ordered) {
     const lead = state.leads[r.key];
     const problem = contactProblem(state, lead.personKey, { now });
     if (problem) {
@@ -125,11 +141,14 @@ export function applyReview(state, obj, { overlay = { rules: [] }, now = Date.no
       continue;
     }
     applyOp(state, { op: 'rank', key: lead.key, fit: r.fit, intent: r.intent, timing: r.timing, line: r.line, quote: r.quote, channel: r.channel || null });
-    if (!r.keep || (min !== undefined && state.leads[lead.key].scores.avg < Number(min))) {
-      applyOp(state, { op: 'transition', key: lead.key, to: 'skipped', reason: r.keep ? 'below_min_score' : 'not_a_real_ask' });
+    const overThreadCap = Boolean(lead.parentLeadKey && (threadKept[lead.parentLeadKey] || 0) >= MAX_COMMENTERS_PER_THREAD);
+    if (!r.keep || (min !== undefined && state.leads[lead.key].scores.avg < Number(min)) || overThreadCap) {
+      const reason = !r.keep ? 'not_a_real_ask' : overThreadCap ? 'thread_commenter_cap' : 'below_min_score';
+      applyOp(state, { op: 'transition', key: lead.key, to: 'skipped', reason });
       out.skipped.push(lead.key);
     } else {
       applyOp(state, { op: 'transition', key: lead.key, to: 'reviewed', at: new Date(now).toISOString() });
+      if (lead.parentLeadKey) threadKept[lead.parentLeadKey] = (threadKept[lead.parentLeadKey] || 0) + 1;
       out.kept.push(lead.key);
     }
   }

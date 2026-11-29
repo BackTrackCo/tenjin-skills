@@ -15,7 +15,7 @@ const offers = await import('../../skills/gtm-loop/scripts/lib/offers.mjs');
 const o = await import('../../skills/gtm-loop/scripts/lib/outreach.mjs');
 const open = await import('../../skills/gtm-loop/scripts/lib/open.mjs');
 
-test('a post is an ask when its own text has a short first-person question or a request marker; announcements, pitches and essays are not', () => {
+test('asks, complaints, workarounds and long posts pass to review; launches, pitches, listicles and studies are dropped', () => {
   const asks = [
     'Anyone know how to get my first users?',
     'How do you get replies to cold emails when nobody answers?',
@@ -26,6 +26,9 @@ test('a post is an ask when its own text has a short first-person question or a 
     'I need a way to follow up without being annoying',
     'Wish my agent could pay for APIs by itself.',
     'Is there a service that does this',
+    "I hate that it can't research on reddit",
+    'My whole product ran on them',
+    `Anyone know how to do this? ${'real workflow detail '.repeat(50)}`,
   ];
   const notAsks = [
     'We just launched our new product. Sign up today and grow your business.',
@@ -33,7 +36,6 @@ test('a post is an ask when its own text has a short first-person question or a 
     'What would you do with an extra 10 hours a week? Our tool gives them back.',
     '7 rules I gave my AI after its mistakes cost me. Each rule came from a real failure.',
     'A study of 58 companies found only 2 where AI fully eliminated a job.',
-    `Anyone know how to do this? ${'filler words '.repeat(80)}`,
   ];
   for (const t of asks) assert.equal(q.isAsk(t), true, t);
   for (const t of notAsks) assert.equal(q.isAsk(t), false, t);

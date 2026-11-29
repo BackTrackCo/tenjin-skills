@@ -28,9 +28,17 @@ export function fillNeed(kind, fields) {
   return { kind, text, fields: { ...fields }, query: fields.phrase || fields.query || fields.handle || fields.url || fields.domain || fields.email || fields.industry || null };
 }
 
-export const sinceOf = (state, now, maxDays = graph().sweep.maxDaysBack) => {
+const WINDOW_DAYS = { day: 1, week: 7, month: 30, year: 365 };
+export const sinceOf = (state, now, maxDays = null) => {
   const last = state.routed && state.routed.lastSearchAt ? Date.parse(state.routed.lastSearchAt) : 0;
-  return new Date(Math.max(last, now - maxDays * DAY)).toISOString().slice(0, 10);
+  const days = maxDays !== null ? maxDays : last ? (graph().sweep.maxDaysBack || 14) : (graph().sweep.firstRoundDays || 90);
+  return new Date(Math.max(last, now - days * DAY)).toISOString().slice(0, 10);
+};
+export const windowSince = (win, fallbackSince, now) => {
+  if (!win) return fallbackSince;
+  const w = String(win).toLowerCase();
+  if (w === 'all') return 'all';
+  return w in WINDOW_DAYS ? new Date(now - WINDOW_DAYS[w] * DAY).toISOString().slice(0, 10) : fallbackSince;
 };
 
 // One need per source per offer when the person has a stored query for it (written by the model in an attended turn, checked by code
@@ -71,7 +79,9 @@ export function postNeeds({ profile, overlay, state, now = Date.now() }) {
         // Every active query runs, the person's own and pinned ones first, then the ones that kept the most.
         for (const q of set) {
           if (checkQuery(src, q.text, offer).length) continue; // refused: named in a held line
-          const f = { ...base, phrase: labelOf(q.id), query: q.text };
+          const f = { ...base, since: windowSince(q.window, since, now), phrase: labelOf(q.id), query: q.text };
+          if (q.window) f.window = q.window;
+          if (q.sort) f.sort = q.sort;
           if (kind === 'reddit_posts') f.subreddits = offer.subreddits.join(', ');
           if (kind === 'web_research') f.mode = 'discussion';
           const n = fillNeed(kind, f);
@@ -110,8 +120,7 @@ export function recordHeld(state, need, r) {
 export const clearHeld = (state, need) => { state.held = state.held.filter((h) => h.key !== heldKey(need)); };
 
 // A whole round of post searches: one process, the needs one at a time. A paid result is kept at once, before the next need starts.
-const is404 = (r) => /\b404\b/.test(`${r.status} ${r.reason}`) || r.status === 'not_found';
-const nextDay = (now) => { const d = new Date(now); d.setHours(24, 0, 0, 0); return d.toISOString(); };
+export const is404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\b404\b/.test(`${r.status} ${r.reason}`) || r.status === 'not_found'));
 const SRC_NAME = { x_posts: 'x', reddit_posts: 'reddit', linkedin_posts: 'linkedin', web_research: 'web' };
 
 // The per-round funnel, per source: what the seller returned, what each code filter dropped, what went to review.
@@ -122,20 +131,31 @@ export function funnelAdd(state, source, { returned = 0, dropped = [], repeated 
   for (const x of dropped) { const k = x.reason.replace(/:.*$/, ''); if (k in f) f[k] += 1; }
 }
 
-// A paid post search that answers 404 is empty for that day: held with that reason, and not run again until the next day's round.
-const skippedToday = (state, need, now) => (state.held || []).some((h) => h.key === heldKey(need) && h.skipUntil && Date.parse(h.skipUntil) > now);
+// A paid post search that answers 404 is held permanently until explicitly retried (`G search route --need "<key>"`)
+// so future rounds do not keep paying for a 404 endpoint.
+export const paused404 = (state, need) => (state.held || []).some((h) => h.key === heldKey(need) && (h.status === 'paid_404' || h.paused === true || (h.status === 'empty_404' && !h.skipUntil)));
+export function recordPaid404(state, need, r, now = Date.now()) {
+  recordHeld(state, need, r);
+  const h = state.held.find((x) => x.key === heldKey(need));
+  Object.assign(h, {
+    status: 'paid_404',
+    kind: need.kind,
+    paused: true,
+    detail: `${need.kind} (${need.query}): the seller answered 404 on a paid search; held so later rounds do not pay for it again`,
+  });
+  recordYield(state, need, 0, 0, now);
+  funnelAdd(state, SRC_NAME[need.kind] || need.kind, {});
+}
 
-// One post search's result, into state: a held need is recorded (a paid 404 counts as empty for the day), a good one is added, counted
-// and paid for. Used by the round and by a repair that re-reads a saved answer. Returns how many leads were added.
+// One post search's result, into state: a held need is recorded (a paid 404 holds the search until explicit retry), a good one is
+// added, counted and paid for. Used by the round and by a repair that re-reads a saved answer. Returns how many leads were added.
 export function ingestPostResult(state, need, r, { profile, overlay, now }) {
   if (!r.ok) {
-    recordHeld(state, need, r);
     if (is404(r)) {
-      const h = state.held.find((x) => x.key === heldKey(need));
-      Object.assign(h, { status: 'empty_404', skipUntil: nextDay(now), detail: `${need.kind} (${need.query}): the seller answered 404, counted as empty for today and not run again until the next round` });
-      recordYield(state, need, 0, 0, now);
-      funnelAdd(state, SRC_NAME[need.kind] || need.kind, {});
+      recordPaid404(state, need, r, now);
+      return 0;
     }
+    recordHeld(state, need, r);
     return 0;
   }
   clearHeld(state, need);
@@ -171,7 +191,7 @@ export async function runPostRound({ profile, overlay, client = new RouterClient
   if (only) {
     needs = needs.filter((n) => heldKey(n) === only);
     if (!needs.length) throw new Error(`no search has the key ${only}: use a key from G report --all`);
-  } else needs = needs.filter((n) => !skippedToday(loadState(), n, now));
+  } else needs = needs.filter((n) => !paused404(loadState(), n));
   let prevFunnel = null;
   updateState((s) => {
     s.held = liveHeld(s.held, profile);

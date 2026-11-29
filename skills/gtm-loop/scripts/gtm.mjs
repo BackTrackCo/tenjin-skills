@@ -18,6 +18,7 @@ import { checkPostFile, ingestPostFile, reviewHandout, checkReview, applyReview,
 import { searchPlan, searchDone } from './lib/search.mjs';
 import { runHn } from './lib/hn.mjs';
 import { runPostRound, runIdentityReads } from './lib/routed.mjs';
+import { runThreadReads } from './lib/threads.mjs';
 import { report } from './lib/report.mjs';
 import { startQuestions, tenjinAsk, validateAsk, EMAIL_MODE_OF, SOURCES_OF } from './lib/questions.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
@@ -40,7 +41,7 @@ import { openBatch, closeBatch } from './lib/batch.mjs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dropStaleHolds, staleHoldsLine } from './lib/codeid.mjs';
-import { checkQueries, checkQuery, SOURCES as QUERY_SOURCES } from './lib/querycheck.mjs';
+import { checkQueries, checkQuery, normalizeQuerySpec, SOURCES as QUERY_SOURCES } from './lib/querycheck.mjs';
 import { testQuery, testQueries } from './lib/qtest.mjs';
 import { addQuery, removeQuery, pinQuery, queriesTable } from './lib/queryset.mjs';
 import { searchOptions } from './lib/searchopts.mjs';
@@ -225,7 +226,7 @@ export function startStatus(profile, state) {
     }
     if (!o.phrases.length) missing.push(`phrases for "${o.name || o.id}": short, first person, as a buyer writes a post (G phrases set --offer ${o.id})`);
     if ((!profile.sources || profile.sources.includes('reddit')) && !o.subreddits.length) missing.push(`subreddits for "${o.name || o.id}": propose five to eight where its buyer asks, the person edits them`);
-    if (o.phrases.length && !Object.keys(o.queries).length && !o.queriesAsked) missing.push(`queries for "${o.name || o.id}": the model writes one per source (X, Reddit, LinkedIn, web, Hacker News) in the same step as the phrases, tests them in one batch with G query test, and shows them with their cost for the person's yes (G queries set), noting they can always ask to edit, add, pin or remove queries later; or G queries decline --offer ${o.id} to use the loose queries code builds`);
+    if (o.phrases.length && !Object.keys(o.queries).length && !o.queriesAsked) missing.push(`queries for "${o.name || o.id}": write a set of short keyword queries (2 to 5 words each, about 10 to 20 per offer across X, Reddit, LinkedIn, web, Hacker News, with optional window/sort for rare words) in the same step as the phrases, test them in one batch with G query test, and show them with their cost for the person's yes (G queries set), noting they can always ask to edit, add, pin or remove queries later; or G queries decline --offer ${o.id} to use the loose queries code builds`);
     if (o.who && !o.buyer && !o.buyerAsked) missing.push(`a buyer for "${o.name || o.id}": propose a role, company type and place from "${o.who}" and ask once whether, alongside finding public posts asking for "${o.name || o.id}", they also want outbound company and role lookup for matching buyers who have not posted (${hintLines(profile).fit.replace(/^With Tenjin, I can also find people who fit your buyer: /, '').replace(/\.$/, '')}), or start with public asks only (save as buyer, or buyerAsked: true if declined)`);
   }
   if (!state.start) missing.push('the start question (G ask start, then G start record)');
@@ -573,8 +574,18 @@ register('queries', ({ sub, args, flags }) => {
   if (sub === 'add') {
     const author = flags.author === 'person' ? 'person' : 'model';
     if (author === 'person' && isActive(Date.now(), loadState()) && batchMode(loadState()) === 'unattended') return fail('a query of the person\'s own is added only in an attended turn, from their words');
-    if (typeof flags.source !== 'string' || typeof flags.text !== 'string') return fail('queries add --offer <id> --source <source> --text "<query>" [--author person]');
-    return updateState((s) => ({ added: addQuery(s, profile, { offerId, source: flags.source, text: flags.text, author, pinned: Boolean(flags.pin) }) }));
+    if (typeof flags.source !== 'string' || typeof flags.text !== 'string') return fail('queries add --offer <id> --source <source> --text "<query>" [--window day|week|month|year|all] [--sort <sort>] [--author person]');
+    return updateState((s) => ({
+      added: addQuery(s, profile, {
+        offerId,
+        source: flags.source,
+        text: flags.text,
+        window: typeof flags.window === 'string' ? flags.window : null,
+        sort: typeof flags.sort === 'string' ? flags.sort : null,
+        author,
+        pinned: Boolean(flags.pin),
+      }),
+    }));
   }
   if (sub === 'remove') return updateState((s) => ({ removed: removeQuery(s, flags.id || args[1] || fail('queries remove <id>')).id }));
   if (sub === 'pin' || sub === 'unpin') return updateState((s) => ({ [sub]: pinQuery(s, flags.id || args[1] || fail(`queries ${sub} <id>`), sub === 'pin').id }));
@@ -597,7 +608,16 @@ register('query', async ({ sub, args, flags }) => {
       if (!targetOffers.length) return fail(`no offer with id ${args[1]}`);
       const allowed = profile.sources && profile.sources.length ? profile.sources : QUERY_SOURCES;
       items = [];
-      for (const o of targetOffers) for (const s of QUERY_SOURCES) if (allowed.includes(s) && o.queries[s]) items.push({ offer: o.id, source: s });
+      for (const o of targetOffers) {
+        for (const s of QUERY_SOURCES) {
+          if (!allowed.includes(s) || !o.queries[s]) continue;
+          const list = Array.isArray(o.queries[s]) ? o.queries[s] : [o.queries[s]];
+          for (const raw of list) {
+            const spec = normalizeQuerySpec(raw);
+            if (spec && spec.text) items.push({ offer: o.id, source: s, query: spec.text, ...(spec.window ? { window: spec.window } : {}), ...(spec.sort ? { sort: spec.sort } : {}) });
+          }
+        }
+      }
       if (!items.length) return fail('no stored queries to test: pass --json \'[{"offer","source","query"}]\' or save queries first (G queries set)');
     }
     if (items.some((x) => x && x.source !== 'hn') && loadState().tenjin.status !== 'ready') return fail('Tenjin is not ready: run G tenjin first; if missing, outdated or unfunded, ask via G ask tenjin and record G tenjin ask-done yes|no');
@@ -606,10 +626,24 @@ register('query', async ({ sub, args, flags }) => {
   const [offerId, source] = [args[1], args[2]];
   if (!offerId || !QUERY_SOURCES.includes(source)) return fail(`query test <offer id> <${QUERY_SOURCES.join('|')}>`);
   if (source !== 'hn' && loadState().tenjin.status !== 'ready') return fail('Tenjin is not ready: run G tenjin first; if missing, outdated or unfunded, ask via G ask tenjin and record G tenjin ask-done yes|no');
-  return testQuery({ profile, overlay, offerId, source, query: typeof flags.query === 'string' ? flags.query : null, fetch: globalThis.fetch });
+  return testQuery({
+    profile,
+    overlay,
+    offerId,
+    source,
+    query: typeof flags.query === 'string' ? flags.query : null,
+    window: typeof flags.window === 'string' ? flags.window : null,
+    sort: typeof flags.sort === 'string' ? flags.sort : null,
+    fetch: globalThis.fetch,
+  });
 });
 register('hn', async () => runHn({ fetch: globalThis.fetch, profile: readProfile(), overlay: loadOverlay() }));
-register('reads', async () => runIdentityReads({}));
+register('reads', async ({ flags }) => {
+  const identity = (loadState().tenjin || {}).status === 'ready' ? await runIdentityReads({}) : { reads: 0 };
+  const threads = flags['no-threads'] ? null : await runThreadReads({ profile: readProfile(), overlay: loadOverlay(), fetch: globalThis.fetch });
+  return { ...identity, ...(threads ? { threads } : {}) };
+});
+register('threads', async () => runThreadReads({ profile: readProfile(), overlay: loadOverlay(), fetch: globalThis.fetch }));
 register('ingest', ({ flags }) => {
   if (!flags.file) return fail('ingest needs --file');
   const obj = readJsonFile(flags.file);

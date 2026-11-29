@@ -17,6 +17,10 @@ const wk = await import(`${S}work.mjs`);
 const rep = await import(`${S}report.mjs`);
 const router = await import(`${S}router.mjs`);
 const routed = await import(`${S}routed.mjs`);
+const threads = await import(`${S}threads.mjs`);
+const qs = await import(`${S}queryset.mjs`);
+const queries = await import(`${S}queries.mjs`);
+const hn = await import(`${S}hn.mjs`);
 const search = await import(`${S}search.mjs`);
 const fit = await import(`${S}fit.mjs`);
 const geo = await import(`${S}geo.mjs`);
@@ -426,4 +430,172 @@ test('writing passes grounded buyer title/company context and warns non-blocking
   // Tailored draft mentioning company / role triggers zero warnings.
   const tailored = 'Hi Dana, we built LoopA for teams like Acme Data doing Platform Engineering outreach without manual digging every week.';
   assert.deepEqual(w.draftSpecificityWarnings(s.leads[key], 'linkedin_note', { text: tailored }, s, profile), []);
+});
+
+test('cross-post text deduplication merges identical X and Reddit posts into one lead with alsoAt', () => {
+  reset();
+  const s = store.emptyState();
+  const body = 'Our whole outbound workflow broke when the old Reddit research tool shut down last week and we still have no replacement.';
+  const r1 = dd.addPosts(s, [
+    { url: 'https://x.com/founder_x/status/1900000000000001001', author: 'founder_x', source: 'x', text: body, postedAt: new Date(NOW - 3600000).toISOString() },
+  ], { profile, overlay: { rules: [] }, phrase: 'reddit research', offerId: 'gtm', now: NOW });
+  assert.equal(r1.added.length, 1);
+
+  const r2 = dd.addPosts(s, [
+    { url: 'https://www.reddit.com/r/startups/comments/abc123/broken_workflow/', author: 'founder_rd', source: 'reddit', subreddit: 'startups', text: `Broken workflow\n${body}`, postedAt: new Date(NOW - 1800000).toISOString() },
+  ], { profile, overlay: { rules: [] }, phrase: 'reddit research', offerId: 'gtm', subreddits: ['startups'], now: NOW });
+  assert.equal(r2.added.length, 0, 'cross-post on Reddit is deduplicated against existing X lead');
+  assert.equal(r2.repeated, 1);
+  const existing = s.leads[r1.added[0]];
+  assert.ok((existing.alsoAt || []).includes('https://www.reddit.com/r/startups/comments/abc123/broken_workflow/'), 'duplicate URL preserved in alsoAt');
+
+  // Short generic posts from different people are NOT falsely merged.
+  const r3 = dd.addPosts(s, [
+    { url: 'https://x.com/p1/status/1900000000000001002', author: 'p1', source: 'x', text: 'Anyone know a good CRM tool?' },
+    { url: 'https://x.com/p2/status/1900000000000001003', author: 'p2', source: 'x', text: 'Anyone know a good CRM tool?' },
+  ], { profile, overlay: { rules: [] }, phrase: 'crm', offerId: 'gtm', now: NOW });
+  assert.equal(r3.added.length, 2, 'short generic asks stay distinct');
+});
+
+test('web discussion filter excludes dev.to tutorials and Product Hunt launches while keeping real discussions', () => {
+  assert.equal(queries.DISCUSSION_HOSTS.includes('dev.to'), false, 'dev.to removed from DISCUSSION_HOSTS');
+  assert.equal(queries.isDiscussion('https://dev.to/alice/7-best-ai-tools-for-outbound'), false);
+  assert.equal(queries.isDiscussion('https://www.producthunt.com/posts/some-launch'), false);
+  assert.equal(queries.isDiscussion('https://www.producthunt.com/discussions/looking-for-outbound-tool'), true);
+  assert.equal(queries.isDiscussion('https://github.com/org/repo'), false);
+  assert.equal(queries.isDiscussion('https://github.com/org/repo/issues/42'), true);
+  assert.equal(queries.isDiscussion('https://www.indiehackers.com/post/how-we-get-users-123'), true);
+});
+
+test('first-round backlog window is 90 days, and per-query window and sort flow to routed inputs', async () => {
+  reset();
+  const s = store.emptyState();
+  const firstSince = routed.sinceOf(s, NOW);
+  assert.equal(firstSince, new Date(NOW - 90 * 86400000).toISOString().slice(0, 10), 'first round uses 90-day backlog');
+  const firstHnDays = Math.round((NOW - hn.sinceTsOf(s, NOW) * 1000) / 86400000);
+  assert.equal(firstHnDays, 90, 'HN first round uses 90-day backlog');
+
+  s.routed.lastSearchAt = new Date(NOW - 30 * 86400000).toISOString();
+  const laterSince = routed.sinceOf(s, NOW);
+  assert.equal(laterSince, new Date(NOW - 14 * 86400000).toISOString().slice(0, 10), 'later rounds cap catch-up at 14 days');
+
+  const multiProfile = {
+    ...profile,
+    sources: ['x', 'reddit'],
+    offers: [{
+      ...profile.offers[0],
+      queries: {
+        x: [
+          { text: 'reddit research tool lang:en -filter:retweets', sort: 'latest', window: 'month' },
+          'outbound workflow lang:en -filter:retweets',
+        ],
+        reddit: [
+          { text: 'subreddit:startups gummysearch alternative', sort: 'new', window: 'year' },
+        ],
+      },
+    }],
+  };
+  const needs = routed.postNeeds({ profile: multiProfile, overlay: { rules: [] }, state: s, now: NOW });
+  assert.equal(needs.length, 3, 'multiple short queries per source all schedule');
+  const rdNeed = needs.find((n) => n.kind === 'reddit_posts');
+  assert.equal(rdNeed.fields.sort, 'new');
+  assert.equal(rdNeed.fields.window, 'year');
+  const xLatest = needs.find((n) => n.kind === 'x_posts' && n.fields.sort === 'latest');
+  assert.equal(xLatest.fields.window, 'month');
+
+  // addQuery also accepts window and sort.
+  const addedQ = qs.addQuery(s, multiProfile, { offerId: 'gtm', source: 'reddit', text: 'subreddit:startups cold outreach', window: 'all', sort: 'new', now: NOW });
+  assert.equal(addedQ.window, 'all');
+  assert.equal(addedQ.sort, 'new');
+});
+
+test('runRound short-circuits remaining needs of the same search kind after one paid 404', async () => {
+  reset();
+  const li = fixture('router/linkedin-posts.json');
+  const p2 = {
+    ...profile,
+    sources: ['linkedin'],
+    offers: [
+      { ...profile.offers[0], queries: { linkedin: ['reddit research tool', 'outbound automation'] } },
+    ],
+  };
+  // Only ONE 404 answer is queued; if the second LinkedIn query tried calling the router, the fake would fail.
+  const f = fake({ answers: [specAnswer(li.host), { status: 'failed', reason: 'upstream answered http 404' }] });
+  const cli = new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 500, collect: 40, poll: 10 } });
+  const res = await routed.runPostRound({ profile: p2, overlay: { rules: [] }, client: cli, now: NOW });
+  assert.equal(res.needs, 2);
+  assert.equal(res.ok, 0);
+  assert.equal(f.calls().filter((c) => c.query).length, 1, 'second LinkedIn search did not call or pay router after first 404');
+  const held404 = store.loadState().held.filter((h) => h.status === 'paid_404');
+  assert.equal(held404.length, 2, 'both searches held as paid_404 so later rounds do not pay');
+});
+
+test('runThreadReads reads kept HN and Reddit threads once, attaches threadContext, and caps kept commenters at 2 per thread', async () => {
+  reset();
+  const rd = fixture('router/reddit-glim.json');
+  const threadUrl = 'https://www.reddit.com/r/startups/comments/thr1/gummysearch_shutdown/';
+  const hnUrl = 'https://news.ycombinator.com/item?id=55000001';
+  store.updateState((s) => {
+    s.tenjin = { status: 'ready' };
+    const r = dd.addPosts(s, [
+      { url: threadUrl, author: 'orig_poster', source: 'reddit', subreddit: 'startups', text: 'GummySearch is shutting down, what are folks using for Reddit research now?', postedAt: new Date(NOW - 7200000).toISOString() },
+      { url: hnUrl, author: 'hn_op', source: 'hn', text: 'Ask HN: Best workflow for finding buyers on Reddit and HN?', postedAt: new Date(NOW - 7200000).toISOString() },
+    ], { profile, overlay: { rules: [] }, phrase: 'reddit research', offerId: 'gtm', subreddits: ['startups'], now: NOW });
+    for (const k of r.added) s.leads[k].status = 'reviewed';
+  });
+
+  const hnFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      id: 55000001,
+      type: 'story',
+      author: 'hn_op',
+      children: [
+        { id: 55000002, author: 'hn_op', text: 'OP follow-up comment that should be skipped because we already have OP.', created_at_i: 1795596100, points: 50 },
+        { id: 55000003, author: 'shorty', text: 'same here', created_at_i: 1795596200, points: 20 },
+        { id: 55000004, author: 'workflow_dev', text: 'My whole product ran on those Reddit searches and now I am hacking together scripts every night.', created_at_i: 1795596300, points: 40 },
+      ],
+    }),
+  });
+  const redditComments = {
+    comment_count: 5,
+    comments: [
+      { id: 'c_op', author: 'orig_poster', body: 'Thanks everyone for the ideas so far, still checking options for my team.', score: 50 },
+      { id: 'c_bot', author: 'AutoModerator', body: 'Please remember to follow the subreddit rules when posting links here.', score: 99 },
+      { id: 'c1', author: 'commenter_one', body: 'I hate that none of the replacements can search Reddit comments cleanly for our outbound team.', score: 45, created_utc: 1795596400 },
+      { id: 'c2', author: 'commenter_two', body: 'My whole workflow ran on them and now I manually check five subreddits every morning.', score: 30, created_utc: 1795596500 },
+      { id: 'c3', author: 'commenter_three', body: 'We had to build a brittle scraper workaround just to monitor customer complaints each week.', score: 15, created_utc: 1795596600 },
+    ],
+  };
+  const f = fake({ answers: [specAnswer(rd.host), runAnswer(rd.host, redditComments, { cost: ['provider price 0.005 USD'] })] });
+  const cli = new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 500, collect: 40, poll: 10 } });
+
+  const tr = await threads.runThreadReads({ profile, overlay: { rules: [] }, fetch: hnFetch, client: cli, now: NOW });
+  assert.equal(tr.hn, 1);
+  assert.equal(tr.reddit, 1);
+  assert.equal(tr.added, 4, '1 HN commenter + 3 Reddit commenters sent to review (OP, bot, short comment filtered)');
+
+  // A second run does not re-read either thread.
+  const tr2 = await threads.runThreadReads({ profile, overlay: { rules: [] }, fetch: hnFetch, client: new router.RouterClient({ bin: fake({ answers: [] }).bin }), now: NOW + 1000 });
+  assert.deepEqual(tr2, { hn: 0, reddit: 0, added: 0 });
+
+  // Review handout attaches threadContext on comment leads; applyReview caps kept commenters at 2 per thread (highest scores win).
+  const s = store.loadState();
+  const hand = ing.reviewHandout(s, profile, 25, { rules: [] });
+  const rdComments = hand.filter((h) => h.source === 'reddit' && h.isComment);
+  assert.equal(rdComments.length, 3);
+  assert.ok(rdComments.every((h) => h.threadContext && h.threadContext.includes('GummySearch')));
+  const byAuthor = Object.fromEntries(rdComments.map((h) => [h.author, h]));
+  const reviews = [
+    { key: byAuthor.commenter_one.key, fit: 95, intent: 90, timing: 85, quote: 'none of the replacements can search Reddit comments', line: 'Strong pain', channel: 'reddit_comment', keep: true },
+    { key: byAuthor.commenter_two.key, fit: 85, intent: 85, timing: 80, quote: 'manually check five subreddits every morning', line: 'Clear workaround', channel: 'reddit_comment', keep: true },
+    { key: byAuthor.commenter_three.key, fit: 70, intent: 70, timing: 70, quote: 'build a brittle scraper workaround', line: 'Third commenter', channel: 'reddit_comment', keep: true },
+    ...hand.filter((h) => h.source === 'hn' && h.isComment).map((h) => ({ key: h.key, fit: 90, intent: 85, timing: 80, quote: 'hacking together scripts every night', line: 'HN commenter workaround', channel: 'hn_reply', keep: true })),
+  ];
+  assert.deepEqual(ing.checkReview({ reviews }, s), []);
+  const applied = ing.applyReview(s, { reviews }, { overlay: { rules: [] }, now: NOW });
+  assert.equal(applied.kept.length, 3, '2 top Reddit commenters + 1 HN commenter kept');
+  assert.equal(s.leads[byAuthor.commenter_three.key].status, 'skipped', '3rd commenter on same Reddit thread capped');
+  assert.equal(s.leads[byAuthor.commenter_three.key].skipReason, 'thread_commenter_cap');
 });

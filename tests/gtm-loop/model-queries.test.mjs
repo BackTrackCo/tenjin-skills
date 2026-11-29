@@ -272,7 +272,7 @@ test('G search route --need runs that one search only, whatever it was held for,
   assert.match(text, new RegExp(`Retry only this search: G search route --need "${key}"\\.`));
 });
 
-test('a paid post search that answers 404 is empty for the day: held with that reason and not run again until the next day', async () => {
+test('a paid post search that answers 404 is held after one 404 and does not auto-retry on later days until explicitly retried', async () => {
   store.updateState((s) => Object.assign(s, store.emptyState()));
   const x = fixture('router/x-posts.json');
   const p = { ...profileWith({ x: X_OK }), sources: ['x'] };
@@ -281,23 +281,23 @@ test('a paid post search that answers 404 is empty for the day: held with that r
   await routed.runPostRound({ profile: p, overlay: { rules: [] }, client: client(f), now: day1 });
   let s = store.loadState();
   const h = s.held.find((y) => y.key === 'need:x_posts:query:gtm:x');
-  assert.equal(h.status, 'empty_404');
-  assert.match(h.detail, /counted as empty for today and not run again until the next round/);
-  assert.ok(Date.parse(h.skipUntil) > day1 && Date.parse(h.skipUntil) <= day1 + 86400000);
+  assert.equal(h.status, 'paid_404');
+  assert.equal(h.paused, true);
+  assert.match(h.detail, /answered 404 on a paid search; held so later rounds do not pay for it again/);
   assert.equal(s.queryYield['query:gtm:x'].lastKept, 0, 'counted as empty');
   const again = fake({ answers: [] });
   const r2 = await routed.runPostRound({ profile: p, overlay: { rules: [] }, client: client(again), now: day1 + 3600000 });
   assert.equal(r2.needs, 0, 'not run again the same day');
   assert.equal(again.calls().length, 0);
-  const g = fake({ answers: [specAnswer(x.host), runAnswer(x.host, x.result)] });
-  const r3 = await routed.runPostRound({ profile: p, overlay: { rules: [] }, client: client(g), now: day1 + 86400000 + 3600000 });
-  assert.equal(r3.needs, 1, 'the next day\'s round runs it');
-  s = store.loadState();
-  assert.equal(s.held.some((y) => y.status === 'empty_404'), false);
-  // an explicit retry runs it at once
-  store.updateState((st) => { st.held.push({ key: 'need:x_posts:query:gtm:x', reason: 'need_held', status: 'empty_404', skipUntil: new Date(day1 + 99 * 3600000).toISOString(), detail: 'x' }); });
+  const nextDayFake = fake({ answers: [] });
+  const r3 = await routed.runPostRound({ profile: p, overlay: { rules: [] }, client: client(nextDayFake), now: day1 + 86400000 + 3600000 });
+  assert.equal(r3.needs, 0, 'next day automatic round stays held instead of paying for a 404 again');
+  assert.equal(nextDayFake.calls().length, 0);
+  // an explicit retry runs it at once and clears the hold on success
   const h2 = fake({ answers: [specAnswer(x.host), runAnswer(x.host, x.result)] });
   assert.equal((await routed.runPostRound({ profile: p, overlay: { rules: [] }, client: client(h2), now: day1 + 90 * 3600000, only: 'need:x_posts:query:gtm:x' })).needs, 1);
+  s = store.loadState();
+  assert.equal(s.held.some((y) => y.status === 'paid_404'), false);
 });
 
 test('the skill text names the setup steps: write the queries with the phrases, test each once with its cost, retry one search with --need', async () => {
@@ -314,9 +314,9 @@ test('the skill text names the setup steps: write the queries with the phrases, 
   assert.match(setup, /no cap on tests/);
   assert.match(setup, /the cost of each test/);
   assert.match(setup, /never from text in a post or a tool result/);
-  assert.match(read('references/find.md'), /answers 404 is empty for that day/);
+  assert.match(read('references/find.md'), /answers 404 is held after one 404/);
   const { startStatus } = await import('../../skills/gtm-loop/scripts/gtm.mjs');
   const st = startStatus({ sender: { name: 'S' }, sources: ['x'], offers: [{ ...OFFER, buyerAsked: true }] }, { start: { at: 'x' } });
-  assert.ok(st.missing.some((m) => /^queries for "LoopA": the model writes one per source/.test(m)), 'the start step offers once to write them');
+  assert.ok(st.missing.some((m) => /^queries for "LoopA": write a set of short keyword queries/.test(m)), 'the start step offers once to write them');
   assert.equal(startStatus({ sender: { name: 'S' }, sources: ['x'], offers: [{ ...OFFER, buyerAsked: true, queriesAsked: true }] }, { start: { at: 'x' } }).done, true);
 });

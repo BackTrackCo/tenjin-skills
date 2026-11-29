@@ -7,7 +7,7 @@
     "recorded": true,
     "input": {
       "query": "{query}[ since:{since}]",
-      "sort": "top"
+      "sort": "{sort}"
     },
     "output": {
       "list": [
@@ -30,7 +30,13 @@
     ],
     "input": {
       "query": "{query}[ since:{since}]",
-      "queryType": "Top"
+      "queryType": {
+        "if": {
+          "sort": "latest"
+        },
+        "then": "Latest",
+        "else": "Top"
+      }
     },
     "output": {
       "list": [
@@ -52,15 +58,8 @@
     ],
     "input": {
       "query": "{query}",
-      "sort": "relevance",
-      "time": {
-        "byAge": [
-          "day",
-          "week",
-          "month",
-          "year"
-        ]
-      }
+      "sort": "{sort}",
+      "time": "{timeRange}"
     },
     "output": {
       "list": [
@@ -111,15 +110,8 @@
     ],
     "input": {
       "query": "{query}",
-      "sort": "relevance",
-      "timeframe": {
-        "byAge": [
-          "day",
-          "week",
-          "month",
-          "year"
-        ]
-      }
+      "sort": "{sort}",
+      "timeframe": "{timeRange}"
     },
     "output": {
       "list": [
@@ -161,6 +153,57 @@
             ]
           ]
         }
+      }
+    }
+  },
+  {
+    "need": "reddit_thread",
+    "hosts": [
+      "glim.sh"
+    ],
+    "recorded": true,
+    "input": {
+      "ref": "{url}"
+    },
+    "output": {
+      "list": [
+        "comments",
+        "data.comments",
+        "post.comments",
+        "items"
+      ],
+      "urlBase": "https://www.reddit.com",
+      "fields": {
+        "url": [
+          "url",
+          "permalink",
+          "link"
+        ],
+        "id": [
+          "id",
+          "comment_id"
+        ],
+        "text": [
+          "body",
+          "text",
+          "content"
+        ],
+        "author": [
+          "author",
+          "authorUsername",
+          "username"
+        ],
+        "postedAt": [
+          "created_utc",
+          "createdUtc",
+          "created_at",
+          "created"
+        ],
+        "score": [
+          "score",
+          "ups",
+          "upvotes"
+        ]
       }
     }
   },

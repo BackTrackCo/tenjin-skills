@@ -223,15 +223,18 @@ export function shape(kind, read, fields = {}) {
     }
     return { people, total: people.length };
   }
-  let posts = read.rows.map((p) => {
-    const o = { url: p.url, author: p.author || (p.authorUrl ? slugOf(p.authorUrl) : ''), postedAt: p.postedAt || null, text: p.text.slice(0, 1000), links: p.links, source: k.source === 'web' ? SITE(p.url) : k.source };
+  let posts = read.rows.map((p, idx) => {
+    const fallbackUrl = kind === 'reddit_thread' && fields.url ? `${String(fields.url).replace(/\/+$/, '')}/${p.id || `c${idx}`}/` : '';
+    const o = { url: p.url || fallbackUrl, author: p.author || (p.authorUrl ? slugOf(p.authorUrl) : ''), postedAt: p.postedAt || null, text: p.text.slice(0, 1000), links: p.links, source: k.source === 'web' ? SITE(p.url) : k.source };
     if (kind === 'reddit_posts') o.subreddit = subOf(p.url) || str(p.subreddit).toLowerCase() || null;
+    if (kind === 'reddit_thread') { o.subreddit = subOf(o.url) || subOf(fields.url) || null; o.score = Number(p.score) || 0; }
     if (kind === 'linkedin_posts') { o.authorUrl = p.authorUrl || ''; o.name = p.name || ''; o.author = p.author || slugOf(p.authorUrl); }
     return o;
   });
   if (kind !== 'web_research') return { posts };
   // The window is applied here: older than it is dropped and counted, undated is kept and counted.
   if (fields.mode !== 'discussion') return { posts, droppedOld: 0, undated: 0 };
+  if (str(fields.window).toLowerCase() === 'all') return { posts, droppedOld: 0, undated: posts.filter((p) => !p.postedAt).length };
   const since = /^\d{4}-\d{2}-\d{2}/.test(str(fields.since)) ? Date.parse(str(fields.since).slice(0, 10)) : null;
   const kept = posts.filter((p) => since === null || !p.postedAt || Date.parse(p.postedAt) >= since);
   return { posts: kept, droppedOld: posts.length - kept.length, undated: kept.filter((p) => !p.postedAt).length };
@@ -255,18 +258,30 @@ export function readResult(kind, mapping, result, fields) {
 
 // ---- inputs ----------------------------------------------------------------------------------------------------------------
 const WINDOWS = [1, 7, 31];
+const WINDOW_DAYS = { day: 1, week: 7, month: 30, year: 365 };
+const REDDIT_RANGES = ['day', 'week', 'month', 'year', 'all'];
+const REDDIT_SORTS = ['relevance', 'new', 'top', 'hot', 'comments'];
+const X_SORTS = ['top', 'latest'];
 const daysSince = (since, now = Date.now()) => (since ? Math.max(0, (now - Date.parse(since)) / 86400000) : 30);
+const rangeByAge = (days) => ['day', 'week', 'month', 'year'][Math.min(WINDOWS.findIndex((w) => days <= w) < 0 ? 3 : WINDOWS.findIndex((w) => days <= w), 3)];
 const HANDLE = /^[A-Za-z0-9_]{1,15}$/;
 const given = (v) => str(v) && !/^(any|anywhere)$/i.test(str(v));
 
 // What the loop itself knows how to give, checked by code, whatever the service. A bad value is the loop's bug: it never reaches the router.
 export function loopInputs(kind, f, now = Date.now()) {
   const v = { ...Object.fromEntries(Object.entries(f).filter(([, x]) => typeof x === 'string' || Array.isArray(x)).map(([k, x]) => [k, typeof x === 'string' ? x.trim() : x])) };
-  v.days = daysSince(f.since, now);
+  const win = str(f.window).toLowerCase();
+  if (win && win in WINDOW_DAYS) v.days = WINDOW_DAYS[win];
+  else if (win === 'all') v.days = 365;
+  else v.days = daysSince(f.since, now);
   switch (kind) {
-    case 'x_posts':
+    case 'x_posts': {
       if (!str(f.query)) throw new Error('no query for the X search');
+      const s = str(f.sort).toLowerCase();
+      v.sort = X_SORTS.includes(s) ? s : 'top';
+      if (win === 'all') delete v.since;
       break;
+    }
     case 'reddit_posts': {
       const subs = String(f.subreddits || '').split(/[,\s+]+/).map((x) => x.replace(/^\/?r\//i, '').trim()).filter(Boolean);
       if (!str(f.query)) throw new Error('no query for the Reddit search');
@@ -274,6 +289,16 @@ export function loopInputs(kind, f, now = Date.now()) {
       // A stored query already holds its subreddit operators (checked against the offer's list); a built one gets them here.
       v.query = /\bsubreddit:/i.test(str(f.query)) ? str(f.query) : `(${subs.map((r) => `subreddit:${r}`).join(' OR ')}) ${str(f.query)}`;
       v.subreddits = subs;
+      const s = str(f.sort).toLowerCase();
+      v.sort = REDDIT_SORTS.includes(s) ? s : 'relevance';
+      v.timeRange = REDDIT_RANGES.includes(win) ? win : rangeByAge(v.days);
+      break;
+    }
+    case 'reddit_thread': {
+      let u;
+      try { u = new URL(String(f.url || '').trim()); } catch { throw new Error('the Reddit thread link is not a link'); }
+      if (!/(^|\.)reddit\.com$/i.test(u.hostname) || !/^\/r\/[^/]+\/comments\/[^/]+/i.test(u.pathname)) throw new Error('not a reddit.com/r/.../comments/ thread link');
+      v.url = `https://www.reddit.com${u.pathname}`;
       break;
     }
     case 'linkedin_posts':
