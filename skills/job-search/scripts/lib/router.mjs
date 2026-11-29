@@ -17,6 +17,7 @@ export const TIMEOUTS = { initialize: 30_000, query: 30_000, run: 120_000, shutd
 
 const ROUTER_LOCK_STALE_MS = 10 * 60_000;
 const ROUTER_LOCK_TIMEOUT_MS = 5 * 60_000;
+const ROUTER_LOCK_REFRESH_MS = 60_000;
 
 function pidAlive(pid) {
   try {
@@ -28,16 +29,20 @@ function pidAlive(pid) {
 }
 
 // One router round at a time across skill processes sharing the same wallet channel. Async polling avoids blocking
-// the event loop, so concurrent calls in the same process also take turns cleanly without deadlocking.
-export async function withRouterLock(fn, { lockFile = path.join(ensureDir(rootDir()), 'router.lock'), timeoutMs = ROUTER_LOCK_TIMEOUT_MS, staleMs = ROUTER_LOCK_STALE_MS, pollMs = 50 } = {}) {
+// the event loop, so concurrent calls in the same process also take turns cleanly without deadlocking. Long rounds
+// refresh the lock timestamp periodically so a live round never looks stale.
+export async function withRouterLock(fn, { lockFile = path.join(ensureDir(rootDir()), 'router.lock'), timeoutMs = ROUTER_LOCK_TIMEOUT_MS, staleMs = ROUTER_LOCK_STALE_MS, pollMs = 50, refreshMs } = {}) {
   ensureDir(path.dirname(lockFile));
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const payload = JSON.stringify({ pid: process.pid, token, at: Date.now() });
+  const makePayload = () => JSON.stringify({ pid: process.pid, token, at: Date.now() });
+  const isMine = (raw) => {
+    try { return JSON.parse(raw).token === token; } catch { return false; }
+  };
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
       const fd = fs.openSync(lockFile, 'wx', 0o600);
-      fs.writeSync(fd, payload);
+      fs.writeSync(fd, makePayload());
       fs.closeSync(fd);
       break;
     } catch (e) {
@@ -71,11 +76,19 @@ export async function withRouterLock(fn, { lockFile = path.join(ensureDir(rootDi
       await new Promise((r) => setTimeout(r, pollMs));
     }
   }
+  const beatEvery = refreshMs === undefined ? Math.min(ROUTER_LOCK_REFRESH_MS, Math.max(20, Math.floor(staleMs / 3))) : refreshMs;
+  const timer = beatEvery > 0 ? setInterval(() => {
+    try {
+      if (isMine(fs.readFileSync(lockFile, 'utf8'))) fs.writeFileSync(lockFile, makePayload(), { mode: 0o600 });
+    } catch {}
+  }, beatEvery) : null;
+  if (timer && typeof timer.unref === 'function') timer.unref();
   try {
     return await fn();
   } finally {
+    if (timer) clearInterval(timer);
     try {
-      if (fs.readFileSync(lockFile, 'utf8') === payload) fs.unlinkSync(lockFile);
+      if (isMine(fs.readFileSync(lockFile, 'utf8'))) fs.unlinkSync(lockFile);
     } catch {}
   }
 }

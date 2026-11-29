@@ -660,3 +660,21 @@ test('R3 #15: routeContacts serializes with runRound via router.lock and handles
     fs.rmSync(lockFile, { force: true });
   }
 });
+
+test('R3 #4b: withRouterLock refreshes router.lock periodically during long rounds and unlinks on exit', async () => {
+  const lockFile = path.join(process.env.TENJIN_SKILLS_DIR, 'refresh-test.lock');
+  fs.rmSync(lockFile, { force: true });
+  let firstAt = 0;
+  let laterAt = 0;
+  await router.withRouterLock(async () => {
+    firstAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
+    await new Promise((r) => setTimeout(r, 90));
+    laterAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
+    await assert.rejects(
+      () => router.withRouterLock(async () => 'stolen', { lockFile, staleMs: 60, timeoutMs: 30, pollMs: 10 }),
+      (e) => e instanceof router.RouterError && e.code === 'router_busy',
+    );
+  }, { lockFile, staleMs: 60, refreshMs: 20, timeoutMs: 200, pollMs: 10 });
+  assert.ok(laterAt > firstAt, `lock timestamp refreshed (${firstAt} -> ${laterAt})`);
+  assert.equal(fs.existsSync(lockFile), false, 'refreshed lock unlinked in finally');
+});
