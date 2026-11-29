@@ -1,5 +1,5 @@
 import { graph } from './graph.mjs';
-import { RouterClient, RouterError, runNeed, runRound, withRouterLock } from './router.mjs';
+import { RouterClient, RouterError, isPaid404, runNeed, runRound, withRouterLock } from './router.mjs';
 import { SUPPLIERS } from './suppliers/index.mjs';
 import { ingest } from './ingest.mjs';
 import { loadState, updateState } from './store.mjs';
@@ -68,11 +68,19 @@ export function jobNeeds(state, profile, overlay, { kinds = ['careers_page', 'pe
 }
 
 
-const hold = (r, now, { clock = true } = {}) => updateState((s) => {
-  s.held = [...s.held.filter((h) => !String(h.detail).startsWith(`routed:${r.need}:`)), { reason: 'source_empty', detail: `routed:${r.need}: ${r.status}: ${r.reason}` }];
+const hold = (r, now, { clock = true, paid404 = false } = {}) => updateState((s) => {
+  const entry = {
+    reason: 'source_empty',
+    ...(paid404 ? { status: 'paid_404', kind: r.need, paused: true } : {}),
+    detail: paid404
+      ? `routed:${r.need}: paid_404: the seller answered 404 on a paid search; held so later rounds do not pay for it again`
+      : `routed:${r.need}: ${r.status}: ${r.reason}`,
+  };
+  s.held = [...s.held.filter((h) => !String(h.detail).startsWith(`routed:${r.need}:`)), entry];
   if (clock) s.routed.lastSearchAt = new Date(now).toISOString();
   if (r.status === 'wallet_unavailable') s.routed.skipReason = 'wallet_unavailable: run the searches in an attended turn';
 });
+const paused404Kind = (state, kind) => (state.held || []).some((h) => h.status === 'paid_404' && h.kind === kind && h.paused === true);
 
 const covered = (kind) => SUPPLIERS.some((x) => x.kind === kind);
 // A need code cannot run (no adapter for its kind, or a supplier it does not know) becomes one model item for the round.
@@ -128,8 +136,8 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
       const round = searchRound(state, profile, now);
       if (round === null) break;
       const all = [...roundNeeds(profile, state, now, round), ...(i === 0 ? jobNeeds(state, profile, loadOverlay(), { kinds: ['careers_page'], now }) : [])];
-      const needs = all.filter((n) => covered(n.kind));
-      for (const n of all) if (!needs.includes(n)) {
+      const needs = all.filter((n) => covered(n.kind) && !paused404Kind(state, n.kind));
+      for (const n of all) if (!covered(n.kind)) {
         leaveForModel(n, round, now, false);
         log.push({ round, need: n.kind, ok: false, status: 'model' });
       }
@@ -174,6 +182,9 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           hold(r, now);
           leaveForModel(need, round, now, true);
           log.push({ round, need: need.kind, ok: false, status: 'model', repair: r.status });
+        } else if (isPaid404(r) && !need.jobKey) {
+          hold(r, now, { paid404: true });
+          log.push({ round, need: need.kind, ok: false, status: 'paid_404' });
         } else {
           hold(r, now);
           if (need.jobKey) updateState((s) => { if (s.jobs[need.jobKey]) (s.jobs[need.jobKey].routedTried ||= {})[need.kind] = true; });

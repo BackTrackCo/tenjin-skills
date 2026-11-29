@@ -678,3 +678,39 @@ test('R3 #4b: withRouterLock refreshes router.lock periodically during long roun
   assert.ok(laterAt > firstAt, `lock timestamp refreshed (${firstAt} -> ${laterAt})`);
   assert.equal(fs.existsSync(lockFile), false, 'refreshed lock unlinked in finally');
 });
+
+test('cross-win: paid 404 short-circuits same-round and later-round search calls, and cross-posted hiring posts dedupe on text', async () => {
+  reset();
+  // 1. Same-round paid 404 short-circuit in runRound
+  const f = fakeTenjinMcp({ answers: [{ ...FX.jobs.step1.json, __text: FX.jobs.step1.text }, { status: 'failed', reason: 'upstream answered http 404' }] });
+  const c = mcpClient(f);
+  const n1 = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { role: 'software engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null, variant: null, round: 0 } };
+  const n2 = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { role: 'backend engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'backend engineer', place: 'New York City', remote: false, since: null, variant: 'backend engineer', round: 0 } };
+  const out = await router.runRound([n1, n2], { client: c });
+  assert.equal(out.length, 2);
+  assert.equal(out[0].ok, false);
+  assert.equal(out[1].status, 'paid_404', 'second same-kind search short-circuited without paying');
+
+  // 2. Cross-posted hiring post text deduplication across X and another URL
+  const { ingest, isCrossPostText } = await import('../../skills/job-search/scripts/lib/ingest.mjs');
+  const body = 'We are hiring a founding backend engineer to build distributed payment infrastructure in TypeScript and Go, remote friendly.';
+  assert.equal(isCrossPostText(body, `Hiring! ${body}`), true);
+  const q = { role: 'backend engineer', place: 'Remote', remote: true, since: '2026-11-20' };
+  await ingest({
+    obj: { need: 'x_hiring_posts', status: 'fulfilled', query: q, posts: [{ url: 'https://x.com/founder1/status/111', author: 'founder1', postedAt: '2026-11-28T00:00:00Z', text: body }] },
+    state: store.loadState(),
+    profile: { search: { role: 'backend engineer', place: 'Remote', remote: true } },
+    overlay: { rules: [], lessons: [] },
+    fetch: fakeFetch({}),
+    now: NOW,
+  });
+  await ingest({
+    obj: { need: 'x_hiring_posts', status: 'fulfilled', query: q, posts: [{ url: 'https://x.com/founder2/status/222', author: 'founder2', postedAt: '2026-11-28T01:00:00Z', text: body }] },
+    state: store.loadState(),
+    profile: { search: { role: 'backend engineer', place: 'Remote', remote: true } },
+    overlay: { rules: [], lessons: [] },
+    fetch: fakeFetch({}),
+    now: NOW,
+  });
+  assert.equal(store.loadState().posts.length, 1, 'cross-posted identical hiring post queued only once');
+});

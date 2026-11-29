@@ -161,11 +161,17 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
   if (need === 'company_lookup') return planCompany({ obj, state, plan });
   if (need === 'x_hiring_posts') {
     const known = new Set((state.posts || []).map((p) => p.url));
-    const seenAlready = (p) => known.has(p.url) || postSeen(state, p);
+    const existingTexts = [...(state.posts || []).map((p) => p.text), ...(state.leads || []).map((l) => l.excerpt)].filter(Boolean);
+    const seenAlready = (p) => known.has(p.url) || postSeen(state, p) || existingTexts.some((t) => isCrossPostText(t, p.text));
     // A post with a Greenhouse, Lever or Ashby link goes to the board check (the board API is the source of the job);
     // the others are kept for review, where a post with no posting can become a lead.
     const withBoard = obj.posts.filter((p) => postLinks(p).some((u) => resultKind(u).board));
-    for (const p of obj.posts) if (!withBoard.includes(p) && !seenAlready(p)) plan.posts.push({ url: p.url, author: p.author, postedAt: p.postedAt, text: p.text.slice(0, 1000), status: 'new', source: 'x' });
+    for (const p of obj.posts) {
+      if (!withBoard.includes(p) && !seenAlready(p)) {
+        plan.posts.push({ url: p.url, author: p.author, postedAt: p.postedAt, text: p.text.slice(0, 1000), status: 'new', source: 'x' });
+        existingTexts.push(p.text);
+      }
+    }
     if (withBoard.length) {
       const sub = await planIngest({ obj: { ...obj, need: 'web_search', status: 'fulfilled', results: withBoard.flatMap((p) => postLinks(p).filter((u) => resultKind(u).board).map((url) => ({ url }))) }, state, profile, overlay, fetch, now });
       plan.jobs.push(...sub.jobs);
@@ -306,6 +312,25 @@ function planPosts({ obj, state, plan }) {
 // A post that left the queue is remembered by its text: it comes back only when its text changes.
 const postHash = (p) => sha(String(p.text || '')).slice(0, 12);
 export const postSeen = (state, p) => Boolean(state.postsDone && state.postsDone[p.url] && state.postsDone[p.url] === postHash(p));
+
+export function textNorm(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/(?:^|\s)(?:@|u\/|r\/)[\w-]+/gi, ' ')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+export function isCrossPostText(aText, bText) {
+  const a = textNorm(aText);
+  const b = textNorm(bText);
+  if (a.length < 40 || b.length < 40) return false;
+  if (a.split(' ').length < 7 || b.split(' ').length < 7) return false;
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 60 && long.includes(short);
+}
 
 // One lead per post: x.com and twitter.com links normalize to the status id, HN to the item id.
 export function leadKey(url) {
@@ -468,9 +493,18 @@ export function persistIngest(plan, now = Date.now()) {
         j.otherSystem = r.other || j.otherSystem || null;
       }
     }
-    state.posts = [...(state.posts || []), ...plan.posts];
+    const existingUrls = new Set((state.posts || []).map((p) => p.url));
+    const existingPostTexts = [...(state.posts || []).map((p) => p.text), ...(state.leads || []).map((l) => l.excerpt)].filter(Boolean);
+    const freshPosts = [];
+    for (const p of plan.posts) {
+      if (existingUrls.has(p.url) || existingPostTexts.some((t) => isCrossPostText(t, p.text))) continue;
+      existingUrls.add(p.url);
+      existingPostTexts.push(p.text);
+      freshPosts.push(p);
+    }
+    state.posts = [...(state.posts || []), ...freshPosts];
     if (plan.outcomes) {
-      // the batch is done: its posts leave the queue, each counted by outcome; leads join the list, once per post
+      // the batch is done: its posts leave the queue, each counted by outcome; leads join the list, once per post (or cross-post text)
       const done = new Set(plan.outcomes.map((o) => o.url));
       for (const p of state.posts) if (done.has(p.url)) (state.postsDone ||= {})[p.url] = postHash(p);
       state.posts = state.posts.filter((p) => !done.has(p.url));
@@ -478,7 +512,14 @@ export function persistIngest(plan, now = Date.now()) {
         (state.postOutcomes ||= {})[o.outcome] = (state.postOutcomes[o.outcome] || 0) + 1;
         if (o.reason && o.outcome === 'not_hiring') (state.postReasons ||= {})[o.reason] = (state.postReasons[o.reason] || 0) + 1;
       }
-      for (const l of plan.leads) if (!(state.leads || []).some((x) => x.key === l.key)) (state.leads ||= []).push(l);
+      for (const l of plan.leads) {
+        const dup = (state.leads || []).find((x) => x.key === l.key || isCrossPostText(x.excerpt, l.excerpt));
+        if (dup) {
+          if (l.url && l.url !== dup.url && !(dup.alsoAt || []).includes(l.url)) dup.alsoAt = [...(dup.alsoAt || []), l.url];
+          continue;
+        }
+        (state.leads ||= []).push(l);
+      }
       joinLeads(state);
     }
     if (plan.round !== undefined) {
