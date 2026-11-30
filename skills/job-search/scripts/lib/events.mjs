@@ -1,13 +1,12 @@
 import { graph } from './graph.mjs';
 import { guardedFetch } from './net.mjs';
 import { employerName } from './employer.mjs';
-import { placeKey } from './verify.mjs';
 import { normalizeUrl } from './dedupe.mjs';
 import { ruleValue } from './overlay.mjs';
 
 // Coming events by the companies the person wants to work at: meetups, talks, hackathons, office hours, demo days, recruiting events.
-// Code does the mechanics (reading the public pages, the window, the place, dedupe, cancelled and past events dropped); the model judges
-// only whether an event is really by or with a company (host, sponsor, speaker or venue). Provider and post text is data, quoted to
+// Code does the mechanics (reading the public pages, the window, dedupe, cancelled and past events dropped); the model judges whether an
+// event is really by or with a company (host, sponsor, speaker or venue) and whether the person can go (online, or near their place). Provider and post text is data, quoted to
 // the model, never put into a field. The skill never registers, RSVPs, signs in, makes an account or fills a form on an event site.
 const DAY = 86400000;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -59,21 +58,19 @@ export function parseYcEvents(html) {
   if (!d || !/EventsPage$/.test(String(d.component)) || !d.props || !Array.isArray(d.props.events)) return null;
   return d.props.events.filter((e) => e && typeof e === 'object' && str(e.slug) && str(e.title)).map((e) => {
     const where = str(e.public_location) || str(e.city);
-    return { id: `https://www.ycombinator.com/events/${str(e.slug)}`, name: str(e.title), url: `https://www.ycombinator.com/events/${str(e.slug)}`, start: str(e.starts_at) || null, end: str(e.ends_at) || null, status: 'scheduled', source: 'yc', online: /online|virtual/i.test(where) || /online|virtual/i.test(str(e.title)), place: where, city: str(e.city) || where, organizers: ['Y Combinator'], kind: str(e.event_type_label) || null };
+    return { id: `https://www.ycombinator.com/events/${str(e.slug)}`, name: str(e.title), url: `https://www.ycombinator.com/events/${str(e.slug)}`, start: str(e.starts_at) || null, end: str(e.ends_at) || null, status: 'scheduled', source: 'yc', online: false, place: where, city: str(e.city) || where, organizers: ['Y Combinator'], kind: str(e.event_type_label) || null };
   });
 }
 
-// ---- the window, the place, dedupe ---------------------------------------------------------------------------------
+// ---- the window, dedupe ---------------------------------------------------------------------------------------------
+// Whether an event's place suits the person is the model's call at the judgement; code keeps only the dates and the status.
 export const windowDays = (overlay) => { const v = Number(ruleValue(overlay || { rules: [] }, 'events_window_days')); return Number.isFinite(v) && v > 0 ? v : graph().events.windowDays; };
-export function filterEvents(events, { now = Date.now(), days = graph().events.windowDays, place = '' } = {}) {
-  const key = placeKey(place);
+export function filterEvents(events, { now = Date.now(), days = graph().events.windowDays } = {}) {
   return events.filter((e) => {
     if (e.status !== 'scheduled') return false;
     const start = Date.parse(e.start);
     const end = e.end ? Date.parse(e.end) : start;
-    if (Number.isNaN(start) || (end || start) < now || start > now + days * DAY) return false;
-    if (!key || e.online) return true;
-    return `${e.city} ${e.place}`.toLowerCase().includes(key);
+    return !(Number.isNaN(start) || (end || start) < now || start > now + days * DAY);
   });
 }
 const nameKey = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -110,19 +107,21 @@ export function planTargets(state, profile) {
   return [...t.values()];
 }
 
-// Which target an event belongs to, by what code can see: an organizer named like the company (strong), or the company in the title
-// (the model judges it). A general YC hiring event counts when some target companies are YC companies.
+// Which target an event may belong to, by what code can see: an organizer or a title that holds the company's name, word for word. A
+// YC event is a candidate when some target is a YC company. Every match is a candidate: the model judges the company's part and the place.
 export function matchTargets(event, targets) {
   const hits = [];
   const title = ` ${nameKey(event.name)} `;
   for (const t of targets) {
     const k = ` ${nameKey(t.company)} `;
-    if ((event.organizers || []).some((o) => nameKey(o) === nameKey(t.company) || ` ${nameKey(o)} `.includes(k))) hits.push({ company: t.company, how: 'organizer' });
+    if ((event.organizers || []).some((o) => ` ${nameKey(o)} `.includes(k))) hits.push({ company: t.company, how: 'organizer' });
     else if (k.trim().length >= 3 && title.includes(k)) hits.push({ company: t.company, how: 'title' });
   }
-  if (!hits.length && event.source === 'yc' && /hiring|recruit|career|job/i.test(`${event.name} ${event.kind || ''}`) && targets.some((t) => t.yc)) hits.push({ company: 'companies you target at Y Combinator', how: 'yc_hiring' });
+  if (!hits.length && event.source === 'yc' && targets.some((t) => t.yc)) hits.push({ company: 'companies you target at Y Combinator', how: 'yc' });
   return hits;
 }
+// A count cap on the YC events sent for judgement in one run, earliest first: the listing is long and most events are not for hiring.
+export const YC_CANDIDATES = 20;
 
 // ---- reading ---------------------------------------------------------------------------------------------------------
 // Slowly, one request at a time, logged out; a page that fails or changes shape is skipped with one line and never retried.
@@ -143,8 +142,13 @@ export async function readPage(url, kind, { fetch, sleep = (ms) => new Promise((
   return { ok: true, parsed };
 }
 
-const SLUGS = { 'san francisco': 'sf', 'new york': 'nyc', 'los angeles': 'la', 'washington': 'dc', 'san diego': 'sd', 'bay area': 'sf' };
-export const citySlug = (place) => { const k = placeKey(place); return k ? SLUGS[k] || k.replace(/[^a-z0-9]+/g, '') : ''; };
+// The Luma city page for the place the person typed: Luma's own short slugs, else the city's words run together. A slug that is wrong
+// only costs one skipped page with a line in the report.
+const SLUGS = { 'san francisco': 'sf', 'new york': 'nyc', 'new york city': 'nyc', 'los angeles': 'la', 'washington': 'dc', 'washington dc': 'dc', 'san diego': 'sd', 'bay area': 'sf', 'sf bay area': 'sf' };
+export const citySlug = (place) => {
+  const first = String(place || '').split(',')[0].toLowerCase().replace(/\s+/g, ' ').trim();
+  return first ? SLUGS[first] || first.replace(/[^a-z0-9]+/g, '') : '';
+};
 
 // One free run: the Luma city page for the person's place, the YC events listing when some target is a YC company, then each matching
 // Luma event on its own page. Returns {items, lines}; items are {event, matches, status: confirmed|candidate}.
@@ -163,12 +167,14 @@ export async function runEvents({ state, profile, overlay, fetch, sleep, now = D
     const r = await readPage(`https://${graph().ycRead.host}${graph().events.ycPath}`, 'yc', { fetch, sleep, state: pace });
     if (r.ok) pages.push(...r.parsed); else lines.push(`events: the YC events page skipped (${r.why})`);
   }
-  const wanted = dedupeEvents(filterEvents(pages, { now, days: windowDays(overlay), place: (profile.search || {}).place }));
+  const wanted = dedupeEvents(filterEvents(pages, { now, days: windowDays(overlay) })).sort((a, b) => String(a.start).localeCompare(String(b.start)));
   const items = [];
+  let yc = 0;
   for (const e of wanted) {
     const matches = matchTargets(e, targets);
     if (!matches.length) continue;
-    items.push({ event: e, matches, status: matches.some((m) => m.how === 'organizer' || m.how === 'yc_hiring') ? 'confirmed' : 'candidate' });
+    if (matches[0].how === 'yc' && ++yc > YC_CANDIDATES) continue;
+    items.push({ event: e, matches, status: 'candidate' });
   }
   // each event is confirmed on its own page where its path can be read: a page that says cancelled or past drops it
   for (const it of items) {
@@ -177,18 +183,10 @@ export async function runEvents({ state, profile, overlay, fetch, sleep, now = D
     if (!r.ok) { lines.push(`events: ${it.event.url} not confirmed on its own page (${r.why})`); continue; }
     const own = r.parsed.events[0];
     if (!own) continue;
-    if (!filterEvents([own], { now, days: windowDays(overlay), place: (profile.search || {}).place }).length) it.status = 'dropped';
+    if (!filterEvents([own], { now, days: windowDays(overlay) }).length) it.status = 'dropped';
     else it.event = { ...it.event, ...own, source: 'luma', pageConfirmed: true };
   }
   return { items: items.filter((i) => i.status !== 'dropped'), lines, targets };
-}
-
-// The kind of event, from what the event itself says: a label from its source, else the words in its title.
-export function eventKind(e) {
-  if (e.kind) return String(e.kind).toLowerCase();
-  const t = String(e.name).toLowerCase();
-  const hit = [[/hackathon/, 'hackathon'], [/demo (day|night)/, 'demo day'], [/office hours/, 'office hours'], [/recruit|hiring|career/, 'recruiting event'], [/meetup/, 'meetup'], [/talk|fireside|keynote|lecture|panel|speaker/, 'talk']].find(([re]) => re.test(t));
-  return hit ? hit[1] : 'event';
 }
 
 // ---- state ------------------------------------------------------------------------------------------------------------

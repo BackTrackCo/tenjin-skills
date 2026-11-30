@@ -375,12 +375,12 @@ export async function routeEvents({ profile, overlay, client = new RouterClient(
       if (!readable || !/^https:\/\/luma\.com\//.test(u.url)) { if (/^https:\/\//.test(u.url)) pages.push({ company: t.company, url: u.url, title: clean(u.title) }); continue; }
       const page = await readPage(u.url, 'luma', { fetch, sleep, state: pace });
       if (!page.ok) { lines.push(`events: ${u.url} skipped (${page.why})`); continue; }
-      for (const e of filterEvents(page.parsed.events, { now, days: windowDays(overlay), place })) {
+      for (const e of filterEvents(page.parsed.events, { now, days: windowDays(overlay) })) {
         const matches = matchTargets(e, targets);
         if (!matches.length && needs[k].kind === 'event_web') matches.push({ company: t.company, how: 'search' });
         if (!matches.length && needs[k].kind === 'event_posts_people') matches.push({ company: t.company, how: 'person_post' });
         if (!matches.length) continue;
-        items.push({ event: { ...e, pageConfirmed: true, ...(u.quote ? { quote: u.quote } : {}) }, matches, status: matches.some((m) => m.how === 'organizer') ? 'confirmed' : 'candidate' });
+        items.push({ event: { ...e, pageConfirmed: true, ...(u.quote ? { quote: u.quote } : {}) }, matches, status: 'candidate' });
       }
     }
   }

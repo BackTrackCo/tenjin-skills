@@ -87,10 +87,11 @@ test('only the listed Luma and YC path kinds are fetched, logged out; every othe
   assert.equal(disallow.some((d) => '/events'.startsWith(d.replace(/\*.*$/, '')) && d !== ''), false, '/events is not disallowed');
 });
 
-test('the window, the place, cancelled and past events, and dedupe by URL and by name, date and company', () => {
+test('the window, cancelled and past events, and dedupe by URL and by name, date and company; the place is the model\'s call', () => {
   const e = (over) => ({ id: over.url, name: 'Meetup', url: 'https://luma.com/a', start: '2026-12-03T17:00:00Z', end: null, status: 'scheduled', online: false, place: 'San Francisco, CA', city: 'San Francisco', organizers: ['PostHog'], ...over });
-  const keep = (list, o = {}) => ev.filterEvents(list, { now: NOW, days: 60, place: 'San Francisco, CA', ...o }).map((x) => x.url);
-  assert.deepEqual(keep([e({ url: 'u1' }), e({ url: 'u2', status: 'cancelled' }), e({ url: 'u3', start: '2026-11-01T17:00:00Z' }), e({ url: 'u4', start: '2027-03-01T17:00:00Z' }), e({ url: 'u5', city: 'Paris', place: 'Paris, FR' }), e({ url: 'u6', online: true, city: '', place: '' }), e({ url: 'u7', status: 'postponed' })]), ['u1', 'u6']);
+  const keep = (list, o = {}) => ev.filterEvents(list, { now: NOW, days: 60, ...o }).map((x) => x.url);
+  assert.deepEqual(keep([e({ url: 'u1' }), e({ url: 'u2', status: 'cancelled' }), e({ url: 'u3', start: '2026-11-01T17:00:00Z' }), e({ url: 'u4', start: '2027-03-01T17:00:00Z' }), e({ url: 'u5', city: 'Paris', place: 'Paris, FR' }), e({ url: 'u6', online: true, city: '', place: '' }), e({ url: 'u7', status: 'postponed' })]), ['u1', 'u5', 'u6'], 'an event elsewhere goes to the judgement, never dropped by a place match');
+  assert.deepEqual(['San Francisco, CA', 'New York City', 'Bay Area', 'Austin, TX', ''].map(ev.citySlug), ['sf', 'nyc', 'sf', 'austin', ''], 'the Luma city page for the place the person typed');
   assert.deepEqual(keep([e({ url: 'u8', start: '2026-12-20T17:00:00Z' })], { days: 10 }), [], 'the window is the person\'s to change');
   assert.equal(ev.windowDays({ rules: [{ effect: 'events_window_days', value: 14 }] }), 14);
   assert.equal(ev.windowDays(empty), 60);
@@ -98,26 +99,27 @@ test('the window, the place, cancelled and past events, and dedupe by URL and by
   assert.deepEqual(same.map((x) => x.url), ['https://luma.com/a', 'https://luma.com/c'], 'the same URL once, and the same name, date and company once');
 });
 
-test('the targets are the planned jobs\' companies plus the watched ones; a general YC hiring event counts when some target is a YC company', () => {
+test('the targets are the planned jobs\' companies plus the watched ones; a YC event is a candidate when some target is a YC company', () => {
   const yc = job(2, 'Beta Placeholder', { applyLinks: ['https://www.ycombinator.com/companies/beta/jobs/x'] });
   reset([job(1, 'PostHog'), yc, job(3, 'Gamma Placeholder', { status: 'new' })], { watch: [{ url: 'https://boards.greenhouse.io/watched', name: 'Watched Placeholder' }] });
   const t = ev.planTargets(store.loadState(), JSON.parse(fs.readFileSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'profile.json'), 'utf8')));
   assert.deepEqual(t.map((x) => [x.company, x.source, x.yc]), [['PostHog', 'planned', false], ['Beta Placeholder', 'planned', true], ['Watched Placeholder', 'watched', false]]);
   const hiring = { name: 'YC Hiring Day for startups', source: 'yc', kind: 'Recruiting', organizers: ['Y Combinator'] };
-  assert.equal(ev.matchTargets(hiring, t)[0].how, 'yc_hiring');
+  assert.equal(ev.matchTargets(hiring, t)[0].how, 'yc');
   assert.deepEqual(ev.matchTargets(hiring, t.filter((x) => !x.yc)), [], 'no YC target: no match');
-  assert.deepEqual(ev.matchTargets({ name: 'Startup School Europe', source: 'yc', kind: 'Startup School', organizers: ['Y Combinator'] }, t), [], 'a general event that is not about hiring');
+  assert.equal(ev.matchTargets({ name: 'Startup School Europe', source: 'yc', kind: 'Startup School', organizers: ['Y Combinator'] }, t)[0].how, 'yc', 'whether it is about hiring is the judgement, not a word list');
+  assert.equal(ev.eventKind, undefined);
   assert.equal(ev.matchTargets({ name: 'PostHog Demo Night', organizers: ['Someone'] }, t)[0].how, 'title');
   assert.equal(ev.matchTargets({ name: 'Demo', organizers: ['PostHog'] }, t)[0].how, 'organizer');
 });
 
-test('a free run reads the city page, confirms each match on its own page, keeps the organizer match and leaves a title match for the model', async () => {
+test('a free run reads the city page, checks each match on its own page, and leaves every match to the model\'s judgement', async () => {
   reset([job(1, 'PostHog'), job(2, 'Hustle Fund')]);
   const f = lumaFetch();
   const profile = { search: { place: 'San Francisco, CA' }, events: true };
   const r = await ev.runEvents({ state: store.loadState(), profile, overlay: empty, fetch: f, sleep, now: NOW });
   const names = r.items.map((i) => [i.event.name, i.status]);
-  assert.deepEqual(names.sort(), [['Agentic Code Review Demo Night', 'confirmed'], ['Batter Up San Francisco!', 'confirmed']]);
+  assert.deepEqual(names.sort(), [['Agentic Code Review Demo Night', 'candidate'], ['Batter Up San Francisco!', 'candidate']]);
   assert.ok(r.items.every((i) => i.event.pageConfirmed), 'each is confirmed on its own page');
   assert.ok(f.calls.every((c) => /^https:\/\/(luma\.com\/[A-Za-z0-9_-]+|www\.ycombinator\.com\/events)$/.test(c.url)), 'only the listed path kinds');
   assert.equal(f.calls[0].url, 'https://luma.com/sf');
@@ -155,9 +157,11 @@ test('the Events part and one push, only for events not yet shown', async () => 
   const items = (await ev.runEvents({ state: store.loadState(), profile: { search: { place: 'San Francisco, CA' }, events: true }, overlay: empty, fetch: lumaFetch(), sleep, now: NOW })).items;
   store.updateState((s) => ev.saveEvents(s, items, NOW));
   const profile = { applyMode: 'attended' };
+  assert.doesNotMatch(report.renderReport(store.loadState(), empty, { now: NOW, profile }), /## Events by your target companies/, 'a candidate is not shown before the judgement');
+  for (const it of items) assert.equal(J('events', 'judge', it.event.id, 'yes').code, 0);
   const text = report.renderReport(store.loadState(), empty, { now: NOW, profile });
   assert.match(text, /## Events by your target companies \(1\)/);
-  assert.match(text, /- 2026-12-03 \| San Francisco, CA \| PostHog \| demo day \| https:\/\/luma\.com\//);
+  assert.match(text, /- 2026-12-03 \| San Francisco, CA \| PostHog \| https:\/\/luma\.com\//);
   const push = work.notifyLine(store.loadState(), empty, NOW).line;
   assert.match(push, /1 new event by your target companies/);
   J('report');

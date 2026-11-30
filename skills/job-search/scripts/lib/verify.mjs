@@ -3,9 +3,6 @@ import { applyRulesToJob } from './overlay.mjs';
 
 const DAY = 86400000;
 
-// The city of a place the person gave ("San Francisco, CA", "New York City"), used for event-page slugs.
-export const placeKey = (place) => String(place || '').split(',')[0].toLowerCase().replace(/\b(city|metro|area|greater)\b/g, ' ').replace(/\s+/g, ' ').trim();
-
 // Code checks only exact facts and explicit user rules (plus flagging outside_date_window for ingest to mark older postings).
 // Role fit and place fit are judgments handled by Haiku review, not code hints or word/city lists.
 // source "routed" (a search result, an HN post): outside_date_window is flagged for ingest to warn when unconfirmed open.

@@ -1,7 +1,7 @@
 import { notifyLine, plannedJobs, stillLeft, tenjinHint } from './work.mjs';
 import { dmLink, emailConsentCurrent, handleIn, mailto, due as pendingEmails, emailState } from './email.mjs';
 import { graph } from './graph.mjs';
-import { confirmedEvents, eventKind } from './events.mjs';
+import { confirmedEvents } from './events.mjs';
 import { REFERRAL_LIST_LINE, referralListWaiting, referralNote } from './referral.mjs';
 import { watcherStatus } from './lease.mjs';
 
@@ -117,7 +117,7 @@ function renderShort(state, overlay, { since, now, profile }) {
   { const evs = confirmedEvents(state).sort((a, b) => String(a.event.start).localeCompare(String(b.event.start)));
     if (evs.length) {
       L.push('', `## Events by your target companies (${evs.length})`);
-      for (const x of evs) L.push(`- ${String(x.event.start || '').slice(0, 10)} | ${x.event.online ? 'online' : x.event.place || 'place not stated'} | ${x.matches[0].company} | ${eventKind(x.event)} | ${x.event.url}`);
+      for (const x of evs) L.push(`- ${String(x.event.start || '').slice(0, 10)} | ${x.event.online ? 'online' : x.event.place || 'place not stated'} | ${x.matches[0].company} |${x.event.kind ? ` ${x.event.kind} |` : ''} ${x.event.url}`);
     } }
   for (const u of state.uploadLines || []) L.push('', `Upload: ${u}.`);
   const consent = (state.consentLog || []).filter((c) => !c.acked);
@@ -277,7 +277,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   { const evs = confirmedEvents(state).sort((a, b) => String(a.event.start).localeCompare(String(b.event.start)));
     if (evs.length) {
       L.push('', `## Events by your target companies (${evs.length})`);
-      for (const x of evs) L.push(`- ${String(x.event.start || '').slice(0, 10)} | ${x.event.online ? 'online' : x.event.place || 'place not stated'} | ${x.matches[0].company} | ${eventKind(x.event)} | ${x.event.url}`);
+      for (const x of evs) L.push(`- ${String(x.event.start || '').slice(0, 10)} | ${x.event.online ? 'online' : x.event.place || 'place not stated'} | ${x.matches[0].company} |${x.event.kind ? ` ${x.event.kind} |` : ''} ${x.event.url}`);
     } }
   for (const u of state.uploadLines || []) L.push('', `Upload: ${u}.`);
   const sentMail = (emailState(state).log || []).filter((m) => now - Date.parse(m.at) < 86400000);

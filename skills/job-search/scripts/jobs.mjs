@@ -1142,7 +1142,7 @@ const commands = {
       const list = readJsonArg(flags.json);
       if (!Array.isArray(list) || list.some((e) => !e || typeof e !== 'object' || !e.name || !/^https:\/\//.test(String(e.url)))) return out({ error: 'events add --json <file> takes a list of {name, url (https), start, end, place, company, online}' }, 2);
       const events = list.map((e) => ({ id: String(e.url), name: String(e.name).slice(0, 200), url: String(e.url), start: e.start || null, end: e.end || null, status: 'scheduled', source: 'model', online: e.online === true, place: String(e.place || ''), city: String(e.place || '').split(',')[0], organizers: e.company ? [String(e.company)] : [] }));
-      const kept = dedupeEvents(filterEvents(events, { days: windowDays(overlay), place }));
+      const kept = dedupeEvents(filterEvents(events, { days: windowDays(overlay) }));
       const targets = planTargets(loadState(), profile);
       const items = kept.map((e) => ({ event: e, matches: matchTargets(e, targets).length ? matchTargets(e, targets) : [{ company: e.organizers[0] || '', how: 'model' }], status: 'candidate' }));
       const added = updateState((s) => {
@@ -1157,14 +1157,14 @@ const commands = {
       const html = fs.readFileSync(flags.html, 'utf8');
       const { parseJsonLd } = await import('./lib/events.mjs');
       const parsed = parseJsonLd(html, 'company');
-      const kept = dedupeEvents(filterEvents(parsed.events, { days: windowDays(overlay), place }));
+      const kept = dedupeEvents(filterEvents(parsed.events, { days: windowDays(overlay) }));
       const company = String(flags.company || '');
       const added = updateState((s) => {
-        const n = saveEvents(s, kept.map((e) => ({ event: e, matches: [{ company, how: 'own page' }], status: 'confirmed' })));
+        const n = saveEvents(s, kept.map((e) => ({ event: e, matches: [{ company, how: 'own page' }], status: 'candidate' })));
         clearEventPages(s, { urls: flags.url ? [flags.url] : null, company: company || null });
         return n;
       });
-      return out({ added, found: parsed.events.length });
+      return out({ added, found: parsed.events.length, next: 'judge each candidate: J events judge <id> yes|no' });
     }
     if (sub === 'clear-pages') {
       const urls = [id, ...rest].filter(Boolean);
