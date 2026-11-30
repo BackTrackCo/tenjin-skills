@@ -14,16 +14,3 @@ export function mapper({ role, place, since, freelance }) {
   const head = freelance === true ? `("looking for" OR hiring) (freelance OR contract) "${role}"` : `hiring "${role}"`;
   return { query: `${head}${where}${since ? ` since:${since}` : ''}`, sort: 'latest' };
 }
-
-const str = (v) => (typeof v === 'string' ? v : '');
-export function adapter(result) {
-  if (!result || !Array.isArray(result.tweets)) throw new Error('the result has no tweets list');
-  const posts = result.tweets.map((t) => {
-    if (!str(t.url) || !str(t.text)) throw new Error('a tweet has no url or text');
-    return {
-      url: t.url, author: str(t.author && t.author.username), postedAt: str(t.created_at) || null, text: t.text.slice(0, 1000),
-      links: ((t.entities && t.entities.urls) || []).map((u) => str(u.expanded_url)).filter(Boolean), source: 'x',
-    };
-  });
-  return { posts };
-}

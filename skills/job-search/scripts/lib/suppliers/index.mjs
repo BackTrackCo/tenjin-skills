@@ -13,10 +13,11 @@ import * as xHiringSearch from './x-hiring-search.mjs';
 import * as eventsXSearch from './events-x-search.mjs';
 import * as company from './company.mjs';
 
-// One mapper and one adapter per supplier, picked by the host the spec text names. Until the router gives each task fixed
-// inputs and output shapes, this table is the only place a supplier host appears; it never appears in text people see.
-// A need with no mapper here is held for the round. A mapper marked unrecorded was built from the router's spec, not a recorded answer.
-export const SUPPLIERS = [jobs, x, careers, people, linkedin, linkedinHistory, web.exa, eventsWeb, eventsX, eventsLinkedin, eventsPeople, xHiringSearch, eventsXSearch, company].map((m) => ({ any: m.ANY_HOST === true, host: m.HOST, tool: m.TOOL || null, kind: m.KIND, mapper: m.mapper, adapter: m.adapter || web.adapter, recorded: m.RECORDED !== false, noCache: m.NO_CACHE === true }));
+// One input mapper per supplier, picked by the host the spec text names (or by the catalog tool id). Every answer goes through the
+// one generic reader (reader.mjs); this table is the only place a supplier host appears, and it never appears in text people see.
+// A mapper marked unrecorded was built from the router's spec, not a recorded answer. NO_CACHE: the seller's terms allow immediate use
+// only, so its answer is never saved.
+export const SUPPLIERS = [jobs, x, careers, people, linkedin, linkedinHistory, web.exa, eventsWeb, eventsX, eventsLinkedin, eventsPeople, xHiringSearch, eventsXSearch, company].map((m) => ({ any: m.ANY_HOST === true, host: m.HOST, tool: m.TOOL || null, kind: m.KIND, mapper: m.mapper, recorded: m.RECORDED !== false, noCache: m.NO_CACHE === true }));
 
 // A need that names a catalog tool by id (the board search) takes that tool's supplier; the spec text decides nothing.
 export function pickTool(tool, kind) {
@@ -35,10 +36,6 @@ export function pickSupplier(specText, kind) {
   return null;
 }
 
-// The reader a need's canonical shape goes through: the need's first reader (reads.json names its host). A repaired or generic mapping builds
-// the answer in that shape, and this reader is the check: it throws when the answer does not hold what the loop needs.
-export const canonSupplier = (kind, canonHost) => SUPPLIERS.find((x) => x.kind === kind && (canonHost ? x.host === canonHost : x.any)) || null;
-export const canonAdapter = (kind, canonHost) => (canonSupplier(kind, canonHost) || {}).adapter || null;
 // What the need's first mapper builds for the need's own fields (it throws when a field the need must have is missing). A repaired or generic
 // mapping may use its plain values, such as the query text, as inputs of its own.
 export function canonInput(kind, fields) {

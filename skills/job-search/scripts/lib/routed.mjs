@@ -13,7 +13,7 @@ import { assertEventRead } from './net.mjs';
 
 // With Tenjin, a search round runs in code, with no model step before review: the needs go to the router one at a time
 // (router.mjs), each result is ingested, and the same rule as the model-run rounds decides whether the next role-word
-// variant is worth a round. A search that is held (any status but fulfilled, no adapter, a timeout) is named in the
+// variant is worth a round. A search that is held (any status but fulfilled, no offer, a timeout) is named in the
 // report; nothing is retried. The board search is a routed need too, run by catalog tool id; a missing mapper holds it for
 // the round with a report line, never a model step.
 const fill = (kind, f) => graph().needTemplates[kind].replace(/\{(\w+)\}/g, (_, k) => (f[k] === undefined ? '' : String(f[k])));
@@ -83,7 +83,7 @@ const hold = (r, now, { clock = true, paid404 = false } = {}) => updateState((s)
 const paused404Kind = (state, kind) => (state.held || []).some((h) => h.status === 'paid_404' && h.kind === kind && h.paused === true);
 
 const covered = (kind) => SUPPLIERS.some((x) => x.kind === kind);
-// A need code cannot run (no adapter for its kind, or a supplier it does not know) becomes one model item for the round.
+// A need code cannot run (no input mapper for its kind, or a service it cannot fill) becomes one model item for the round.
 const leaveForModel = (need, round, now, routerAnswered) => updateState((s) => {
   s.search.needPending = [...(s.search.needPending || []).filter((n) => n.kind !== need.kind), { kind: need.kind, text: need.text, query: need.query, round, at: new Date(now).toISOString(), ...(routerAnswered ? { routerAnswered: true } : {}) }];
 });
@@ -177,7 +177,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           leaveForModel(need, round, now, true);
           log.push({ round, need: need.kind, ok: false, status: 'model' });
         } else if (r.noReader && ['no_input', 'parse_failure'].includes(r.status) && need.kind !== 'web_search') {
-          // A service the loop has no reader for: hold the detail and leave the round's fallback model step.
+          // An unseen service the loop could not fill or read: hold the detail and leave the round's fallback model step.
           hold(r, now);
           leaveForModel(need, round, now, true);
           log.push({ round, need: need.kind, ok: false, status: 'model', fallbackReason: r.status });

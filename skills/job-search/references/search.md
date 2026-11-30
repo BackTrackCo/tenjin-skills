@@ -10,9 +10,9 @@ Runs when `J work` lists `search_due` (`query` carries `role`, `place`, `remote`
 
 ## 0. With Tenjin, in code
 
-- `scripts/lib/router.mjs` spawns one `tenjin mcp` process per round, sends needs from `graph.json` templates (naming no seller), runs each offer, saves raw answers (`fullResultPath`) and parses via supplier readers. Only `fulfilled` delivers; any other status holds that one need with its reason and never retries twice. Router spend limits and `needs_approval` govern.
+- `scripts/lib/router.mjs` spawns one `tenjin mcp` process per round, sends needs from `graph.json` templates (naming no seller), runs each offer, saves raw answers (`fullResultPath`) and reads every answer through one generic reader (`reads.json` lists the usual field names). Only `fulfilled` delivers; any other status holds that one need with its reason and never retries twice. Router spend limits and `needs_approval` govern.
 - **Board search** runs by catalog tool id (fresh offer per search, `includeDomains` for the three board hosts, lite search, 10 results; never routed through `{query}`; raw results never saved; confirmed on each employer board).
-- **Generic fallback:** one held or broken need never stops others. Unseen services fill inputs from the spec's Inputs list and parse answers through one generic reader (falling back to a raw JSON excerpt on unfamiliar list shapes, or leaving `need_due` when unmapped). Runs take a lock and save paid answers immediately so crashes never double-pay. `J route` and `J contacts route` run only when Tenjin is `ready`. With Tenjin ready, there is no model web search.
+- **Unseen services:** one held or broken need never stops others. An unseen service fills its inputs from the spec's Inputs list and is read like any other (a post with unfamiliar text names keeps a raw JSON excerpt), or leaves `need_due` when its inputs cannot be filled. Runs take a lock and save paid answers immediately so crashes never double-pay. `J route` and `J contacts route` run only when Tenjin is `ready`. With Tenjin ready, there is no model web search.
 
 ## 1. Free web searches (without a funded Tenjin, fallback only)
 

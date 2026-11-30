@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fakeFetch, fixture, runJobs, tmpHome } from './helpers/env.mjs';
+import { fakeFetch, fixture, reader, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const S = '../../skills/job-search/scripts/lib/';
@@ -17,6 +17,7 @@ const work = await import(`${S}work.mjs`);
 const people = await import(`${S}suppliers/people.mjs`);
 const cl = await import(`${S}suppliers/company.mjs`);
 
+const { read } = await reader();
 const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
 const FX = { company: fixture('router/company-lookup.json'), people: fixture('router/people-search.json') };
 const empty = { rules: [], lessons: [] };
@@ -86,19 +87,19 @@ test('the lookup answer is one company object: the domain is trusted only when i
     reset();
     const j = job(40, jobOver);
     add(j);
-    const obj = { need: 'company_lookup', status: 'fulfilled', ...cl.adapter(answer, { jobKey: j.key }) };
+    const obj = { need: 'company_lookup', status: 'fulfilled', ...read('company_lookup', answer, { jobKey: j.key }) };
     await ing.ingest({ obj, state: store.loadState(), profile: {}, overlay: empty, fetch: fakeFetch({}), now: NOW });
     return store.loadState().jobs[j.key];
   };
   const real = FX.company.step2.envelope.result;
-  assert.deepEqual(cl.adapter(real, { jobKey: 'k' }), { jobKey: 'k', name: 'Vercel', legalName: 'Vercel Inc', domain: 'vercel.com', linkedinUrl: 'https://www.linkedin.com/company/vercel', employees: '501-1K' });
+  assert.deepEqual(read('company_lookup', real, { jobKey: 'k' }), { jobKey: 'k', name: 'Vercel', legalName: 'Vercel Inc', domain: 'vercel.com', linkedinUrl: 'https://www.linkedin.com/company/vercel', employees: '501-1K' });
   assert.equal((await run1({ company: 'Vercel' }, real)).employerWebsite, 'vercel.com');
   assert.equal((await run1({ company: 'Vercel, Inc.' }, real)).employerWebsite, 'vercel.com', 'the legal name counts');
   assert.equal((await run1({ company: 'Acme Robotics' }, real)).employerWebsite, undefined, 'a different company: the domain is not trusted');
   assert.equal((await run1({ company: 'Acme Robotics', boardCompany: 'Vercel' }, real)).employerWebsite, 'vercel.com', 'the board\'s company name counts');
   assert.equal((await run1({ company: 'Vercel' }, { ...real, name: 'Zeta Labs', legalName: null })).employerWebsite, undefined);
-  assert.equal(cl.adapter({ ...real, domain: 'https://www.Vercel.com/x' }, { jobKey: 'k' }).domain, 'vercel.com');
-  assert.throws(() => cl.adapter([real], { jobKey: 'k' }), /one company object/);
+  assert.equal(read('company_lookup', { ...real, domain: 'https://www.Vercel.com/x' }, { jobKey: 'k' }).domain, 'vercel.com');
+  assert.throws(() => read('company_lookup', [real], { jobKey: 'k' }), /none of name, domain was found/);
 });
 
 test('a lookup that does not match the company is not saved; the people search runs by name and city and keeps each lead\'s place on its contact', async () => {
@@ -119,35 +120,35 @@ test('a lookup that does not match the company is not saved; the people search r
   assert.match(report.renderReport(st, empty, { now: NOW, profile: {} }), new RegExp(got[0].place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
-test('the adapter reads the host of the company website, matches by name or the company\'s LinkedIn page, and marks weak only what nothing confirms', () => {
+test('the reader takes the host of the company website, matches by name or the company\'s LinkedIn page, and marks weak only what nothing confirms', () => {
   const res = BYNAME.step2.envelope.result;
   const [, b] = res.leads;
-  const byName = people.adapter(res, { jobKey: 'k', names: ['Vercel'] });
+  const byName = read('people_search', res, { jobKey: 'k', names: ['Vercel'] });
   assert.deepEqual([byName.found, byName.contacts.length], [2, 2]);
   // titles, headlines and places are the model's and the person's to judge: no word list marks a lead weak
-  const only = (lead) => people.adapter({ success: true, total: 1, leads: [lead] }, { jobKey: 'k', names: ['Vercel'] }).contacts[0];
+  const only = (lead) => read('people_search', { success: true, total: 1, leads: [lead] }, { jobKey: 'k', names: ['Vercel'] }).contacts[0];
   for (const t of ['Field CTO', 'Solutions Architect', 'Head of Sales', 'Account Executive']) assert.equal(only({ ...b, lastCompanyName: 'Vercel', headline: 'x at Vercel', lastJobTitle: t }).weak, undefined, t);
   assert.equal(only({ ...b, lastCompanyName: 'Vercel', headline: 'Director of Engineering at Netlify' }).weak, undefined, 'a headline is data');
   assert.equal(only({ ...b, lastCompanyName: '', lastCompanyWebsite: '' }).weak, true, 'nothing confirms the company: weak');
   assert.equal(people.SALESY, undefined);
   assert.equal(people.inPlace, undefined);
   // the company website is a full URL with a path: only its host is compared
-  const withSite = people.adapter(res, { jobKey: 'k', website: 'vercel.com' });
+  const withSite = read('people_search', res, { jobKey: 'k', website: 'vercel.com' });
   assert.equal(withSite.contacts.length, 2);
-  assert.equal(people.adapter({ success: true, total: 1, leads: [{ ...b, lastCompanyWebsite: 'https://other.example/contact/sales' }] }, { jobKey: 'k', website: 'vercel.com' }).contacts.length, 0, 'another host: another company, never recorded');
+  assert.equal(read('people_search', { success: true, total: 1, leads: [{ ...b, lastCompanyWebsite: 'https://other.example/contact/sales' }] }, { jobKey: 'k', website: 'vercel.com' }).contacts.length, 0, 'another host: another company, never recorded');
   // a lead is matched through the company's LinkedIn page when a lookup gave it, whatever the name says
-  const li = people.adapter({ success: true, total: 1, leads: [{ ...b, lastCompanyName: 'Vercel Inc.', lastCompanyUrl: 'https://www.linkedin.com/company/vercel/' }] }, { jobKey: 'k', names: ['Somebody Else'], linkedinUrl: 'https://www.linkedin.com/company/vercel' });
+  const li = read('people_search', { success: true, total: 1, leads: [{ ...b, lastCompanyName: 'Vercel Inc.', lastCompanyUrl: 'https://www.linkedin.com/company/vercel/' }] }, { jobKey: 'k', names: ['Somebody Else'], linkedinUrl: 'https://www.linkedin.com/company/vercel' });
   assert.equal(li.contacts.length, 1);
   // a city filters the search itself; each contact keeps the place its record names
-  const inNy = people.adapter(res, { jobKey: 'k', names: ['Vercel'], city: 'New York' });
+  const inNy = read('people_search', res, { jobKey: 'k', names: ['Vercel'], city: 'New York' });
   assert.deepEqual([inNy.contacts.length, inNy.found, inNy.city], [2, 2, 'New York']);
   assert.ok(inNy.contacts.every((c) => c.place));
 });
 
 test('a person from another company is never recorded when nothing confirms the company', () => {
   const res = { success: true, total: 2, leads: [lead(1, 'Acme Robotics'), lead(2, 'Other Co')] };
-  assert.deepEqual(people.adapter(res, { jobKey: 'k', names: ['Acme Robotics'] }).contacts.map((c) => c.name), ['P1 X']);
-  assert.ok(people.adapter(res, { jobKey: 'k' }).contacts.every((c) => c.weak === true), 'nothing to confirm a company by: weak');
+  assert.deepEqual(read('people_search', res, { jobKey: 'k', names: ['Acme Robotics'] }).contacts.map((c) => c.name), ['P1 X']);
+  assert.ok(read('people_search', res, { jobKey: 'k' }).contacts.every((c) => c.weak === true), 'nothing to confirm a company by: weak');
   assert.throws(() => people.mapper({ titles: ['EM'] }), /no employer website or company name/);
 });
 
@@ -227,7 +228,7 @@ test('names match only when their normalized word lists are equal: no containmen
   reset();
   const j = job(60, { company: 'Meow' });
   add(j);
-  const obj = { need: 'company_lookup', status: 'fulfilled', ...cl.adapter({ ...FX.company.step2.envelope.result, name: 'Meow Wolf', legalName: 'Meow Wolf Inc', domain: 'meowwolf.com' }, { jobKey: j.key }) };
+  const obj = { need: 'company_lookup', status: 'fulfilled', ...read('company_lookup', { ...FX.company.step2.envelope.result, name: 'Meow Wolf', legalName: 'Meow Wolf Inc', domain: 'meowwolf.com' }, { jobKey: j.key }) };
   await ing.ingest({ obj, state: store.loadState(), profile: {}, overlay: empty, fetch: fakeFetch({}), now: NOW });
   assert.equal(store.loadState().jobs[j.key].employerWebsite, undefined, 'meowwolf.com is not saved for Meow');
   assert.equal(store.loadState().jobs[j.key].companyLinkedinUrl, undefined);
@@ -235,10 +236,10 @@ test('names match only when their normalized word lists are equal: no containmen
   reset();
   const v = job(61, { company: 'Vercel' });
   add(v);
-  await ing.ingest({ obj: { need: 'company_lookup', status: 'fulfilled', ...cl.adapter({ ...FX.company.step2.envelope.result, name: 'Vercel Inc', legalName: null }, { jobKey: v.key }) }, state: store.loadState(), profile: {}, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  await ing.ingest({ obj: { need: 'company_lookup', status: 'fulfilled', ...read('company_lookup', { ...FX.company.step2.envelope.result, name: 'Vercel Inc', legalName: null }, { jobKey: v.key }) }, state: store.loadState(), profile: {}, overlay: empty, fetch: fakeFetch({}), now: NOW });
   assert.equal(store.loadState().jobs[v.key].employerWebsite, 'vercel.com');
   // the people search: a lead whose company name only contains the job's company is dropped; an equal name is kept
   const res = { success: true, total: 3, leads: [lead(1, 'Meow Wolf'), lead(2, 'Meow'), lead(3, 'Meow Inc.')] };
-  assert.deepEqual(people.adapter(res, { jobKey: 'k', names: ['Meow'] }).contacts.map((c) => c.name), ['P2 X', 'P3 X']);
-  assert.deepEqual(people.adapter(res, { jobKey: 'k', names: ['Meow Wolf'] }).contacts.map((c) => c.name), ['P1 X']);
+  assert.deepEqual(read('people_search', res, { jobKey: 'k', names: ['Meow'] }).contacts.map((c) => c.name), ['P2 X', 'P3 X']);
+  assert.deepEqual(read('people_search', res, { jobKey: 'k', names: ['Meow Wolf'] }).contacts.map((c) => c.name), ['P1 X']);
 });

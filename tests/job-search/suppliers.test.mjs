@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { fakeFetch, fixture, tmpHome } from './helpers/env.mjs';
+import { fakeFetch, fixture, reader, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const router = await import('../../skills/job-search/scripts/lib/router.mjs');
@@ -13,6 +13,7 @@ const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const x = await import('../../skills/job-search/scripts/lib/suppliers/x.mjs');
 const careers = await import('../../skills/job-search/scripts/lib/suppliers/careers.mjs');
 const people = await import('../../skills/job-search/scripts/lib/suppliers/people.mjs');
+const { read } = await reader();
 const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
 const FX = Object.fromEntries(['x-posts', 'careers-page', 'people-search', 'exa-search'].map((n) => [n, fixture(`router/${n}.json`)]));
 const sp = (name) => ({ ...FX[name].step1.json, __text: FX[name].step1.text });
@@ -43,12 +44,12 @@ test('X: the mapper gives keywords plus operators, sorted by latest, never a sen
   assert.equal(x.mapper({ role: 'designer', place: 'Berlin', since: null }).query, 'hiring "designer" ("Berlin")');
 });
 
-test('X: the adapter maps each tweet to a post with its author handle, date, text and linked URLs', () => {
-  const { posts } = x.adapter(FX['x-posts'].step2.envelope.result);
+test('X: the reader maps each tweet to a post with its author handle, date, text and linked URLs', () => {
+  const { posts } = read('x_hiring_posts', FX['x-posts'].step2.envelope.result);
   assert.equal(posts.length, 5);
   assert.deepEqual(posts[0], { url: 'https://x.com/person_a/status/1000000000000000001', author: 'person_a', postedAt: '2026-11-23T13:30:39.000Z', text: posts[0].text, links: ['https://jobs.ashbyhq.com/thinkingmachines/d7513f3d-6a49-485d-b3c7-ecb629ad48db'], source: 'x' });
   assert.deepEqual(posts[3].links, [], 'a hiring post with no link');
-  assert.throws(() => x.adapter({ nope: 1 }), /no tweets list/);
+  assert.throws(() => read('x_hiring_posts', { nope: 1 }), /no list of items with url and text/);
 });
 
 test('X through the router: a post with a board link is checked on the board, the rest are kept for review', async () => {
@@ -75,15 +76,15 @@ test('careers: the mapper always sends an absolute https URL', () => {
 
 test('careers: a Greenhouse board becomes a board candidate; another vendor or no board gives only the page URL', () => {
   const rec = FX['careers-page'].step2.envelope.result;
-  const a = careers.adapter(rec, { jobKey: 'k', website: 'anthropic.com' });
+  const a = read('careers_page', rec, { jobKey: 'k', website: 'anthropic.com' });
   assert.deepEqual([a.boardLinks, a.careersUrl, a.found, a.careersPageOnly], [['https://boards.greenhouse.io/anthropic'], 'https://www.anthropic.com/careers/jobs', true, false]);
   const other = { result: { found: true, careers_page: { url: 'https://acme.test/jobs' }, open_positions: { vendor: 'workday', board: 'acme', count: 3 } } };
-  const b = careers.adapter(other, { jobKey: 'k', website: 'acme.test' });
+  const b = read('careers_page', other, { jobKey: 'k', website: 'acme.test' });
   assert.deepEqual([b.boardLinks, b.careersPageOnly], [[], true]);
-  const none = careers.adapter({ result: { found: false } }, { jobKey: 'k', website: 'acme.test' });
+  const none = read('careers_page', { result: { found: false } }, { jobKey: 'k', website: 'acme.test' });
   assert.deepEqual([none.boardLinks, none.careersPageOnly, none.careersUrl], [[], false, 'https://acme.test']);
-  for (const v of ['lever', 'ashby']) assert.match(careers.adapter({ result: { found: true, careers_page: { url: 'https://a.test/c' }, open_positions: { vendor: v, board: 'acme' } } }, { jobKey: 'k', website: 'a.test' }).boardLinks[0], new RegExp(v === 'lever' ? 'jobs\\.lever\\.co/acme' : 'jobs\\.ashbyhq\\.com/acme'));
-  assert.throws(() => careers.adapter({ result: {} }, { jobKey: 'k', website: 'a.test' }), /no found flag/);
+  for (const v of ['lever', 'ashby']) assert.match(read('careers_page', { result: { found: true, careers_page: { url: 'https://a.test/c' }, open_positions: { vendor: v, board: 'acme' } } }, { jobKey: 'k', website: 'a.test' }).boardLinks[0], new RegExp(v === 'lever' ? 'jobs\\.lever\\.co/acme' : 'jobs\\.ashbyhq\\.com/acme'));
+  assert.throws(() => read('careers_page', { result: {} }, { jobKey: 'k', website: 'a.test' }), /none of found was found/);
 });
 
 test('careers through the router: the run envelope needs no label; the board goes through the probe and match rule for confirmed', async () => {
@@ -111,7 +112,7 @@ test('careers: a page the router found but not read keeps its address, and the m
   const job = { key: 'https://x.test/1', url: 'https://x.test/1', title: 'Engineer', company: 'Acme', city: 'New York', status: 'reviewed', employerPosting: null, unresolved: 'no_board', hash: 'h', warnings: [], v: 1 };
   reset();
   store.updateState((s) => { s.jobs[job.key] = job; });
-  const obj = { need: 'careers_page', status: 'fulfilled', ...careers.adapter({ result: { found: true, careers_page: { url: 'https://acme.test/jobs' }, open_positions: { vendor: 'workday', board: 'acme' } } }, { jobKey: job.key, website: 'acme.test' }) };
+  const obj = { need: 'careers_page', status: 'fulfilled', ...read('careers_page', { result: { found: true, careers_page: { url: 'https://acme.test/jobs' }, open_positions: { vendor: 'workday', board: 'acme' } } }, { jobKey: job.key, website: 'acme.test' }) };
   await ing.ingest({ obj, state: store.loadState(), profile: {}, overlay: empty, fetch: fakeFetch({}), now: NOW });
   const after = store.loadState().jobs[job.key];
   assert.equal(after.careersUrl, 'https://acme.test/jobs');
@@ -142,11 +143,11 @@ test('people: the mapper sends the company website and titles, a location only w
 test('people: total 0 is a normal empty answer; a person found is a likely contact, not confirmed', async () => {
   const emptyRes = FX['people-search'].step2.envelope.result;
   assert.equal(emptyRes.total, 0);
-  assert.deepEqual(people.adapter(emptyRes, { jobKey: 'k' }), { jobKey: 'k', contacts: [], total: 0, found: 0, city: '' });
-  const hand = people.adapter(FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k' });
+  assert.deepEqual(read('people_search', emptyRes, { jobKey: 'k' }), { jobKey: 'k', contacts: [], total: 0, found: 0, city: '' });
+  const hand = read('people_search', FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k' });
   assert.deepEqual([hand.contacts[0].name, hand.contacts[0].channel, hand.contacts[0].notConfirmed, hand.contacts[0].basis], ['Person J', 'linkedin', true, 'likely']);
   assert.equal(hand.contacts.length, 2);
-  const inBlr = people.adapter(FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k', city: 'Bengaluru' });
+  const inBlr = read('people_search', FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k', city: 'Bengaluru' });
   assert.equal(inBlr.contacts.length, 2, 'no place text drop in code: the city filters the search, and each contact keeps its place');
   assert.equal(inBlr.contacts[0].title, 'Engineering Manager');
   const job = { key: 'https://x.test/2', url: 'https://x.test/2', title: 'Engineer', company: 'Acme', city: 'New York', status: 'reviewed', hash: 'h', warnings: [], employerWebsite: 'acme.test', v: 1 };

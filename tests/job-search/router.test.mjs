@@ -56,7 +56,7 @@ test('the need goes as {query} from text, then {id, input}; a fulfilled envelope
   assert.equal(r.ingest.postings[0].salary.period, 'year');
 });
 
-test('the adapter output passes the ingest schema; platform-only postings become jobs without an employer posting', async () => {
+test('the reader\'s output passes the ingest schema; platform-only postings become jobs without an employer posting', async () => {
   const f = fake({ answers: [J.spec, J.fulfilled] });
   const [r] = await router.runRound([need], { client: client(f) });
   store.updateState((s) => { Object.assign(s, store.emptyState()); });
@@ -101,7 +101,7 @@ test('an offer id only at the top level counts: a spec with offers[] or offer.id
   const schema = fake({ answers: [J.spec, { ...J.fulfilled, result: JSON.stringify({ data: { nope: 1 } }) }] });
   const [c] = await router.runRound([need], { client: client(schema) });
   assert.equal(c.status, 'parse_failure', 'an answer that fails the loop\'s reader holds as parse_failure');
-  assert.match(c.reason, /no data\.jobs list/);
+  assert.match(c.reason, /no list of items with title and employer/);
 });
 
 test('the supplier is picked by the host in the spec text, and nowhere else', () => {

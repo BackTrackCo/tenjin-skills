@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findTenjin } from './tenjin.mjs';
 import { ensureDir, rootDir, stateDir } from './paths.mjs';
-import { pickSupplier, pickTool, canonSupplier } from './suppliers/index.mjs';
-import { kindOf, genericCanon, loopVars, specInput, fitsSpec, fillFromSpec } from './reader.mjs';
+import { SUPPLIERS, pickSupplier, pickTool } from './suppliers/index.mjs';
+import { kindOf, readResult, loopVars, specInput, fitsSpec, fillFromSpec } from './reader.mjs';
 
 // The one file that spawns `tenjin mcp`: a small JSON-RPC client over stdio, no dependency. Each need goes to the
 // router's own `request` tool in two steps: the need as text (the answer is a spec that names a supplier), then the
@@ -215,19 +215,6 @@ export class RouterError extends Error {
 // The service's host: today's spec text says "Request: GET https://<host>/...".
 const sellerOf = (spec) => ((/Request:\s*[A-Z]+\s+https?:\/\/([^/\s{]+)/.exec(String(spec.__text || '')) || [])[1] || 'unknown').toLowerCase().replace(/[^a-z0-9.:-]/g, '');
 
-// Reads one answer: the shipped reader of the service first, then the generic reader for unseen shapes.
-function readAnswer(need, sup, result) {
-  const k = kindOf(need.kind);
-  const canon = k ? canonSupplier(need.kind, k.canonHost) : null;
-  let why = null;
-  if (sup) {
-    try { return { ok: true, adapted: sup.adapter(result, need.fields), via: 'reader' }; } catch (e) { why = e.message; }
-  }
-  const g = canon && k ? genericCanon(need.kind, result) : null;
-  if (g) { try { return { ok: true, adapted: canon.adapter(g.canon, need.fields), via: 'generic' }; } catch (e) { why = why || e.message; } }
-  return { ok: false, reason: why || 'no list of items or object that holds what the loop needs was found' };
-}
-
 // Transient step-1 contention when another session on the same wallet had a routing payment in flight:
 // Tenjin explicitly reports nothing was routed and no provider was paid, so retrying step 1 cannot double-pay.
 const isUnpaidContention = (spec) => spec && spec.status === 'native' && /another routing payment was in progress|channel_busy|could not pay the routing fee in time/i.test(String(spec.reason || '')) && /nothing was routed and no provider was paid/i.test(String(spec.reason || ''));
@@ -292,17 +279,18 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   } catch {
     return H(need, 'parse_failure', 'the result does not parse');
   }
-  // A supplier whose terms allow immediate use only is never saved: the result stays in memory and goes to the reader.
-  const csup = sup || canonSupplier(need.kind, (kindOf(need.kind) || {}).canonHost);
-  const noSave = Boolean(csup && csup.noCache);
+  // A supplier whose terms allow immediate use only is never saved: the result stays in memory and goes to the reader. A seller the
+  // loop does not know is treated like the strictest known one for that need.
+  const noSave = sup ? sup.noCache : SUPPLIERS.some((x) => x.kind === need.kind && x.noCache);
   const fullResultPath = noSave ? null : save(need.kind, typeof env.result === 'string' ? env.result : JSON.stringify(env.result));
   const cost = Array.isArray(env.cost) ? env.cost.join('; ') : env.cost === undefined ? null : env.cost; // e.g. ["provider price 0.003 USD"]
-  const read = readAnswer(need, sup, result);
+  // One generic reader for every seller (reader.mjs): the fields by their usual names, in the shape the need takes.
+  const read = readResult(need.kind, result, need.fields);
   if (!read.ok) {
     if (read.notFound) return H(need, 'not_found', `${need.kind} from ${seller}: ${read.reason}`);
     return H(need, 'parse_failure', `the answer of ${need.kind} from ${seller} could not be read: ${read.reason}`, env || undefined);
   }
-  return { ok: true, status: 'fulfilled', cost, via: read.via, ingest: { need: need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.adapted } };
+  return { ok: true, status: 'fulfilled', cost, ingest: { need: need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
 }
 
 const held = (need, status, reason, env) => ({ ok: false, status, reason: status === 'running' && env && env.job ? `${reason} (job ${env.job}: check it with tenjin, it is already paid)` : reason, need: need.kind, jobId: env && env.job, cost: null });

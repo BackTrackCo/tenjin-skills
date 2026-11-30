@@ -75,3 +75,10 @@ export function noReferrals() {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ ...p, referrals: {}, referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } }));
 }
+
+// The one generic reader of routed answers: the ingest shape for a need, or a thrown reason, as the old per-seller readers did.
+export async function reader() {
+  const { readResult } = await import('../../../skills/job-search/scripts/lib/reader.mjs');
+  const read = (kind, result, fields = {}) => { const r = readResult(kind, result, fields); if (!r.ok) throw new Error(r.reason); return r.ingest; };
+  return { read, readResult };
+}

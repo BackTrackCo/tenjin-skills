@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fixture, tmpHome } from './helpers/env.mjs';
+import { fixture, reader, tmpHome } from './helpers/env.mjs';
 
 tmpHome();
 const S = '../../skills/job-search/scripts/lib/';
-const hist = await import(`${S}suppliers/linkedin-history.mjs`);
-const thin = await import(`${S}suppliers/linkedin.mjs`);
+const { read } = await reader();
 const sup = await import(`${S}suppliers/index.mjs`);
 const router = await import(`${S}router.mjs`);
 const routed = await import(`${S}routed.mjs`);
@@ -31,8 +30,8 @@ const spec = (host) => ({ status: 'spec', id: 'offer-1', __text: `Request: POST 
 const fulfilled = (supplier) => ({ status: 'fulfilled', supplier, result: JSON.stringify(body), cost: ['provider price 0.0035 USD'] });
 const URL_IN = 'https://www.linkedin.com/in/placeholder-person';
 
-test('the new reader parses the work history: titles and dates, schools only, no connection count and no person list', () => {
-  const a = hist.adapter(body);
+test('the generic reader takes the work history: titles and dates, schools only, no connection count and no person list', () => {
+  const a = read('linkedin_profile', body);
   assert.equal(a.thin, false, 'titles are present: not a thin profile');
   assert.deepEqual(a.history, [
     { company: 'Example Co', title: 'Software Engineer', start: '2021-03', end: null },
@@ -45,8 +44,8 @@ test('the new reader parses the work history: titles and dates, schools only, no
   assert.match(a.text, /Experience:\n- Software Engineer, Example Co \(2021-03 to now\)/);
   assert.match(a.text, /Example University/);
   assert.doesNotMatch(JSON.stringify(a), /connection|follower|500|120\b/i, 'a count is not kept');
-  assert.throws(() => hist.adapter({ output: { found: false } }), /not found/);
-  assert.throws(() => hist.adapter({ output: { found: true, data: {} } }), /no name, headline or about/);
+  assert.throws(() => read('linkedin_profile', { output: { found: false } }), /found nothing/);
+  assert.throws(() => read('linkedin_profile', { output: { found: true, data: {} } }), /none of name, firstName, headline, about was found/);
 });
 
 test('through the router: the new host is picked, the titles give a role hint, and the thin reader still works', async () => {
@@ -64,7 +63,7 @@ test('through the router: the new host is picked, the titles give a role hint, a
   assert.deepEqual(link.roleHint.current, ['Software Engineer']);
   assert.equal(link.roleHint.titles.length, 3);
   assert.equal(link.history[1].company, 'Placeholder Labs');
-  const t = thin.adapter({ result: { name: 'Pat Example', about: 'placeholder', experience: [{ name: 'Placeholder Labs', member: { startDate: '2018-06' } }], education: [] } });
+  const t = read('linkedin_profile', { result: { name: 'Pat Example', about: 'placeholder', experience: [{ name: 'Placeholder Labs', member: { startDate: '2018-06' } }], education: [] } });
   assert.equal(t.thin, true);
   assert.deepEqual(t.employers.map((e) => e.name), ['Placeholder Labs']);
   assert.deepEqual(profileLib.validateProfile({ search: { role: 'software engineer', sources: { role: 'linkedin' } } }), []);
