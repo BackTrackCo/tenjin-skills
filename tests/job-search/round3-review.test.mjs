@@ -106,11 +106,11 @@ test('R3 #1: job parked for referral_pending unparks automatically on referral i
     ['in', () => J('referral', 'in', 'Acme Placeholder')],
     ['without', () => J('referral', 'without', 'Acme Placeholder')],
     ['remove', () => J('referral', 'remove', 'Acme Placeholder', '--words', 'drop Acme Placeholder')],
-    ['list set', () => J('referral', 'list', 'set', '--words', 'none')],
+    ['list set', () => J('referral', 'list', 'set', '--words', 'none', '--json', '[]')],
   ]) {
     const a = mkReadyJob(1, 'Acme Placeholder');
     setupAuto([a]);
-    J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)');
+    J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
     J('batch', 'open', '--unattended');
     const held = J('apply', 'next', '--unattended');
     assert.deepEqual(held.json.queue, [{ key: a.key, reason: 'referral_pending' }], label);
@@ -132,7 +132,7 @@ test('R3 #1: job parked for referral_pending unparks automatically on referral i
   // Other park reasons stay intact when referral_pending is stripped.
   const b = mkReadyJob(2, 'Acme Placeholder');
   setupAuto([b]);
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
   store.updateState((s) => { s.jobs[b.key].parked = { key: `${b.key}@${b.hash}`, reasons: ['captcha', 'referral_pending'] }; });
   assert.equal(J('referral', 'in', 'Acme Placeholder').code, 0);
   assert.deepEqual(store.loadState().jobs[b.key].parked.reasons, ['captcha']);
@@ -149,7 +149,7 @@ test('R3 #2: referral without, remove and name rebuild sheets and drop stale app
   const fieldMap = { 'first name': { source: 'first_name' }, 'referred by': { source: 'referral' }, 'how did you hear about this job': { source: 'heard_about', option: 'Employee referral', by: { heard: 'Job board', referrer: 'Alice' } } };
   const a = mkReadyJob(3, 'Acme Placeholder', { status: 'prepared', questions: qs, via: 'routed', fieldMap });
   reset([a], { eeoText: EEO, applyMode: 'attended', facts: { first_name: 'Ada' } });
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
   const qFile = path.join(home, 'q-r3-2.json');
   fs.writeFileSync(qFile, JSON.stringify(qs));
   assert.equal(J('sheet', 'build', a.key, '--questions', qFile).code, 0);
@@ -193,7 +193,7 @@ test('R3 #2: referral without, remove and name rebuild sheets and drop stale app
   ];
   const b = mkReadyJob(4, 'Beta Placeholder', { status: 'prepared', questions: reqQs });
   reset([b], { eeoText: EEO, applyMode: 'auto_write', unattended: U, facts: { first_name: 'Ada' } });
-  J('referral', 'list', 'set', '--words', 'Beta Placeholder (Pat)');
+  J('referral', 'list', 'set', '--words', 'Beta Placeholder (Pat)', '--json', '[{"company": "Beta Placeholder", "referrer": "Pat"}]');
   fs.writeFileSync(qFile, JSON.stringify(reqQs));
   J('sheet', 'build', b.key, '--questions', qFile);
   J('sheet', 'check', b.key);
@@ -338,7 +338,7 @@ test('R3 #6: busy router.lock records held router_busy without stamping lastSear
 // ---- Finding 7: changing referrer clears stale email & draft -----------------------------------------------------
 test('R3 #7: changing referrer via referral name or referral list set clears queued email, draft and pending email batch', () => {
   reset([mkReadyJob(7, 'Acme Placeholder')]);
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
   const draftFile = path.join(home, 'alice-draft.txt');
   fs.writeFileSync(draftFile, 'Hi Alice, could you refer me for the engineering role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
@@ -363,7 +363,7 @@ test('R3 #7: changing referrer via referral name or referral list set clears que
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
   assert.equal(J('referral', 'email', 'acme placeholder', 'bob@example.test').code, 0);
   assert.equal(J('email', 'batch').json.drafts.length, 1);
-  assert.equal(J('referral', 'list', 'set', '--words', 'Acme Placeholder (Carol)').code, 0);
+  assert.equal(J('referral', 'list', 'set', '--words', 'Acme Placeholder (Carol)', '--json', '[{"company": "Acme Placeholder", "referrer": "Carol"}]').code, 0);
   p = profileFile();
   assert.equal(p.referrals['acme placeholder'].referrer, 'Carol');
   assert.equal(p.referrals['acme placeholder'].referrerEmail, undefined);
@@ -581,25 +581,28 @@ test('R3 #12 & #13: routeEvents comment is accurate, and state.events.pages is s
 });
 
 // ---- Finding 14: referral company matching across corporate suffixes without false positives ---------------------
-test('R3 #14: referral matching handles corporate suffixes like Meta vs Meta Platforms without substring false positives', () => {
-  assert.equal(ref.referralCompanyMatches('Meta', 'Meta Platforms'), true);
-  assert.equal(ref.referralCompanyMatches('Meta', 'Meta Platforms, Inc.'), true);
-  assert.equal(ref.referralCompanyMatches('Meta Platforms', 'Meta'), true);
-  assert.equal(ref.referralCompanyMatches('Stripe', 'Stripe Technologies'), true);
-  assert.equal(ref.referralCompanyMatches('Meta', 'Metamorphic'), false);
-  assert.equal(ref.referralCompanyMatches('Meta', 'MetaMask'), false);
-  assert.equal(ref.referralCompanyMatches('Acme Labs', 'Acme Cloud'), false);
-  assert.equal(ref.referralCompanyMatches('Meow', 'Meow Wolf'), false);
+test('R3 #14: a hold takes a name that starts with the listed one (fails closed); a referrer\'s name is filled only on an exact name', () => {
+  assert.equal(ref.sameReferralCompany('Meta', 'Meta, Inc.'), true);
+  assert.equal(ref.sameReferralCompany('Meta', 'Meta Platforms'), false);
+  assert.equal(ref.referralCompanyMayMatch('Meta', 'Meta Platforms'), true);
+  assert.equal(ref.referralCompanyMayMatch('Meta', 'Meta Platforms, Inc.'), true);
+  assert.equal(ref.referralCompanyMayMatch('Meta Platforms', 'Meta'), true);
+  assert.equal(ref.referralCompanyMayMatch('Stripe', 'Stripe Technologies'), true);
+  assert.equal(ref.referralCompanyMayMatch('Meow', 'Meow Wolf'), true, 'a hold on a maybe, never a fill');
+  assert.equal(ref.referralCompanyMayMatch('Meta', 'Metamorphic'), false);
+  assert.equal(ref.referralCompanyMayMatch('Meta', 'MetaMask'), false);
+  assert.equal(ref.referralCompanyMayMatch('Acme Labs', 'Acme Cloud'), false);
+  assert.equal(ref.CORP_SUFFIXES, undefined, 'no list of corporate words');
 
-  const j = mkReadyJob(31, 'Meta Platforms, Inc.');
+  const j = mkReadyJob(31, 'Meta Platforms, Inc.', { fieldMap: { 'referred by': { source: 'referral' } } });
   const p = { referrals: { meta: { company: 'Meta', status: 'pending', referrer: 'Pat' } } };
   assert.equal(ref.referralHold(p, j), 'referral_pending');
-  const s = sheet.buildSheet({
-    job: j,
-    questions: [{ label: 'Referred by', required: true, type: 'input_text' }],
-    profile: p,
-  });
-  assert.equal(s.fields.find((f) => f.label === 'Referred by').value, 'Pat');
+  assert.match(ref.referralNote(p, j), /referral pending at Meta: Pat/);
+  const s = sheet.buildSheet({ job: j, questions: [{ label: 'Referred by', required: true, type: 'input_text' }], profile: p });
+  assert.equal(s.fields.find((f) => f.label === 'Referred by'), undefined, 'not filled on a maybe');
+  assert.equal(s.unanswered[0].ask, true, 'asked instead');
+  const exact = sheet.buildSheet({ job: mkReadyJob(32, 'Meta, Inc.', { fieldMap: { 'referred by': { source: 'referral' } } }), questions: [{ label: 'Referred by', required: true, type: 'input_text' }], profile: p });
+  assert.equal(exact.fields.find((f) => f.label === 'Referred by').value, 'Pat');
 });
 
 // ---- Finding 15: routeContacts serializes on router.lock and handles router_busy --------------------------------

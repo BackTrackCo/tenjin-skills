@@ -36,7 +36,7 @@ import { FREQUENCIES, frequencyOf, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
-import { followUpQuestion, parseReferralList, recordOf, referralEntry, referralKey, referralListAnswered, referralNote, referralWaiting } from './lib/referral.mjs';
+import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
@@ -1047,7 +1047,7 @@ const commands = {
       const job = loadState().jobs[flags.key];
       if (!job || !job.sheet) return out({ error: 'ask approval --key <job>: prepare its sheet first' }, 2);
       updateState((st) => { markShown(st, [`yes:${flags.key}`]); st.jobs[flags.key].approvalShown = { hash: job.sheet.hash, at: new Date().toISOString() }; }); // the application is shown with this call: no push repeats it
-      { const ap = qs.approvalQuestions(job, applyPathOf(job, readProfile()), { chromeOff: loadState().chrome === 'off', referral: recordOf(readProfile(), job.company) }); const bad = ap.questions.length ? qs.validateAsk(ap) : []; return bad.length ? out({ error: bad.join('; ') }, 2) : out(ap); }
+      { const ap = qs.approvalQuestions(job, applyPathOf(job, readProfile()), { chromeOff: loadState().chrome === 'off', referral: mayBeRecordOf(readProfile(), job.company) }); const bad = ap.questions.length ? qs.validateAsk(ap) : []; return bad.length ? out({ error: bad.join('; ') }, 2) : out(ap); }
     }
     if (kind === 'facts') {
       // Every missing fact of every job prepared in this moment, merged by code: one question per fact, naming its jobs. The model asks
@@ -1221,8 +1221,9 @@ const commands = {
       return out({ answered: referralListAnswered(profile), words: (profile.referralList || {}).words || null, companies: Object.values(profile.referrals || {}).map((r) => ({ company: r.company, status: r.status, ...(r.referrer ? { referrer: r.referrer } : {}) })) });
     }
     if (sub === 'list' && id === 'set') {
-      if (!words) return out({ error: 'referral list set --words "<their words>": the list comes only from the person\'s own answer; say none for none' }, 2);
-      const parsed = parseReferralList(words);
+      if (!words || flags.json === undefined || flags.json === true) return out({ error: 'referral list set --words "<their words>" --json \'[{"company","referrer"}]\': the list you read from the person\'s own answer, [] for none' }, 2);
+      let parsed;
+      try { parsed = referralListOf(readJsonArg(String(flags.json))); } catch (e) { return out({ error: e.message }, 2); }
       const { kept, changedEmails } = save((p) => {
         const old = p.referrals || {};
         const changed = [];

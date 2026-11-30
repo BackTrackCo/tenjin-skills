@@ -42,18 +42,13 @@ function auto(jobs, profile = prof()) {
 const handout = () => { J('batch', 'open', '--unattended'); const r = J('apply', 'next', '--unattended'); return r; };
 const clean = () => { J('batch', 'close'); store.updateState((s) => { for (const j of Object.values(s.jobs)) { j.parked = null; delete j.inFlight; } }); };
 
-test('the parser: each separator, parentheses, colon, via and through, a leading "and", dedupe, and the "none" answers', () => {
-  const names = (w) => ref.parseReferralList(w).map((x) => [x.company, x.referrer || null]);
-  assert.deepEqual(names('Acme Placeholder; Beta Placeholder'), [['Acme Placeholder', null], ['Beta Placeholder', null]]);
-  assert.deepEqual(names('Acme Placeholder, Beta Placeholder, and Gamma Placeholder'), [['Acme Placeholder', null], ['Beta Placeholder', null], ['Gamma Placeholder', null]], 'a leading and is dropped');
-  assert.deepEqual(names('Acme Placeholder\nBeta Placeholder'), [['Acme Placeholder', null], ['Beta Placeholder', null]]);
-  assert.deepEqual(names('Acme Placeholder (Pat Placeholder); Beta Placeholder'), [['Acme Placeholder', 'Pat Placeholder'], ['Beta Placeholder', null]]);
-  assert.deepEqual(names('Acme Placeholder: Pat Placeholder, Beta Placeholder'), [['Acme Placeholder', 'Pat Placeholder'], ['Beta Placeholder', null]]);
-  assert.deepEqual(names('Acme Placeholder via Pat Placeholder; Beta Placeholder through Sam Placeholder'), [['Acme Placeholder', 'Pat Placeholder'], ['Beta Placeholder', 'Sam Placeholder']]);
-  assert.deepEqual(names('Acme Placeholder (Pat Placeholder, a friend); and Beta Placeholder'), [['Acme Placeholder', 'Pat Placeholder, a friend'], ['Beta Placeholder', null]], 'a comma inside parentheses stays');
-  assert.deepEqual(names('Acme Placeholder, acme placeholder inc, Beta Placeholder'), [['Acme Placeholder', null], ['Beta Placeholder', null]], 'deduped by employer name');
-  for (const w of ['none', 'None.', 'no one', 'No one.', 'nobody', 'No', 'n/a', 'N/A.', '  none  ', '']) assert.deepEqual(ref.parseReferralList(w), [], JSON.stringify(w));
-  assert.deepEqual(names('none; Acme Placeholder'), [['Acme Placeholder', null]], 'a list that names a company is a list');
+test('the list is the model\'s reading of the person\'s words: code checks its shape and dedupes by name, and [] is none', () => {
+  const names = (l) => ref.referralListOf(l).map((x) => [x.company, x.referrer || null]);
+  assert.deepEqual(names([{ company: 'Acme, Inc.', referrer: 'Pat Placeholder' }, { company: 'Beta Placeholder' }]), [['Acme, Inc.', 'Pat Placeholder'], ['Beta Placeholder', null]], 'a comma inside a name is the model\'s call, not a separator');
+  assert.deepEqual(names([{ company: 'Acme Placeholder' }, { company: 'acme placeholder inc' }, { company: 'Beta Placeholder', referrer: '  ' }]), [['Acme Placeholder', null], ['Beta Placeholder', null]], 'deduped by employer name; an empty referrer is none');
+  assert.deepEqual(ref.referralListOf([]), []);
+  for (const bad of ['none', null, [{}], [{ company: '' }], [{ company: 'A', referrer: 3 }]]) assert.throws(() => ref.referralListOf(bad), JSON.stringify(bad));
+  assert.equal(ref.parseReferralList, undefined, 'no regex reading of the person\'s words');
 });
 
 test('the start: the plain referral question comes with J start record in every apply mode, with no options, and J ask start has none', () => {
@@ -80,7 +75,7 @@ test('J start record asks again only for an auto mode while the list is unanswer
   assert.ok(J('start', 'record', '--mode', 'attended', '--where', 'employer').json.referral);
   assert.equal(J('start', 'record', '--mode', 'fill_only', '--where', 'employer').json.referral, undefined, 'not again in a mode that never waits');
   assert.ok(J('start', 'record', '--mode', 'auto_write', '--where', 'employer').json.referral, 'a person who switches to auto is asked again');
-  assert.equal(J('referral', 'list', 'set', '--words', 'none').code, 0);
+  assert.equal(J('referral', 'list', 'set', '--words', 'none', '--json', '[]').code, 0);
   assert.equal(J('start', 'record', '--mode', 'auto_write', '--where', 'employer').json.referral, undefined, 'answered: never again');
 });
 
@@ -104,7 +99,7 @@ test('auto apply is blocked until the list is answered: no handout, no may-submi
   store.updateState((s) => { s.jobs[a.key].inFlight = { mode: 'unattended', submit: true, sheetHash: 'h2', at: new Date().toISOString() }; });
   assert.equal(J('may-submit', a.key, 'h2').json.why, 'referral_list_unanswered');
   clean();
-  assert.equal(J('referral', 'list', 'set', '--words', 'none').code, 0);
+  assert.equal(J('referral', 'list', 'set', '--words', 'none', '--json', '[]').code, 0);
   r = handout();
   assert.equal(r.json.handout.key, a.key, 'after the answer the handout goes out');
 });
@@ -118,7 +113,7 @@ test('"none" in any wording saves an empty answered list, and unattended handout
   for (const words of ['none', 'None.', 'no one', 'n/a']) {
     const a = job(3, 'Acme Placeholder');
     auto([a]);
-    const r = J('referral', 'list', 'set', '--words', words);
+    const r = J('referral', 'list', 'set', '--words', words, '--json', '[]');
     assert.equal(r.code, 0, r.stdout);
     assert.deepEqual(r.json.companies, []);
     const p = profileFile();
@@ -128,12 +123,13 @@ test('"none" in any wording saves an empty answered list, and unattended handout
     clean();
   }
   assert.equal(J('referral', 'list', 'set').code, 2, 'only from the person\'s own words');
+  assert.equal(J('referral', 'list', 'set', '--words', 'none').code, 2, 'and the list read from them');
 });
 
 test('a listed company holds unattended submits only; an attended approval offers to wait; fill-only and open-only show the note and never hold', () => {
   const a = job(4, 'Acme Placeholder');
   auto([a]);
-  const set = J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)');
+  const set = J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
   assert.deepEqual(set.json.companies, [{ company: 'Acme Placeholder', referrer: 'Pat Placeholder' }]);
   assert.equal(profileFile().referrals['acme placeholder'].status, 'pending');
   const r = handout();
@@ -151,7 +147,7 @@ test('a listed company holds unattended submits only; an attended approval offer
   }
   // an attended submit with a recorded yes passes may-submit
   reset([a], prof({ applyMode: 'attended' }));
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
   store.updateState((s) => { s.approvals[a.key] = { sheetHash: 'h4', at: new Date().toISOString() }; s.jobs[a.key].sheet = { hash: 'h4', passed: true, fields: [], eeoMissing: false }; s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: 'h4', at: new Date().toISOString() }; });
   const m = J('may-submit', a.key, 'h4');
   assert.notEqual(m.json.why, 'referral_pending', JSON.stringify(m.json));
@@ -160,7 +156,7 @@ test('a listed company holds unattended submits only; an attended approval offer
 test('an unlisted company is asked nothing: no count, no referral work item, and the unattended handout passes', () => {
   const a = job(5, 'Acme Placeholder');
   auto([a], prof(ANSWERED));
-  J('referral', 'list', 'set', '--words', 'Beta Placeholder');
+  J('referral', 'list', 'set', '--words', 'Beta Placeholder', '--json', '[{"company": "Beta Placeholder"}]');
   assert.equal(J('ask', 'referral').json.count, 0);
   const items = work.buildWorkList(store.loadState(), empty, Date.now(), profileFile()).items.filter((i) => /^referral/.test(i.reason));
   assert.deepEqual(items, []);
@@ -180,12 +176,12 @@ test('adding and removing later come only from the person\'s words; setting the 
   clean();
   J('referral', 'add', 'Acme Placeholder', '--referrer', 'Pat Placeholder', '--words', 'back again');
   J('referral', 'in', 'Acme Placeholder');
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder; Beta Placeholder');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder; Beta Placeholder', '--json', '[{"company": "Acme Placeholder"}, {"company": "Beta Placeholder"}]');
   const p = profileFile();
   assert.equal(p.referrals['acme placeholder'].status, 'in', 'kept');
   assert.equal(p.referrals['acme placeholder'].referrer, 'Pat Placeholder', 'kept');
   assert.equal(p.referrals['beta placeholder'].status, 'pending');
-  J('referral', 'list', 'set', '--words', 'Beta Placeholder');
+  J('referral', 'list', 'set', '--words', 'Beta Placeholder', '--json', '[{"company": "Beta Placeholder"}]');
   assert.deepEqual(Object.keys(profileFile().referrals), ['beta placeholder'], 'the rest is dropped');
   assert.equal(J('referral', 'list').json.companies.length, 1);
   assert.equal(J('referral', 'remove', 'Gamma Placeholder', '--words', 'x').code, 2, 'not on the list');
@@ -196,7 +192,7 @@ test('the follow-up comes 7 days after the first planned job, or after the perso
   const a = job(7, 'Acme Placeholder', { firstSeen: new Date(t0).toISOString() });
   const b = job(8, 'Acme Placeholder', { firstSeen: new Date(t0 + 3 * 86400000).toISOString() });
   reset([a, b], prof(ANSWERED));
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
   const waiting = (at, overlay = empty) => ref.referralWaiting(store.loadState(), profileFile(), overlay, at).due.length;
   assert.equal(waiting(t0 + 6 * 86400000), 0);
   assert.equal(waiting(t0 + 7 * 86400000), 1, 'from the earliest planned job');
@@ -256,7 +252,7 @@ test('the profile refuses the old "none" status and takes only pending, in and w
 test('the referral commands are refused in an unattended batch', () => {
   reset([job(11, 'Acme Placeholder')], prof(ANSWERED));
   J('batch', 'open', '--unattended');
-  for (const args of [['list', 'set', '--words', 'none'], ['add', 'Acme Placeholder', '--words', 'x'], ['remove', 'Acme Placeholder', '--words', 'x']]) assert.equal(J('referral', ...args).code, 4, args[0]);
+  for (const args of [['list', 'set', '--words', 'none', '--json', '[]'], ['add', 'Acme Placeholder', '--words', 'x'], ['remove', 'Acme Placeholder', '--words', 'x']]) assert.equal(J('referral', ...args).code, 4, args[0]);
 });
 
 // ---- the "also worked at" hints --------------------------------------------------------------------------------
@@ -353,7 +349,7 @@ test('hints are shown as contacts marked "also worked at", and nothing reads or 
 
 test('the request draft is saved as a draft and never sent: no email draft or handout is made', () => {
   reset([job(12, 'Acme Placeholder')], prof(ANSWERED));
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
   assert.equal(J('referral', 'draft', 'acme placeholder').code, 2, 'the name comes first');
   J('referral', 'name', 'acme placeholder', 'Pat Placeholder');
   const d = J('referral', 'draft', 'acme placeholder');
@@ -372,7 +368,7 @@ test('the request draft is saved as a draft and never sent: no email draft or ha
 
 test('the referral request goes through the email flow only to an address the person typed, with its own yes, never under the consent or unattended', () => {
   reset([job(30, 'Acme Placeholder')], prof(ANSWERED));
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)');
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
   assert.equal(J('referral', 'email', 'acme placeholder', 'person@example.test').code, 2, 'save the draft first');
   const file = path.join(home, 'draft2.txt');
   fs.writeFileSync(file, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
