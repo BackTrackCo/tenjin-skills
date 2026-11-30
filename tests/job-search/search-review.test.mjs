@@ -154,36 +154,42 @@ test('25: a Hacker News job is not dropped for the age of its comment', async ()
 });
 
 // ---- 26, 27, 28 ---------------------------------------------------------------------------------------------------
-test('26: the place check runs from search.place and warns on another place instead of dropping silently', () => {
+test('26: screenJob checks only factual missing place (no place named) and leaves place judgment to review', () => {
   const p = { search: { role: 'software engineer', place: 'Berlin' } };
   const job = (city, remote = false) => mkJob({ title: 'Software Engineer', city, region: '', country: '', remote });
-  assert.deepEqual(verify.screenJob(job('Tokyo'), p, empty, NOW).drop, []);
-  assert.ok(verify.screenJob(job('Tokyo'), p, empty, NOW).warnings.includes('place may not match'));
-  assert.deepEqual(verify.screenJob(job('Berlin'), p, empty, NOW).warnings, []);
-  assert.deepEqual(verify.screenJob(job('Tokyo', true), { ...p, remote: true }, empty, NOW).warnings, [], 'remote has no place warning when the person wants it');
-  assert.deepEqual(verify.screenJob(job('Tokyo', true), { search: { ...p.search, remote: true } }, empty, NOW).warnings, []);
+  assert.deepEqual(verify.screenJob(job('Tokyo'), p, empty, NOW), { drop: [], warnings: [] });
+  assert.deepEqual(verify.screenJob(job('SF Bay Area'), p, empty, NOW), { drop: [], warnings: [] });
+  assert.deepEqual(verify.screenJob(job(''), p, empty, NOW), { drop: [], warnings: ['no place named'] });
+  assert.deepEqual(verify.screenJob(job('', true), p, empty, NOW), { drop: [], warnings: [] });
+  assert.equal(verify.placeMatches, undefined, 'city/country matcher is deleted');
 });
 
-test('27: the Hacker News prefilter drops only empty/trivial noise comments and sends all real hiring posts to review', () => {
-  assert.equal(hn.keepPost('Acme | Software Engineer | San Francisco | onsite'), true);
-  assert.equal(hn.keepPost('Acme | Backend Engineer | SF | Onsite | $180k'), true);
-  assert.equal(hn.keepPost('Acme (YC W24) | Founding Engineer | Bay Area, hybrid'), true);
-  assert.equal(hn.keepPost('Acme | SWE | SF Bay Area'), true);
-  assert.equal(hn.keepPost('Acme | AI Engineering & Eng roles | New York, NY'), true);
-  assert.equal(hn.keepPost('.'), false);
-  assert.equal(hn.keepPost('India'), false);
+test('27: Hacker News sends every non-empty top-level comment to review (no word-count or keyword prefilter) and keeps the SEEKING WORK fact skip', async () => {
+  assert.equal(hn.keepPost, undefined, 'content prefilter is deleted');
+  assert.equal(hn.isFreelancerClientPost('SEEKING WORK | Full-stack developer available'), false);
+  assert.equal(hn.isFreelancerClientPost('SEEKING FREELANCER | Senior React dev'), true);
+  const fetch = async (url) => {
+    if (url.includes('search_by_date')) return { ok: true, status: 200, json: async () => ({ hits: [{ objectID: '555', title: 'Ask HN: Who is hiring?', created_at_i: 1 }] }) };
+    return {
+      ok: true, status: 200, json: async () => ({
+        hits: [
+          { objectID: '1', parent_id: 555, author: 'a', comment_text: 'Acme | SWE | SF Bay Area', created_at_i: 10 },
+          { objectID: '2', parent_id: 555, author: 'b', comment_text: '.', created_at_i: 11 },
+          { objectID: '3', parent_id: 555, author: 'c', comment_text: '', created_at_i: 12 },
+        ],
+      }),
+    };
+  };
+  const r = await hn.readThread({ fetch });
+  assert.deepEqual(r.kept.map((p) => p.url), ['hn:1', 'hn:2'], 'every non-empty top-level comment reaches review');
 });
 
-test('28: the role filter matches whole words, short words count, and a level word never decides', () => {
-  const t = (title, role, extra = {}) => verify.titleMatchesRole(title, { search: { role, ...extra } });
-  assert.equal(t('QA Analyst', 'QA'), true);
-  assert.equal(t('Accountant', 'QA'), false);
-  assert.equal(t('PM, Growth', 'PM'), true);
-  assert.equal(t('Senior Accountant', 'Senior Software Engineer'), false);
-  assert.equal(t('Director, People Partners - Product, Design & Engineering', 'Software Engineer'), false, 'Engineering is not engineer');
-  assert.equal(t('Manager, Recruiting - Engineering', 'Software Engineer'), false);
-  assert.equal(t('Software Engineer, Platform', 'Software Engineer'), true);
-  assert.equal(t('HTML Coder', 'ML Engineer'), false);
+test('28: role title matching is deleted from verify.mjs; hasWord remains for writing specificity checks', () => {
+  assert.equal(verify.titleMatchesRole, undefined, 'role word list is deleted');
+  assert.equal(verify.roleWords, undefined, 'roleWords helper is deleted');
+  assert.equal(verify.hasWord('Software Engineer, Platform', 'engineer'), true);
+  assert.equal(verify.hasWord('Director, Engineering', 'engineer'), false);
+  assert.equal(verify.hasWord('HTML Coder', 'ml'), false);
 });
 
 // ---- 29 -----------------------------------------------------------------------------------------------------------

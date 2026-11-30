@@ -38,16 +38,8 @@ export async function latestFreelancerThread(fetchImpl) {
 export const isFreelancerClientPost = (body) => !(/\bseeking work\b/i.test(body) && !/\bseeking freelancer\b/i.test(body));
 const FREELANCE_RE = /\b(freelance|freelancer|contract|contractor|fractional|consultant|consulting)\b/i;
 
-// Factual prefilter only (drops empty or trivial noise comments like "." or single-word replies).
-// Role fit and place fit are judged by Haiku review so good hiring posts (plural "Engineers", "Engineering", "Eng",
-// "Backend dev", "SF", "Bay Area", "Member of Technical Staff") are never lost silently in code.
-export function keepPost(body) {
-  const words = String(body || '').trim().split(/\s+/).filter((w) => /[a-z0-9]/i.test(w));
-  return words.length >= 4;
-}
-
-// Thread comments: one Algolia request for all top-level comments newer than the last read (parent_id is the thread).
-// Nothing is fetched per comment.
+// Thread comments: one Algolia request for all non-empty top-level comments newer than the last read (parent_id is the thread).
+// Nothing is fetched per comment. Role fit and place fit are judged by Haiku review.
 export async function readThread({ fetch, lastRead = 0, threadSeen = null }) {
   const thread = await latestHiringThread(fetch);
   if (!thread) return { thread: null, kept: [], lastRead };
@@ -61,7 +53,7 @@ export async function readThread({ fetch, lastRead = 0, threadSeen = null }) {
   for (const h of byId.values()) {
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
-    if (!keepPost(body)) continue;
+    if (!body) continue;
     kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'comment' });
   }
   return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
@@ -81,7 +73,7 @@ export async function readFreelancerThread({ fetch, lastRead = 0, threadSeen = n
   for (const h of byId.values()) {
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
-    if (!keepPost(body) || !isFreelancerClientPost(body)) continue;
+    if (!body || !isFreelancerClientPost(body)) continue;
     kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'freelancer' });
   }
   return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
@@ -111,7 +103,7 @@ export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) =
     pendingIds.push(id);
     if (it && !it.deleted && !it.dead) {
       const body = text(`${it.title || ''} ${it.text || ''}`);
-      if (keepPost(body, profile)) {
+      if (body) {
         const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'job' };
         kept.push(post);
         pendingKept.push(post);

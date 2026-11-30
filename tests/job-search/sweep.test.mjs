@@ -42,12 +42,14 @@ test('a source that returns nothing is held for the run and named', async () => 
   assert.equal(p.jobs.length, 0);
 });
 
-test('a city query warns on a remote-only job unless remote was said (never drops silently)', () => {
+test('place checks in code only warn on the exact fact of a missing place, never guessing place fit', () => {
+  const noPlace = mkJob({ city: '', region: '', country: '', remote: false });
   const remoteOnly = mkJob({ city: '', region: '', country: '', remote: true });
   const berlin = mkJob({ city: 'Berlin' });
   const base = { places: ['Berlin'], includeOld: true };
-  assert.deepEqual(screenJob(remoteOnly, base, empty, NOW).drop, []);
-  assert.ok(screenJob(remoteOnly, base, empty, NOW).warnings.includes('place may not match'));
+  assert.deepEqual(screenJob(noPlace, base, empty, NOW).drop, []);
+  assert.deepEqual(screenJob(noPlace, base, empty, NOW).warnings, ['no place named']);
+  assert.deepEqual(screenJob(remoteOnly, base, empty, NOW).warnings, []);
   assert.deepEqual(screenJob(berlin, base, empty, NOW).warnings, []);
   assert.deepEqual(screenJob(remoteOnly, { ...base, remote: true }, empty, NOW).warnings, []);
 });
@@ -78,17 +80,13 @@ test('contracts are a warning, not a drop', () => {
   assert.ok(screenJob(mkJob({ type: 'Contract' }), {}, empty, NOW).warnings.includes('contract'));
 });
 
-test('watched boards: title mismatch warns instead of dropping; explicit user rules drop with title and reason in report --all', async () => {
+test('watched boards: role titles pass straight to review with no code hint; explicit user rules drop with title and reason in report --all', async () => {
   const roleProfile = { search: { role: 'software engineer' } };
   const w = (title, extra = {}) => screenJob(mkJob({ title }), { ...roleProfile, ...extra }, empty, NOW, { source: 'watched' });
-  for (const t of ['Account Executive, Enterprise', 'Executive Assistant, CEO', 'Member of Technical Staff', 'SWE II', 'Backend Developer', 'Full-Stack Developer']) {
+  for (const t of ['Account Executive, Enterprise', 'Executive Assistant, CEO', 'Member of Technical Staff', 'SWE II', 'Backend Developer', 'Full-Stack Developer', 'Senior Software Engineer', 'Engineer, Platform']) {
     assert.deepEqual(w(t).drop, [], `${t} is not dropped in code`);
-    assert.ok(w(t).warnings.includes('title has no role word'), `${t} carries warning for review`);
+    assert.deepEqual(w(t).warnings, [], `${t} carries no heuristic role warning`);
   }
-  for (const t of ['Senior Software Engineer', 'Engineer, Platform']) assert.deepEqual(w(t).warnings, [], t);
-  assert.deepEqual(w('Developer Advocate', { search: { role: 'software engineer', roleWords: ['developer', 'engineer'] } }).warnings, [], 'roleWords widens the hint');
-  assert.deepEqual(screenJob(mkJob({ title: 'Account Executive' }), {}, empty, NOW, { source: 'watched' }).warnings, [], 'no role set, no warning');
-  assert.deepEqual(screenJob(mkJob({ title: 'Account Executive' }), roleProfile, empty, NOW).warnings, [], 'routed postings are not warned by title');
   const board = { jobs: [{ id: 1, title: 'Member of Technical Staff' }, { id: 2, title: 'SWE II' }, { id: 3, title: 'Software Engineer' }].map((j) => ({ ...j, company_name: 'Figma', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: '' })) };
   const payload = await sweep.runSweep({ state: store.emptyState(), profile: { ...roleProfile, watch: [{ url: 'https://boards.greenhouse.io/figma' }] }, overlay: empty, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board }), now: NOW });
   assert.equal(payload.jobs.length, 3, 'all 3 watched-board jobs reach Haiku review');

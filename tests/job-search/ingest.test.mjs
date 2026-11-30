@@ -18,13 +18,13 @@ const doc = () => JSON.parse(JSON.stringify(fixture('ingest-job-postings.json'))
 const run = (obj, extra = {}) => ing.ingest({ obj, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board }), now: NOW, ...extra });
 const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState()); });
 
-test('a valid file: the Greenhouse posting is verified on its board and queued; the rest are kept as unresolved jobs (place warns instead of dropping)', async () => {
+test('a valid file: the Greenhouse posting is verified on its board and queued; the rest are kept as unresolved jobs for review', async () => {
   reset();
   const r = await run(doc());
   assert.equal(r.added, 3);
-  assert.equal(r.applyYourself, 2, 'two postings have no employer posting yet (including Paris with place warning)');
+  assert.equal(r.applyYourself, 2, 'two postings have no employer posting yet (including Paris for review to judge)');
   assert.equal(r.closedOnBoard, 1, 'a board that no longer lists the job means closed');
-  assert.equal(r.dropped, 0, 'place is warned, not dropped in code');
+  assert.equal(r.dropped, 0, 'place is judged by review, not dropped or hinted in code');
   const s = store.loadState();
   const jobs = Object.values(s.jobs);
   const job = jobs.find((j) => j.employerPosting);
@@ -37,7 +37,8 @@ test('a valid file: the Greenhouse posting is verified on its board and queued; 
   assert.equal(open.unresolved, 'unconfirmed_board', 'a board answered under the guessed name, but it is Figma, not Globex');
   assert.equal(open.status, 'new');
   const paris = jobs.find((j) => j.company === 'Initech');
-  assert.ok(paris.warnings.includes('place may not match'));
+  assert.ok(paris, 'Paris posting reaches review');
+  assert.equal(paris.warnings.includes('place may not match'), false, 'no heuristic place warning hint');
   assert.equal(s.routed.lastCost, '$0.01');
   assert.ok(s.routed.lastSearchAt);
 });

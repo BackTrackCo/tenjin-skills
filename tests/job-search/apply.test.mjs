@@ -12,7 +12,7 @@ const DS_OFF = { enabled: false };
 const empty = () => ({ rules: [], lessons: [] });
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minPay: 100000, excludeCompanies: ['Evilcorp'], excludeLevels: ['intern', 'junior'], minScore: 70, hosts: ['greenhouse', 'lever'] };
 const profile = () => ({ eeoText: 'Decline every voluntary demographic question (test placeholder).', unattended: { ...U }, referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
-const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 80, sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
+const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 80, placeFit: 'yes', sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
 const stateWith = (...jobs) => { const s = store.emptyState(); for (const j of jobs) s.jobs[j.key] = j; return s; };
 const run = (state, o = {}) => ap.applyNext({ state, profile: profile(), overlay: empty(), mode: 'attended', now: NOW, batchOpen: true, ...o });
 
@@ -100,8 +100,10 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['applies', {}, null],
     ['host not in the rules', { ats: 'ashby' }, 'host_not_in_rules'],
     ['role', { title: 'Account Manager' }, 'role_not_in_rules'],
-    ['place', { city: 'Paris' }, 'place_not_in_rules'],
-    ['remote job, remote not said', { city: '', remote: true }, 'place_not_in_rules'],
+    ['placeFit no', { city: 'Paris, TX', placeFit: 'no' }, 'place_not_in_rules'],
+    ['placeFit unsure (fail closed)', { city: 'Cambridge, MA', placeFit: 'unsure' }, 'place_not_in_rules'],
+    ['placeFit missing (fail closed)', { city: 'Berlin', placeFit: undefined }, 'place_not_in_rules'],
+    ['remote job, remote not said', { city: '', remote: true, placeFit: undefined }, 'place_not_in_rules'],
     ['level', { title: 'Junior Engineer' }, 'level_excluded'],
     ['pay floor, pay shown', { salary: '60000-80000 EUR' }, 'below_pay_floor'],
     ['pay floor, no pay shown', { salary: null }, null],

@@ -7,7 +7,6 @@ import { hostOf, isNeverAutomated } from './platforms.mjs';
 import { stagedPathFor } from './uploads.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
 import { activeLessons, canonical, maxPay, rulesHash, ruleValue } from './overlay.mjs';
-import { placeMatches } from './verify.mjs';
 
 export const WRITING_SCOPE = 'application_free_text';
 
@@ -122,7 +121,8 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   const title = job.title.toLowerCase();
   if (!u.hosts.includes('*') && !u.hosts.includes(job.ats)) return 'host_not_in_rules';
   if (!u.roles.some((r) => title.includes(String(r).toLowerCase()))) return 'role_not_in_rules';
-  if (!u.places.some((p) => placeMatches(p, job)) && !(job.remote && u.remote === true)) return 'place_not_in_rules';
+  // Fail closed: unattended place matching requires an explicit review placeFit verdict of "yes" (missing or unsure goes to attended).
+  if (job.placeFit !== 'yes' && !(job.remote && u.remote === true)) return 'place_not_in_rules';
   if ((u.excludeLevels || []).some((l) => title.includes(String(l).toLowerCase()))) return 'level_excluded';
   const floor = u.minPay;
   if (typeof floor === 'number') {

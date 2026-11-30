@@ -34,7 +34,7 @@ Setup asks only what it needs now; the rest comes when it matters. `J tenjin` se
 - `places` (string[]), `remote`, `includeOld`, `updates`, `hn`, `yc` (booleans)
 - `frequency` (`daily`|`twice_daily`|`weekly`), `freelance` (`off`|`also`|`only`), `windowDays` (> 0), `sweepHour` (0 to 23)
 - `watch` (`[{"url"}]`), `apply` (`{"where": "employer"|"site"|"ask", "source": "person"}`)
-- `search` (`{"role","place","remote","roleWords","variants","sources"}` with source `resume`|`linkedin`|`person`; `search.role` and `search.roleWords` also filter watched-board titles)
+- `search` (`{"role","place","remote","roleWords","variants","sources"}` with source `resume`|`linkedin`|`person`)
 - `facts` (string/number/boolean map), `eeoText` (person's own words; legacy `eeo` is refused until cleared via `J profile set '{"eeo": null}'`), `unattended` (`roles`, `places`, `excludeCompanies`, `excludeLevels`, `hosts` string[]; `minPay`, `minScore` numbers)
 
 ## Other setup notes

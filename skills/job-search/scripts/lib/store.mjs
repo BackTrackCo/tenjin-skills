@@ -158,6 +158,10 @@ export function applyOp(state, op) {
       if (typeof op.fit !== 'number' || op.fit < 0 || op.fit > 100) throw new Error('rank needs fit 0..100');
       job.fit = op.fit;
       job.fitLine = String(op.line || '').slice(0, 200);
+      if (op.placeFit !== undefined) {
+        if (!['yes', 'no', 'unsure'].includes(op.placeFit)) throw new Error('rank placeFit must be yes, no or unsure');
+        job.placeFit = op.placeFit;
+      }
       job.reviewedHash = job.hash;
       break;
     case 'warn':

@@ -56,6 +56,7 @@ const mkReadyJob = (n, company, over = {}) => mkJob({
   title: 'Software Engineer',
   city: 'Berlin',
   fit: 90,
+  placeFit: 'yes',
   verifiedAt: new Date().toISOString(),
   employerPosting: { url: `https://jobs.site${n}.test/${encodeURIComponent(company)}/jobs/${n}`, system: 'employer_site', token: null, jobId: null, source: 'careers_page', confidence: 'confirmed' },
   sheet: { hash: `h${n}`, passed: true, eeoMissing: false, unanswered: [], forbidden: [], fields: [] },
@@ -397,53 +398,35 @@ test('R3 #8: routeWarmPaths looks up each unique past employer once across all t
 });
 
 // ---- Finding 9: country-wide & state-wide place matching ---------------------------------------------------------
-test('R3 #9: country-wide and state-wide places match board city/state locations cleanly (and screenJob warns instead of dropping)', () => {
+test('R3 #9: unattended place guard fails closed on review placeFit verdict, validates rank placeFit, and invalidates on unattended.places change', () => {
+  // No city/country heuristic warnings in screenJob; only exact fact "no place named".
   const usProf = { search: { place: 'United States', remote: false }, includeOld: true };
-  const screen = (loc, prof = usProf) => verify.screenJob(mkJob({ city: '', region: '', country: '', remote: false, ...loc }), prof, [], NOW);
-
-  for (const keep of [
-    { city: 'San Francisco, CA' },
-    { city: 'Austin', region: 'TX' },
-    { city: 'New York, NY 10001' },
-    { city: 'Seattle', region: 'Washington' },
-    { city: 'San Francisco' },
-    { city: 'Remote - US' },
-    { city: 'Denver', country: 'USA' },
-    { city: 'Vancouver, WA' },
-    { city: 'Paris, TX' },
-  ]) {
-    assert.deepEqual(screen(keep).drop, [], `US keeps ${JSON.stringify(keep)}`);
-    assert.deepEqual(screen(keep).warnings, [], `US matches without warning ${JSON.stringify(keep)}`);
+  for (const loc of [{ city: 'SF Bay Area' }, { city: 'Palo Alto, CA' }, { city: 'NYC' }, { city: 'London, UK' }]) {
+    const r = verify.screenJob(mkJob({ city: '', region: '', country: '', remote: false, ...loc }), usProf, [], NOW);
+    assert.deepEqual(r, { drop: [], warnings: [] }, `no heuristic place drop or warning for ${JSON.stringify(loc)}`);
   }
+  assert.deepEqual(verify.screenJob(mkJob({ city: '', region: '', country: '', remote: false }), usProf, [], NOW).warnings, ['no place named']);
 
-  for (const out of [
-    { city: 'Berlin', country: 'Germany' },
-    { city: 'Berlin, DE' },
-    { city: 'Berlin', country: 'DE' },
-    { city: 'London', country: 'UK' },
-    { city: 'Toronto, ON' },
-    { city: 'Brussels', country: 'Belgium' },
-    { city: 'Tokyo' },
-  ]) {
-    assert.deepEqual(screen(out).drop, [], `US warns instead of dropping ${JSON.stringify(out)}`);
-    assert.ok(screen(out).warnings.includes('place may not match'), `US flags ${JSON.stringify(out)}`);
-  }
+  // Fail-closed unattended guard: Paris TX, London ON, Cambridge MA never slip through without review placeFit === "yes".
+  const parisRule = { unattended: { roles: ['engineer'], places: ['Paris, France'], remote: false, minScore: 50, hosts: ['*'] } };
+  const londonRule = { unattended: { roles: ['engineer'], places: ['London, UK'], remote: false, minScore: 50, hosts: ['*'] } };
+  const cambridgeRule = { unattended: { roles: ['engineer'], places: ['Cambridge, UK'], remote: false, minScore: 50, hosts: ['*'] } };
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(11, 'Acme', { city: 'Paris, TX', country: 'US', placeFit: undefined }), parisRule, empty, NOW), 'place_not_in_rules');
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(12, 'Acme', { city: 'Paris, TX', country: 'US', placeFit: 'no' }), parisRule, empty, NOW), 'place_not_in_rules');
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(13, 'Acme', { city: 'Paris, TX', country: 'US', placeFit: 'unsure' }), parisRule, empty, NOW), 'place_not_in_rules');
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(14, 'Acme', { city: 'London, ON', country: 'CA', placeFit: undefined }), londonRule, empty, NOW), 'place_not_in_rules');
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(15, 'Acme', { city: 'Cambridge, MA', country: 'US', placeFit: 'unsure' }), cambridgeRule, empty, NOW), 'place_not_in_rules');
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(16, 'Acme', { city: 'Paris, France', placeFit: 'yes' }), parisRule, empty, NOW), null);
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(17, 'Acme', { city: '', remote: true, placeFit: undefined }), { unattended: { ...parisRule.unattended, remote: true } }, empty, NOW), null);
 
-  const caProf = { search: { place: 'Canada', remote: false }, includeOld: true };
-  assert.deepEqual(screen({ city: 'Toronto, ON' }, caProf).warnings, []);
-  assert.deepEqual(screen({ city: 'Vancouver', region: 'BC' }, caProf).warnings, []);
-  assert.deepEqual(screen({ city: 'London, Ontario' }, caProf).warnings, []);
-  assert.ok(screen({ city: 'San Francisco, CA' }, caProf).warnings.includes('place may not match'));
-
-  const calProf = { search: { place: 'California', remote: false }, includeOld: true };
-  assert.deepEqual(screen({ city: 'San Francisco, CA' }, calProf).warnings, []);
-  assert.ok(screen({ city: 'Austin, TX' }, calProf).warnings.includes('place may not match'));
-  assert.ok(screen({ city: 'Toronto', country: 'CA' }, calProf).warnings.includes('place may not match'));
-
-  // Also works in unattendedRuleFailure (apply.mjs).
-  const uProf = { unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } };
-  assert.equal(apply.unattendedRuleFailure(mkReadyJob(11, 'Acme', { city: 'San Francisco, CA', region: '', country: '' }), uProf, empty, NOW), null);
-  assert.equal(apply.unattendedRuleFailure(mkReadyJob(12, 'Acme', { city: 'London', region: '', country: 'UK' }), uProf, empty, NOW), 'place_not_in_rules');
+  // rank op records and validates placeFit; changing unattended.places clears old placeFit verdicts.
+  const j = mkReadyJob(18, 'Acme', { status: 'new', placeFit: undefined });
+  reset([j], { eeoText: EEO, applyMode: 'auto_write', unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } });
+  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'maybe', line: 'x' }])).code, 2, 'invalid placeFit refused');
+  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'yes', line: 'US match' }])).code, 0);
+  assert.equal(store.loadState().jobs[j.key].placeFit, 'yes');
+  assert.equal(J('profile', 'set', JSON.stringify({ unattended: { roles: ['engineer'], places: ['Paris, France'], remote: false, minScore: 50, hosts: ['*'] } })).code, 0);
+  assert.equal(store.loadState().jobs[j.key].placeFit, undefined, 'changing unattended.places clears stale placeFit verdicts');
 });
 
 // ---- Finding 10: company context in writing prompts & generic draft specificity flag -----------------------------
@@ -772,11 +755,13 @@ test('should-keep fixture (PR #2 review): none of the real-world titles, places,
     'Vivral | ML, Systems (GPU), Hardware, and Embedded Engineers | Part-time',
     'LiveKit | VoiceAI | webRTC | Remote | Full Time',
   ];
-  for (const body of hnShouldKeep) {
-    assert.equal(hn.keepPost(body), true, `HN post must be kept: ${body}`);
-  }
-  assert.equal(hn.keepPost('.'), false, 'single-punctuation noise comment is skipped');
-  assert.equal(hn.keepPost('India'), false, 'single-word non-post comment is skipped');
+  const hnFetch = async (url) => {
+    if (url.includes('search_by_date')) return { ok: true, status: 200, json: async () => ({ hits: [{ objectID: '999', title: 'Ask HN: Who is hiring?', created_at_i: 1 }] }) };
+    return { ok: true, status: 200, json: async () => ({ hits: hnShouldKeep.map((comment_text, i) => ({ objectID: String(1000 + i), parent_id: 999, author: `u${i}`, comment_text, created_at_i: 100 + i })) }) };
+  };
+  const threadRes = await hn.readThread({ fetch: hnFetch });
+  assert.equal(threadRes.kept.length, hnShouldKeep.length, 'all real-world HN hiring posts reach review with zero drops');
+  assert.equal(work.POST_BATCH, 100, 'post_review batches up to 100 posts per Haiku call');
 
   // 4. Report --all shows query yield so the person decides rather than auto-dropping queries.
   const st = store.emptyState();

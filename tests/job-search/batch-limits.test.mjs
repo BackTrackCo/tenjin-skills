@@ -72,7 +72,7 @@ test('a batch is a record in state.json, not a file or a hook', () => {
 
 test('end to end: in an unattended batch with no writing consent, a new-writing job reaches no submit by any of those commands', () => {
   const Q = [{ label: 'First Name', required: true, type: 'input_text' }, { label: 'Resume/CV', required: true, type: 'input_file' }, { label: 'Why us?', required: true, type: 'textarea', maxLength: 300 }];
-  const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/9', url: 'https://boards.greenhouse.io/acme/jobs/9', status: 'prepared', fit: 90, drafts: { 'Why us?': 'I enjoy building tools.' } });
+  const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/9', url: 'https://boards.greenhouse.io/acme/jobs/9', status: 'prepared', fit: 90, placeFit: 'yes', drafts: { 'Why us?': 'I enjoy building tools.' } });
   store.updateState((s) => { Object.assign(s, store.emptyState()); s.jobs[j.key] = j; });
   fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'answers.json'), { force: true });
   runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
