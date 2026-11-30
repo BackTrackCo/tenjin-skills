@@ -116,13 +116,16 @@ export function companyExcluded(job, profile, overlay) {
 }
 
 // ---- the unattended rules against one job ---------------------------------
+const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
+export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   const u = profile.unattended;
   const title = job.title.toLowerCase();
   if (!u.hosts.includes('*') && !u.hosts.includes(job.ats)) return 'host_not_in_rules';
   if (!u.roles.some((r) => title.includes(String(r).toLowerCase()))) return 'role_not_in_rules';
-  // Fail closed: unattended place matching requires an explicit review placeFit verdict of "yes" (missing or unsure goes to attended).
-  if (job.placeFit !== 'yes' && !(job.remote && u.remote === true)) return 'place_not_in_rules';
+  // Fail closed: only a review verdict of "yes" judged against exactly the current unattended places counts, for a remote job too
+  // (a "Remote - US only" job is not a yes for a person in Canada). No verdict, "no", "unsure" or another place list goes to attended.
+  if (job.placeFit !== 'yes' || !samePlaces(job.placeFitFor, u.places)) return 'place_not_in_rules';
   if ((u.excludeLevels || []).some((l) => title.includes(String(l).toLowerCase()))) return 'level_excluded';
   const floor = u.minPay;
   if (typeof floor === 'number') {

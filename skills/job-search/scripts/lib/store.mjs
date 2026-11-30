@@ -158,10 +158,11 @@ export function applyOp(state, op) {
       if (typeof op.fit !== 'number' || op.fit < 0 || op.fit > 100) throw new Error('rank needs fit 0..100');
       job.fit = op.fit;
       job.fitLine = String(op.line || '').slice(0, 200);
-      if (op.placeFit !== undefined) {
-        if (!['yes', 'no', 'unsure'].includes(op.placeFit)) throw new Error('rank placeFit must be yes, no or unsure');
-        job.placeFit = op.placeFit;
-      }
+      // The place verdict and the exact place list it was judged against; a new rank replaces both, so an old verdict never outlives it.
+      if (op.placeFit !== undefined && !['yes', 'no', 'unsure'].includes(op.placeFit)) throw new Error('rank placeFit must be yes, no or unsure');
+      if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
+      job.placeFit = op.placeFit || null;
+      job.placeFitFor = op.placeFitFor || null;
       job.reviewedHash = job.hash;
       break;
     case 'warn':

@@ -105,7 +105,7 @@ test('the period starts at midnight, noon or Monday', () => {
 });
 
 // ---- the count holds the extra jobs for the next period and drops none --------------
-const readyJobs = (n) => Array.from({ length: n }, (_, i) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${200 + i}`, status: 'apply_ready', fit: 90 - i, placeFit: 'yes', sheet: { hash: 'h', passed: true, eeoMissing: false, fields: [] } }));
+const readyJobs = (n) => Array.from({ length: n }, (_, i) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${200 + i}`, status: 'apply_ready', fit: 90 - i, placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'h', passed: true, eeoMissing: false, fields: [] } }));
 const stateOf = (jobs) => { const s = store.emptyState(); for (const j of jobs) s.jobs[j.key] = j; return s; };
 
 test('attended: only the count of sheets is brought for the yes, best fit first; the rest wait for the next period, none dropped', () => {

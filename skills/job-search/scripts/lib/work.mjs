@@ -33,7 +33,7 @@ const GATES = {
   employer_page: 'Passed review, no employer posting yet (or a re-verify: the item says so). Haiku: find and read the employer\'s own careers page; write {need:"careers_page", jobKey, careersUrl, status:"fulfilled", boardLinks, otherLinks, listings:[{title, url, city, remote}], signIn}; `J ingest <file>`. Code fetches nothing from the page.',
   search_due: 'Run this search round (references/search.md): free web searches first, then the router needs if Tenjin is there; one ingest file per need with query.round; then `J search next`.',
   post_review: 'A batch of up to 100 X or Hacker News hiring posts, one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A file with a post that has no outcome is refused.',
-  new_job: 'Review: judge role, work and place against the profile (and unattended places if set). Score 0 to 100 and set placeFit to "yes", "no" or "unsure". Warn, never drop except on a mismatch.',
+  new_job: 'Review: judge role, work and place against the profile. Score 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Warn, never drop except on a mismatch.',
   review_due: 'The posting changed. Review again.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
   prepare_due: 'The sheet needs new writing, or its questions need the browser first (Lever, Ashby). Round writer call: `J write-prompt --round`, then `J write-result --round`. Facts only from the profile.',
@@ -300,6 +300,9 @@ export function tenjinAsk(state, { unattended = false } = {}) {
   return !(t.askedAt && Date.now() - Date.parse(t.askedAt) < 12 * 3600000);
 }
 
+// The places a review's place verdict is judged against: the unattended places when set, else the person's places. The verdict
+// records this list, and an unattended submit counts it only while it equals the unattended places exactly.
+export const verdictPlaces = (profile = {}) => ((profile.unattended || {}).places || profile.places || ((profile.search || {}).place ? [profile.search.place] : []));
 export function buildWorkList(state, overlay, now = Date.now(), profile = {}, opts = {}) {
   const items = [];
   const inventory = [];
@@ -360,7 +363,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       else if (j.siteShownAt) continue;
     }
     if (j.status === 'new') {
-      if (!(j.reviewedHash && j.reviewedHash === j.hash)) add(j, j.reviewedHash ? 'review_due' : 'new_job');
+      if (!(j.reviewedHash && j.reviewedHash === j.hash)) { add(j, j.reviewedHash ? 'review_due' : 'new_job'); items[items.length - 1].places = verdictPlaces(profile); }
     }
     else if (j.status === 'shortlisted') {
       // Model work only when the sheet has new writing, or its questions need the browser first (Lever, Ashby, a failed fetch).

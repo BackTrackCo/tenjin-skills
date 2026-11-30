@@ -57,6 +57,7 @@ const mkReadyJob = (n, company, over = {}) => mkJob({
   city: 'Berlin',
   fit: 90,
   placeFit: 'yes',
+  placeFitFor: ['Berlin'],
   verifiedAt: new Date().toISOString(),
   employerPosting: { url: `https://jobs.site${n}.test/${encodeURIComponent(company)}/jobs/${n}`, system: 'employer_site', token: null, jobId: null, source: 'careers_page', confidence: 'confirmed' },
   sheet: { hash: `h${n}`, passed: true, eeoMissing: false, unanswered: [], forbidden: [], fields: [] },
@@ -416,17 +417,20 @@ test('R3 #9: unattended place guard fails closed on review placeFit verdict, val
   assert.equal(apply.unattendedRuleFailure(mkReadyJob(13, 'Acme', { city: 'Paris, TX', country: 'US', placeFit: 'unsure' }), parisRule, empty, NOW), 'place_not_in_rules');
   assert.equal(apply.unattendedRuleFailure(mkReadyJob(14, 'Acme', { city: 'London, ON', country: 'CA', placeFit: undefined }), londonRule, empty, NOW), 'place_not_in_rules');
   assert.equal(apply.unattendedRuleFailure(mkReadyJob(15, 'Acme', { city: 'Cambridge, MA', country: 'US', placeFit: 'unsure' }), cambridgeRule, empty, NOW), 'place_not_in_rules');
-  assert.equal(apply.unattendedRuleFailure(mkReadyJob(16, 'Acme', { city: 'Paris, France', placeFit: 'yes' }), parisRule, empty, NOW), null);
-  assert.equal(apply.unattendedRuleFailure(mkReadyJob(17, 'Acme', { city: '', remote: true, placeFit: undefined }), { unattended: { ...parisRule.unattended, remote: true } }, empty, NOW), null);
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(16, 'Acme', { city: 'Paris, France', placeFit: 'yes', placeFitFor: ['Paris, France'] }), parisRule, empty, NOW), null);
+  assert.equal(apply.unattendedRuleFailure(mkReadyJob(17, 'Acme', { city: '', remote: true, placeFit: undefined, placeFitFor: undefined }), { unattended: { ...parisRule.unattended, remote: true } }, empty, NOW), 'place_not_in_rules', 'a remote job needs a yes too');
 
-  // rank op records and validates placeFit; changing unattended.places clears old placeFit verdicts.
-  const j = mkReadyJob(18, 'Acme', { status: 'new', placeFit: undefined });
+  // rank op records and validates placeFit with the place list it was judged against; a later unattended.places makes it count for nothing.
+  const j = mkReadyJob(18, 'Acme', { status: 'new', placeFit: undefined, placeFitFor: undefined });
   reset([j], { eeoText: EEO, applyMode: 'auto_write', unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } });
   assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'maybe', line: 'x' }])).code, 2, 'invalid placeFit refused');
-  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'yes', line: 'US match' }])).code, 0);
+  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'yes', placeFitFor: 'United States', line: 'x' }])).code, 2, 'placeFitFor is a list');
+  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'yes', placeFitFor: ['United States'], line: 'US match' }])).code, 0);
   assert.equal(store.loadState().jobs[j.key].placeFit, 'yes');
-  assert.equal(J('profile', 'set', JSON.stringify({ unattended: { roles: ['engineer'], places: ['Paris, France'], remote: false, minScore: 50, hosts: ['*'] } })).code, 0);
-  assert.equal(store.loadState().jobs[j.key].placeFit, undefined, 'changing unattended.places clears stale placeFit verdicts');
+  assert.deepEqual(store.loadState().jobs[j.key].placeFitFor, ['United States']);
+  const usRule = { unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } };
+  assert.equal(apply.unattendedRuleFailure({ ...store.loadState().jobs[j.key], fit: 88 }, usRule, empty, NOW), null);
+  assert.equal(apply.unattendedRuleFailure({ ...store.loadState().jobs[j.key], fit: 88 }, parisRule, empty, NOW), 'place_not_in_rules', 'a verdict for other places counts for nothing');
 });
 
 // ---- Finding 10: company context in writing prompts & generic draft specificity flag -----------------------------

@@ -181,12 +181,6 @@ const commands = {
       const bad = validateProfile(next);
       if (bad.length) return out({ error: `the profile was not saved: ${bad.join('; ')}` }, 2);
       writeJsonAtomic(profileFile(), next);
-      // Changing existing unattended places invalidates prior placeFit verdicts so nothing submits unattended on a stale match.
-      if (prev.unattended && Array.isArray(prev.unattended.places) && JSON.stringify(prev.unattended.places) !== JSON.stringify((next.unattended || {}).places || [])) {
-        updateState((s) => {
-          for (const j of Object.values(s.jobs || {})) if (j && j.placeFit !== undefined) delete j.placeFit;
-        });
-      }
       return out({ saved: Object.keys(next), resumed: resumeHeld(next) });
     }
     return out({ error: 'profile get | set <json>' }, 2);

@@ -6,13 +6,14 @@ tmpHome();
 const ap = await import('../../skills/job-search/scripts/lib/apply.mjs');
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
+const work = await import('../../skills/job-search/scripts/lib/work.mjs');
 const NOW = Date.parse('2026-11-23T12:00:00Z');
 const GUARD = { ok: true };
 const DS_OFF = { enabled: false };
 const empty = () => ({ rules: [], lessons: [] });
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minPay: 100000, excludeCompanies: ['Evilcorp'], excludeLevels: ['intern', 'junior'], minScore: 70, hosts: ['greenhouse', 'lever'] };
 const profile = () => ({ eeoText: 'Decline every voluntary demographic question (test placeholder).', unattended: { ...U }, referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
-const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 80, placeFit: 'yes', sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
+const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 80, placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
 const stateWith = (...jobs) => { const s = store.emptyState(); for (const j of jobs) s.jobs[j.key] = j; return s; };
 const run = (state, o = {}) => ap.applyNext({ state, profile: profile(), overlay: empty(), mode: 'attended', now: NOW, batchOpen: true, ...o });
 
@@ -104,6 +105,9 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['placeFit unsure (fail closed)', { city: 'Cambridge, MA', placeFit: 'unsure' }, 'place_not_in_rules'],
     ['placeFit missing (fail closed)', { city: 'Berlin', placeFit: undefined }, 'place_not_in_rules'],
     ['remote job, remote not said', { city: '', remote: true, placeFit: undefined }, 'place_not_in_rules'],
+    ['remote job with a no, remote allowed', { city: '', remote: true, placeFit: 'no' }, 'place_not_in_rules'],
+    ['a yes judged against other places', { placeFitFor: ['San Francisco'] }, 'place_not_in_rules'],
+    ['a yes with no place list', { placeFitFor: undefined }, 'place_not_in_rules'],
     ['level', { title: 'Junior Engineer' }, 'level_excluded'],
     ['pay floor, pay shown', { salary: '60000-80000 EUR' }, 'below_pay_floor'],
     ['pay floor, no pay shown', { salary: null }, null],
@@ -116,6 +120,23 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     const j = ready(over);
     assert.equal(ap.unattendedRuleFailure(j, profile(), empty()), expected, name);
   }
+});
+
+test('unattended place verdicts: a remote job needs a yes, and a verdict judged against other places counts for nothing', () => {
+  // (a) a "Remote - US only" job the review judged no for a person in Canada: allowing remote work never skips the verdict
+  const usOnly = ready({ city: '', region: '', remote: true, placeFit: 'no', placeFitFor: ['Toronto'] });
+  assert.equal(ap.unattendedRuleFailure(usOnly, { unattended: { ...U, places: ['Toronto'], remote: true } }, empty()), 'place_not_in_rules');
+  // (b) a yes judged against the person's places before unattended places existed, then a first New York-only rule
+  const sf = ready({ city: 'San Francisco', placeFit: 'yes', placeFitFor: ['San Francisco'] });
+  assert.equal(ap.unattendedRuleFailure(sf, { unattended: { ...U, places: ['New York'] } }, empty()), 'place_not_in_rules');
+  assert.equal(ap.unattendedRuleFailure(ready({ city: 'New York', placeFit: 'yes', placeFitFor: ['New York'] }), { unattended: { ...U, places: ['New York'] } }, empty()), null);
+  // the review is handed the exact list to judge against: the unattended places when set, else the person's places
+  const wk = work;
+  assert.deepEqual(wk.verdictPlaces({ places: ['San Francisco'] }), ['San Francisco']);
+  assert.deepEqual(wk.verdictPlaces({ places: ['San Francisco'], unattended: { places: ['New York'] } }), ['New York']);
+  const st = stateWith(mkJob({ status: 'new' }));
+  const item = wk.buildWorkList(st, empty(), NOW, { unattended: { ...U, places: ['New York'] } }).items.find((i) => i.reason === 'new_job');
+  assert.deepEqual(item.places, ['New York']);
 });
 
 test('unattended: rules and lessons from the person and the skill', () => {
