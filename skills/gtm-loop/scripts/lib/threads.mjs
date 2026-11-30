@@ -6,38 +6,37 @@ import { centsOf } from './prices.mjs';
 import { addPosts } from './dedupe.mjs';
 import { readHnThread } from './hn.mjs';
 import { fillNeed, recordHeld, clearHeld, subsOf } from './routed.mjs';
-import { wordsWithoutLinks, subredditOf } from './queries.mjs';
+import { subredditOf } from './queries.mjs';
+import { noWords } from './postinfo.mjs';
 
-// Thread comment reads for kept Reddit and Hacker News leads: reads each kept top-level thread at most once, selects up to
-// MAX_THREAD_CANDIDATES substantive non-poster comments with parent thread context, and hands them to review (where at most 2
-// commenters per thread are kept). HN runs free through the official Algolia items API; Reddit runs through the Tenjin router.
+// Thread comment reads for kept Reddit and Hacker News leads: reads each kept top-level thread at most once and hands up to
+// MAX_THREAD_CANDIDATES comments, one per author, to review with the parent thread as context (review keeps at most 2 commenters per
+// thread). Code reads no meaning here: it leaves out the poster, the site's own moderator account, deleted comments and comments with
+// no words, and takes the highest seller score first, then thread order. Whether a comment is worth writing to is review's call.
+// HN runs free through the official Algolia items API; Reddit runs through the Tenjin router.
 export const MAX_THREAD_CANDIDATES = 5;
-const MIN_COMMENT_WORDS = 8;
-const BOT_AUTHOR = /^(automoderator|\[deleted\]|\[removed\]|deleted)$/i;
-const BOT_SUFFIX = /bot$/i;
+const SYSTEM_AUTHORS = new Set(['automoderator', '[deleted]', '[removed]', 'deleted']);
 const DELETED_TEXT = /^\[(?:deleted|removed)\]$/i;
 const REDDIT_THREAD_RE = /^https?:\/\/(?:[^/]+\.)?reddit\.com\/r\/[^/]+\/comments\/[^/]+/i;
 
 export function selectThreadComments(comments, parentLead, { limit = MAX_THREAD_CANDIDATES } = {}) {
   const poster = String((parentLead && parentLead.author) || '').trim().toLowerCase();
   const byAuthor = new Map();
-  for (const c of comments || []) {
-    if (!c || typeof c.text !== 'string') continue;
+  (comments || []).forEach((c, at) => {
+    if (!c || typeof c.text !== 'string') return;
     const text = c.text.trim();
-    if (!text || DELETED_TEXT.test(text)) continue;
-    if (wordsWithoutLinks(text) < MIN_COMMENT_WORDS) continue;
+    if (!text || DELETED_TEXT.test(text) || noWords(text)) return;
     const author = String(c.author || '').trim();
     const low = author.toLowerCase();
-    if (!author || low === poster || BOT_AUTHOR.test(low) || BOT_SUFFIX.test(low)) continue;
+    if (!author || low === poster || SYSTEM_AUTHORS.has(low)) return;
     const score = Number(c.score) || 0;
-    const rank = score * 10 + Math.min(text.length, 600);
     const prev = byAuthor.get(low);
-    if (!prev || rank > prev.rank) byAuthor.set(low, { comment: c, rank });
-  }
+    if (!prev || score > prev.score) byAuthor.set(low, { comment: c, score, at });
+  });
   const sub = parentLead && parentLead.source === 'reddit' ? subredditOf(parentLead.url) : null;
   const ctx = String((parentLead && parentLead.text) || '').slice(0, 240);
   return [...byAuthor.values()]
-    .sort((a, b) => b.rank - a.rank)
+    .sort((a, b) => b.score - a.score || a.at - b.at)
     .slice(0, limit)
     .map(({ comment }) => ({
       ...comment,

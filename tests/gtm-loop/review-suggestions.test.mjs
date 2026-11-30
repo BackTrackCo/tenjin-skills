@@ -524,7 +524,7 @@ test('runThreadReads reads kept HN and Reddit threads once, attaches threadConte
   const tr = await threads.runThreadReads({ profile, overlay: { rules: [] }, fetch: hnFetch, client: cli, now: NOW });
   assert.equal(tr.hn, 1);
   assert.equal(tr.reddit, 1);
-  assert.equal(tr.added, 4, '1 HN commenter + 3 Reddit commenters sent to review (OP, bot, short comment filtered)');
+  assert.equal(tr.added, 5, '2 HN commenters (a short one too) + 3 Reddit commenters go to review; the poster and the moderator account do not');
 
   // A second run does not re-read either thread.
   const tr2 = await threads.runThreadReads({ profile, overlay: { rules: [] }, fetch: hnFetch, client: new router.RouterClient({ bin: fake({ answers: [] }).bin }), now: NOW + 1000 });
@@ -541,7 +541,7 @@ test('runThreadReads reads kept HN and Reddit threads once, attaches threadConte
     { key: byAuthor.commenter_one.key, fit: 95, intent: 90, timing: 85, quote: 'none of the replacements can search Reddit comments', line: 'Strong pain', channel: 'reddit_comment', keep: true },
     { key: byAuthor.commenter_two.key, fit: 85, intent: 85, timing: 80, quote: 'manually check five subreddits every morning', line: 'Clear workaround', channel: 'reddit_comment', keep: true },
     { key: byAuthor.commenter_three.key, fit: 70, intent: 70, timing: 70, quote: 'build a brittle scraper workaround', line: 'Third commenter', channel: 'reddit_comment', keep: true },
-    ...hand.filter((h) => h.source === 'hn' && h.isComment).map((h) => ({ key: h.key, fit: 90, intent: 85, timing: 80, quote: 'hacking together scripts every night', line: 'HN commenter workaround', channel: 'hn_reply', keep: true })),
+    ...hand.filter((h) => h.source === 'hn' && h.isComment).map((h) => (h.author === 'shorty' ? { key: h.key, fit: 10, intent: 5, timing: 50, quote: 'same here', line: 'Agrees, no problem of their own', channel: 'hn_reply', keep: false } : { key: h.key, fit: 90, intent: 85, timing: 80, quote: 'hacking together scripts every night', line: 'HN commenter workaround', channel: 'hn_reply', keep: true })),
   ];
   assert.deepEqual(ing.checkReview({ reviews }, s), []);
   const applied = ing.applyReview(s, { reviews }, { overlay: { rules: [] }, now: NOW });
