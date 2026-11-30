@@ -1,0 +1,134 @@
+import { graph } from './graph.mjs';
+import { guardedFetch } from './net.mjs';
+import { strip } from './postinfo.mjs';
+import { HN_SITE } from './platforms.mjs';
+import { addPosts } from './dedupe.mjs';
+import { loadState, updateState } from './store.mjs';
+import { offersOf } from './offers.mjs';
+import { checkQuery } from './querycheck.mjs';
+import { funnelAdd, recordYield } from './routed.mjs';
+import { activeOf, labelOf } from './queryset.mjs';
+
+// Hacker News comments and stories, free, through the HN Search API only (never news.ycombinator.com, which is only shown to the
+// person and opened by them). One search per stored HN query, newest first, only items newer than the last read.
+const ALGOLIA = 'https://hn.algolia.com/api/v1';
+export const itemUrl = (id) => `https://${HN_SITE}/item?id=${id}`;
+export const hnItemId = (url) => (/item\?id=(\d+)/.exec(String(url || '')) || [])[1] || null;
+
+// Read comments on one Hacker News thread (free, through the official Algolia items API). If the lead itself is a comment
+// inside a story, reads its story's thread so sibling commenters and replies are both visible.
+export async function readHnThread({ fetch, url, maxDepth = 2 }) {
+  const id = hnItemId(url);
+  if (!id) return [];
+  let root = await getJson(`${ALGOLIA}/items/${id}`, fetch);
+  if (root && root.type === 'comment' && root.story_id) {
+    try {
+      const story = await getJson(`${ALGOLIA}/items/${root.story_id}`, fetch);
+      if (story && Array.isArray(story.children)) root = story;
+    } catch {}
+  }
+  const out = [];
+  const walk = (nodes, depth) => {
+    if (!Array.isArray(nodes) || depth > maxDepth) return;
+    for (const c of nodes) {
+      if (!c || !c.id) continue;
+      const text = strip(c.text || '').slice(0, 1000);
+      if (text && c.author && String(c.id) !== String(id)) {
+        out.push({
+          url: itemUrl(c.id),
+          author: c.author,
+          postedAt: c.created_at_i ? new Date(c.created_at_i * 1000).toISOString() : (c.created_at || null),
+          text,
+          links: [],
+          source: 'hn',
+          score: Number(c.points) || 0,
+        });
+      }
+      if (Array.isArray(c.children) && c.children.length) walk(c.children, depth + 1);
+    }
+  };
+  walk(root && root.children, 1);
+  return out;
+}
+
+async function getJson(url, fetchImpl) {
+  const res = await guardedFetch(url, {}, fetchImpl);
+  if (!res.ok) throw new Error(`hn ${url.split('?')[0]}: http ${res.status}`);
+  return res.json();
+}
+
+// query -> posts. Two searches: Ask HN / Show HN stories, and comments, capped at 50 hits each.
+// Algolia already matched the query words, so every non-empty hit goes straight to review (with the thread title as context on comments).
+export async function searchHn({ fetch, query, sinceTs = 0, hits = 50 }) {
+  if (!String(query || '').trim()) throw new Error('no query for the Hacker News search');
+  const filter = sinceTs > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${Math.floor(sinceTs)}`)}` : '';
+  const q = encodeURIComponent(query);
+  const posts = [];
+  for (const tag of ['(ask_hn,show_hn)', 'comment']) {
+    const r = await getJson(`${ALGOLIA}/search_by_date?query=${q}&tags=${tag}&hitsPerPage=${hits}${filter}`, fetch);
+    for (const h of r.hits || []) {
+      const title = strip(h.title || '');
+      const storyTitle = strip(h.story_title || '');
+      const body = strip(h.comment_text || h.story_text || '');
+      const text = [title, body].filter(Boolean).join('\n');
+      if (!text || !h.objectID) continue;
+      posts.push({
+        url: itemUrl(h.objectID),
+        author: h.author || '',
+        postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null,
+        text: text.slice(0, 1000),
+        links: h.url ? [h.url] : [],
+        source: 'hn',
+        ...(storyTitle && !title ? { threadContext: storyTitle } : {}),
+      });
+    }
+  }
+  return posts;
+}
+
+const WIN_DAYS = { day: 1, week: 7, month: 30, year: 365 };
+export const sinceTsOf = (state, now, maxDays = null) => {
+  const last = state.hn && state.hn.lastAt ? Date.parse(state.hn.lastAt) : 0;
+  const days = maxDays !== null ? maxDays : last ? (graph().sweep.maxDaysBack || 14) : (graph().sweep.firstRoundDays || 90);
+  return Math.max(last, now - days * 86400000) / 1000;
+};
+const querySinceTs = (qWindow, fallbackTs, now) => {
+  if (!qWindow) return fallbackTs;
+  const w = String(qWindow).toLowerCase();
+  if (w === 'all') return 0;
+  return w in WIN_DAYS ? (now - WIN_DAYS[w] * 86400000) / 1000 : fallbackTs;
+};
+
+// One round: every active HN query (honoring its own window if set), written by the model and checked by code. An offer with no HN
+// query is not searched here; the report names it.
+export async function runHn({ fetch, profile, overlay, now = Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 250 }) {
+  const since = sinceTsOf(loadState(), now);
+  const jobs = [];
+  const state0 = loadState();
+  for (const offer of offersOf(profile)) {
+    for (const q of activeOf(profile, state0).filter((x) => x.offerId === offer.id && x.source === 'hn' && !checkQuery('hn', x.text, offer).length)) {
+      jobs.push({ offer, label: labelOf(q.id), query: q.text, phrase: q.text, sinceTs: querySinceTs(q.window, since, now) });
+    }
+  }
+  const found = [];
+  for (const j of jobs) {
+    found.push({ ...j, posts: await searchHn({ fetch, query: j.query, sinceTs: j.sinceTs }) });
+    if (gapMs) await sleep(gapMs);
+  }
+  return updateState((state) => {
+    const out = { added: 0, repeated: 0, dropped: 0, byPhrase: {} };
+    for (const { phrase, label, offer, posts } of found) {
+      const r = addPosts(state, posts, { profile, overlay, phrase: label, offerId: offer.id, now });
+      out.added += r.added.length;
+      out.repeated += r.repeated;
+      out.dropped += r.dropped.length;
+      out.byPhrase[phrase] = r.added.length;
+      const y = (state.phraseYield[label] ||= {});
+      y.hn = (y.hn || 0) + r.added.length;
+      recordYield(state, { query: label, fields: { offerId: offer.id }, kind: 'hn' }, posts.length, r.added.length, now, { dropped: r.dropped, repeated: r.repeated });
+      funnelAdd(state, 'hn', { returned: posts.length, dropped: r.dropped, repeated: r.repeated, toReview: r.added.length });
+    }
+    state.hn.lastAt = new Date(now).toISOString();
+    return out;
+  });
+}

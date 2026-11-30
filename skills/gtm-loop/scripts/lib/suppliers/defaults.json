@@ -1,0 +1,142 @@
+[
+  {
+    "need": "x_posts",
+    "hosts": ["glim.sh"],
+    "input": {
+      "query": "{query}[ since:{since}]",
+      "sort": "{sort}"
+    }
+  },
+  {
+    "need": "x_posts",
+    "hosts": ["api.getanyapi.com"],
+    "input": {
+      "query": "{query}[ since:{since}]",
+      "queryType": {
+        "if": { "sort": "latest" },
+        "then": "Latest",
+        "else": "Top"
+      }
+    }
+  },
+  {
+    "need": "reddit_posts",
+    "hosts": ["glim.sh"],
+    "input": {
+      "query": "{query}",
+      "sort": "{sort}",
+      "time": "{timeRange}"
+    }
+  },
+  {
+    "need": "reddit_posts",
+    "hosts": ["api.getanyapi.com"],
+    "input": {
+      "query": "{query}",
+      "sort": "{sort}",
+      "timeframe": "{timeRange}"
+    }
+  },
+  {
+    "need": "reddit_thread",
+    "hosts": ["glim.sh"],
+    "input": {
+      "ref": "{url}"
+    }
+  },
+  {
+    "need": "linkedin_posts",
+    "hosts": ["api.getanyapi.com"],
+    "input": {
+      "query": "{query}",
+      "datePosted": {
+        "byAge": ["last-day", "last-week", "last-month", "last-year"]
+      }
+    }
+  },
+  {
+    "need": "web_research",
+    "hosts": ["api.exa.ai"],
+    "noCache": true,
+    "input": {
+      "query": "{query}",
+      "type": {
+        "if": { "mode": "discussion" },
+        "then": "auto",
+        "else": "lite"
+      },
+      "numResults": 10,
+      "includeDomains": {
+        "if": { "mode": "discussion" },
+        "then": "{hosts}"
+      }
+    }
+  },
+  {
+    "need": "x_profile",
+    "hosts": ["glim.sh"],
+    "input": { "username": "{handle}" }
+  },
+  {
+    "need": "x_timeline",
+    "hosts": ["glim.sh"],
+    "input": { "username": "{handle}", "count": 10 }
+  },
+  {
+    "need": "linkedin_profile",
+    "hosts": ["x402.orthogonal.com", "api.getanyapi.com"],
+    "input": { "url": "{url}" }
+  },
+  {
+    "need": "linkedin_author_posts",
+    "hosts": ["api.getanyapi.com"],
+    "input": { "url": "{url}" }
+  },
+  {
+    "need": "company_list",
+    "hosts": ["stableenrich.dev"],
+    "input": {
+      "industry": "{industry}",
+      "employeeRange": "{size}",
+      "location": "{place}",
+      "limit": 25
+    }
+  },
+  {
+    "need": "company_profile",
+    "hosts": [],
+    "any": true,
+    "noCache": true,
+    "input": { "domain": "{domain}" }
+  },
+  {
+    "need": "people_search",
+    "hosts": ["x402.orthogonal.com"],
+    "input": {
+      "query": {
+        "currentCompanyWebsite": { "include": ["{domain}"] },
+        "currentJobTitle": { "include": "{roles}" }
+      },
+      "pagination": { "size": 5 }
+    }
+  },
+  {
+    "need": "person_enrichment",
+    "hosts": [],
+    "any": true,
+    "noCache": true,
+    "input": {
+      "first_name": "{firstName}",
+      "last_name": "{lastName}",
+      "name": "{name}",
+      "domain": "{domain}"
+    }
+  },
+  {
+    "need": "email_check",
+    "hosts": [],
+    "any": true,
+    "noCache": true,
+    "input": { "email": "{email}" }
+  }
+]
