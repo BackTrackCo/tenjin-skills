@@ -46,17 +46,6 @@ export const MIN_WORDS_NO_LINKS = 4;
 export const wordsWithoutLinks = (text) => wordsIn(String(text || '').replace(/https?:\/\/\S+/gi, ' ').replace(/[@#]\w+/g, ' ')).filter((w) => /[a-z0-9]/i.test(w)).length;
 export const linkOnly = (text) => wordsWithoutLinks(text) < MIN_WORDS_NO_LINKS;
 
-// Discussion hosts used when seeding web discussion queries. Ingest does not drop blog, Medium, or Substack posts in code;
-// only pages that are never a person (pricing, docs, changelog, legal, login/signup) are excluded before review.
+// Discussion hosts used when seeding web discussion queries.
 export const DISCUSSION_HOSTS = ['news.ycombinator.com', 'reddit.com', 'indiehackers.com', 'stackoverflow.com', 'stackexchange.com', 'quora.com', 'lobste.rs', 'producthunt.com/discussions', 'community.openai.com', 'discuss.huggingface.co', 'github.com', 'lemmy.world'];
-const NON_PERSON_PATH = /^\/?(?:pricing|docs|documentation|api-docs|changelog|terms|privacy|legal|login|signin|sign-in|signup|sign-up|register|careers|jobs)(?:\/|$)/i;
-export function isNonPersonWebPage(url) {
-  let u;
-  try { u = new URL(url); } catch { return true; }
-  const h = u.hostname.toLowerCase().replace(/^www\./, '');
-  const p = u.pathname.toLowerCase();
-  if (h === 'dev.to' || h.endsWith('.dev.to')) return false;
-  if (h.startsWith('docs.') || h.startsWith('status.')) return true;
-  return NON_PERSON_PATH.test(p);
-}
 export const subredditOf = (url) => (/reddit\.com\/r\/([^/?#]+)/i.exec(String(url)) || [])[1]?.toLowerCase() || null;

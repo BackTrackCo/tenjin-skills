@@ -417,18 +417,6 @@ test('cross-post text deduplication merges identical X and Reddit posts into one
   assert.equal(r3.added.length, 2, 'short generic asks stay distinct');
 });
 
-test('web utility filter drops only non-person utility pages and keeps blogs, Medium, Substack and discussions', () => {
-  assert.equal(queries.DISCUSSION_HOSTS.includes('dev.to'), false, 'dev.to removed from DISCUSSION_HOSTS');
-  assert.equal(queries.isNonPersonWebPage('https://vendor.example/pricing'), true);
-  assert.equal(queries.isNonPersonWebPage('https://docs.vendor.example/quickstart'), true);
-  assert.equal(queries.isNonPersonWebPage('https://vendor.example/login'), true);
-  assert.equal(queries.isNonPersonWebPage('https://founder.example/blog/agent-api-keys'), false);
-  assert.equal(queries.isNonPersonWebPage('https://medium.com/@builder/why-agent-billing-is-hard'), false);
-  assert.equal(queries.isNonPersonWebPage('https://builder.substack.com/p/wasted-a-week-on-api-keys'), false);
-  assert.equal(queries.isNonPersonWebPage('https://github.com/org/repo/issues/42'), false);
-  assert.equal(queries.isNonPersonWebPage('https://www.indiehackers.com/post/how-we-get-users-123'), false);
-});
-
 test('first-round backlog window is 90 days, and per-query window and sort flow to routed inputs', async () => {
   reset();
   const s = store.emptyState();

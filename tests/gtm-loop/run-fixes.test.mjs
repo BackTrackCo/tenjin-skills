@@ -93,11 +93,9 @@ test('Reddit: the search is inside the offer\'s subreddits, most relevant first,
   assert.equal(none.added.length, 0, 'no list drops every Reddit post');
 });
 
-test('Web: founder blogs, Medium and Substack reach review; non-person utility pages (pricing, docs, changelog) drop in code', () => {
+test('Web: every page, a pricing page included, reaches review; review judges whether a page is a person', () => {
   assert.equal(inputFor('web_research', 'api.exa.ai', { query: 'cold emails replies', mode: 'discussion' }).includeDomains.includes('news.ycombinator.com'), true);
   assert.equal(inputFor('web_research', 'api.exa.ai', { query: 'acme robotics funding' }).includeDomains, undefined, 'company and fit research asks the whole web');
-  for (const u of ['https://example.org/pricing', 'https://docs.example.org/start', 'https://example.org/changelog', 'https://example.org/terms']) assert.equal(q.isNonPersonWebPage(u), true, u);
-  for (const u of ['https://vendor.example/blog/cold-email-pain', 'https://medium.com/@founder/i-wasted-a-week', 'https://founder.substack.com/p/api-keys', 'https://forum.example.org/t/42']) assert.equal(q.isNonPersonWebPage(u), false, u);
   const s = store.emptyState();
   const r = d.addPosts(s, [
     { url: 'https://vendor.example/pricing', source: 'web', text: 'Pricing plans for our cold email software for growing teams' },
@@ -105,8 +103,8 @@ test('Web: founder blogs, Medium and Substack reach review; non-person utility p
     { url: 'https://medium.com/@founder/agent-api-keys', source: 'web', text: 'Every agent API wants its own billing account and key, driving me crazy.' },
     { url: 'https://forum.example.org/t/42', source: 'web', text: 'my cold emails get no replies, any advice from people who got some?' },
   ]);
-  assert.deepEqual(r.dropped.map((x) => x.reason), ['non_person_page']);
-  assert.equal(r.added.length, 3);
+  assert.deepEqual(r.dropped, []);
+  assert.equal(r.added.length, 4);
 });
 
 test('several offers: each has its own queries, subreddits and lead offer; phrases are shaped per source', () => {

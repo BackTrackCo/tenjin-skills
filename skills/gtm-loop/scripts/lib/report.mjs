@@ -39,7 +39,7 @@ export function report(state, profile = {}, now = Date.now(), overlay = null, { 
   const KEPT = ['reviewed', 'drafted', 'picked', 'approved', 'contacted', 'replied'];
   for (const [src, f] of Object.entries(fun)) {
     const kept = Object.values(state.leads).filter((l) => l.source === src && KEPT.includes(l.status) && state.funnel.at && Date.parse(l.firstSeen) >= Date.parse(state.funnel.at)).length;
-    const dr = ['link_only', 'non_person_page', 'not_an_ask', 'not_discussion', 'outside_subreddits', 'too_old', 'duplicate'].filter((k) => f[k]).map((k) => `${k.replace(/_/g, ' ')} ${f[k]}`);
+    const dr = ['link_only', 'outside_subreddits', 'too_old', 'duplicate'].filter((k) => f[k]).map((k) => `${k.replace(/_/g, ' ')} ${f[k]}`);
     lines.push(`Last round, ${src}: ${f.searches} search${f.searches === 1 ? '' : 'es'}, ${f.returned} returned${dr.length ? `, dropped: ${dr.join(', ')}` : ''}; ${f.toReview} sent to review, ${kept} kept.`);
   }
   // The Queries section, per source: yield per query so the person can see what produces leads and remove weak ones manually.

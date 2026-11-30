@@ -51,7 +51,7 @@ test('the fallback query is loose on purpose: it keeps the ask markers or the ke
   assert.equal(q.hnQuery('how did you get your first users'), 'first users', 'Hacker News is narrowed by the Ask HN tag, not by markers');
 });
 
-test('factual drops (link-only and non-person utility pages) are counted and shown in report --all; content judgments pass to review', () => {
+test('factual drops are counted and shown in report --all; content judgments, a vendor page included, pass to review', () => {
   const s = store.emptyState();
   const r = d.addPosts(s, [
     { url: 'https://x.com/a/status/1900000000000000101', author: 'a', source: 'x', text: 'https://example.org/only-link' },
@@ -59,12 +59,11 @@ test('factual drops (link-only and non-person utility pages) are counted and sho
     { url: 'https://www.linkedin.com/posts/c_activity-1-ab', author: 'c', source: 'linkedin', text: 'We just launched our agent tool. Hardest part by far: every API wants its own key.' },
     { url: 'https://vendor.example/pricing', author: '', source: 'web', text: 'Pricing plans for our developer API tool starting at $49 per month' },
   ]);
-  assert.equal(r.added.length, 2, 'both the ask and the launch-with-pain reach review');
-  assert.deepEqual(r.dropped.map((x) => x.reason), ['link_only', 'non_person_page']);
+  assert.equal(r.added.length, 3, 'the ask, the launch-with-pain and the vendor page reach review');
+  assert.deepEqual(r.dropped.map((x) => x.reason), ['link_only']);
   assert.equal(s.dropTally.link_only, 1);
-  assert.equal(s.dropTally.non_person_page, 1);
-  assert.match(rep.report(s, {}, Date.now()).text, /Dropped before review by code filters, all time: link only 1, non person page 1\./);
-  assert.match(rep.report(s, {}, Date.now(), null, { all: true }).text, /Recent code drops \(2\):[\s\S]*non_person_page[\s\S]*https:\/\/vendor\.example\/pricing/);
+  assert.match(rep.report(s, {}, Date.now()).text, /Dropped before review by code filters, all time: link only 1\./);
+  assert.match(rep.report(s, {}, Date.now(), null, { all: true }).text, /Recent code drops \(1\):[\s\S]*link_only[\s\S]*https:\/\/x\.com\/a\/status\/1900000000000000101/);
 });
 
 test('a discussion page with no date is not rejected: it is shown as undated, with its way to reply', () => {

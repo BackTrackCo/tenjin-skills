@@ -121,7 +121,7 @@ export const is404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\
 const SRC_NAME = { x_posts: 'x', reddit_posts: 'reddit', linkedin_posts: 'linkedin', web_research: 'web' };
 
 // The per-round funnel, per source: what the seller returned, what each code filter dropped, what went to review.
-export const FUNNEL_DROPS = ['link_only', 'non_person_page', 'outside_subreddits', 'too_old', 'duplicate'];
+export const FUNNEL_DROPS = ['link_only', 'outside_subreddits', 'too_old', 'duplicate'];
 export function funnelAdd(state, source, { returned = 0, dropped = [], repeated = 0, tooOld = 0, toReview = 0, searches = 1 }) {
   const f = ((state.funnel ||= { at: null, sources: {} }).sources[source] ||= { searches: 0, returned: 0, toReview: 0, ...Object.fromEntries(FUNNEL_DROPS.map((k) => [k, 0])) });
   f.searches += searches; f.returned += returned; f.toReview += toReview; f.duplicate += repeated; f.too_old += tooOld;
