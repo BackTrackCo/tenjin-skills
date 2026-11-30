@@ -24,7 +24,6 @@ const qc = await import(`${S}querycheck.mjs`);
 const hn = await import(`${S}hn.mjs`);
 const search = await import(`${S}search.mjs`);
 const fit = await import(`${S}fit.mjs`);
-const geo = await import(`${S}geo.mjs`);
 const w = await import(`${S}writing.mjs`);
 await import(`${S}steps.mjs`);
 
@@ -355,7 +354,7 @@ test('runIdentityReads deduplicates same-person leads in one round and caches id
   assert.equal(leads1.length, 2);
   assert.ok(leads1.every((l) => l.identityRead), 'both leads marked identityRead');
   const p = st1.people[leads1[0].personKey];
-  assert.equal(p.country, 'US', 'San Francisco, CA parsed as US');
+  assert.equal(p.location, 'San Francisco, CA', 'the place is kept as written');
   assert.ok(p.identityReadAt, 'person records identityReadAt cache timestamp');
   assert.equal(st1.spend.length, 1, 'spend counted once for shared person lookup');
 
@@ -369,32 +368,6 @@ test('runIdentityReads deduplicates same-person leads in one round and caches id
   const r2 = await routed.runIdentityReads({ client: cli(fake({ answers: [] })), now: NOW + 60000 });
   assert.equal(r2.reads, 0, 'cached person skips paid lookup on later round');
   assert.ok(Object.values(store.loadState().leads).every((l) => l.identityRead), 'new lead marked identityRead from cache');
-});
-
-test('geo.countryFrom handles US states, CA/AU provinces, and avoids CA/DE/IN/IL false collisions', () => {
-  assert.equal(geo.countryFrom('San Francisco, CA'), 'US');
-  assert.equal(geo.countryFrom('Palo Alto, CA'), 'US');
-  assert.equal(geo.countryFrom('Los Angeles, CA'), 'US');
-  assert.equal(geo.countryFrom('Austin, TX 78701'), 'US');
-  assert.equal(geo.countryFrom('Denver, CO'), 'US');
-  assert.equal(geo.countryFrom('Wilmington, DE'), 'US');
-  assert.equal(geo.countryFrom('Indianapolis, IN'), 'US');
-  assert.equal(geo.countryFrom('Remote (US)'), 'US');
-  assert.equal(geo.countryFrom('Waterloo, ON'), 'CA');
-  assert.equal(geo.countryFrom('Victoria, BC'), 'CA');
-  assert.equal(geo.countryFrom('Toronto, CA'), 'CA');
-  assert.equal(geo.countryFrom('Adelaide, SA'), 'AU');
-  assert.equal(geo.countryFrom('Newcastle, NSW'), 'AU');
-  assert.equal(geo.countryFrom('Berlin, DE'), 'DE');
-  assert.equal(geo.countryFrom('Stuttgart, DE'), 'DE');
-  assert.equal(geo.countryFrom('Mumbai, IN'), 'IN');
-  assert.equal(geo.countryFrom('Remote (UK)'), 'GB');
-  // Ambiguous or non-matching strings safely return null (never misclassified).
-  assert.equal(geo.countryFrom('SmallTown, CA'), null);
-  assert.equal(geo.countryFrom('Tel Aviv, IL'), null);
-  assert.equal(geo.countryFrom('Built for us'), null);
-  assert.equal(geo.countryFrom('Paris, or London'), null);
-  assert.equal(geo.countryFrom('Berlin / Toronto'), null);
 });
 
 test('writing passes grounded buyer title/company context and warns non-blockingly on generic drafts', () => {

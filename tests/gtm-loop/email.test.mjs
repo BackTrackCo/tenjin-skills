@@ -152,13 +152,13 @@ test('a recorded result contacts the person on every channel, whatever the mode'
   assert.throws(() => em.markSent(approved({}).s, 'nope'), /unknown email/);
 });
 
-test('a found address in Germany, Austria, Canada or Australia is only ever a draft, never a send; a published one may send', () => {
-  for (const country of ['DE', 'AT', 'CA', 'AU']) {
+test('a found address in Germany, Austria, Canada, Australia or an unknown country is only ever a draft, never a send; a published one may send', () => {
+  for (const country of ['DE', 'AT', 'CA', 'AU', null]) {
     const { s, c } = approved({ country });
-    assert.equal(c.mustDraft, true, country);
-    assert.equal(em.nextEmail(s, { profile, overlay, now: NOW }).handout.via, 'drafts', country);
+    assert.equal(c.mustDraft, true, String(country));
+    assert.equal(em.nextEmail(s, { profile, overlay, now: NOW }).handout.via, 'drafts', String(country));
   }
-  const pub = approved({ country: 'DE', found: null, published: 'pat@acme.example', kind: 'post' });
+  const pub = approved({ country: null, found: null, published: 'pat@acme.example', kind: 'post' });
   assert.equal(pub.c.mustDraft, false);
   assert.equal(em.nextEmail(pub.s, { profile, overlay, now: NOW }).handout.via, 'send');
   const fr = approved({ country: 'FR' });
@@ -229,15 +229,16 @@ test('the consent is bound to the sender and the rules: a change to either ends 
 });
 
 test('the email question says the exact address, text, country and how it goes, and fits the question tool', () => {
-  for (const [via, country, mustDraft] of [['send', 'US', false], ['drafts', 'DE', true], ['none', null, false]]) {
+  for (const [via, country, mustDraft] of [['send', 'US', false], ['drafts', 'DE', true], ['none', null, true]]) {
     const { s, key } = seed({ country });
     const cand = em.buildCandidate(s, s.leads[key], profile);
-    const ask = q.emailQuestion({ cand: { ...cand, mustDraft }, via });
+    assert.equal(cand.mustDraft, mustDraft, String(country));
+    const ask = q.emailQuestion({ cand, via });
     assert.deepEqual(q.validateAsk(ask), [], via);
     const text = ask.questions[0].question;
     assert.ok(text.includes('pat@acme.example') && text.includes('Subject: Paying for APIs') && text.includes(cand.text));
     assert.match(text, country ? new RegExp(`in ${country}`) : /country is not known/);
-    if (mustDraft) assert.match(text, /only ever a draft/);
+    if (mustDraft) assert.match(text, country ? /in this country is only ever a draft/ : /no known country is only ever a draft/);
   }
 });
 

@@ -91,7 +91,7 @@ test('the person\'s own caps cut a round: phrases per round, searches per day, r
   assert.equal(f.calls().length, 0);
 });
 
-test('the identity reads: an X profile gives the country and links the LinkedIn identity by its own link; a held read is not repeated', async () => {
+test('the identity reads: an X profile gives the place as written and links the LinkedIn identity by its own link; a held read is not repeated', async () => {
   store.updateState((s) => {
     for (const k of Object.keys(s.leads)) s.leads[k].status = 'skipped';
   });
@@ -109,7 +109,8 @@ test('the identity reads: an X profile gives the country and links the LinkedIn 
   assert.equal(r.ok, 1);
   const s = store.loadState();
   const person = s.people['x:dev_one'];
-  assert.equal(person.country, 'DE');
+  assert.equal(person.location, 'Berlin, Germany');
+  assert.equal(person.country, null, 'code never reads a country from words');
   assert.equal(person.name, 'Dev One');
   assert.ok(person.ids.includes('linkedin:dev-one-77'), 'linked on evidence: the link is in the profile answer');
   assert.deepEqual(person.linkedBy.map((l) => l.evidence), ['x_profile_link']);

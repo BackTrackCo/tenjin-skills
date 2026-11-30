@@ -5,7 +5,6 @@ import { tmpHome } from './helpers/env.mjs';
 tmpHome();
 const d = await import('../../skills/gtm-loop/scripts/lib/dedupe.mjs');
 const store = await import('../../skills/gtm-loop/scripts/lib/store.mjs');
-const geo = await import('../../skills/gtm-loop/scripts/lib/geo.mjs');
 const post = (o) => ({ url: 'https://x.com/dev_one/status/1900000000000000001', author: 'dev_one', source: 'x', text: 'Anyone know how to let my agent pay for APIs?', postedAt: '2026-11-25T09:00:00Z', links: [], ...o });
 const fresh = () => store.emptyState();
 
@@ -130,14 +129,4 @@ test('the leads-per-round cap is the person\'s own rule; with none every lead is
   const r = d.addPosts(t, posts, { cap: 2 });
   assert.equal(r.added.length, 2);
   assert.equal(r.dropped[0].reason, 'cap:leads_per_round');
-});
-
-test('a country is read from text only when it names exactly one', () => {
-  assert.equal(geo.countryFrom('Berlin, Germany'), 'DE');
-  assert.equal(geo.countryFrom('Toronto, Ontario, Canada'), 'CA');
-  assert.equal(geo.countryFrom('Sydney, NSW, Australia'), 'AU');
-  assert.equal(geo.countryFrom('London, UK'), 'GB');
-  assert.equal(geo.countryFrom('Remote'), null);
-  assert.equal(geo.countryFrom('Berlin / Toronto'), null);
-  assert.equal(geo.countryFrom(''), null);
 });
