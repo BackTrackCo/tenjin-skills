@@ -10,6 +10,7 @@ const q = await import('../../skills/gtm-loop/scripts/lib/queries.mjs');
 const offers = await import('../../skills/gtm-loop/scripts/lib/offers.mjs');
 import { inputFor } from './helpers/mapping.mjs';
 const d = await import('../../skills/gtm-loop/scripts/lib/dedupe.mjs');
+const post = await import('../../skills/gtm-loop/scripts/lib/postinfo.mjs');
 const store = await import('../../skills/gtm-loop/scripts/lib/store.mjs');
 const routed = await import('../../skills/gtm-loop/scripts/lib/routed.mjs');
 const router = await import('../../skills/gtm-loop/scripts/lib/router.mjs');
@@ -57,14 +58,16 @@ test('X: the fallback is loose (the markers OR the key words, English, no link-o
   assert.doesNotMatch(q.hnQuery('how did you get your first users'), /"/);
 });
 
-test('posts that are only links, or a title and a link, are dropped in code before review; a real ask is kept', () => {
-  assert.equal(q.linkOnly('https://example.org/article'), true);
-  assert.equal(q.linkOnly('Cold email guide https://example.org/guide'), true);
-  assert.equal(q.linkOnly('@a #growth https://example.org/x https://example.org/y'), true);
-  assert.equal(q.linkOnly('my cold emails get no replies, what am I doing wrong? https://example.org/draft'), false);
+test('a post with no words besides links and handles is dropped in code; any word, in any language, goes to review', () => {
+  assert.equal(post.noWords('https://example.org/article'), true);
+  assert.equal(post.noWords('@a u/b https://example.org/x https://example.org/y'), true);
+  assert.equal(post.noWords('Cold email guide https://example.org/guide'), false, 'a title and a link go to review');
+  assert.equal(post.noWords('#growth https://example.org/x'), false, 'a hashtag is a word');
+  assert.equal(post.noWords('これは何? https://example.org/x'), false, 'words in any script count');
+  assert.equal(post.noWords('write me at a@b.example'), false);
   const s = store.emptyState();
   const r = d.addPosts(s, [
-    { url: 'https://x.com/a/status/1900000000000000011', author: 'a', source: 'x', text: 'https://example.org/post-1 https://example.org/post-2 Any ideas?' },
+    { url: 'https://x.com/a/status/1900000000000000011', author: 'a', source: 'x', text: '@b https://example.org/post-1 https://example.org/post-2' },
     { url: 'https://x.com/b/status/1900000000000000012', author: 'b', source: 'x', text: 'my cold emails get no replies, what am I doing wrong?' },
   ]);
   assert.equal(r.added.length, 1);

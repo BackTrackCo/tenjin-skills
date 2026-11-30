@@ -14,6 +14,9 @@ export function publishedEmail(text) {
   return list.length ? list[0] : null;
 }
 
+// A post with no word at all once its links and handles are out holds nothing to judge, in any language: a fact, not a reading.
+export const noWords = (text) => !/[\p{L}\p{N}]/u.test(String(text || '').replace(/https?:\/\/\S+/gi, ' ').replace(/(?:^|\s)(?:@|u\/)[\w.-]+/gi, ' '));
+
 export function postFacts(post) {
   const text = String(post.text || '');
   return { links: [...new Set([...(post.links || []), ...linksIn(text)])], emails: emailsIn(text), emailFromPost: publishedEmail(text) };

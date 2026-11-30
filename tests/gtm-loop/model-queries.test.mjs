@@ -120,7 +120,7 @@ test('G query test runs one query once: the count, what each filter drops, three
   const rd = fixture('router/reddit-anyapi.json');
   const result = { output: { found: true, data: { posts: [
     { title: 'Looking for how to get my first customers', selftext: 'I have none, any ideas? Ask me @someone at https://example.org/x', subreddit: 'startups', author: 'a1', url: 'https://www.reddit.com/r/startups/comments/a/b/', permalink: '/r/startups/comments/a/b/', createdUtc: 1795596000 },
-    { title: 'Link only', selftext: 'https://example.org/only-link', subreddit: 'startups', author: 'a2', url: 'https://www.reddit.com/r/startups/comments/c/d/', permalink: '/r/startups/comments/c/d/', createdUtc: 1795596000 },
+    { title: '', selftext: 'https://example.org/only-link', subreddit: 'startups', author: 'a2', url: 'https://www.reddit.com/r/startups/comments/c/d/', permalink: '/r/startups/comments/c/d/', createdUtc: 1795596000 },
     { title: 'How to garden', selftext: 'How do I grow tomatoes in my garden?', subreddit: 'gardening', author: 'a3', url: 'https://www.reddit.com/r/gardening/comments/e/f/', permalink: '/r/gardening/comments/e/f/', createdUtc: 1795596000 },
   ], nextCursor: null } } };
   const p = profileWith({ reddit: RD_OK });
@@ -244,7 +244,7 @@ test('the funnel counts every factual filter by source: link-only, outside the l
     { url: 'https://vendor.example/pricing', title: 'Pricing', text: 'Our plans start at $49 per month for growing developer teams.' },
     { url: 'https://forum.example.org/t/9', title: 'Q', text: 'How did you get your first customers? I have none yet.', publishedDate: '2026-11-25T10:00:00Z' },
     { url: 'https://forum.example.org/t/8', title: 'Old', text: 'How did you get your first customers? Asked long ago.', publishedDate: '2024-01-01T10:00:00Z' },
-    { url: 'https://forum.example.org/t/7', title: 'Link', text: 'https://example.org/a https://example.org/b' },
+    { url: 'https://forum.example.org/t/7', title: '', text: 'https://example.org/a https://example.org/b' },
   ] };
   store.updateState((s) => { s.routed.lastSearchAt = new Date(NOW - 5 * 86400000).toISOString(); });
   const p = { ...profileWith({ web: WEB_OK }), sources: ['web'] };
