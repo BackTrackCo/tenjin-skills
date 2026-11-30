@@ -125,35 +125,10 @@ export function checkDraft(lead, channel, d, profile) {
   return bad;
 }
 
-const CORP_WORDS = new Set(['inc', 'llc', 'ltd', 'corp', 'co', 'company', 'labs', 'group', 'holdings', 'the', 'and', 'for']);
-const SIGNAL_STOP = new Set(['that', 'this', 'with', 'from', 'have', 'been', 'were', 'what', 'when', 'where', 'which', 'about', 'would', 'could', 'should', 'their', 'there', 'they', 'them', 'your', 'just', 'like', 'into', 'some', 'more', 'most', 'very', 'much', 'many', 'also', 'than', 'then', 'only', 'over', 'such', 'does', 'doing', 'done', 'need', 'needs', 'want', 'wants', 'looking', 'anyone', 'know', 'help', 'good', 'best', 'find', 'using', 'used', 'make', 'making', 'work', 'working', 'here', 'still', 'really', 'currently', 'trying', 'something', 'anything', 'someone', 'everyone']);
-const TITLE_STOP = new Set(['the', 'and', 'for', 'with', 'senior', 'sr', 'junior', 'jr', 'head', 'lead', 'manager', 'director', 'chief', 'officer', 'team', 'staff', 'principal']);
-const hasWord = (text, w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`, 'i').test(String(text || ''));
-const tokensOf = (s, minLen, stop) => [...new Set(String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= minLen && !stop.has(w)))];
-
-// Non-blocking specificity check: flags substantial non-follow-up drafts (>= 80 chars) that mention none of the lead's
-// grounded company, role, or signal words. Never rejects a draft.
-export function draftSpecificityWarnings(lead, channel, d, state = null, profile = null) {
-  if (!lead || !d || lead.followUp) return [];
-  const text = String(d.text || '').trim();
-  if (text.length < 80) return [];
-  const full = `${d.subject || ''} ${text}`;
-  const p = (state && state.people && state.people[lead.personKey]) || {};
-  const coRec = p.domain && state && state.companies ? state.companies[p.domain] : null;
-  const offerWords = new Set(profile ? tokensOf((offerOfLead(profile, lead) || {}).name || '', 2, new Set()) : []);
-  const companyWords = tokensOf(p.company || (coRec && coRec.name) || '', 2, CORP_WORDS);
-  const roleWords = tokensOf(lead.title || '', 3, TITLE_STOP);
-  const signalWords = tokensOf(lead.quote || lead.text || '', 4, SIGNAL_STOP).filter((w) => !offerWords.has(w));
-  const anchors = [...companyWords, ...roleWords, ...signalWords];
-  if (!anchors.length) return [];
-  if (anchors.some((w) => hasWord(full, w))) return [];
-  return [`${channel}: generic draft does not reference the lead's signal, role, or company`];
-}
-
 // The result in code: every draft passes its checks, or the lead's problems are named and nothing of that lead is stored. Suppression
-// is checked again at writing. Non-blocking specificity warnings are reported without blocking storage.
+// is checked again at writing.
 export function applyWriteResult(state, parsed, { keys, profile, now = Date.now() }) {
-  const out = { written: [], problems: {}, warnings: {}, missing: [], suppressed: [] };
+  const out = { written: [], problems: {}, missing: [], suppressed: [] };
   for (const key of keys) {
     const lead = state.leads[key];
     if (!lead || lead.status !== 'reviewed') continue;
@@ -166,17 +141,13 @@ export function applyWriteResult(state, parsed, { keys, profile, now = Date.now(
     if (person && person.location && !person.country && typeof mine.country === 'string' && /^[A-Z]{2}$/.test(mine.country)) person.country = mine.country;
     const channels = offeredChannels(lead);
     const probs = [];
-    const warns = [];
     const drafts = [];
     for (const c of channels) {
       const d = mine[c];
       if (!d) { probs.push(`${c}: no draft returned`); continue; }
       const p = checkDraft(lead, c, d, profile);
       if (p.length) probs.push(...p.map((x) => `${c}: ${x}`));
-      else {
-        drafts.push({ channel: c, text: String(d.text).trim(), subject: c === 'email' ? String(d.subject).trim() : null, whyNow: String(d.why_now || lead.line || '').slice(0, 200) });
-        warns.push(...draftSpecificityWarnings(lead, c, d, state, profile));
-      }
+      else drafts.push({ channel: c, text: String(d.text).trim(), subject: c === 'email' ? String(d.subject).trim() : null, whyNow: String(d.why_now || lead.line || '').slice(0, 200) });
     }
     // The proposed channel must pass; a bad email variant alone is dropped and named.
     const primary = drafts.find((d) => d.channel === lead.channelProposed);
@@ -184,7 +155,6 @@ export function applyWriteResult(state, parsed, { keys, profile, now = Date.now(
     for (const d of drafts) applyOp(state, { op: 'draft', key, channel: d.channel, text: d.text, subject: d.subject, whyNow: d.whyNow, sourceUrl: lead.url, at: new Date(now).toISOString() });
     applyOp(state, { op: 'transition', key, to: 'drafted' });
     if (probs.length) out.problems[key] = probs;
-    if (warns.length) out.warnings[key] = warns;
     out.written.push(key);
   }
   return out;
