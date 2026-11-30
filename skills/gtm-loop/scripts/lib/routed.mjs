@@ -1,15 +1,12 @@
 import { graph } from './graph.mjs';
 import { RouterClient, runRound } from './router.mjs';
-import { registerReplay } from './repairs.mjs';
 import { loadState, updateState } from './store.mjs';
-import { capOf, loadOverlay } from './overlay.mjs';
-import { readProfile } from './profile.mjs';
+import { capOf } from './overlay.mjs';
 import { postNeedKinds, centsOf } from './prices.mjs';
 import { addPosts, linkIdentity } from './dedupe.mjs';
 import { countryFrom } from './geo.mjs';
 import { linkedinSlugOf } from './platforms.mjs';
-import { offersOf, phrasePairs, liveHeld } from './offers.mjs';
-import { codeId } from './codeid.mjs';
+import { offersOf, liveHeld } from './offers.mjs';
 import { xQuery, redditQuery, linkedinQuery, webDescription } from './queries.mjs';
 import { checkQuery, normalizeXQuery } from './querycheck.mjs';
 import { activeOf, querySetOf, outcomeOf, labelOf } from './queryset.mjs';
@@ -116,7 +113,7 @@ const heldKey = (need) => `need:${need.kind}:${need.query || ''}`;
 export function recordHeld(state, need, r) {
   const key = heldKey(need);
   state.held = state.held.filter((h) => h.key !== key);
-  state.held.push({ key, reason: 'need_held', status: r.status, codeId: codeId(), detail: `${need.kind}${need.query ? ` (${need.query})` : ''}: ${r.reason}` });
+  state.held.push({ key, reason: 'need_held', status: r.status, detail: `${need.kind}${need.query ? ` (${need.query})` : ''}: ${r.reason}` });
 }
 export const clearHeld = (state, need) => { state.held = state.held.filter((h) => h.key !== heldKey(need)); };
 
@@ -174,13 +171,6 @@ export function ingestPostResult(state, need, r, { profile, overlay, now }) {
   }
   return res.added.length;
 }
-// A repaired mapping re-reads the saved answer of a post search the round held: the same ingest, no new call.
-for (const kind of ['x_posts', 'reddit_posts', 'linkedin_posts', 'web_research']) {
-  registerReplay(kind, (state, need, r, { now }) => {
-    const n = ingestPostResult(state, need, r, { profile: readProfile(), overlay: loadOverlay(), now });
-    return `re-read the saved answer: ${r.ingest.posts.length} posts, ${n} new lead${n === 1 ? '' : 's'}`;
-  });
-}
 
 // `only`: the held key of one need (G search route --need "<key>"): that search only, whatever it was held for, and the round's
 // schedule is left alone.
@@ -196,9 +186,9 @@ export async function runPostRound({ profile, overlay, client = new RouterClient
   updateState((s) => {
     s.held = liveHeld(s.held, profile);
     s.held = s.held.filter((h) => h.status !== 'query_refused');
-    for (const r of queryRefusals(profile, s)) s.held.push({ key: `need:query:${r.id}`, reason: 'need_held', status: 'query_refused', codeId: codeId(), detail: `the ${r.src} query ${r.id} was refused: ${r.bad.join('; ')}. Remove it (G queries remove) or add a corrected variant (G queries add)` });
+    for (const r of queryRefusals(profile, s)) s.held.push({ key: `need:query:${r.id}`, reason: 'need_held', status: 'query_refused', detail: `the ${r.src} query ${r.id} was refused: ${r.bad.join('; ')}. Remove it (G queries remove) or add a corrected variant (G queries add)` });
     if (!only) { prevFunnel = s.funnel || null; s.search.roundAdded = 0; s.funnel = { at: new Date(now).toISOString(), sources: (s.funnel && s.funnel.sources && s.funnel.sources.hn) ? { hn: s.funnel.sources.hn } : {} }; }
-    for (const o of noSubreddits(profile)) { s.held = s.held.filter((h) => h.key !== `need:reddit_posts:${o.id}`); s.held.push({ key: `need:reddit_posts:${o.id}`, reason: 'need_held', status: 'no_subreddits', codeId: codeId(), detail: `reddit_posts (${o.name || o.id}): no subreddits yet, so Reddit is not searched for this offer` }); }
+    for (const o of noSubreddits(profile)) { s.held = s.held.filter((h) => h.key !== `need:reddit_posts:${o.id}`); s.held.push({ key: `need:reddit_posts:${o.id}`, reason: 'need_held', status: 'no_subreddits', detail: `reddit_posts (${o.name || o.id}): no subreddits yet, so Reddit is not searched for this offer` }); }
   });
   let added = 0;
   const out = await runRound(needs, {
@@ -259,14 +249,6 @@ export function ingestIdentityResult(s, lead, need, r, now, { charge = true } = 
   delete lead.identityHeld;
   applyIdentity(s, lead, r.ingest, now);
   if (charge) s.spend.push({ at: new Date(now).toISOString(), kind: need.kind, cents: centsOf(r.cost), cost: r.cost, leads: 0 });
-}
-for (const kind of ['x_profile', 'linkedin_profile']) {
-  registerReplay(kind, (state, need, r, { now }) => {
-    const lead = Object.values(state.leads).find((l) => l.identityHeld && !l.identityRead && (identityNeed(state, l) || {}).text === need.text);
-    if (!lead) return 'the lead is gone: nothing to fill';
-    ingestIdentityResult(state, lead, need, r, now);
-    return 're-read the saved profile and filled the lead';
-  });
 }
 
 export async function runIdentityReads({ client = new RouterClient(), now = Date.now(), save, lock } = {}) {

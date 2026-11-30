@@ -15,8 +15,8 @@ const offers = await import('../../skills/gtm-loop/scripts/lib/offers.mjs');
 const o = await import('../../skills/gtm-loop/scripts/lib/outreach.mjs');
 const open = await import('../../skills/gtm-loop/scripts/lib/open.mjs');
 
-test('asks, complaints, workarounds, launches with pain and long posts pass to review; PROMO_PITCH does not regress on "? My app"', () => {
-  const asks = [
+test('asks, complaints, workarounds, launches with pain and long posts all reach review without content drops', () => {
+  const texts = [
     'Anyone know how to get my first users?',
     'How do you get replies to cold emails when nobody answers?',
     'Looking for a way to let my agent pay for APIs.',
@@ -36,14 +36,10 @@ test('asks, complaints, workarounds, launches with pain and long posts pass to r
     'Guide to giving Claude Code web search (it took me 3 days and 4 API keys, never again)',
     `Anyone know how to do this? ${'real workflow detail '.repeat(50)}`,
   ];
-  const promos = [
-    'We just launched our new product. Sign up today and grow your business.',
-    'Ready to grow your business? Our platform helps you scale. Book a demo today.',
-    'Weekly promo thread: show us what you built this week.',
-  ];
-  for (const t of asks) assert.equal(q.isAsk(t), true, t);
-  for (const t of promos) assert.equal(q.isAsk(t), false, t);
-  assert.ok(q.REQUEST_MARKERS.length >= 8, 'the list is in code');
+  const s = store.emptyState();
+  const r = d.addPosts(s, texts.map((text, i) => ({ url: `https://x.com/user_${i}/status/1900000000000000${String(i).padStart(3, '0')}`, author: `user_${i}`, source: 'x', text })));
+  assert.equal(r.added.length, texts.length, 'every post passes to review; model judges intent');
+  assert.equal(r.dropped.length, 0);
 });
 
 test('the fallback query is loose on purpose: it keeps the ask markers or the key words, never both, and no negations', () => {

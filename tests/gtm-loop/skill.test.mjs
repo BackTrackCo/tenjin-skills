@@ -10,12 +10,6 @@ const files = (dir) => walk(dir).filter((f) => /\.(md|json|mjs|yml)$/.test(f));
 const EM = String.fromCharCode(0x2014);
 const PRIVATE = new RegExp([['tenjin', 'notes'].join('-'), ['BackTrackCo', 'tenjin(?![-\\w])'].join('/'), 'tenjin#\\d', ['tenjin', 'agent#\\d'].join('-')].join('|'));
 
-test('the gates hash in the manifest matches the gate section and the gate code', () => {
-  const want = JSON.parse(fs.readFileSync(path.join(SKILL, 'manifest.json'), 'utf8')).gatesHash;
-  assert.equal(runGtm(home, ['gates']).json.gatesHash, want);
-  assert.match(want, /^[0-9a-f]{64}$/);
-});
-
 test('SKILL.md has the frontmatter the installer reads, a gates block and no model-provider or seller name', () => {
   const md = fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8');
   assert.match(md, /^---\nname: gtm-loop\ndescription: >-\n/);

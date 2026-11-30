@@ -41,35 +41,6 @@ export function webDescription(offer, phrase) {
   return `A forum, Q&A or community post where someone asks: ${ask}?${who ? ` The person asking is one of: ${who}, looking for help.` : ' The person asking is looking for help.'}`.slice(0, 400);
 }
 
-// Helper patterns for recognizing ask shapes. Code no longer drops posts on `isAsk`: Haiku review judges whether a post
-// (including launches, Show HN posts, guides, or complaints) carries real buyer pain.
-export const REQUEST_MARKERS = [
-  /\bi(?:'m| am)?\s+(?:looking|searching|trying|struggling|stuck|wondering|curious|hoping)\b/i,
-  /\bwe(?:'re| are)?\s+(?:looking|searching|trying|struggling|stuck)\b/i,
-  /\bi\s+(?:need|want|wish|hate|can't|cannot|don't know|have no idea|would like|'d like)\b/i,
-  /\bwe\s+(?:need|want|wish|hate)\b/i,
-  /\b(?:any|some)\s+(?:recommendations?|advice|tips|suggestions|ideas|pointers|help)\b/i,
-  /\b(?:has|does|did|can|could|would)\s+(?:anyone|anybody|someone)\b/i,
-  /\banyone\s+(?:know|have|using|used|tried|else|got|found|here|success)\b/i,
-  /\bhow\s+(?:do|did|can|should|would|could)\s+(?:i|you|we|people|folks)\b/i,
-  /\b(?:help me|please help|need help|recommend me|what do you use|what should i|which should i|is there (?:a|any)|are there any)\b/i,
-  /\bstruggling\b/i,
-  /\b(?:looking for|searching for|in need of|need (?:a|an|to|some|help|advice)|wish (?:my|i|we|there))\b/i,
-];
-const PROMO_PITCH = /\b(?:sign up|book a demo|try it free|early access|join the waitlist|check out (?:my|our) (?:new )?(?:tool|app|product|platform))\b/i;
-export const NON_SIGNAL_MARKERS = [
-  /\b(?:weekly|monthly|daily)\s+(?:promo|promotion|self-promo|showcase|share)\s+thread\b|\bshow us what you(?:'ve| have)? built\b/i,
-  PROMO_PITCH,
-];
-const ASKER = /\b(i|i'm|i've|i'd|my|me|we|we're|our|anyone|anybody|someone|recommend\w*|suggest\w*|advice|tips|best way|how (?:do|can|should|to)|what (?:do|should|are your)|which)\b/i;
-const questionAsked = (t) => t.split(/(?<=[.!?\n])\s+/).some((sent) => sent.trim().endsWith('?') && wordsIn(sent).length <= 35 && ASKER.test(sent));
-export const isAsk = (text) => {
-  const t = String(text || '').trim();
-  if (!t) return false;
-  if (questionAsked(t) || REQUEST_MARKERS.some((re) => re.test(t))) return true;
-  return !NON_SIGNAL_MARKERS.some((re) => re.test(t));
-};
-
 // A post that is only links, or a title and a link, is not someone asking. Few words left once the links are removed.
 export const MIN_WORDS_NO_LINKS = 4;
 export const wordsWithoutLinks = (text) => wordsIn(String(text || '').replace(/https?:\/\/\S+/gi, ' ').replace(/[@#]\w+/g, ' ')).filter((w) => /[a-z0-9]/i.test(w)).length;
@@ -79,9 +50,6 @@ export const linkOnly = (text) => wordsWithoutLinks(text) < MIN_WORDS_NO_LINKS;
 // only pages that are never a person (pricing, docs, changelog, legal, login/signup) are excluded before review.
 export const DISCUSSION_HOSTS = ['news.ycombinator.com', 'reddit.com', 'indiehackers.com', 'stackoverflow.com', 'stackexchange.com', 'quora.com', 'lobste.rs', 'producthunt.com/discussions', 'community.openai.com', 'discuss.huggingface.co', 'github.com', 'lemmy.world'];
 const NON_PERSON_PATH = /^\/?(?:pricing|docs|documentation|api-docs|changelog|terms|privacy|legal|login|signin|sign-in|signup|sign-up|register|careers|jobs)(?:\/|$)/i;
-const ARTICLE_PATH = /\/(blog|blogs|tutorial|tutorials|guide|guides|docs|documentation|changelog|pricing|press|newsroom)\//i;
-const FORUM_HOST = /^(forum|forums|community|discuss|discourse|answers|ask|talk|groups|board)\./i;
-const FORUM_PATH = /\/(t|topic|topics|thread|threads|forum|forums|discuss|discussion|discussions|questions?|question|comments|c|d|post|posts|status)\//i;
 export function isNonPersonWebPage(url) {
   let u;
   try { u = new URL(url); } catch { return true; }
@@ -90,24 +58,5 @@ export function isNonPersonWebPage(url) {
   if (h === 'dev.to' || h.endsWith('.dev.to')) return false;
   if (h.startsWith('docs.') || h.startsWith('status.')) return true;
   return NON_PERSON_PATH.test(p);
-}
-export function isDiscussion(url) {
-  let u;
-  try { u = new URL(url); } catch { return false; }
-  const h = u.hostname.toLowerCase().replace(/^www\./, '');
-  const p = u.pathname.toLowerCase();
-  if (h === 'dev.to' || h.endsWith('.dev.to')) return false;
-  for (const entry of DISCUSSION_HOSTS) {
-    const slash = entry.indexOf('/');
-    const dh = slash < 0 ? entry : entry.slice(0, slash);
-    const dp = slash < 0 ? '' : entry.slice(slash);
-    if (h === dh || h.endsWith(`.${dh}`)) {
-      if (dh === 'github.com') return /\/(issues|discussions)\/\d+/.test(p);
-      if (dp) return p === dp || p.startsWith(`${dp}/`);
-      return true;
-    }
-  }
-  if (ARTICLE_PATH.test(p)) return false;
-  return FORUM_HOST.test(h) || FORUM_PATH.test(p);
 }
 export const subredditOf = (url) => (/reddit\.com\/r\/([^/?#]+)/i.exec(String(url)) || [])[1]?.toLowerCase() || null;

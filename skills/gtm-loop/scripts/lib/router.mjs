@@ -4,8 +4,7 @@ import path from 'node:path';
 import { findTenjin } from './tenjin.mjs';
 import { ensureDir, rootDir, stateDir } from './paths.mjs';
 import { defaultFor } from './suppliers/index.mjs';
-import { loopInputs, buildInput, readResult, specInput, fitsSpec, fillFromSpec, skeleton } from './reader.mjs';
-import { storedMapping, pendingFor, recordBreak } from './repairs.mjs';
+import { loopInputs, buildInput, readResult, specInput, fitsSpec, fillFromSpec } from './reader.mjs';
 
 // The one file that spawns `tenjin mcp`: a small JSON-RPC client over stdio, no dependency. Each need goes to the
 // router's own `request` tool in two steps: the need as text (the answer is a spec that names a supplier), then the
@@ -213,8 +212,6 @@ export class RouterError extends Error {
   }
 }
 
-// What `{id, input}` answers when the service refused the input before any payment.
-const INPUT_REFUSAL = /\b(invalid|missing|unknown|rejected|unrecognized)\b[^.]{0,40}\b(input|field|parameter)s?\b|\b(input|field|parameter)s?\b[^.]{0,40}\b(invalid|missing|required|unknown|rejected|not allowed)\b/i;
 const HOST_RE = /\b(?:[a-z0-9-]+\.)+[a-z]{2,10}\b/gi;
 // The service's host: today's spec text says "Request: GET https://<host>/...". Failing that, the first host the spec names.
 function sellerOf(spec, text) {
@@ -229,9 +226,8 @@ function sellerOf(spec, text) {
 const isUnpaidContention = (spec) => spec && spec.status === 'native' && /another routing payment was in progress|channel_busy|could not pay the routing fee in time/i.test(String(spec.reason || '')) && /nothing was routed and no provider was paid/i.test(String(spec.reason || ''));
 
 // Runs one need. Returns {ok, status, ingest, cost, reason}. Never sends a paid run twice; never retries step 2.
-// The input is built from a mapping (a person's repaired one, then the shipped default, then the spec's own field names) and checked
-// against the service's input fields before anything is paid. The answer is read the same way and checked on the PARSED result. A need
-// that fails either check is held with a repair request, never guessed: see repairs.mjs.
+// The input is built from the shipped template or the spec's own field names and checked before anything is paid.
+// The answer is parsed by the generic reader (with raw JSON fallback for unseen list shapes).
 export async function runNeed(client, need, { save = saveResult } = {}) {
   // A need that names a catalog tool by id asks `{tool}` for a fresh spec and offer id: no routing decision, so no `native` answer and no
   // other seller. Every other need goes as text and the router picks the seller.
@@ -251,7 +247,6 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   const text = JSON.stringify(spec);
   const def = defaultFor(need.kind, text);
   const seller = (def && def.seller) || sellerOf(spec, text);
-  const stored = storedMapping(need.kind, seller);
   let vars;
   try {
     vars = loopInputs(need.kind, need.fields);
@@ -261,29 +256,26 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   const specIn = specInput(spec);
   let input = null;
   let fit = null;
-  for (const t of [stored && stored.input, def && def.input]) {
-    if (!t) continue;
-    const i = buildInput(t, vars);
+  if (def && def.input) {
+    const i = buildInput(def.input, vars);
     const f = fitsSpec(i, specIn);
-    if (f.ok && Object.keys(i).length) { input = i; break; }
-    fit = fit || f;
+    if (f.ok && Object.keys(i).length) input = i;
+    else fit = f;
   }
   if (!input) {
     const i = fillFromSpec(vars, specIn);
-    if (i && Object.keys(i).length) { const f = fitsSpec(i, specIn); if (f.ok) input = i; else fit = fit || f; }
+    if (i && Object.keys(i).length) {
+      const f = fitsSpec(i, specIn);
+      if (f.ok) input = i;
+      else fit = fit || f;
+    }
   }
-  const inputBreak = (why, attempted, serviceSaid = null) => {
-    const pend = pendingFor(need.kind, seller, 'input');
-    if (pend) return held(need, 'repair_pending', `${why}. Nothing was paid. It waits for repair ${pend.id} (G repair show ${pend.id})`);
-    const rq = recordBreak({ side: 'input', need, seller, reason: serviceSaid ? 'the service refused the input' : why, serviceSaid, specFields: specIn ? specIn.fields : null, attempted, missing: fit ? fit.missing : [], unknown: fit ? fit.unknown : [] });
-    return held(need, 'input_break', `${why}. Nothing was paid. Repair request ${rq.id} is written (G repair show ${rq.id})`);
-  };
   if (!input) {
-    const why = !specIn ? `the service lists no input fields and the loop has no mapping for ${need.kind} from ${seller}` : `the loop's input does not fit the service's input fields for ${need.kind} from ${seller}${fit && fit.missing.length ? ` (it needs ${fit.missing.join(', ')})` : ''}${fit && fit.unknown.length ? ` (not fields of the service: ${fit.unknown.join(', ')})` : ''}`;
-    return inputBreak(why, def ? buildInput(def.input, vars) : null);
+    const why = !specIn
+      ? `the service lists no input fields and the loop has no mapping for ${need.kind} from ${seller}`
+      : `the loop's input does not fit the service's input fields for ${need.kind} from ${seller}${fit && fit.missing.length ? ` (it needs ${fit.missing.join(', ')})` : ''}${fit && fit.unknown.length ? ` (not fields of the service: ${fit.unknown.join(', ')})` : ''}`;
+    return held(need, 'no_input', `${why}. Nothing was paid.`);
   }
-  const waiting = pendingFor(need.kind, seller, 'output');
-  if (waiting) return held(need, 'repair_pending', `the answer of ${need.kind} from ${seller} could not be read before; nothing was paid again. It waits for repair ${waiting.id} (G repair show ${waiting.id})`);
   let env;
   try {
     env = await client.request({ id: offer, input }, client.timeouts.run);
@@ -293,11 +285,6 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   }
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
-  // The router (or the service) says the input does not fit: nothing was paid. It is an input break, never resent.
-  if (env.status === 'needs_input' || (env.status === 'failed' && INPUT_REFUSAL.test(String(env.reason || '')))) {
-    fit = null;
-    return inputBreak(`the service refused the input (${env.status}${env.reason ? `: ${String(env.reason).slice(0, 160)}` : ''})`, input, env.reason ? String(env.reason).slice(0, 160) : null);
-  }
   if (env.status !== 'fulfilled') return held(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env);
   let result;
   try {
@@ -308,14 +295,11 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   // A service whose terms allow immediate use only is never saved: the result stays in memory and goes to the reader.
   const noSave = Boolean(def && def.noCache);
   const fullResultPath = noSave ? null : save(need.kind, typeof env.result === 'string' ? env.result : JSON.stringify(env.result));
-  const mapping = stored && stored.output ? { output: stored.output, via: 'repaired' } : def ? { output: def.output, via: 'default' } : null;
-  const read = readResult(need.kind, mapping, result, need.fields);
+  const read = readResult(need.kind, result, need.fields);
   const cost = Array.isArray(env.cost) ? env.cost.join('; ') : env.cost === undefined ? null : env.cost; // e.g. ["provider price 0.003 USD"]
   if (!read.ok) {
     if (read.notFound) return held(need, 'not_found', `${need.kind} from ${seller}: ${read.reason}`);
-    const why = `the answer of ${need.kind} from ${seller} could not be read: ${read.reason}`;
-    const rq = recordBreak({ side: 'output', need, seller, reason: why, rawPath: fullResultPath, noSave, shapeOf: JSON.stringify(skeleton(result)).slice(0, 1500), cost });
-    return held(need, 'output_break', `${why}. It is paid${fullResultPath ? ' and saved' : ', and its terms do not allow saving it, so the next round reads it with the repaired mapping'}. ${rq.created ? 'Repair request' : 'Repair request (already written)'} ${rq.id} (G repair show ${rq.id})`, env);
+    return held(need, 'parse_failure', `the answer of ${need.kind} from ${seller} could not be read: ${read.reason}`, env);
   }
   return { ok: true, status: 'fulfilled', cost, via: read.via, ingest: { need: need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
 }
@@ -345,19 +329,14 @@ export function saveResult(kind, text) {
   return file;
 }
 
-// Delete raw paid result JSON files older than maxAgeDays that are not referenced by any open repair request.
-export function pruneResults(state = {}, now = Date.now(), { maxAgeDays = 14, dir = path.join(stateDir(), 'results') } = {}) {
+// Delete raw paid result JSON files older than maxAgeDays.
+export function pruneResults(_state = {}, now = Date.now(), { maxAgeDays = 14, dir = path.join(stateDir(), 'results') } = {}) {
   if (!fs.existsSync(dir)) return { removed: 0 };
-  const keep = new Set();
-  for (const r of Object.values((state.repairs || {}).requests || {})) {
-    if (r && r.status !== 'applied' && r.rawPath) keep.add(path.resolve(r.rawPath));
-  }
   const cutoff = now - maxAgeDays * 86400000;
   let removed = 0;
   for (const name of fs.readdirSync(dir)) {
     if (!name.endsWith('.json')) continue;
     const full = path.resolve(dir, name);
-    if (keep.has(full)) continue;
     try {
       const st = fs.lstatSync(full);
       if (st.isSymbolicLink() || !st.isFile()) continue;

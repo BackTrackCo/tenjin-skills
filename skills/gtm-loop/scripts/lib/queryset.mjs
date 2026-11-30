@@ -2,11 +2,9 @@ import { offersOf } from './offers.mjs';
 import { checkQueryEntry, normalizeQuerySpec, SOURCES } from './querycheck.mjs';
 
 // A set of queries per offer and source, not one. Each records its author (the person or the model), when it was added, whether it is
-// pinned, whether it is active or retired, and its counts per round (kept in state.queryYield by its label). The person's own query
-// (`G queries set`, stored in the profile) is pinned and never retires. A variant the model adds (`G queries add`, stored in state)
-// retires in code when it kept nothing for two rounds, unless pinned. The model writes variants only from the offer, the phrases and
+// pinned, whether it is active or retired, and its counts per round (kept in state.queryYield by its label). Queries are retired
+// manually with `G queries remove`; code never auto-retires them. The model writes variants only from the offer, the phrases and
 // the count table code prints (`queriesTable`): never from a post, a sample or any tool text.
-export const RETIRE_AFTER_ROUNDS = 2;
 export const KEPT = ['reviewed', 'drafted', 'picked', 'approved', 'contacted', 'replied'];
 export const labelOf = (id) => `query:${id}`;
 
@@ -87,25 +85,6 @@ export function pinQuery(state, id, pinned) {
   const q = stateQuery(state, id);
   q.pinned = pinned;
   return q;
-}
-
-// Retire in code: a model query that kept nothing for two rounds, and has no lead still waiting for review. A person's query or a
-// pinned one never retires.
-export function retireStale(state, profile, now = Date.now()) {
-  const gone = [];
-  for (const q of Object.values(state.queries || {})) {
-    if (q.status !== 'active' || q.pinned || q.author === 'person') continue;
-    const y = (state.queryYield || {})[labelOf(q.id)];
-    if (!y || y.rounds < RETIRE_AFTER_ROUNDS) continue;
-    const o = outcomeOf(state, labelOf(q.id));
-    if (o.kept > 0 || o.pending > 0) continue;
-    q.status = 'retired';
-    q.retiredAt = new Date(now).toISOString();
-    q.retiredWhy = `kept nothing for ${y.rounds} round${y.rounds === 1 ? '' : 's'}`;
-    state.held = (state.held || []).filter((h) => h.key !== `need:${{ x: 'x_posts', reddit: 'reddit_posts', linkedin: 'linkedin_posts', web: 'web_research' }[q.source]}:${labelOf(q.id)}`);
-    gone.push(q.id);
-  }
-  return gone;
 }
 
 // Offers and sources where no query kept a lead, a round has run, nothing waits for review and no variant is waiting for its first run.

@@ -1,5 +1,4 @@
 import { RouterClient, runRound } from './router.mjs';
-import { registerReplay } from './repairs.mjs';
 import { loadState, updateState } from './store.mjs';
 import { loadOverlay } from './overlay.mjs';
 import { readProfile } from './profile.mjs';
@@ -63,16 +62,6 @@ export function ingestThreadComments(state, parentLead, comments, { profile = {}
   (state.threadsRead ||= {})[parentLead.key] = new Date(now).toISOString();
   return res.added.length;
 }
-
-registerReplay('reddit_thread', (state, need, r, { now }) => {
-  const lead = Object.values(state.leads).find((l) => l.commentsHeld && !l.commentsRead && l.source === 'reddit' && l.url && need.fields && need.fields.url === l.url);
-  if (!lead) return 'the lead is gone: nothing to fill';
-  clearHeld(state, need);
-  delete lead.commentsHeld;
-  const n = ingestThreadComments(state, lead, r.ingest.posts || [], { profile: readProfile(), overlay: loadOverlay(), now });
-  state.spend.push({ at: new Date(now).toISOString(), kind: 'reddit_thread', cents: centsOf(r.cost), cost: r.cost, leads: n });
-  return `re-read the saved thread: ${n} commenter lead${n === 1 ? '' : 's'} sent to review`;
-});
 
 export async function runThreadReads({ profile = readProfile(), overlay = loadOverlay(), fetch = globalThis.fetch, client = new RouterClient(), allowPaid = true, now = Date.now(), save, lock } = {}) {
   const state = loadState();

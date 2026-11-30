@@ -240,19 +240,15 @@ test('compact prunes old done leads and logs into archived counts while keeping 
   try {
     const fOld = path.join(rdir, 'old.json');
     const fFresh = path.join(rdir, 'fresh.json');
-    const fRepair = path.join(rdir, 'repair.json');
-    for (const f of [fOld, fFresh, fRepair]) fs.writeFileSync(f, '{}');
+    for (const f of [fOld, fFresh]) fs.writeFileSync(f, '{}');
     const dOld = new Date(NOW - 20 * 86400000);
     const dFresh = new Date(NOW - 2 * 86400000);
     fs.utimesSync(fOld, dOld, dOld);
-    fs.utimesSync(fRepair, dOld, dOld);
     fs.utimesSync(fFresh, dFresh, dFresh);
-    s.repairs.requests.r1 = { id: 'r1', status: 'open', rawPath: fRepair };
     const pr = router.pruneResults(s, NOW, { dir: rdir });
     assert.equal(pr.removed, 1);
     assert.equal(fs.existsSync(fOld), false);
     assert.equal(fs.existsSync(fFresh), true);
-    assert.equal(fs.existsSync(fRepair), true);
   } finally {
     fs.rmSync(rdir, { recursive: true, force: true });
   }
@@ -458,14 +454,16 @@ test('cross-post text deduplication merges identical X and Reddit posts into one
   assert.equal(r3.added.length, 2, 'short generic asks stay distinct');
 });
 
-test('web discussion filter excludes dev.to tutorials and Product Hunt launches while keeping real discussions', () => {
+test('web utility filter drops only non-person utility pages and keeps blogs, Medium, Substack and discussions', () => {
   assert.equal(queries.DISCUSSION_HOSTS.includes('dev.to'), false, 'dev.to removed from DISCUSSION_HOSTS');
-  assert.equal(queries.isDiscussion('https://dev.to/alice/7-best-ai-tools-for-outbound'), false);
-  assert.equal(queries.isDiscussion('https://www.producthunt.com/posts/some-launch'), false);
-  assert.equal(queries.isDiscussion('https://www.producthunt.com/discussions/looking-for-outbound-tool'), true);
-  assert.equal(queries.isDiscussion('https://github.com/org/repo'), false);
-  assert.equal(queries.isDiscussion('https://github.com/org/repo/issues/42'), true);
-  assert.equal(queries.isDiscussion('https://www.indiehackers.com/post/how-we-get-users-123'), true);
+  assert.equal(queries.isNonPersonWebPage('https://vendor.example/pricing'), true);
+  assert.equal(queries.isNonPersonWebPage('https://docs.vendor.example/quickstart'), true);
+  assert.equal(queries.isNonPersonWebPage('https://vendor.example/login'), true);
+  assert.equal(queries.isNonPersonWebPage('https://founder.example/blog/agent-api-keys'), false);
+  assert.equal(queries.isNonPersonWebPage('https://medium.com/@builder/why-agent-billing-is-hard'), false);
+  assert.equal(queries.isNonPersonWebPage('https://builder.substack.com/p/wasted-a-week-on-api-keys'), false);
+  assert.equal(queries.isNonPersonWebPage('https://github.com/org/repo/issues/42'), false);
+  assert.equal(queries.isNonPersonWebPage('https://www.indiehackers.com/post/how-we-get-users-123'), false);
 });
 
 test('first-round backlog window is 90 days, and per-query window and sort flow to routed inputs', async () => {

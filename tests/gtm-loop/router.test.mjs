@@ -33,7 +33,7 @@ test('only fulfilled delivers: every other status holds that need with its reaso
     const f = fake({ answers: [specAnswer(X.host), { ...runAnswer(X.host, X.result), status, job: 'job-9' }] });
     const [r] = await router.runRound([need], { client: client(f, { collect: 40, poll: 10 }) });
     assert.equal(r.ok, false, status);
-    assert.equal(r.status, status === 'needs_input' ? 'input_break' : status, 'needs_input is an input break: held, with a repair request');
+    assert.equal(r.status, status, `${status} is held with its status`);
     assert.equal(f.calls().filter((c) => !c.job).length, 2, `${status}: the run was sent once, never retried`);
     if (status === 'running') assert.match(r.reason, /job-9/);
   }
@@ -45,7 +45,7 @@ test('a seller the table does not know is read by the generic reader; one whose 
   assert.equal(r.ok, true, 'the envelope names another seller: the parsed result decides, not the name');
   f = fake({ answers: [specAnswer('unknown.example')] });
   [r] = await router.runRound([need], { client: client(f) });
-  assert.equal(r.status, 'input_break', 'no mapping and no input fields in the spec: held before any payment');
+  assert.equal(r.status, 'no_input', 'no mapping and no input fields in the spec: held before any payment');
   assert.equal(f.calls().length, 1, 'only the free spec call went out');
 });
 
@@ -60,10 +60,10 @@ test('a timed-out run is never sent again, and a result that does not parse hold
   assert.equal(r2.status, 'parse_failure');
 });
 
-test('a result that fails the check on the parsed answer holds as output_break', async () => {
+test('a result that fails the check on the parsed answer holds as parse_failure', async () => {
   const f = fake({ answers: [specAnswer(X.host), runAnswer(X.host, { tweets: [{ url: '', text: '' }] })] });
   const [r] = await router.runRound([need], { client: client(f) });
-  assert.equal(r.status, 'output_break');
+  assert.equal(r.status, 'parse_failure');
 });
 
 test('the process is closed at the end: stdin closes and a stubborn process is killed after the shutdown time', async () => {

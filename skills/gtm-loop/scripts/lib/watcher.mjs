@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALIVE_MS, TICK_MS, beat, claimLease, heartbeat, leaseFresh, releaseLease } from './lease.mjs';
-import { checkRelease, recordRelease } from './release.mjs';
 import { SKILL_DIR } from './paths.mjs';
 import { loadState, updateState } from './store.mjs';
 import { compact } from './dedupe.mjs';
@@ -31,9 +30,9 @@ export function watcherCodeHash() {
 const steps = [];
 export const registerStep = (name, fn) => steps.push({ name, fn });
 
-// One tick: heartbeat, the steps, a release check once a day, then say something only if work is due.
+// One tick: heartbeat, the steps, compaction, then say something only if work is due.
 export async function tick(ctx) {
-  const { holder, now = Date.now(), fetchImpl, runner, startHash } = ctx;
+  const { holder, now = Date.now(), fetchImpl, startHash } = ctx;
   const lines = [];
   if (!heartbeat(holder, now)) return { lines: ['lease lost: run /gtm-loop again to re-arm'], stop: true };
   if (startHash && startHash !== watcherCodeHash()) return { lines: ['restart: the watcher code changed, start G watch again'], stop: true };
@@ -52,9 +51,6 @@ export async function tick(ctx) {
       pruneResults(after, now);
     } catch {}
   }
-  if (profile.updates !== false && fetchImpl && (!s2.update.lastCheckAt || now - Date.parse(s2.update.lastCheckAt) >= DAY)) {
-    recordRelease(await checkRelease({ fetchImpl, runner, now }), now);
-  }
   { const before = workList({ now, commit: false }); updateState((st) => settleClaims(st, before.items, now)); }
   const wl = workList({ now, commit: false });
   const claimState = loadState();
@@ -69,7 +65,7 @@ export async function tick(ctx) {
   const newNotify = Boolean(notify && notify !== st.notify);
   const wsNow = waitingSet(loadState(), now);
   const wsPrev = st.waiting || {};
-  const gained = Object.keys(wsNow).some((k) => !k.startsWith('update_waiting:') && wsPrev[k] !== wsNow[k]);
+  const gained = Object.keys(wsNow).some((k) => wsPrev[k] !== wsNow[k]);
   const res = st.notifyResult || null;
   const notifyOnly = !fresh.length && newNotify && gained && res !== 'not_sent';
   if (fresh.length || notifyOnly) {
@@ -88,7 +84,7 @@ export async function tick(ctx) {
 // The watcher host: a background command that exits when work is due. It ticks, prints one line naming the due work only when an
 // actionable wake is due, and the exit is what wakes the session. It never exits because of time. A restarted watcher reads the
 // stored fingerprint, so it does not exit again for the same due set. A second watcher exits at once when another holds the lease.
-export async function runWatcher({ holder = Math.random().toString(36).slice(2, 10), pid = process.pid, fetchImpl, runner, write = (l) => process.stdout.write(`${l}\n`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tickMs = Number(process.env.GTM_LOOP_TICK_MS) || TICK_MS, maxTicks = Infinity, ctx = {}, clock = () => Date.now(), timer = (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }, tickImpl = tick } = {}) {
+export async function runWatcher({ holder = Math.random().toString(36).slice(2, 10), pid = process.pid, fetchImpl, write = (l) => process.stdout.write(`${l}\n`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tickMs = Number(process.env.GTM_LOOP_TICK_MS) || TICK_MS, maxTicks = Infinity, ctx = {}, clock = () => Date.now(), timer = (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }, tickImpl = tick } = {}) {
   // The watcher starts only as the last step of the turn. While any actionable due item is unclaimed it refuses with one line.
   { const cur = loadState().lease;
     if (cur && leaseFresh(cur, clock()) && cur.holder !== holder) {
@@ -116,7 +112,7 @@ export async function runWatcher({ holder = Math.random().toString(36).slice(2, 
   try {
     const startHash = watcherCodeHash();
     for (let i = 0, first = true; i < maxTicks; i++, first = false) {
-      const r = await tickImpl({ holder, fetchImpl, runner, firstTick: first, startHash, now: clock(), ...ctx });
+      const r = await tickImpl({ holder, fetchImpl, firstTick: first, startHash, now: clock(), ...ctx });
       for (const l of r.lines) write(l);
       if (r.stop) return { exit: 0, reason: 'stop', lines: r.lines };
       if (r.lines.length) {

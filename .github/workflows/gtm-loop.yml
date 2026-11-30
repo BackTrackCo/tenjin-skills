@@ -23,11 +23,6 @@ jobs:
       - name: No em dashes in the GTM Loop and writing files
         run: |
           if grep -rn "$(printf '\342\200\224')" skills/gtm-loop skills/writing tests/gtm-loop .github/workflows/gtm-loop.yml .github/workflows/gtm-loop-tag.yml; then exit 1; fi
-      - name: Gates hash matches the manifest
-        run: |
-          want=$(node -p "require('./skills/gtm-loop/manifest.json').gatesHash")
-          got=$(node skills/gtm-loop/scripts/gtm.mjs gates | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).gatesHash")
-          test "$want" = "$got"
       # the skills installer needs Node 22 or later, so this runs on the Node 24 job only
       - name: The installer finds gtm-loop and writing and skips nothing
         if: matrix.node == 24

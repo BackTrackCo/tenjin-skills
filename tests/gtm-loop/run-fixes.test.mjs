@@ -250,12 +250,14 @@ test('SKILL.md: every review batch is started in one message as parallel calls, 
   assert.match(setup, /one message/);
 });
 
-test('Hacker News keeps only people who ask: Ask HN stories, comments under an Ask HN story, comments with the key words together', () => {
+test('Hacker News keeps Ask HN / Show HN stories, comments under them, and comments matching the phrase keywords anywhere in text', () => {
   const k = (h) => hn.keepHit(h, 'how did you get your first users');
   assert.equal(k({ _tags: ['story', 'ask_hn'], title: 'Ask HN: first users?' }), true);
-  assert.equal(k({ _tags: ['story'], title: 'Show HN: my product' }), false, 'a story that is not Ask HN');
+  assert.equal(k({ _tags: ['story', 'show_hn'], title: 'Show HN: my agent tool' }), true, 'Show HN stories reach review');
+  assert.equal(k({ _tags: ['story'], title: 'Random news link' }), false, 'bare link story outside Ask/Show HN');
   assert.equal(k({ _tags: ['comment'], story_title: 'Ask HN: Who is hiring?', comment_text: 'x' }), true);
-  assert.equal(k({ _tags: ['comment'], story_title: 'A kernel release', comment_text: 'the users were first to notice' }), false, 'key words apart');
+  assert.equal(k({ _tags: ['comment'], story_title: 'Show HN: Coding agent', comment_text: 'pain with API keys' }), true);
   assert.equal(k({ _tags: ['comment'], story_title: 'A blog post', comment_text: 'Our first users came from a forum.' }), true, 'key words together');
+  assert.equal(hn.keepHit({ _tags: ['comment'], story_title: 'Claude Code thread', comment_text: 'Our sales agent looks for an anthropic api key before falling back.' }, 'agent API keys'), true, 'non-adjacent keyword match with singular/plural stem');
   assert.equal(k({ _tags: ['comment'], story_title: 'Tell HN: something', comment_text: 'unrelated' }), false);
 });

@@ -6,9 +6,8 @@ export const inputFor = (kind, host, fields) => {
   const d = sup.defaultFor(kind, host);
   return reader.buildInput(d.input, reader.loopInputs(kind, fields));
 };
-export const readFor = (kind, host, result, fields = {}) => {
-  const d = sup.defaultFor(kind, host);
-  const r = reader.readResult(kind, { output: d.output }, result, fields);
+export const readFor = (kind, _host, result, fields = {}) => {
+  const r = reader.readResult(kind, result, fields);
   if (!r.ok) throw new Error(r.reason);
   return r.ingest;
 };

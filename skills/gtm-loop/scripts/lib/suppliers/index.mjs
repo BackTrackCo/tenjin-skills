@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The default mappings: what each service the skill has seen answers and takes, as plain data (defaults.json). This is the only
-// place a service host appears; it never appears in text people see. A mapping is {need, hosts, input, output, noCache?, any?}.
-// A service with no entry here reads through the generic reader, and a person's repaired mappings (repairs.mjs) win over these.
+// Input templates for known services, as plain data (defaults.json). This is the only place a service host appears; it never
+// appears in text people see. An entry is {need, hosts, input, noCache?, any?}. Answers are read through one generic reader
+// (reader.mjs), and unseen services also fill their inputs directly from the spec's Inputs list.
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'defaults.json');
 let DEFAULTS;
 export const defaults = () => (DEFAULTS ||= JSON.parse(fs.readFileSync(FILE, 'utf8')));

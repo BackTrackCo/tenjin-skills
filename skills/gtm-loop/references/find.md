@@ -5,7 +5,7 @@ A lead is a post that asks for what the person sells, or a person who fits their
 ## With Tenjin (in code)
 
 - Each round, code runs the active queries per offer and source (X, Reddit, LinkedIn, the web) since the last search (90 days back on the first round to capture recent backlog, at most 14 days back thereafter, unless a query sets its own `window` or `sort`), then Hacker News for free, then profile reads (X or LinkedIn) and thread comment reads (free for kept Hacker News leads, routed for kept Reddit threads) so commenters describing workflows or workarounds also go to review.
-- Every paid answer is saved immediately. The router picks the seller and enforces the person's limits. An unservable need is held with its reason (`G report --all`); a need whose service changed input or output is held with a repair request (`references/repair.md`) while all other needs still run.
+- Every paid answer is saved immediately. The router picks the seller and enforces the person's limits. One generic reader parses provider answers (falling back to a raw JSON excerpt on unfamiliar list shapes), and any unservable need is held with its reason (`G report --all`) while all other needs still run.
 - Run a round manually with `G search route` (or `G search route --need "<key>"` for one held search), and `G threads` / `G reads` to fetch kept-thread comments and profiles. A paid post search that answers 404 is held after one 404 so later rounds do not pay for it again until you explicitly retry with `G search route --need "<key>"`.
 
 ## Without Tenjin (one Haiku step, fallback only)

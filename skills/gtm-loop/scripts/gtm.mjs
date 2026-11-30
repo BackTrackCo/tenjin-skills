@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { gatesHash } from './lib/release.mjs';
-import { SKILL_DIR } from './lib/paths.mjs';
 import { loadState, updateState, view, applyOps } from './lib/store.mjs';
 import { addRule, loadOverlay, removeRule } from './lib/overlay.mjs';
 import { readProfile, setProfile, validateProfile } from './lib/profile.mjs';
@@ -36,16 +34,12 @@ import { emailQuestion, rcAtPush, rcReminder, skipRuleQuestion } from './lib/que
 import { pruneResults } from './lib/router.mjs';
 import { followUpCandidates, startFollowUp, skipFollowUp, followUpQuestions, recordSocialReply } from './lib/followup.mjs';
 import { prepUnattended } from './lib/email-prep.mjs';
-import { checkRelease, applyUpdate, recordRelease } from './lib/release.mjs';
 import { openBatch, closeBatch } from './lib/batch.mjs';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dropStaleHolds, staleHoldsLine } from './lib/codeid.mjs';
 import { checkQueries, checkQuery, normalizeQuerySpec, SOURCES as QUERY_SOURCES } from './lib/querycheck.mjs';
 import { testQuery, testQueries } from './lib/qtest.mjs';
 import { addQuery, removeQuery, pinQuery, queriesTable } from './lib/queryset.mjs';
 import { searchOptions } from './lib/searchopts.mjs';
-import { showRepair, applyRepair, listRepairs } from './lib/repairs.mjs';
 import { writeDrafts, syncDrafts, checkDraftsDir, draftsDir, parked, approvedReplies, recordSkipReason, skipRuleProposals, markSkipRuleAdopted, dismissSkipProposal } from './lib/drafts.mjs';
 
 // G is this file. Every command prints one JSON object. State, rules and profile live in ~/.tenjin-skills/gtm-loop/.
@@ -79,15 +73,6 @@ export const readJsonFile = (f) => {
 export const commands = {};
 export const register = (name, fn) => { commands[name] = fn; };
 
-register('gates', ({ flags }) => {
-  const h = gatesHash(SKILL_DIR);
-  if (flags.write) {
-    const f = path.join(SKILL_DIR, 'manifest.json');
-    const m = readJsonFile(f);
-    fs.writeFileSync(f, `${JSON.stringify({ ...m, gatesHash: h }, null, 2)}\n`);
-  }
-  return { gatesHash: h };
-});
 register('tenjin', ({ sub, args }) => {
   if (sub === 'ask-done') {
     const answer = args[1];
@@ -149,7 +134,6 @@ register('work', ({ flags }) => {
   // Old finished leads and aged logs go; the suppression lists and the contacted ledger never do.
   const compacted = updateState((s) => { compact(s); return s; });
   try { pruneResults(compacted); } catch {}
-  const staleHolds = updateState((s) => dropStaleHolds(s));
   // Drafts from before the file existed (or written by a round that did not reach it) get their section first, then the marks are read.
   updateState((s) => writeDrafts(s, readProfile()));
   const synced = updateState((s) => syncDrafts(s, readProfile()));
@@ -158,7 +142,7 @@ register('work', ({ flags }) => {
   const profile = readProfile();
   const ss = startStatus(profile, st);
   updateState((s) => logRun(s, 'work', wl.items.length));
-  return { items: wl.items, handed: wl.handed.map((i) => i.key), notify: wl.notify, loop: ss.loop, ...(staleHolds ? { note: staleHoldsLine(staleHolds) } : {}), ...(synced.synced || synced.notes ? { drafts_synced: synced } : {}) };
+  return { items: wl.items, handed: wl.handed.map((i) => i.key), notify: wl.notify, loop: ss.loop, ...(synced.synced || synced.notes ? { drafts_synced: synced } : {}) };
 });
 register('leave', ({ args, flags }) => leave(args[0], flags.reason));
 
@@ -272,10 +256,9 @@ register('start', ({ sub, flags }) => {
     const st = loadState();
     return { recorded: st.start, reminder: rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), ...setupFollowup(next, st) };
   }
-  const stale = updateState((s) => dropStaleHolds(s));
   updateState((s) => writeDrafts(s, profile));
   updateState((s) => syncDrafts(s, profile));
-  return { ...startStatus(profile, loadState()), ...(stale ? { note: staleHoldsLine(stale) } : {}) };
+  return startStatus(profile, loadState());
 });
 register('ask', ({ sub, args, flags }) => {
   if (sub === 'start') {
@@ -531,22 +514,6 @@ register('rc', ({ sub, args }) => {
     return { rc: args[1], reminder: rcReminder({ rc: args[1], pushSent: s.pushSent === true, settings: pushSettings() }) };
   });
 });
-register('release', async ({ sub, flags }) => {
-  if (sub === 'check') {
-    const r = await checkRelease({ fetchImpl: globalThis.fetch, runner, autoInstall: !flags['no-install'] });
-    recordRelease(r);
-    return r;
-  }
-  if (sub === 'apply') {
-    const w = loadState().update.waiting;
-    if (!w) return fail('no update is waiting');
-    const m = readJsonFile(path.join(SKILL_DIR, 'manifest.json'));
-    const r = await applyUpdate({ tag: w.tag, writingTag: w.writingTag, change: w.change, runner, previousTag: `gtm-loop-v${m.version}`, previousWriting: m.writing, version: w.tag.replace('gtm-loop-v', '') });
-    recordRelease(r);
-    return r;
-  }
-  return fail('release check|apply');
-});
 register('batch', ({ sub, flags }) => {
   if (sub === 'open') return openBatch({ mode: flags.mode === 'unattended' ? 'unattended' : 'attended' });
   if (sub === 'close') { closeBatch(); return { closed: true }; }
@@ -678,13 +645,6 @@ register('report', ({ flags }) => {
   const loop = startStatus(profile, st).loop;
   return flags.all ? { ...r, loop, held: st.held, recentDrops: st.recentDrops || [] } : { ...r, loop };
 });
-// A need whose service changed its input or its answer: the request, then the agent's mapping (data), checked against the saved answer.
-register('repair', ({ sub, args, flags }) => {
-  if (sub === 'list' || !sub) return { repairs: listRepairs() };
-  if (sub === 'show') return args[1] ? showRepair(args[1]) : fail('repair show <id>');
-  if (sub === 'apply') return args[1] && flags.file ? applyRepair(args[1], String(flags.file)) : fail('repair apply <id> --file <mapping file>');
-  return fail('repair list, repair show <id>, repair apply <id> --file <file>');
-});
 register('hints', () => ({ ...hintLines(readProfile()), outdated: outdatedLine(loadState().tenjin.version) }));
 
 export async function main(argv = process.argv.slice(2)) {
@@ -715,15 +675,9 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
-// Runs a command for the release check (npx skills add), never through a shell.
-const runner = (cmd, args) => new Promise((resolve) => {
-  const p = spawn(cmd, args, { stdio: 'ignore' });
-  p.on('exit', (code) => resolve({ code: code === null ? 1 : code }));
-  p.on('error', () => resolve({ code: 1 }));
-});
 register('watch', async () => {
   closeBatch(); // the round is over; the next woken turn opens its own
-  return runWatcher({ fetchImpl: globalThis.fetch, runner });
+  return runWatcher({ fetchImpl: globalThis.fetch });
 });
 register('ops', ({ flags }) => applyOps(flags.file ? readJsonFile(flags.file) : fail('ops needs --file')));
 

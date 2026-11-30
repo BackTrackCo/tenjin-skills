@@ -60,23 +60,30 @@ async function getJson(url, fetchImpl) {
 }
 
 const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9']+/g, ' ').trim();
-// A hit is a signal candidate when it is an Ask HN story, or a comment under an Ask HN story, or a comment that holds the key
-// words next to each other. A bare key-word match in an unrelated thread is noise.
+const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+const hasKeyword = (words, kw) => {
+  const s = stem(kw);
+  return words.some((w) => w === kw || stem(w) === s);
+};
+// Keep Ask HN and Show HN stories, comments under Ask HN / Show HN, and comments matching all
+// of the phrase's key words anywhere in the text (not only literally adjacent). Review judges buyer intent.
 export function keepHit(h, phrase) {
   const tags = h._tags || [];
-  if (tags.includes('story')) return tags.includes('ask_hn');
+  if (tags.includes('story')) return tags.includes('ask_hn') || tags.includes('show_hn') || /^(?:ask|show)\s+hn\b/i.test(String(h.title || ''));
   const title = String(h.story_title || '');
-  if (/^ask hn/i.test(title)) return true;
-  const k = keywords(phrase, 3).join(' ');
-  return Boolean(k) && ` ${norm(strip(h.comment_text || ''))} `.includes(` ${k} `);
+  if (/^(?:ask|show)\s+hn\b/i.test(title)) return true;
+  const ks = keywords(phrase, 3);
+  if (!ks.length) return false;
+  const words = norm(strip(h.comment_text || '')).split(/\s+/).filter(Boolean);
+  return ks.every((k) => hasKeyword(words, k));
 }
 
-// phrase -> posts. Two searches: Ask HN stories, and comments. `sinceTs` is unix seconds.
+// phrase -> posts. Two searches: Ask HN / Show HN stories, and comments. `sinceTs` is unix seconds.
 export async function searchHn({ fetch, phrase, query = null, sinceTs = 0, hits = 50 }) {
   const filter = sinceTs > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${Math.floor(sinceTs)}`)}` : '';
   const q = encodeURIComponent(query || hnQuery(phrase));
   const posts = [];
-  for (const tag of ['ask_hn', 'comment']) {
+  for (const tag of ['(ask_hn,show_hn)', 'comment']) {
     const r = await getJson(`${ALGOLIA}/search_by_date?query=${q}&tags=${tag}&hitsPerPage=${hits}${filter}`, fetch);
     for (const h of r.hits || []) {
       if (!keepHit({ ...h, _tags: h._tags || (tag === 'comment' ? ['comment'] : ['story', 'ask_hn']) }, query || phrase)) continue;

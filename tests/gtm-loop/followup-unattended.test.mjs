@@ -17,7 +17,6 @@ const consent = await import('../../skills/gtm-loop/scripts/lib/consent.mjs');
 const prep = await import('../../skills/gtm-loop/scripts/lib/email-prep.mjs');
 const wk = await import('../../skills/gtm-loop/scripts/lib/work.mjs');
 const watcher = await import('../../skills/gtm-loop/scripts/lib/watcher.mjs');
-const rel = await import('../../skills/gtm-loop/scripts/lib/release.mjs');
 await import('../../skills/gtm-loop/scripts/lib/steps.mjs');
 const q = await import('../../skills/gtm-loop/scripts/lib/questions.mjs');
 
@@ -255,33 +254,4 @@ test('what waits for the person never wakes the model: one notify wake for a new
   assert.match(rec.reminder || '', /Type \/rc/);
   void items;
 });
-
-// ---- the release check ------------------------------------------------------------------------------------------------
-
-test('a failed install rolls back to the previous tag, and files that do not match the manifest hash roll back too', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skillcopy-'));
-  fs.cpSync(SKILL, dir, { recursive: true });
-  const ran = [];
-  const failing = async (cmd, args) => { ran.push(args.join(' ')); return { code: ran.length === 1 ? 1 : 0 }; };
-  const r = await rel.applyUpdate({ tag: 'gtm-loop-v0.2.0', writingTag: 'writing-v0.1.0', change: 'x', runner: failing, skillDir: dir, previousTag: 'gtm-loop-v0.1.0', previousWriting: 'writing-v0.1.0', version: '0.2.0' });
-  assert.equal(r.status, 'update_failed');
-  assert.ok(ran[0].includes('BackTrackCo/tenjin-skills#gtm-loop-v0.2.0'));
-  assert.ok(ran.some((a) => a.includes('#gtm-loop-v0.1.0')), 'the previous version is installed again');
-  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...m, version: '0.2.0', gatesHash: 'stale' }));
-  const bad = await rel.applyUpdate({ tag: 'gtm-loop-v0.2.0', writingTag: null, change: 'x', runner: async () => ({ code: 0 }), skillDir: dir, previousTag: 'gtm-loop-v0.1.0', version: '0.2.0' });
-  assert.equal(bad.status, 'update_failed');
-  assert.match(bad.line, /do not match the manifest hash/);
-  rel.recordRelease(bad);
-  assert.ok(store.loadState().held.some((h) => h.reason === 'update_failed'));
-  const waiting = { status: 'update_waiting', tag: 'gtm-loop-v1.0.0', writingTag: 'writing-v0.1.0', change: 'big', line: 'x' };
-  rel.recordRelease(waiting);
-  assert.equal(store.loadState().update.waiting.tag, 'gtm-loop-v1.0.0');
-  assert.ok(wk.itemsOf(store.loadState(), {}, { rules: [] }, Date.now()).some((i) => i.reason === 'update_waiting' && i.waitsForPerson));
-  assert.match(runGtm(home, ['release', 'apply']).json.error || 'applied', /./);
-  store.updateState((st) => { st.batch = { mode: 'attended', openedAt: new Date().toISOString(), touchedAt: new Date().toISOString() }; });
-  assert.match(runGtm(home, ['release', 'apply']).json.error, /a batch is open/);
-  store.updateState((st) => { st.batch = null; st.update.waiting = null; });
-  assert.match(runGtm(home, ['release', 'apply']).json.error, /no update is waiting/);
-});
-void fakeBins;
+void fakeBins; void fs; void os; void path; void SKILL; void wk;

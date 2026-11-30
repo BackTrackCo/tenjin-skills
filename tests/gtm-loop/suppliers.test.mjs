@@ -57,8 +57,16 @@ test('an answer with no list, or a post with no text, fails the check and is hel
   for (const [kind, fxn, bad] of [['reddit_posts', 'router/reddit-glim.json', { nope: 1 }], ['linkedin_posts', 'router/linkedin-posts.json', { output: { found: true, data: {} } }], ['web_research', 'router/web-research.json', { results: [{ url: 'nope' }] }], ['x_posts', 'router/x-search.json', { output: { data: { items: [{ url: 'https://x.com/a/status/1', text: '' }] } } }]]) {
     const fx = { ...fixture(fxn), result: bad };
     const { r } = await run(kind, fx, { query: 'a', since: '2026-11-20', subreddits: SUBS });
-    assert.equal(r.status, 'output_break', fxn);
+    assert.equal(r.status, 'parse_failure', fxn);
   }
+});
+
+test('an unseen seller with unfamiliar text field names falls back to compact raw JSON so review can still read it', async () => {
+  const fx = { host: 'api.exa.ai', result: { entries: [{ url: 'https://forum.example/t/99', weird_copy: 'Looking for an API payment router for agents' }] } };
+  const { r } = await run('web_research', fx, { query: 'agent API payments' });
+  assert.equal(r.ok, true);
+  assert.equal(r.ingest.posts.length, 1);
+  assert.match(r.ingest.posts[0].text, /Looking for an API payment router/);
 });
 
 test('the identity reads: the X profile gives a country and a link, both LinkedIn readers give a company', async () => {

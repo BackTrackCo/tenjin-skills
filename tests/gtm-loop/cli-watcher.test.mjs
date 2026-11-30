@@ -10,12 +10,6 @@ const watcher = await import('../../skills/gtm-loop/scripts/lib/watcher.mjs');
 const work = await import('../../skills/gtm-loop/scripts/lib/work.mjs');
 const q = await import('../../skills/gtm-loop/scripts/lib/questions.mjs');
 
-test('G gates prints the hash and it matches the manifest', () => {
-  const r = runGtm(home, ['gates']);
-  assert.equal(r.code, 0);
-  assert.equal(r.json.gatesHash, JSON.parse(fs.readFileSync(path.join(SKILL, 'manifest.json'), 'utf8')).gatesHash);
-});
-
 test('an unknown command lists the known ones; rules and profile round trip through the CLI', () => {
   const bad = runGtm(home, ['nope']);
   assert.equal(bad.code, 2);

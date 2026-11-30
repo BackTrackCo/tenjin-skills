@@ -1,8 +1,7 @@
 import { RouterClient, runRound } from './router.mjs';
 import { loadState, updateState } from './store.mjs';
-import { capOf, loadOverlay } from './overlay.mjs';
+import { capOf } from './overlay.mjs';
 import { fillNeed, recordHeld, clearHeld } from './routed.mjs';
-import { registerReplay } from './repairs.mjs';
 import { addFitLead, contactProblem, excludedBy, resolvePerson } from './dedupe.mjs';
 import { countryFrom } from './geo.mjs';
 import { centsOf } from './prices.mjs';
@@ -32,7 +31,6 @@ export function ingestCompanyList(s, need, r, now) {
   for (const c of r.ingest.companies) if (!s.companies[c.domain]) s.companies[c.domain] = { ...c, offerId: need.fields.offerId, source: 'list', foundAt: iso(now), peopleDoneAt: null };
   spend(s, need, r, now);
 }
-registerReplay('company_list', (state, need, r, { now }) => { ingestCompanyList(state, need, r, now); return `re-read the saved list: ${r.ingest.companies.length} companies`; });
 
 // Phase 1: one company list per offer with a buyer, only when no company of that offer waits for its people search (a list costs
 // more than a people search).
@@ -89,7 +87,6 @@ export function ingestPeople(s, need, r, now, overlay) {
   spend(s, need, r, now, n);
   return n;
 }
-registerReplay('people_search', (state, need, r, { now }) => { const n = ingestPeople(state, need, r, now, loadOverlay()); return `re-read the saved search: ${n} new lead${n === 1 ? '' : 's'}`; });
 
 // Phase 2: the people at each waiting company, by role. The person's own `companies_per_search` rule cuts the list; none by default.
 export async function runPeopleSearch({ profile, overlay, client, now, save, lock }) {
@@ -122,12 +119,6 @@ export function ingestRecentPosts(s, lead, need, r, now, { charge = true } = {})
   lead.links = recent.links || [];
   lead.v = (lead.v || 0) + 1;
 }
-registerReplay('linkedin_author_posts', (state, need, r, { now }) => {
-  const lead = Object.values(state.leads).find((l) => l.kind === 'fit' && l.status === 'new' && state.people[l.personKey] && need.text.includes(`/in/${(state.people[l.personKey].ids.find((i) => i.startsWith('linkedin:')) || '').slice(9)}`));
-  if (!lead) return 'the lead is gone: nothing to fill';
-  ingestRecentPosts(state, lead, need, r, now);
-  return 're-read the saved posts and filled the lead';
-});
 
 // Phase 3: the recent post of each new fit lead, the reason to write now. A person with no LinkedIn posts but an X handle gets
 // their X timeline. The newest post within 60 days becomes the lead's signal; with none the lead has "no signal".

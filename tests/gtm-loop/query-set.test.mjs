@@ -125,31 +125,6 @@ test('variants are due only where no query kept a lead, a round ran, nothing wai
   assert.deepEqual(qs.needVariants(s, { ...profile, sources: ['reddit'] }), [], 'only the sources the person chose');
 });
 
-test('the retire rule: a model query that kept nothing for two rounds retires; a person\'s or a pinned query never does; a query with a kept lead stays', () => {
-  const s = store.emptyState();
-  qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X1, now: NOW });
-  qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X2, now: NOW });
-  qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X3, author: 'person', now: NOW });
-  qs.pinQuery(s, 'gtm:x:2', true);
-  const y = (id, rounds) => { s.queryYield[`query:${id}`] = { offerId: 'gtm', source: 'x', rounds, found: 0, kept: 0, history: [] }; };
-  y('gtm:x:1', 1); y('gtm:x:2', 5); y('gtm:x:3', 5);
-  assert.deepEqual(qs.retireStale(s, profile, NOW), [], 'one round is not two');
-  y('gtm:x:1', 2);
-  assert.deepEqual(qs.retireStale(s, profile, NOW), ['gtm:x:1'], 'a pinned query and a person\'s query stay after five rounds of nothing');
-  assert.equal(s.queries['gtm:x:1'].status, 'retired');
-  assert.match(s.queries['gtm:x:1'].retiredWhy, /kept nothing for 2 rounds/);
-  assert.equal(s.queries['gtm:x:2'].status, 'active');
-  qs.pinQuery(s, 'gtm:x:2', false);
-  qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: '"how do you" outbound replies lang:en -filter:retweets', now: NOW });
-  y('gtm:x:4', 3);
-  s.leads.z = { key: 'z', phrases: ['query:gtm:x:4'], phrase: 'query:gtm:x:4', status: 'drafted' };
-  y('gtm:x:2', 2);
-  assert.deepEqual(qs.retireStale(s, profile, NOW), ['gtm:x:2'], 'it kept nothing and is unpinned; the one with a kept lead stays');
-  s.leads.w = { key: 'w', phrases: ['query:gtm:x:3'], phrase: 'query:gtm:x:3', status: 'new' };
-  assert.equal(qs.retireStale(s, profile, NOW).length, 0);
-  assert.throws(() => qs.removeQuery(s, 'gtm:x:9'), /no query with id/);
-});
-
 test('G queries add, remove, pin, unpin: the model adds variants even in a woken turn; the rest are the person\'s, attended only', () => {
   const G = (...a) => runGtm(home, a);
   fresh();
@@ -192,13 +167,13 @@ test('the report has a Queries section per source: the best, the variants added 
   assert.equal(JSON.parse(fs.readFileSync(path.join(SKILL, 'graph.json'), 'utf8')).workReasons.includes('rewrite_due'), false);
 });
 
-test('a need the router sends to another kind of seller, whose input fields the loop cannot fill, is held before payment with a repair request, and the web text names no other source', async () => {
+test('a need the router sends to another kind of seller, whose input fields the loop cannot fill, is held before payment, and the web text names no other source', async () => {
   fresh();
   const reddit = fixture('router/reddit-anyapi.json');
   const need = routed.fillNeed('web_research', { query: 'A forum or community post where someone asks: how to get customers? They are a founder looking for help.', mode: 'discussion', since: '2026-11-20' });
   const f = fake({ answers: [specAnswer(reddit.host)] });
   const [r] = await rt.runRound([need], { client: client(f) });
-  assert.equal(r.status, 'input_break');
+  assert.equal(r.status, 'no_input');
   assert.match(r.reason, /no input fields and the loop has no mapping for web_research from api\.getanyapi\.com/);
   assert.equal(f.calls().length, 1, 'nothing was paid: only the spec call went out');
   assert.doesNotMatch(need.text, /reddit|twitter|linkedin/i, 'the need text names no other source');

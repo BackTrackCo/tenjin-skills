@@ -1,9 +1,10 @@
 import { liveHeld, offersOf } from './offers.mjs';
 import { draftsDir, parked, approvedReplies, skipRuleProposals } from './drafts.mjs';
 import { querySetOf, outcomeOf, labelOf } from './queryset.mjs';
-import { REFUSED_BY_CODE as REFUSED } from './codeid.mjs';
 import { fmt, hintLines, outdatedLine, pricesCheckedAt } from './prices.mjs';
 import { watcherStatus } from './lease.mjs';
+
+const REFUSED = ['needs_input', 'no_input', 'schema_failure'];
 
 // The short report: what is new, what waits for the person, what went out, what came back, what it cost. Built from state, never
 // from model text.
@@ -80,8 +81,7 @@ export function report(state, profile = {}, now = Date.now(), overlay = null, { 
   for (const p of skipRuleProposals(state, profile, overlay || { rules: [] })) {
     lines.push(`Rule suggestion: ${p.question} (skipped ${p.count} times; G ask rule).`);
   }
-  for (const h of liveHeld(state.held, profile)) lines.push(`${REFUSED.includes(h.status) ? `Held: ${h.detail || h.reason}. The skill's own request was refused: that is a defect in the skill to report, not something you fill in.` : `Held: ${h.detail || h.reason}.`}${h.reason === 'need_held' && h.key && !h.key.startsWith('need:query:') && h.status !== 'no_subreddits' && !['input_break', 'output_break', 'repair_pending'].includes(h.status) ? ` Retry only this search: G search route --need "${h.key}".` : ''}`);
-  for (const l of state.updateLines || []) lines.push(l);
+  for (const h of liveHeld(state.held, profile)) lines.push(`${REFUSED.includes(h.status) ? `Held: ${h.detail || h.reason}. The skill's own request was refused: that is a defect in the skill to report, not something you fill in.` : `Held: ${h.detail || h.reason}.`}${h.reason === 'need_held' && h.key && !h.key.startsWith('need:query:') && h.status !== 'no_subreddits' ? ` Retry only this search: G search route --need "${h.key}".` : ''}`);
   const ws = watcherStatus(state, now);
   lines.push(ws.running
     ? 'Loop: running in the background (G watch).'
