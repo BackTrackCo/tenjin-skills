@@ -50,7 +50,11 @@ export function mergeJobs(state, swept, nowIso) {
       // A repeat that carries no employer posting does not wipe the one a careers page or a board probe confirmed.
       if (!j.employerPosting && existing.employerPosting) for (const f of RESOLVED) if (existing[f] !== undefined) kept[f] = existing[f];
       Object.assign(existing, { ...j, key, hash: h, lastSeen: nowIso, status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
-      if (changed) bump(existing); // new data for this job: a changed posting
+      if (changed) {
+        delete existing.placeFit;
+        delete existing.placeFitFor;
+        bump(existing); // new data for this job: a changed posting
+      }
       continue;
     }
     // The same posting found again under another link: a job whose employer posting is this link, or the same company, title and

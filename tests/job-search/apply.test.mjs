@@ -214,3 +214,15 @@ test('hand-out order: a host with a "go last" lesson comes after the others', ()
   const o = { rules: [], lessons: [{ effect: 'host_last', subject: 'lever', expires: new Date(NOW + 864e5).toISOString() }] };
   assert.equal(run(s, { overlay: o }).handout.key, b.key);
 });
+
+test('a changed posting clears its placeFit verdict so unattended apply fails closed', async () => {
+  const { mergeJobs } = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
+  const { webPlan } = await import('../../skills/job-search/scripts/lib/websearch.mjs');
+  const j = ready({ city: 'Berlin' });
+  const s = stateWith(j);
+  mergeJobs(s, [{ ...j, city: 'Paris, TX' }], new Date(NOW).toISOString());
+  assert.equal(s.jobs[j.key].placeFit, undefined);
+  assert.equal(s.jobs[j.key].placeFitFor, undefined);
+  assert.equal(ap.unattendedRuleFailure(s.jobs[j.key], profile(), empty(), NOW), 'place_not_in_rules');
+  assert.match(webPlan({ search: { role: 'Software Engineer', place: 'Berlin', remote: false } }, 0, null, NOW).returns, /"status":"fulfilled"/);
+});

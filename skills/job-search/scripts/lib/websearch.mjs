@@ -25,7 +25,7 @@ export function webPlan(profile, round, lastSearchAt = null, now = Date.now()) {
     round,
     queries,
     query: { role, place, remote: profile.search.remote === true, since: since.toISOString().slice(0, 10), variant: variantFor(profile, round), round, ...(fl !== 'off' ? { freelance: fl } : {}) },
-    returns: 'Run each query with the web search tool, once. Write {"need":"web_search","query":<query above>,"status":"ok","raw":[{"query":"<the query>","results":[{"url","title","snippet"}]}]}. For a result on a job platform (LinkedIn, Indeed, Upwork and similar) also add company, city and remote, from the result only. Invent nothing.',
+    returns: 'Run each query with the web search tool, once. Write {"need":"web_search","query":<query above>,"status":"fulfilled","raw":[{"query":"<the query>","results":[{"url","title","snippet"}]}]}. For a result on a job platform (LinkedIn, Indeed, Upwork and similar) also add company, city and remote, from the result only. Invent nothing.',
   };
 }
 

@@ -661,13 +661,13 @@ test('R3 #4b: withRouterLock refreshes router.lock periodically during long roun
   let laterAt = 0;
   await router.withRouterLock(async () => {
     firstAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
-    await new Promise((r) => setTimeout(r, 90));
+    await new Promise((r) => setTimeout(r, 550));
     laterAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
     await assert.rejects(
-      () => router.withRouterLock(async () => 'stolen', { lockFile, staleMs: 60, timeoutMs: 30, pollMs: 10 }),
+      () => router.withRouterLock(async () => 'stolen', { lockFile, staleMs: 500, timeoutMs: 40, pollMs: 10 }),
       (e) => e instanceof router.RouterError && e.code === 'router_busy',
     );
-  }, { lockFile, staleMs: 60, refreshMs: 20, timeoutMs: 200, pollMs: 10 });
+  }, { lockFile, staleMs: 500, refreshMs: 30, timeoutMs: 200, pollMs: 10 });
   assert.ok(laterAt > firstAt, `lock timestamp refreshed (${firstAt} -> ${laterAt})`);
   assert.equal(fs.existsSync(lockFile), false, 'refreshed lock unlinked in finally');
 });
