@@ -168,7 +168,7 @@ test('a mark that is not ready gets a note from the code and the lead stays: bot
   assert.equal(store.loadState().leads[xk].status, 'drafted');
 });
 
-test('email with a yes: the edited text is checked, the footer and opt-out line are built by code, and the handout is the next turn\'s', () => {
+test('email with a yes: the edited text is checked, its length is the person\'s, the footer and opt-out line are built by code, and the handout is the next turn\'s', () => {
   const out = seed();
   const [, wk2] = Object.keys(store.loadState().leads);
   const id = idOfKey(wk2);
@@ -176,13 +176,13 @@ test('email with a yes: the edited text is checked, the footer and opt-out line 
   let r = store.updateState((s) => dr.syncDrafts(s, profile, NOW));
   assert.match(read(out.file), /Note \(code\): the footer and the opt-out line are added by code: take them out of the text\./);
   assert.equal(store.loadState().leads[wk2].status, 'drafted');
-  fs.writeFileSync(out.file, read(out.file).replace('Reply stop and I will not write again. LoopA, my edit.', 'LoopA, my own edit of the words. Worth a look?'));
+  fs.writeFileSync(out.file, read(out.file).replace('Reply stop and I will not write again. LoopA, my edit.', `LoopA, my own edit of the words. ${'more '.repeat(150)}Worth a look?`));
   r = store.updateState((s) => dr.syncDrafts(s, profile, NOW));
   assert.equal(r.synced, 1);
   const s = store.loadState();
   assert.equal(s.leads[wk2].status, 'approved');
   assert.equal(Object.values(s.emails.drafts)[0].approvedBy, 'file');
-  assert.match(Object.values(s.emails.drafts)[0].text, /^LoopA, my own edit of the words\. Worth a look\?\n\n--\nSam Rivera, PayCo\n1 Main Street/);
+  assert.match(Object.values(s.emails.drafts)[0].text, /^LoopA, my own edit of the words\. (more ){150}Worth a look\?\n\n--\nSam Rivera, PayCo\n1 Main Street/, 'code sets no email length');
   const items = wk.itemsOf(s, profile, { rules: [] }, NOW).map((i) => i.reason);
   assert.ok(items.includes('email_due'), 'sent at the next turn');
   const next = store.updateState((st) => em.nextEmail(st, { profile, overlay: { rules: [] }, now: NOW }));

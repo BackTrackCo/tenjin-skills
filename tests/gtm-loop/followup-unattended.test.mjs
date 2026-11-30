@@ -73,7 +73,7 @@ test('a follow-up is one lead of its own on the same channel, written with the f
   const { request } = w.buildRoundRequest({ state: s, profile, now: NOW });
   assert.match(request.prompt, /follow_up_of/);
   assert.match(request.prompt, /We built PayRouter for this\./);
-  assert.match(request.prompt, /one short, polite follow-up/);
+  assert.match(request.prompt, /write the follow-up to it/);
   const parsed = { leads: { [r.key]: { x_reply: { text: 'Quick nudge from PayRouter: still happy to help.' } } } };
   assert.deepEqual(w.applyWriteResult(s, parsed, { keys: [r.key], profile, now: NOW }).written, [r.key]);
   assert.deepEqual(o.pickLead(s, r.key, 'x_reply', NOW), { key: r.key, status: 'picked', channel: 'x_reply' });

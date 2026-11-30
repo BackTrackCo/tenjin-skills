@@ -53,6 +53,15 @@ test('the writer request is one opus call with the rules, the offer and the post
   fs.rmSync(rulesFile);
 });
 
+test('with no writing rules, the writer prompt holds no style default: a length only where the platform sets one', () => {
+  const { s } = seed();
+  const { request } = w.buildRoundRequest({ state: s, profile, rulesText: '' });
+  assert.doesNotMatch(request.prompt, /writing rules, follow them/);
+  const limits = JSON.parse(request.prompt.match(/The platform's own length limit, for the channels that have one \(JSON\): (\{[^\n]*\})/)[1]);
+  assert.deepEqual(limits, { x_reply: '280 characters at most', x_dm: '10000 characters at most', reddit_comment: '10000 characters at most', linkedin_comment: '1250 characters at most', linkedin_note: '300 characters at most' });
+  assert.doesNotMatch(request.prompt, /\bwords at most\b|\bshort\b|\bpolite\b|\btailor|\bgreeting\b|question-first|answer the signal/i, 'no length, tone or form of its own');
+});
+
 test('the writer reads the country from an email lead\'s place; code keeps only an exact two-letter code', () => {
   const { s, keys } = seed();
   const web = keys.find((k) => s.leads[k].source === 'web');
@@ -73,7 +82,9 @@ test('every draft is checked: length per channel, links, the connection to the o
   assert.deepEqual(w.checkDraft(lead, 'x_reply', ok, profile), []);
   assert.ok(w.checkDraft(lead, 'x_reply', { text: `${ok.text} ${'x'.repeat(280)}` }, profile).some((b) => /280 characters at most/.test(b)));
   assert.ok(w.checkDraft(lead, 'linkedin_note', { text: 'a'.repeat(301) + ' PayRouter' }, profile).some((b) => /300 characters/.test(b)));
-  assert.ok(w.checkDraft(lead, 'reddit_comment', { text: 'PayRouter ' + 'a'.repeat(600) }, profile).some((b) => /600 characters/.test(b)));
+  assert.ok(w.checkDraft(lead, 'reddit_comment', { text: 'PayRouter ' + 'a'.repeat(10000) }, profile).some((b) => /10000 characters/.test(b)));
+  assert.deepEqual(w.checkDraft(lead, 'reddit_comment', { text: 'PayRouter ' + 'a'.repeat(1000) }, profile), [], 'a long Reddit reply is the person\'s choice');
+  assert.deepEqual(w.checkDraft(lead, 'hn_reply', { text: 'PayRouter ' + 'a'.repeat(5000) }, profile), [], 'Hacker News sets no limit, so code sets none');
   assert.ok(w.checkDraft(lead, 'reddit_comment', { text: 'We built PayRouter for this: https://example.org/payrouter' }, profile).some((b) => /Reddit comment must not hold a link/.test(b)), 'reddit_comment refuses offer links');
   assert.ok(w.checkDraft(lead, 'reddit_comment', { text: 'Looking at your thread https://x.com/dev_one/status/1 here.' }, profile).some((b) => /Reddit comment must not hold a link/.test(b)), 'reddit_comment refuses any link');
   assert.deepEqual(w.checkDraft(lead, 'reddit_comment', { text: 'We built PayRouter for per-call agent API billing if that matches what you need.' }, profile), [], 'reddit_comment may name the offer without a link');
@@ -86,9 +97,8 @@ test('every draft is checked: length per channel, links, the connection to the o
   assert.deepEqual(w.checkDraft(lead, 'x_reply', { text: 'I work at PayCo and this helps.' }, profile), []);
   assert.ok(w.checkDraft(lead, 'x_reply', { text: 'We built PayRouter, [name]' }, profile).some((b) => /placeholder/.test(b)));
   assert.ok(w.checkDraft(lead, 'x_reply', { text: 'We built PayRouter, write me at a@b.example' }, profile).some((b) => /email address/.test(b)));
-  const words = Array.from({ length: 121 }, () => 'word').join(' ');
-  const mail = w.checkDraft(lead, 'email', { text: `PayRouter ${words}`, subject: 'x'.repeat(101) }, profile);
-  assert.ok(mail.some((b) => /120 words at most/.test(b)) && mail.some((b) => /subject is 100/.test(b)));
+  const words = Array.from({ length: 300 }, () => 'word').join(' ');
+  assert.deepEqual(w.checkDraft(lead, 'email', { text: `PayRouter ${words}`, subject: 'x'.repeat(150) }, profile), [], 'email length is the person\'s choice');
   assert.ok(w.checkDraft(lead, 'email', { text: 'PayRouter hi' }, profile).some((b) => /needs a subject/.test(b)));
 });
 

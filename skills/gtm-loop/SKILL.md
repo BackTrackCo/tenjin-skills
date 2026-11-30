@@ -24,7 +24,7 @@ G means `node ${CLAUDE_SKILL_DIR}/scripts/gtm.mjs`. Always write it out in full,
 10. **Rules & consent:** Rules come only from the person's own words (`G rules add --effect <e> --value <v> --words "<their words>"`). Record `G consent record email` only in an attended turn on their words.
 11. **Mailbox scope:** Read only the threads `G replies due` lists, nothing else in Gmail.
 12. **Router boundary:** This skill changes no Tenjin setting and declines no Tenjin offer.
-13. **Model pins & caps:** Pin every subagent with the Agent `model` parameter: review `haiku`, the free web search `haiku`, writing `opus`. No default cap: the person sets limits as rules.
+13. **Model pins & caps:** Pin every subagent with the Agent `model` parameter: review `haiku`, the free web search `haiku`, writing `opus`. No default cap and no default writing style: the person sets both as rules.
 <!-- gates:end -->
 
 ## Start and recover

@@ -8,7 +8,6 @@ import { offerOfLead, offersOf } from './offers.mjs';
 import { pickLead, CHANNEL_LABEL } from './outreach.mjs';
 import { addressFor, buildCandidate, approveEmail, buildFooter } from './email.mjs';
 import { contactProblem } from './dedupe.mjs';
-import { wordsIn } from './postinfo.mjs';
 
 // The drafts are parked in a dated Markdown file for the person to read and edit on their own time. Nothing waits on them: no question
 // is asked, and the watcher starts again at once. `G drafts sync` reads the person's marks back. Only two kinds of line count in a
@@ -170,10 +169,8 @@ function applySection(state, profile, lead, sec, now) {
     const s = splitSubject(raw);
     if (!s.subject) return { note: 'an email block starts with a "Subject: ..." line, then a blank line, then the text.' };
     subject = s.subject; text = s.body;
-    if (subject.length > g.subjectMax) return { note: `the subject is ${g.subjectMax} characters at most.` };
-    if (wordsIn(text).length > g.maxWords) return { note: `an email is ${g.maxWords} words at most (this is ${wordsIn(text).length}).` };
     if (/Reply stop and I will not write again/i.test(text) || /^--\s*$/m.test(text)) return { note: 'the footer and the opt-out line are added by code: take them out of the text.' };
-  } else if (text.length > g.max) return { note: `${channel} is ${g.max} characters at most (this is ${text.length}): shorten it and tick again.` };
+  } else if (g.max && text.length > g.max) return { note: `${channel} is ${g.max} characters at most (this is ${text.length}): shorten it and tick again.` };
   lead.drafts[channel] = { ...lead.drafts[channel], text, subject, editedAt: new Date(now).toISOString() };
   if (lead.channelProposed === channel) lead.draft = lead.drafts[channel];
   if (lead.status !== 'drafted') return { outcome: `the lead is ${lead.status}: nothing more to do here.`, final: true };

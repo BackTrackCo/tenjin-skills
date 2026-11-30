@@ -97,32 +97,28 @@
     },
     "x_dm": {
       "platform": "x",
-      "max": 280
+      "max": 10000
     },
     "reddit_comment": {
       "platform": "reddit",
-      "max": 600
+      "max": 10000
     },
     "linkedin_comment": {
       "platform": "linkedin",
-      "max": 600
+      "max": 1250
     },
     "linkedin_note": {
       "platform": "linkedin",
       "max": 300
     },
     "hn_reply": {
-      "platform": "hn",
-      "max": 600
+      "platform": "hn"
     },
     "email": {
-      "platform": "email",
-      "maxWords": 120,
-      "subjectMax": 100
+      "platform": "email"
     },
     "web_reply": {
-      "platform": "web",
-      "max": 600
+      "platform": "web"
     }
   },
   "ruleEffects": [
