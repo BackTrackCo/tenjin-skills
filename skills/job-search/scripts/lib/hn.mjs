@@ -36,7 +36,6 @@ export async function latestFreelancerThread(fetchImpl) {
 
 // Skip freelancer self-promotion ("SEEKING WORK") unless the comment also seeks a freelancer.
 export const isFreelancerClientPost = (body) => !(/\bseeking work\b/i.test(body) && !/\bseeking freelancer\b/i.test(body));
-const FREELANCE_RE = /\b(freelance|freelancer|contract|contractor|fractional|consultant|consulting)\b/i;
 
 // Thread comments: one Algolia request for all non-empty top-level comments newer than the last read (parent_id is the thread).
 // Nothing is fetched per comment. Role fit and place fit are judged by Haiku review.
@@ -141,7 +140,8 @@ export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now
   const prev = state.hn || {};
   const fl = profile.freelance || 'off';
   const t = await readThread({ fetch, profile, lastRead: prev.lastRead || 0, threadSeen: prev.thread || null });
-  const threadKept = fl === 'only' ? t.kept.filter((p) => FREELANCE_RE.test(p.text)) : t.kept;
+  // Every hiring comment goes to review, in the freelance-only mode too: whether a post is contract work is the review's call.
+  const threadKept = t.kept;
   let fetched = 0;
   let kept = threadKept.length;
   let freelancerThread = prev.freelancerThread || null;

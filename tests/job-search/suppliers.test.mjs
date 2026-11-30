@@ -142,13 +142,12 @@ test('people: the mapper sends the company website and titles, a location only w
 test('people: total 0 is a normal empty answer; a person found is a likely contact, not confirmed', async () => {
   const emptyRes = FX['people-search'].step2.envelope.result;
   assert.equal(emptyRes.total, 0);
-  assert.deepEqual(people.adapter(emptyRes, { jobKey: 'k' }), { jobKey: 'k', contacts: [], total: 0, found: 0, outside: 0, city: '' });
+  assert.deepEqual(people.adapter(emptyRes, { jobKey: 'k' }), { jobKey: 'k', contacts: [], total: 0, found: 0, city: '' });
   const hand = people.adapter(FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k' });
   assert.deepEqual([hand.contacts[0].name, hand.contacts[0].channel, hand.contacts[0].notConfirmed, hand.contacts[0].basis], ['Person J', 'linkedin', true, 'likely']);
   assert.equal(hand.contacts.length, 2);
   const inBlr = people.adapter(FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k', city: 'Bengaluru' });
-  assert.deepEqual(inBlr.contacts.map((c) => c.name), ['Person J'], 'a person whose address does not name the job\'s city is dropped in code');
-  assert.equal(people.adapter(FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k', city: 'Berlin' }).contacts.length, 0);
+  assert.equal(inBlr.contacts.length, 2, 'no place text drop in code: the city filters the search, and each contact keeps its place');
   assert.equal(inBlr.contacts[0].title, 'Engineering Manager');
   const job = { key: 'https://x.test/2', url: 'https://x.test/2', title: 'Engineer', company: 'Acme', city: 'New York', status: 'reviewed', hash: 'h', warnings: [], employerWebsite: 'acme.test', v: 1 };
   reset();

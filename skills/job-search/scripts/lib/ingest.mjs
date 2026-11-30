@@ -323,14 +323,14 @@ export function textNorm(text) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+// The same post text under another link (a cross-post): the text is equal once links, handles, case and punctuation are set aside. A
+// text that only contains another is a different post, for review to judge.
 export function isCrossPostText(aText, bText) {
   const a = textNorm(aText);
   const b = textNorm(bText);
   if (a.length < 40 || b.length < 40) return false;
   if (a.split(' ').length < 7 || b.split(' ').length < 7) return false;
-  if (a === b) return true;
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  return short.length >= 60 && long.includes(short);
+  return a === b;
 }
 
 // One lead per post: x.com and twitter.com links normalize to the status id, HN to the item id.
@@ -398,7 +398,7 @@ function planPeople({ obj, state, plan }) {
     plan.held.push({ reason: 'source_empty', detail: `routed:people_search: unknown job ${obj.jobKey}` });
     return plan;
   }
-  plan.people = { key: obj.jobKey, contacts: obj.contacts, found: obj.found, outside: obj.outside || 0, city: obj.city || '' };
+  plan.people = { key: obj.jobKey, contacts: obj.contacts, found: obj.found, city: obj.city || '' };
   return plan;
 }
 
@@ -426,11 +426,11 @@ async function planCareers({ obj, state, fetch, now, plan }) {
   return plan;
 }
 
-// A lead whose employer and role later match exactly one job (the board probes' rule) joins that job, with its intro.
+// A lead whose employer, role and city (when it names one) later match exactly one job joins that job, with its intro.
 export function joinLeads(state) {
   for (const l of state.leads || []) {
     if (l.joinedJob || !l.employer || !l.role || ['done', 'not_interested'].includes(l.status)) continue;
-    const hits = Object.values(state.jobs).filter((j) => employerName(j.company) === employerName(l.employer) && normLabel(j.title) === normLabel(l.role) && (!l.place || /remote/i.test(l.place) && j.remote || normLabel(j.city || '') === normLabel(String(l.place).split(',')[0])));
+    const hits = Object.values(state.jobs).filter((j) => employerName(j.company) === employerName(l.employer) && normLabel(j.title) === normLabel(l.role) && (!l.place || normLabel(j.city || '') === normLabel(String(l.place).split(',')[0])));
     if (hits.length !== 1) continue;
     (state.contacts[hits[0].key] ||= []).push({ ...(l.channel === 'email' && l.emailFromPost ? { email: l.email, emailFromPost: true } : {}), name: l.author || l.handle || 'the poster', title: '', sourceUrl: l.url, how: l.channel === 'email' ? l.email : `DM @${l.handle} on X`, cares: `hiring for ${l.role}`, channel: l.channel, notConfirmed: false, intro: l.intro });
     l.joinedJob = hits[0].key;
@@ -459,7 +459,7 @@ export function persistIngest(plan, now = Date.now()) {
         } catch {} // a contact the rules refuse is simply not stored
       }
       job.contactsSearched = at;
-      job.contactsStatus = { state: 'searched', found: plan.people.found === undefined ? plan.people.contacts.length : plan.people.found, kept: plan.people.contacts.length, outside: plan.people.outside, city: plan.people.city, at };
+      job.contactsStatus = { state: 'searched', found: plan.people.found === undefined ? plan.people.contacts.length : plan.people.found, kept: plan.people.contacts.length, city: plan.people.city, at };
       state.contactsRequested = (state.contactsRequested || []).filter((k) => k !== job.key);
     }
     for (const pj of plan.jobs) authorContact(state, pj, plan);

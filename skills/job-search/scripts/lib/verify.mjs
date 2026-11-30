@@ -4,7 +4,7 @@ import { applyRulesToJob } from './overlay.mjs';
 const DAY = 86400000;
 
 // Code checks only exact facts and explicit user rules (plus flagging outside_date_window for ingest to mark older postings).
-// Role fit and place fit are judgments handled by Haiku review, not code hints or word/city lists.
+// Role fit, place fit and whether a job is a contract are judgments for Haiku review, not code hints or word/city lists.
 // source "routed" (a search result, an HN post): outside_date_window is flagged for ingest to warn when unconfirmed open.
 // source "watched" (an employer's own board): it lists only open jobs, so age never flags a drop, it only warns over 60 days.
 export function screenJob(job, profile, rules, now, { source = 'routed' } = {}) {
@@ -21,7 +21,6 @@ export function screenJob(job, profile, rules, now, { source = 'routed' } = {}) 
     const hay = `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase().trim();
     if (!hay && !job.remote) warnings.push('no place named');
   }
-  if (/contract|temporary|temp\b|freelance/i.test(job.type || '') || /\bcontract\b/i.test(job.title)) warnings.push('contract');
   const byRules = applyRulesToJob(job, rules, now);
   drops.push(...byRules.drops);
   warnings.push(...byRules.warnings);

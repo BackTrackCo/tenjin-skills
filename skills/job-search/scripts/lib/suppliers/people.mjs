@@ -15,9 +15,6 @@ export function mapper({ website, company, titles, city, count, pastCompany }) {
 }
 
 const str = (v) => (typeof v === 'string' ? v : '');
-const norm = (t) => String(t).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
-// With a city, a person whose address does not name it is dropped here, in code: the filter alone is not enough.
-export const inPlace = (address, city) => !str(city).trim() || norm(address).includes(norm(String(city).split(',')[0]));
 // A normal empty answer ({total: 0}) is not an error: nobody was found. A person found this way is a likely contact, not
 // a confirmed hiring manager, so the contact is marked not confirmed.
 const hostOfUrl = (u) => {
@@ -28,19 +25,11 @@ const hostOfUrl = (u) => {
   }
 };
 const liPath = (u) => str(u).toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/\/+$/, '');
-// A title the loose filter let through that is a sales or solutions role ("CTO" matched "Field CTO").
-const SALESY = /\b(field|solutions?|sales|account)\b/i;
-// A headline that names a company other than lastCompanyName ("Director of Engineering at <other>") shows an out-of-date record.
-const headlineCompany = (h) => {
-  const m = /\bat\s+([^|,;]+?)\s*$/i.exec(str(h));
-  return m ? m[1].trim() : '';
-};
 
 // `known`: the company's names (the posting's and the board's), a domain (`website`) and the company's LinkedIn page (`linkedinUrl`,
-// from a company lookup). A person from a different company is never recorded. A person whose company name, LinkedIn page or website
-// host matches is a likely contact; one with no company on the lead, found without a website, is weak. A sales or solutions title,
-// or a headline naming another company, makes the lead weak too. Leads dropped for their place are counted, so an empty result is
-// never a mystery.
+// from a company lookup). A person whose company host, LinkedIn page or name shows another company is never recorded. One found
+// without a website whose company nothing confirms is weak. Whether a title fits, a headline is out of date, or a place is near the job
+// is the model's and the person's call: the lead's place is kept on the contact for it.
 export function adapter(res, { jobKey, city, names = [], website = null, linkedinUrl = null }) {
   if (!res || typeof res.success !== 'boolean' || !Array.isArray(res.leads)) throw new Error('the result has no leads list');
   const known = (names || []).filter(Boolean);
@@ -55,17 +44,13 @@ export function adapter(res, { jobKey, city, names = [], website = null, linkedi
     if (c && known.length) return known.some((n) => nameMatches(n, c));
     return null;
   };
-  const inCity = res.leads.filter((l) => inPlace(l && l.address, city));
-  const outside = res.leads.length - inCity.length;
-  const kept = inCity.filter((l) => sameCompany(l) !== false);
+  const kept = res.leads.filter((l) => sameCompany(l) !== false);
   const contacts = kept.map((l) => {
     const name = `${str(l.firstname)} ${str(l.lastname)}`.trim();
     if (!name || !str(l.profileUrl)) throw new Error('a lead has no name or profile link');
     const title = str(l.lastJobTitle);
-    const hc = headlineCompany(l.headline);
-    const outdated = Boolean(hc) && Boolean(str(l.lastCompanyName)) && !nameMatches(hc, str(l.lastCompanyName));
-    const weak = (!website && sameCompany(l) !== true) || SALESY.test(title) || outdated;
-    return { name, title, sourceUrl: l.profileUrl, how: 'LinkedIn profile (write from your own account; the skill never opens LinkedIn)', cares: str(l.headline) || title || `engineering at ${str(l.lastCompanyName) || 'the company'}`, channel: 'linkedin', basis: 'likely', notConfirmed: true, ...(weak ? { weak: true } : {}) };
+    const weak = !website && sameCompany(l) !== true;
+    return { name, title, sourceUrl: l.profileUrl, how: 'LinkedIn profile (write from your own account; the skill never opens LinkedIn)', cares: str(l.headline) || title || `engineering at ${str(l.lastCompanyName) || 'the company'}`, channel: 'linkedin', basis: 'likely', notConfirmed: true, ...(str(l.address) ? { place: str(l.address) } : {}), ...(weak ? { weak: true } : {}) };
   });
-  return { jobKey, contacts, total: res.total === undefined ? contacts.length : res.total, found: res.leads.length, outside, city: str(city) };
+  return { jobKey, contacts, total: res.total === undefined ? contacts.length : res.total, found: res.leads.length, city: str(city) };
 }

@@ -166,7 +166,10 @@ export function applyOp(state, op) {
       job.reviewedHash = job.hash;
       break;
     case 'warn':
+      if (op.hold !== undefined && typeof op.hold !== 'boolean') throw new Error('warn hold must be true or false');
       job.warnings = [...new Set([...(job.warnings || []), String(op.warning).slice(0, 120)])];
+      // hold: the review judged this warning one the person sees before any unattended submit
+      if (op.hold === true) job.holdWarnings = [...new Set([...(job.holdWarnings || []), String(op.warning).slice(0, 120)])];
       break;
     case 'transition': {
       const allowed = g.transitions[job.status] || [];
@@ -190,7 +193,7 @@ export function applyOp(state, op) {
       if (!String(op.cares || '').trim()) throw new Error('a contact needs one thing they care about');
       if (op.basis === 'likely' && op.notConfirmed !== true) throw new Error('a likely person is shown only when marked not confirmed');
       if (op.channel !== undefined && !CHANNELS.includes(op.channel)) throw new Error(`a contact's channel is one of ${CHANNELS.join(', ')}`);
-      (state.contacts[op.key] ||= []).push({ name: op.name, title: op.title, sourceUrl: op.sourceUrl, how: op.how, cares: op.cares, channel: op.channel || null, notConfirmed: op.notConfirmed === true, ...(op.weak === true ? { weak: true } : {}) });
+      (state.contacts[op.key] ||= []).push({ name: op.name, title: op.title, sourceUrl: op.sourceUrl, how: op.how, cares: op.cares, channel: op.channel || null, notConfirmed: op.notConfirmed === true, ...(typeof op.place === 'string' && op.place.trim() ? { place: op.place.trim().slice(0, 120) } : {}), ...(op.weak === true ? { weak: true } : {}) });
       break;
     case 'intro': {
       // An example intro for a contact who can be messaged. A draft, never sent. It fits its channel.

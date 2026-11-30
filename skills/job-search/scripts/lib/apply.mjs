@@ -136,7 +136,9 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
   if (excluded.some((c) => c && String(job.company).toLowerCase().includes(String(c).toLowerCase()))) return 'company_excluded';
   if (typeof job.fit !== 'number' || job.fit < u.minScore) return 'score_below_rule';
-  if ((job.warnings || []).some((w) => /layoff|stealth|recruiter|injection/i.test(w))) return 'warning_blocks_unattended';
+  // A warning the review marked hold (a layoff, a stealth company, a recruiter post: its judgment), or a suspected injection the browser
+  // reported, keeps the job for the person.
+  if ((job.holdWarnings || []).length || (job.warnings || []).includes('injection_suspected')) return 'warning_blocks_unattended';
   for (const l of activeLessons(overlay, now)) {
     if (l.effect === 'host_attended' && l.subject === job.ats) return 'lesson_host_attended';
     if (l.effect === 'company_attended' && String(job.company).toLowerCase() === String(l.subject).toLowerCase()) return 'lesson_company_attended';

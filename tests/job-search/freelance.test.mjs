@@ -116,7 +116,7 @@ test('HN freelance track reads Seeking freelancer thread, drops SEEKING WORK, an
   const rOnly = await hn.runHn({ fetch: f, profile: { ...profile, freelance: 'only' }, state: store.loadState(), now: NOW });
   assert.equal(rOnly.freelancerThread, '200');
   const urlsOnly = store.loadState().posts.map((p) => p.url).sort();
-  assert.deepEqual(urlsOnly, ['hn:102', 'hn:201'], 'only mode keeps contract hiring post + SEEKING FREELANCER, skips full-time-only post');
+  assert.deepEqual(urlsOnly, ['hn:101', 'hn:102', 'hn:201'], 'only mode reads the hiring thread whole (review judges contract fit) and the SEEKING FREELANCER post');
 });
 
 test('webPlan, routed roundNeeds, supplier mappers, Reddit ingest and report adapt cleanly to freelance off|also|only', async () => {

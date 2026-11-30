@@ -76,8 +76,8 @@ test('watched boards: age never drops a job, a job over 60 days only warns', () 
   }
 });
 
-test('contracts are a warning, not a drop', () => {
-  assert.ok(screenJob(mkJob({ type: 'Contract' }), {}, empty, NOW).warnings.includes('contract'));
+test('a contract job is neither dropped nor flagged by code: whether it is contract work is the review\'s call', () => {
+  assert.deepEqual(screenJob(mkJob({ type: 'Contract', title: 'Contract Engineer' }), {}, empty, NOW), { drop: [], warnings: [] });
 });
 
 test('watched boards: role titles pass straight to review with no code hint; explicit user rules drop with title and reason in report --all', async () => {

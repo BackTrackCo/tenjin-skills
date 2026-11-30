@@ -314,15 +314,16 @@ test('J search plan prints the exact queries; code extracts, dedupes and sorts t
 });
 
 // ---- item 10: contacts ------------------------------------------------------------------------------
-test('J contacts route runs the router\'s people search in code, drops people outside the city, and holds a failure', async () => {
+test('J contacts route runs the router\'s people search in code, keeps each contact\'s place for the judgement, and holds a failure', async () => {
   const P = fixture('router/people-search.json');
   const job = noPosting(1, { city: 'Bengaluru', employerWebsite: 'stripe.com' });
   reset([job], { contactsRequested: [job.key] });
   const f = fake({ answers: [{ ...P.step1.json, __text: P.step1.text }, { ...P.step2_non_empty.envelope, result: JSON.stringify(P.step2_non_empty.envelope.result) }] });
   const log = await routed.routeContacts({ keys: [job.key], profile: {}, fetch: fakeFetch({}), client: client(f), now: NOW });
-  assert.deepEqual(log, [{ job: job.key, ok: true, contacts: 1, searchedBy: 'website' }]);
+  assert.deepEqual(log, [{ job: job.key, ok: true, contacts: 2, searchedBy: 'website' }]);
   const s = store.loadState();
-  assert.deepEqual(s.contacts[job.key].map((c) => c.name), ['Person J']);
+  assert.deepEqual(s.contacts[job.key].map((c) => c.name), ['Person J', 'Person K']);
+  assert.ok(s.contacts[job.key].every((c) => c.place), 'the place is data on the contact, not a drop in code');
   assert.equal(s.routed.lastSearchAt, null, 'the search clock is not touched');
   assert.equal(work.buildWorkList(s, empty, NOW, {}).items.some((i) => i.reason === 'contacts_requested'), false, 'a found contact closes the item');
   // a failure is held and never retried; the free ways stay a Haiku item

@@ -114,7 +114,9 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['excluded company', { company: 'Evilcorp' }, 'company_excluded'],
     ['score', { fit: 69 }, 'score_below_rule'],
     ['no score', { fit: undefined }, 'score_below_rule'],
-    ['warning', { warnings: ['layoffs announced'] }, 'warning_blocks_unattended'],
+    ['a warning review held', { warnings: ['layoffs announced'], holdWarnings: ['layoffs announced'] }, 'warning_blocks_unattended'],
+    ['a warning review did not hold', { warnings: ['layoffs announced'] }, null],
+    ['a suspected injection', { warnings: ['injection_suspected'] }, 'warning_blocks_unattended'],
   ];
   for (const [name, over, expected] of cases) {
     const j = ready(over);

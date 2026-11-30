@@ -684,7 +684,8 @@ test('cross-win: paid 404 short-circuits same-round and later-round search calls
   // 2. Cross-posted hiring post text deduplication across X and another URL
   const { ingest, isCrossPostText } = await import('../../skills/job-search/scripts/lib/ingest.mjs');
   const body = 'We are hiring a founding backend engineer to build distributed payment infrastructure in TypeScript and Go, remote friendly.';
-  assert.equal(isCrossPostText(body, `Hiring! ${body}`), true);
+  assert.equal(isCrossPostText(body, `${body} https://x.com/a`), true, 'the same text with a link set aside');
+  assert.equal(isCrossPostText(body, `Hiring! ${body}`), false, 'a text that only contains another is a different post');
   const q = { role: 'backend engineer', place: 'Remote', remote: true, since: '2026-11-20' };
   await ingest({
     obj: { need: 'x_hiring_posts', status: 'fulfilled', query: q, posts: [{ url: 'https://x.com/founder1/status/111', author: 'founder1', postedAt: '2026-11-28T00:00:00Z', text: body }] },

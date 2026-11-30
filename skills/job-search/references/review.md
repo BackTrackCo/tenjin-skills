@@ -17,10 +17,11 @@ Input: up to 20 jobs from `J work` (title, company, place, description excerpt, 
 - **Warnings (never drop for these):**
   - Layoff or hiring freeze in the last 3 months (one free web search per job, only for jobs that pass review).
   - Stealth or unnamed company, recruiter post, contract role (only warn when `profile.freelance` is off/unset), or vague responsibilities.
+  - Add `"hold": true` to a layoff, hiring-freeze, stealth-company or recruiter-post warning: code holds the job from unattended submits only on that flag, since it reads no warning text.
   - Keep `"not confirmed open"` on any job not listed on an employer board; never remove it.
 - **X, HN & Reddit hiring posts:** keep as a job when there is an employer, a role and an apply link on an allowed host; when there is no employer ATS link (especially freelance/contract client posts asking for a DM or email), keep genuine hiring asks as a reach-out `lead` ("People hiring") instead of dropping them.
 
 ## Output
 
 Return JSON ops only:
-`[{"op":"rank","key":"..","fit":72,"placeFit":"yes","placeFitFor":["Berlin"],"line":".."},{"op":"warn","key":"..","warning":".."},{"op":"transition","key":"..","to":"reviewed"}]`
+`[{"op":"rank","key":"..","fit":72,"placeFit":"yes","placeFitFor":["Berlin"],"line":".."},{"op":"warn","key":"..","warning":"..","hold":true},{"op":"transition","key":"..","to":"reviewed"}]`

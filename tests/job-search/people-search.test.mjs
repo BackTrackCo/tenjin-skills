@@ -101,7 +101,7 @@ test('the lookup answer is one company object: the domain is trusted only when i
   assert.throws(() => cl.adapter([real], { jobKey: 'k' }), /one company object/);
 });
 
-test('a lookup that does not match the company is not saved; the people search runs by name and city and says how many it found and how many were outside the city', async () => {
+test('a lookup that does not match the company is not saved; the people search runs by name and city and keeps each lead\'s place on its contact', async () => {
   reset();
   add(job(12, { company: 'Vercel' }));
   const f = fake({ answers: [spec(FX.company), lookup({ name: 'Zeta Labs', legalName: 'Zeta Labs LLC' }), spec(FX.people), { ...BYNAME.step2.envelope, result: JSON.stringify(BYNAME.step2.envelope.result) }] });
@@ -113,36 +113,35 @@ test('a lookup that does not match the company is not saved; the people search r
   assert.equal(calls[3].input.query.currentCompanyWebsite, undefined);
   assert.equal(log.at(-1).searchedBy, 'name and city');
   const got = st.contacts[job(12).key];
-  assert.equal(got.length, 1, 'the Fort Lee lead is dropped for its place');
-  assert.deepEqual(st.jobs[job(12).key].contactsStatus, { state: 'searched', found: 2, kept: 1, outside: 1, city: 'New York', at: st.jobs[job(12).key].contactsStatus.at });
-  assert.match(report.renderReport(st, empty, { now: NOW, profile: {} }), /Engineer, Vercel: 2 found, 1 outside New York/);
+  assert.equal(got.length, 2, 'no place text drop in code: each contact keeps its place for the judgement');
+  assert.ok(got.every((c) => typeof c.place === 'string' && c.place));
+  assert.deepEqual(st.jobs[job(12).key].contactsStatus, { state: 'searched', found: 2, kept: 2, city: 'New York', at: st.jobs[job(12).key].contactsStatus.at });
+  assert.match(report.renderReport(st, empty, { now: NOW, profile: {} }), new RegExp(got[0].place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
-test('the adapter reads the host of the company website, matches by name or the company\'s LinkedIn page, and marks weak leads', () => {
+test('the adapter reads the host of the company website, matches by name or the company\'s LinkedIn page, and marks weak only what nothing confirms', () => {
   const res = BYNAME.step2.envelope.result;
-  const [a, b] = res.leads;
-  // no city: both leads stay; A is a sales engineering title, B's headline names another company
+  const [, b] = res.leads;
   const byName = people.adapter(res, { jobKey: 'k', names: ['Vercel'] });
-  assert.deepEqual(byName.contacts.map((c) => [c.name, c.weak]), [['Person A', true], ['Person B', true]]);
-  assert.deepEqual([byName.found, byName.outside], [2, 0]);
-  // title and headline checks one at a time
+  assert.deepEqual([byName.found, byName.contacts.length], [2, 2]);
+  // titles, headlines and places are the model's and the person's to judge: no word list marks a lead weak
   const only = (lead) => people.adapter({ success: true, total: 1, leads: [lead] }, { jobKey: 'k', names: ['Vercel'] }).contacts[0];
-  assert.equal(only({ ...b, headline: 'Director of Engineering at Vercel' }).weak, undefined, 'a clean lead is not weak');
-  for (const t of ['Field CTO', 'Solutions Architect', 'Head of Sales', 'Account Executive']) assert.equal(only({ ...b, headline: 'x at Vercel', lastJobTitle: t }).weak, true, t);
-  assert.equal(only({ ...b, headline: 'Director of Engineering at Netlify' }).weak, true, 'the headline names a different company than lastCompanyName');
-  assert.equal(only({ ...b, headline: 'Engineering leader' }).weak, undefined, 'a headline with no company says nothing');
+  for (const t of ['Field CTO', 'Solutions Architect', 'Head of Sales', 'Account Executive']) assert.equal(only({ ...b, lastCompanyName: 'Vercel', headline: 'x at Vercel', lastJobTitle: t }).weak, undefined, t);
+  assert.equal(only({ ...b, lastCompanyName: 'Vercel', headline: 'Director of Engineering at Netlify' }).weak, undefined, 'a headline is data');
+  assert.equal(only({ ...b, lastCompanyName: '', lastCompanyWebsite: '' }).weak, true, 'nothing confirms the company: weak');
+  assert.equal(people.SALESY, undefined);
+  assert.equal(people.inPlace, undefined);
   // the company website is a full URL with a path: only its host is compared
   const withSite = people.adapter(res, { jobKey: 'k', website: 'vercel.com' });
   assert.equal(withSite.contacts.length, 2);
-  assert.ok(withSite.contacts.every((c) => c.weak === true) === true, 'A (title) and B (headline) are weak for their own reasons');
   assert.equal(people.adapter({ success: true, total: 1, leads: [{ ...b, lastCompanyWebsite: 'https://other.example/contact/sales' }] }, { jobKey: 'k', website: 'vercel.com' }).contacts.length, 0, 'another host: another company, never recorded');
   // a lead is matched through the company's LinkedIn page when a lookup gave it, whatever the name says
   const li = people.adapter({ success: true, total: 1, leads: [{ ...b, lastCompanyName: 'Vercel Inc.', lastCompanyUrl: 'https://www.linkedin.com/company/vercel/' }] }, { jobKey: 'k', names: ['Somebody Else'], linkedinUrl: 'https://www.linkedin.com/company/vercel' });
   assert.equal(li.contacts.length, 1);
-  assert.equal(li.contacts[0].weak, true, 'still weak for the headline');
-  // the place filter keeps its drop and counts it
+  // a city filters the search itself; each contact keeps the place its record names
   const inNy = people.adapter(res, { jobKey: 'k', names: ['Vercel'], city: 'New York' });
-  assert.deepEqual([inNy.contacts.map((c) => c.name), inNy.found, inNy.outside, inNy.city], [['Person B'], 2, 1, 'New York']);
+  assert.deepEqual([inNy.contacts.length, inNy.found, inNy.city], [2, 2, 'New York']);
+  assert.ok(inNy.contacts.every((c) => c.place));
 });
 
 test('a person from another company is never recorded when nothing confirms the company', () => {
