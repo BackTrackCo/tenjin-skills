@@ -75,7 +75,7 @@ test('a fit round: one company list, people at each company, a lead per person w
   assert.equal(s.people['linkedin:pat-lee-123'].domain, 'acme-robotics.example');
   assert.equal(s.people['linkedin:pat-lee-123'].location, 'Toronto, Ontario, Canada');
   assert.equal(s.people['linkedin:sam-ito-9'].location, 'Berlin, Germany');
-  assert.equal(s.people['linkedin:sam-ito-9'].country, null, 'the person\'s own place goes to the writer; the company\'s CA does not stand in for it');
+  assert.equal(s.people['linkedin:sam-ito-9'].country, null, 'the company\'s CA never stands in for the person\'s country');
   assert.equal(s.leads['fit:acme-robotics.example:sam-ito-9'].text, '');
   assert.equal(s.leads['fit:acme-robotics.example:sam-ito-9'].postsRead, true);
   assert.deepEqual(f.calls().filter((x) => x.query).map((x) => x.query.split(' ').slice(0, 3).join(' ')), ['List companies in', 'Find people with', 'Find people with', 'Read the recent', 'Read the recent']);
