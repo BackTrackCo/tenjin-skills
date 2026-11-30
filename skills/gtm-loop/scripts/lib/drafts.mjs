@@ -234,18 +234,14 @@ export const parked = (state) => Object.values(state.leads).filter((l) => l.stat
 export const approvedReplies = (state) => Object.values(state.leads).filter((l) => l.status === 'picked' && l.pick && l.pick.by === 'file' && l.pick.channel !== 'email');
 
 // ---- skip reasons and rule proposals ---------------------------------------------------------------------------------
-// Skip reasons stay as counts in state and never enter a prompt directly. Once the same kind of reason repeats
-// SKIP_RULE_THRESHOLD times for an offer, code proposes ONE rule in plain words; the rule is saved only on the
-// person's explicit yes through `G rules add` (Gate 10).
+// Skip reasons stay as counts in state and never enter a prompt directly. Once the same reason (the same text, case and punctuation
+// aside) repeats SKIP_RULE_THRESHOLD times for an offer, code proposes ONE rule in the person's own words: a `note` that review
+// reads, because which leads are "like this" is review's judgment, not a word match. It is saved only on the person's explicit yes
+// through `G rules add` (Gate 10).
 export const SKIP_RULE_THRESHOLD = 3;
 export function skipReasonKey(raw) {
-  const first = String(raw || '').split(/[,;]/)[0].toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (first.length < 2) return null;
-  const words = first.split(' ');
-  const last = words[words.length - 1];
-  if (last.length > 4 && last.endsWith('ies')) words[words.length - 1] = `${last.slice(0, -3)}y`;
-  else if (last.length > 3 && last.endsWith('s') && !/(ss|us|is)$/.test(last)) words[words.length - 1] = last.slice(0, -1);
-  return words.join(' ').slice(0, 60);
+  const key = String(raw || '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return key ? key.slice(0, 160) : null;
 }
 
 export function recordSkipReason(state, lead, reason, now = Date.now()) {
@@ -270,21 +266,22 @@ export function skipRuleProposals(state, profile = {}, overlay = { rules: [] }) 
     if (!entry || entry.count < SKIP_RULE_THRESHOLD || entry.dismissedAt || entry.ruleId) continue;
     const covered = rules.some((r) => {
       if (r.offerId && r.offerId !== entry.offerId) return false;
-      if (r.effect === 'exclude_term' && skipReasonKey(r.value) === entry.key) return true;
+      if (['exclude_term', 'note'].includes(r.effect) && skipReasonKey(r.value) === entry.key) return true;
       if (r.effect === 'note' && String(r.words || '').toLowerCase().includes(entry.key)) return true;
       return false;
     });
     if (covered) continue;
     const offer = offers.find((o) => o.id === entry.offerId) || { id: entry.offerId, name: entry.offerId };
     const offerName = offer.name || entry.offerId;
+    const said = entry.sample.replace(/["`$\\]/g, '');
     out.push({
       id: entry.id,
       offerId: entry.offerId,
       offerName,
       key: entry.key,
       count: entry.count,
-      question: `Skip ${entry.key} leads for ${offerName}?`,
-      suggestedRule: { effect: 'exclude_term', value: entry.key, offerId: entry.offerId, words: `Skip ${entry.key} leads for ${offerName}` },
+      question: `Tell review to skip leads for ${offerName} like this: ${said}?`,
+      suggestedRule: { effect: 'note', value: entry.key, offerId: entry.offerId, words: `Skip leads for ${offerName} like this: ${said}` },
     });
   }
   return out.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
@@ -297,7 +294,7 @@ export function markSkipRuleAdopted(state, rule) {
   for (const entry of Object.values(state.skipReasons)) {
     if (!entry || entry.ruleId) continue;
     if (rule.offerId && rule.offerId !== entry.offerId) continue;
-    if ((rk && rk === entry.key) || (rule.effect === 'note' && String(rule.words || '').toLowerCase().includes(entry.key))) {
+    if ((rk && rk === entry.key && ['exclude_term', 'note'].includes(rule.effect)) || (rule.effect === 'note' && String(rule.words || '').toLowerCase().includes(entry.key))) {
       entry.ruleId = rule.id;
       n++;
     }

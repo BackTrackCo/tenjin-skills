@@ -119,7 +119,7 @@ export function emailQuestion({ cand, via }) {
 export function skipRuleQuestion(proposal) {
   return {
     questions: [q('Rule', `${proposal.question} You skipped ${proposal.count} leads with that reason.`, [
-      { label: 'Yes, add rule (Recommended)', description: `Save one rule to skip ${proposal.key} leads for ${proposal.offerName} in future rounds.` },
+      { label: 'Yes, add rule (Recommended)', description: `Review skips leads like this for ${proposal.offerName} from the next round.` },
       { label: 'No, keep scoring normally', description: 'Dismiss this suggestion and do not ask about it again.' },
     ])],
   };

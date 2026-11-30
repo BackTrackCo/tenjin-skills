@@ -70,42 +70,46 @@ function markSkip(file, leadKey, reason) {
   fs.writeFileSync(file, t.slice(0, i) + next);
 }
 
-test('skip reasons count per offer, propose one rule at 3 skips, save only on explicit G rules add, and pass that rule to review', () => {
+test('the same skip reason 3 times for an offer proposes one review note in the person\'s words, saved only on G rules add, and passed to review', () => {
   reset();
   const { file, keys } = seedDraftLeads(4, 'gtm');
 
-  // 1st and 2nd skips: count increments, no proposal yet, no rule added automatically.
-  markSkip(file, keys[0], 'agency, not a founder');
-  markSkip(file, keys[1], 'agencies, wrong ICP');
+  // 1st and 2nd skips: count increments, no proposal yet, no rule added automatically. A different reason is its own count.
+  markSkip(file, keys[0], 'Agency, not a founder');
+  markSkip(file, keys[1], 'agency not a founder');
+  markSkip(file, keys[3], 'agencies, wrong ICP');
   const sync1 = store.updateState((s) => dr.syncDrafts(s, profile, NOW));
-  assert.equal(sync1.synced, 2);
-  assert.equal(store.loadState().skipReasons['gtm|agency'].count, 2);
+  assert.equal(sync1.synced, 3);
+  assert.equal(store.loadState().skipReasons['gtm|agency not a founder'].count, 2);
+  assert.equal(store.loadState().skipReasons['gtm|agencies wrong icp'].count, 1, 'no stemming: another reason is not grouped');
   assert.deepEqual(dr.skipRuleProposals(store.loadState(), profile, ov.loadOverlay()), []);
   assert.deepEqual(ov.loadOverlay().rules, [], 'Gate 10: never adds a rule by itself');
 
-  // 3rd skip with the same kind of reason: one proposal surfaces in work, report and G ask rule.
-  markSkip(file, keys[2], 'Agency');
+  // 3rd skip with the same reason (case and punctuation aside): one proposal surfaces in work, report and G ask rule.
+  markSkip(file, keys[2], 'AGENCY: not a founder');
   const sync2 = store.updateState((s) => dr.syncDrafts(s, profile, NOW));
   assert.equal(sync2.synced, 1);
-  assert.equal(store.loadState().skipReasons['gtm|agency'].count, 3);
-  assert.match(fs.readFileSync(file, 'utf8'), /Outcome: skipped \(Agency\): the lead is left\./);
+  assert.equal(store.loadState().skipReasons['gtm|agency not a founder'].count, 3);
+  assert.match(fs.readFileSync(file, 'utf8'), /Outcome: skipped \(AGENCY: not a founder\): the lead is left\./);
 
   const items = wk.itemsOf(store.loadState(), profile, ov.loadOverlay(), NOW);
   const ruleItem = items.find((i) => i.reason === 'rule_due');
   assert.ok(ruleItem, 'rule_due surfaced');
   assert.equal(ruleItem.waitsForPerson, true, 'waits for the person; never wakes unattended');
-  assert.equal(ruleItem.proposal.question, 'Skip agency leads for LoopA?');
+  assert.equal(ruleItem.proposal.question, 'Tell review to skip leads for LoopA like this: AGENCY: not a founder?');
+  assert.deepEqual(ruleItem.proposal.suggestedRule, { effect: 'note', value: 'agency not a founder', offerId: 'gtm', words: 'Skip leads for LoopA like this: AGENCY: not a founder' });
   assert.match(wk.notifyLine(items, ov.loadOverlay()), /rule suggestion from repeated skips/);
-  assert.match(rep.report(store.loadState(), profile, NOW, ov.loadOverlay()).text, /Rule suggestion: Skip agency leads for LoopA\? \(skipped 3 times; G ask rule\)\./);
+  assert.match(rep.report(store.loadState(), profile, NOW, ov.loadOverlay()).text, /Rule suggestion: Tell review to skip leads for LoopA like this: AGENCY: not a founder\? \(skipped 3 times; G ask rule\)\./);
 
   const ask = G('ask', 'rule');
   assert.equal(ask.code, 0, ask.stdout);
   assert.equal(ask.json.questions[0].header, 'Rule');
-  assert.match(ask.json.questions[0].question, /Skip agency leads for LoopA\?/);
+  assert.match(ask.json.questions[0].question, /skip leads for LoopA like this: AGENCY: not a founder\?/);
+  assert.match(ask.json.next, /--effect note --value "agency not a founder"/);
   assert.deepEqual(ov.loadOverlay().rules, [], 'still no rule until person approves');
 
   // Person approves via existing G rules add path (Gate 10).
-  const added = G('rules', 'add', '--effect', 'exclude_term', '--value', 'agency', '--offer', 'gtm', '--words', 'Skip agency leads for LoopA');
+  const added = G('rules', 'add', '--effect', 'note', '--value', 'agency not a founder', '--offer', 'gtm', '--words', 'Skip leads for LoopA like this: AGENCY: not a founder');
   assert.equal(added.code, 0, added.stdout);
   assert.equal(added.json.rule.offerId, 'gtm');
   assert.deepEqual(dr.skipRuleProposals(store.loadState(), profile, ov.loadOverlay()), [], 'proposal cleared after adoption');
@@ -120,17 +124,14 @@ test('skip reasons count per offer, propose one rule at 3 skips, save only on ex
   const allLeads = handout.batches.flatMap((b) => b.leads);
   const gtmLead = allLeads.find((l) => l.offer.id === 'gtm');
   const otherLead = allLeads.find((l) => l.offer.id === 'other');
-  assert.deepEqual(gtmLead.rules, [{ effect: 'exclude_term', value: 'agency', words: 'Skip agency leads for LoopA' }]);
+  assert.deepEqual(gtmLead.rules, [{ effect: 'note', value: 'agency not a founder', words: 'Skip leads for LoopA like this: AGENCY: not a founder' }]);
   assert.equal(otherLead.rules, undefined, 'offer-scoped rule does not leak to other offers');
   assert.doesNotMatch(JSON.stringify(handout), /skipReasons|wrong ICP/, 'raw skip history never enters review prompt');
 
-  // Code filter honors offer-scoped exclude_term too.
+  // A note is review's to apply: code drops nothing on it.
   const s = store.emptyState();
-  const dropped = dd.addPosts(s, [{ url: 'https://x.com/ag/status/1900000000000000203', author: 'ag', source: 'x', text: 'Our agency is looking for how to find customers?' }], { offerId: 'gtm', overlay: ov.loadOverlay() });
-  assert.equal(dropped.added.length, 0);
-  assert.match(dropped.dropped[0].reason, /^rule:exclude_term:/);
-  const keptOther = dd.addPosts(s, [{ url: 'https://x.com/ag2/status/1900000000000000204', author: 'ag2', source: 'x', text: 'Our agency needs an uptime alert tool, any ideas?' }], { offerId: 'other', overlay: ov.loadOverlay() });
-  assert.equal(keptOther.added.length, 1);
+  const kept = dd.addPosts(s, [{ url: 'https://x.com/ag/status/1900000000000000203', author: 'ag', source: 'x', text: 'I left my agency, not a founder yet: how do I find customers?' }], { offerId: 'gtm', overlay: ov.loadOverlay() });
+  assert.equal(kept.added.length, 1);
 
   // Dismissing a proposal hides it without adding any rule.
   store.updateState((st) => {
