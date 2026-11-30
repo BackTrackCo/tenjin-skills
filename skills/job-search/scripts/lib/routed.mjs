@@ -292,7 +292,7 @@ export async function routeContacts({ keys, profile, fetch, client = new RouterC
 // "Also worked at" hints for the companies the skill plans to apply to: for each past employer of the person, a company lookup (its
 // employee range, cached across targets and runs), then one people search for people now at the target who also worked there. A small
 // past employer (50 or fewer) gives a hint with no further check; a big one needs one profile read for each candidate, and a hint only
-// when the dates overlap and a team word is shared (code does both). Never read connections; never contact anyone: every hint is a contact marked "also worked at".
+// when the dates overlap, with both titles for the model and the person to judge. Never read connections; never contact anyone: every hint is a contact marked "also worked at".
 const COMPANY_SIZE_TTL = 30 * 86400000;
 export async function routeWarmPaths({ profile, client = new RouterClient(), now = Date.now(), state = loadState() }) {
   const history = profile.resumeHistory || profile.history || [];
@@ -329,7 +329,7 @@ export async function routeWarmPaths({ profile, client = new RouterClient(), now
           profileReads.set(c.sourceUrl, pr.ok ? pr.ingest.history || [] : []);
         }
         const m = bigEmployerMatch(history, profileReads.get(c.sourceUrl), past, now);
-        if (m) found.push({ name: c.name, title: c.title, url: c.sourceUrl, pastCompany: past, basis: `same team (${m.team}) and overlapping dates` });
+        if (m) found.push({ name: c.name, title: c.title, url: c.sourceUrl, pastCompany: past, basis: `overlapping dates; there as ${m.theirTitle}, you as ${m.yourTitle}` });
       }
       log.push({ company: target.company, past, ok: true, small, hints: found.length });
     }

@@ -265,13 +265,14 @@ test('only a small past employer gives a hint without the checks; the ranges are
   for (const big of ['51-200', '201-500', '501-1K', '1K-5K', '10K+', '', null]) assert.equal(warm.isSmall(big), false, String(big));
 });
 
-test('a big-employer hint needs both an overlap and a shared team word; a generic word alone is no match; no titles or dates means no hint', () => {
+test('a big-employer hint needs overlapping dates and both titles, which it carries for the judgment; no titles or dates means no hint', () => {
   const me = [{ company: 'Placeholder Labs', title: 'Payments Engineer', start: '2018-06', end: '2021-02' }];
   const cand = (over) => [{ company: 'Placeholder Labs', title: 'Senior Payments Engineer', start: '2019-01', end: '2022-01', ...over }];
-  assert.deepEqual(warm.bigEmployerMatch(me, cand(), 'Placeholder Labs', NOW).team, 'payments');
-  assert.equal(warm.bigEmployerMatch(me, cand({ start: '2021-06', end: '2023-01' }), 'Placeholder Labs', NOW), null, 'same team, no overlap');
-  assert.equal(warm.bigEmployerMatch(me, cand({ title: 'Staff Software Engineer' }), 'Placeholder Labs', NOW), null, 'overlap, generic words only');
-  assert.equal(warm.sharedTeamWord('Senior Software Engineer', 'Engineering Manager'), null);
+  assert.deepEqual(warm.bigEmployerMatch(me, cand(), 'Placeholder Labs', NOW), { theirTitle: 'Senior Payments Engineer', yourTitle: 'Payments Engineer', overlapWith: { start: '2019-01', end: '2022-01' } });
+  assert.equal(warm.bigEmployerMatch(me, cand({ start: '2021-06', end: '2023-01' }), 'Placeholder Labs', NOW), null, 'no overlap');
+  assert.equal(warm.bigEmployerMatch(me, cand({ title: 'Staff Software Engineer' }), 'Placeholder Labs', NOW).theirTitle, 'Staff Software Engineer', 'no title-word test in code');
+  assert.equal(warm.GENERIC, undefined);
+  assert.equal(warm.sharedTeamWord, undefined);
   assert.equal(warm.bigEmployerMatch(me, cand({ title: '' }), 'Placeholder Labs', NOW), null, 'no title');
   assert.equal(warm.bigEmployerMatch(me, cand({ start: null }), 'Placeholder Labs', NOW), null, 'no dates');
   assert.equal(warm.bigEmployerMatch([{ company: 'Placeholder Labs', title: 'Payments Engineer' }], cand(), 'Placeholder Labs', NOW), null, 'the person\'s own dates are missing');
@@ -318,7 +319,7 @@ test('small past employer: each person now at the target who also worked there i
   assert.deepEqual(hints.map((h) => [h.name, h.pastCompany, h.basis]), [['alex Sample', 'Placeholder Labs', 'small employer'], ['sam Sample', 'Placeholder Labs', 'small employer']]);
 });
 
-test('big past employer: one profile read per candidate, and only the overlap plus the team word makes a hint', async () => {
+test('big past employer: one profile read per candidate, and an overlap makes a hint that names both titles', async () => {
   reset([job(21, 'Target Placeholder')]);
   const f = fakeRouter({
     employees: '1K-5K',
@@ -328,8 +329,9 @@ test('big past employer: one profile read per candidate, and only the overlap pl
   await routed.routeWarmPaths({ profile: prof({ resumeHistory: history }), client: f.client, now: NOW });
   assert.deepEqual(f.reads.sort(), ['alex', 'kim', 'sam'], 'one read for each candidate');
   const hints = store.loadState().alsoWorked['target placeholder'].hints;
-  assert.deepEqual(hints.map((h) => h.name), ['alex Sample']);
-  assert.match(hints[0].basis, /same team \(payments\) and overlapping dates/);
+  assert.deepEqual(hints.map((h) => h.name), ['alex Sample', 'sam Sample'], 'kim\'s dates do not overlap');
+  assert.equal(hints[0].basis, 'overlapping dates; there as Senior Payments Engineer, you as Payments Engineer');
+  assert.equal(hints[1].basis, 'overlapping dates; there as Software Engineer, you as Payments Engineer');
   // no titles or dates of the person's own: no hint, and no call is made at all
   const g = fakeRouter({ employees: '1K-5K', leads: [lead('alex')], histories: {} });
   const none = await routed.routeWarmPaths({ profile: prof({}), client: g.client, now: NOW });
