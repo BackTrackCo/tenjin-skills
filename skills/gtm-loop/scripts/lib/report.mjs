@@ -60,7 +60,7 @@ export function report(state, profile = {}, now = Date.now(), overlay = null, { 
   }
   // Code builds no query: a source with no active query for an offer is not searched until the model writes one.
   const none = [];
-  for (const o of offersOf(profile)) for (const src of ['x', 'reddit', 'linkedin', 'web', 'hn']) if (o.phrases.length && (!profile.sources || profile.sources.includes(src)) && !set.some((q) => q.offerId === o.id && q.source === src && q.status === 'active')) none.push(`${o.id} ${src}`);
+  for (const o of offersOf(profile)) for (const src of ['x', 'reddit', 'linkedin', 'web', 'hn']) if (o.phrases.length && (!profile.sources || profile.sources.includes(src)) && (src !== 'reddit' || o.subreddits.length) && !set.some((q) => q.offerId === o.id && q.source === src && q.status === 'active')) none.push(`${o.id} ${src}`);
   if (none.length) lines.push(`Not searched, no query yet: ${none.join(', ')}. The model writes one at its next queries step.`);
   const drops = Object.entries(state.dropTally || {}).map(([k, n]) => `${k.replace(/_/g, ' ')} ${n}`);
   if (drops.length) lines.push(`Dropped before review by code filters, all time: ${drops.join(', ')}.`);
