@@ -166,6 +166,8 @@ export function contactProblem(state, personKey, { followUp = null, now = Date.n
 
 // ---- leads ----------------------------------------------------------------------------------------------------------
 const POST_TEXT = 1000;
+// Two posts are one when their text is the same once links, handles, case and punctuation are out. A short text is never matched:
+// two people can write the same few words, and a false match would drop one of them silently.
 export function textNorm(text) {
   return String(text || '')
     .toLowerCase()
@@ -179,15 +181,6 @@ export function textFingerprint(text) {
   const n = textNorm(text);
   if (n.length < 40 || n.split(' ').length < 7) return null;
   return sha(`text:${n}`).slice(0, 16);
-}
-export function isCrossPostText(aText, bText) {
-  const a = textNorm(aText);
-  const b = textNorm(bText);
-  if (a.length < 40 || b.length < 40) return false;
-  if (a.split(' ').length < 7 || b.split(' ').length < 7) return false;
-  if (a === b) return true;
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  return short.length >= 60 && long.includes(short);
 }
 export const excludedBy = (rules, lead, person) => {
   const text = lower(`${lead.text} ${lead.author}`);
@@ -216,9 +209,9 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
   const iso = new Date(now).toISOString();
   const findDuplicate = (key, postText) => {
     if (state.leads[key]) return state.leads[key];
-    const fp = textFingerprint(postText);
+    const fp = textFingerprint(String(postText || '').slice(0, POST_TEXT));
     if (!fp) return null;
-    return Object.values(state.leads).find((l) => l && l.kind === 'post' && ((l.textFp && l.textFp === fp) || isCrossPostText(l.text, postText))) || null;
+    return Object.values(state.leads).find((l) => l && l.kind === 'post' && (l.textFp || textFingerprint(l.text)) === fp) || null;
   };
   for (const post of posts) {
     const key = normalizeUrl(post.url);
