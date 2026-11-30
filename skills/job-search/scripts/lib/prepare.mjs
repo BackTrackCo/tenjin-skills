@@ -26,6 +26,9 @@ export function checkJobSheet(job, live = null, profile = {}) {
     // read-back that failed) stays until the person or `J unpark` lifts it.
     if (!job.parked || job.parked.reasons.every((x) => SHEET_HOLDS.includes(x))) unpark(job);
     if (job.status === 'prepared') job.status = 'apply_ready';
+  } else if ((job.sheet.unmapped || []).length && job.status === 'shortlisted') {
+    // Fields nobody has mapped yet: the job waits for the round's writer call, never a hold that would keep that call away.
+    job.needsWriting = true;
   } else {
     // What the person answers: a fact, an acknowledgment, or a question code asks as it stands (a choice, a field nobody mapped).
     const facts = job.sheet.unanswered.filter((u) => u.factKey || u.ack || u.ask).map((u) => u.factKey || (u.ack ? `ack:${u.ack}` : u.label));

@@ -88,6 +88,10 @@ test('prepare: a sheet with unmapped fields waits for the round\'s writer, which
   const r = await prep.prepareInCode({ fetch: null, profile });
   assert.deepEqual(r.needsWriting, [j.key]);
   assert.deepEqual(work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.filter((i) => i.key === j.key).map((i) => i.reason), ['prepare_due']);
+  // a sheet check before the writer ran keeps the job waiting for it, never held
+  J('sheet', 'check', j.key);
+  assert.equal(store.loadState().jobs[j.key].parked, null);
+  assert.equal(store.loadState().jobs[j.key].needsWriting, true);
   const req = J('write-prompt', '--round').json;
   assert.match(req.prompt, /"map":\[/);
   assert.match(req.prompt, /"heardFrom":"Greenhouse job board"/);
