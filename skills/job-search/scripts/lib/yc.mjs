@@ -4,6 +4,7 @@ import { planIngest, persistIngest } from './ingest.mjs';
 import { loadOverlay } from './overlay.mjs';
 import { loadState, updateState } from './store.mjs';
 import { INTERVAL_MS, frequencyOf } from './schedule.mjs';
+import { YC_ROLES } from './profile.mjs';
 
 // The public Y Combinator job pages, read in code for discovery only, logged out, through guardedFetch and nothing else:
 // the role page (and its place page) and the company page. The paths were checked against YC's robots.txt when they were chosen
@@ -16,22 +17,11 @@ export const DEFAULT_YC_BUDGET_MS = 90_000;
 const SAVE_EVERY = 20;
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The role words of the profile mapped to YC's role pages. No fit: no YC read.
-const ROLE_RULES = [
-  [/scientist|research|machine learning|\bml\b/, 'science'],
-  [/design|\bux\b|\bui\b/, 'designer'],
-  [/product manag|product owner|\bpm\b/, 'product-manager'],
-  [/recruit|talent|\bhr\b|people ops/, 'recruiting-hr'],
-  [/sales|account exec|business development|\bsdr\b|\bbdr\b/, 'sales-manager'],
-  [/marketing|growth|content|seo/, 'marketing'],
-  [/support|customer success|customer service/, 'support'],
-  [/operations|\bops\b|chief of staff/, 'operations'],
-  [/engineer|developer|software|programmer|devops|\bsre\b|full.?stack|backend|frontend/, 'software-engineer'],
-];
+// YC's role pages, by their own slugs. Which one fits the person's role is the model's call at setup (`search.ycRole`); code checks
+// only that it is one of these. No page named, or "none": no YC read.
 export function ycRoleSlug(profile) {
-  const role = String((profile.search || {}).role || '').toLowerCase();
-  const hit = ROLE_RULES.find(([re]) => re.test(role));
-  return hit ? hit[1] : null;
+  const r = (profile.search || {}).ycRole;
+  return YC_ROLES.includes(r) ? r : null;
 }
 
 const decode = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -73,19 +63,13 @@ export function companyWebsite(html, name = null) {
   return c.website;
 }
 
-// The place: a YC place page for the person's city when it lists one, else the role page filtered by the posting's own text.
+// The place: a YC place page whose name is the person's city, word for word, when it lists one; else the whole role page, and review
+// judges each posting's place.
 export function placeSlug(places, profile) {
   const s = profile.search || {};
   const city = String(s.place || '').split(',')[0].trim().toLowerCase();
   if (city) return (places.find((p) => p.name.toLowerCase() === city) || {}).slug || null;
   return profile.remote ? (places.find((p) => p.slug === 'remote') || {}).slug || null : null;
-}
-export function keepPlace(location, profile) {
-  const s = profile.search || {};
-  const city = String(s.place || '').split(',')[0].trim().toLowerCase();
-  const loc = String(location || '').toLowerCase();
-  if (!city) return true;
-  return loc.includes(city) || (profile.remote !== false && /\bremote\b/.test(loc));
 }
 
 export function toPosting(j, website) {
@@ -143,7 +127,7 @@ export async function runYc({ fetch, profile, state = loadState(), sleep = sleep
     if (l2) listing = l2;
     else skip(`yc: ${pp} skipped (${p2.ok ? 'the page changed shape' : p2.reason}); the role page is used`);
   }
-  const fresh = listing.postings.filter((j) => (ps || keepPlace(j.location, profile)) && !done.has(j.url));
+  const fresh = listing.postings.filter((j) => !done.has(j.url));
   const q = profile.search || {};
   const run = ingestImpl || (async (postings) => {
     const prev = loadState().routed;

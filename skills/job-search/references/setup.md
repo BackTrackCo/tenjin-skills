@@ -10,7 +10,7 @@ Setup asks only what it needs now; the rest comes when it matters. `J tenjin` se
    - `J resume set --text` (text on stdin).
    - **LinkedIn profile link:** never fetch or open it. With Tenjin, code reads it via the router (`linkedin_profile`); without Tenjin, it is a hint moment and you ask for a PDF export (LinkedIn: More -> Save to PDF) or text. If the read returns job titles and dates (`roleHint`), take role/role words from it (`search.sources`: `linkedin`), confirm the role with a choice question, and keep titles/dates for warm-path checks; employers-only reads stay thin.
    - **Uploads staging:** a resume file is copied into `~/.tenjin-skills/job-search/uploads/` (0700). Before each upload, `J uploads stage <key>` copies it to `.job-search-upload/<name>` in the working folder (`CLAUDE_PROJECT_DIR` or cwd) and `J uploads unstage <key>` deletes copy and folder right after, on success or failure. An unwritable folder fills without the file and notes it once in the report. A text-only resume holds forms needing a file as `needs_resume_file`.
-2. **Read search fields from the resume** (never an open question): role, role words (synonyms and levels), place (exact city if given) and remote (only if stated). Save with `J profile set` (`search.sources`: `resume`). Only if genuinely ambiguous (two tracks, no recent role), ask one choice: `J ask resume --json '{"header","question","guess","next"}'` with the guess first as `"(from your resume)"`.
+2. **Read search fields from the resume** (never an open question): role, role words (synonyms and levels), place (exact city if given), remote (only if stated), and `ycRole`, the Y Combinator role page that fits the role (`software-engineer`, `science`, `designer`, `product-manager`, `recruiting-hr`, `sales-manager`, `marketing`, `support`, `operations`, or `none`; `J yc` reads only the page you name). Save with `J profile set` (`search.sources`: `resume`). Only if genuinely ambiguous (two tracks, no recent role), ask one choice: `J ask resume --json '{"header","question","guess","next"}'` with the guess first as `"(from your resume)"`.
 3. **One question-tool call** (`J ask start`, mark "Four quick choices" done after `J start record`):
    - **Apply mode:** `"Ask me each time (Recommended)"` (default), `"Auto apply"` (follows up with `J ask auto`: approve new answers vs fully auto), `"Fill only, I submit"`, or `"Just open the pages"`. With Chrome off (`J chrome set off`), options needing Chrome carry a note.
    - **Frequency:** `daily`, `twice_daily` or `weekly`.
@@ -34,7 +34,7 @@ Setup asks only what it needs now; the rest comes when it matters. `J tenjin` se
 - `places` (string[]), `remote`, `includeOld`, `updates`, `hn`, `yc` (booleans)
 - `frequency` (`daily`|`twice_daily`|`weekly`), `freelance` (`off`|`also`|`only`), `windowDays` (> 0), `sweepHour` (0 to 23)
 - `watch` (`[{"url"}]`), `apply` (`{"where": "employer"|"site"|"ask", "source": "person"}`)
-- `search` (`{"role","place","remote","roleWords","variants","sources"}` with source `resume`|`linkedin`|`person`)
+- `search` (`{"role","place","remote","roleWords","variants","ycRole","sources"}` with source `resume`|`linkedin`|`person`)
 - `facts` (string/number/boolean map), `eeoText` (person's own words; legacy `eeo` is refused until cleared via `J profile set '{"eeo": null}'`), `unattended` (`roles`, `places`, `excludeCompanies`, `excludeLevels`, `hosts` string[]; `minPay`, `minScore` numbers)
 
 ## Other setup notes

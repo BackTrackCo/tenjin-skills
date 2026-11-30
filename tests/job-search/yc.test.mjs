@@ -9,6 +9,7 @@ const home = tmpHome();
 const S = '../../skills/job-search/scripts/lib';
 const store = await import(`${S}/store.mjs`);
 const net = await import(`${S}/net.mjs`);
+const prof = await import('../../skills/job-search/scripts/lib/profile.mjs');
 const yc = await import(`${S}/yc.mjs`);
 const plat = await import(`${S}/platforms.mjs`);
 const report = await import(`${S}/report.mjs`);
@@ -24,7 +25,7 @@ const SITES = { '/companies/karat-financial': ['Karat Financial', 'https://www.k
 const ROBOTS = rd('robots.txt');
 const O = 'https://www.ycombinator.com';
 const NOW = Date.parse('2026-11-25T12:00:00Z');
-const profile = { search: { role: 'software engineer', place: 'San Francisco, CA' }, remote: true };
+const profile = { search: { role: 'software engineer', place: 'San Francisco, CA', ycRole: 'software-engineer' }, remote: true };
 const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState()); });
 const page = (text, status = 200) => ({ ok: status < 400, status, text: async () => text, json: async () => ({}) });
 const GHMED = { jobs: [{ id: 5, title: 'Software Engineer', company_name: 'Medplum', location: { name: 'San Francisco, California' }, first_published: '2026-11-20T00:00:00Z', content: '' }] };
@@ -86,17 +87,17 @@ test('the recorded role page parses from data-page; a page that changed shape do
   assert.doesNotMatch(ROLE, /hiringManager&quot;: &quot;/, 'no hiring manager name is recorded');
 });
 
-test('the role and the place map to YC slugs in code; no fit reads nothing', () => {
-  assert.equal(yc.ycRoleSlug({ search: { role: 'Senior Software Engineer' } }), 'software-engineer');
-  assert.equal(yc.ycRoleSlug({ search: { role: 'Product Designer' } }), 'designer');
-  assert.equal(yc.ycRoleSlug({ search: { role: 'Account Executive' } }), 'sales-manager');
-  assert.equal(yc.ycRoleSlug({ search: { role: 'Pastry chef' } }), null);
+test('the YC role page is the one the model named at setup, checked against YC\'s own list; none or no page reads nothing', () => {
+  assert.equal(yc.ycRoleSlug({ search: { role: 'Senior Software Engineer', ycRole: 'software-engineer' } }), 'software-engineer');
+  assert.equal(yc.ycRoleSlug({ search: { role: 'Account Executive', ycRole: 'sales-manager' } }), 'sales-manager');
+  assert.equal(yc.ycRoleSlug({ search: { role: 'Senior Software Engineer' } }), null, 'no word list guesses the page');
+  assert.equal(yc.ycRoleSlug({ search: { role: 'Pastry chef', ycRole: 'none' } }), null);
+  assert.equal(yc.ycRoleSlug({ search: { role: 'x', ycRole: 'chef' } }), null);
+  assert.deepEqual(prof.validateProfile({ search: { role: 'x', ycRole: 'chef' } }).length, 1, 'the profile refuses a page YC does not have');
   const places = yc.parseListing(ROLE).places;
   assert.equal(yc.placeSlug(places, { search: { place: 'San Francisco, CA' } }), 'san-francisco');
-  assert.equal(yc.placeSlug(places, { search: { place: 'Berlin' } }), null, 'no slug: the role page, filtered by the posting text');
-  assert.equal(yc.keepPlace('Remote', { search: { place: 'Berlin' }, remote: true }), true);
-  assert.equal(yc.keepPlace('New York City', { search: { place: 'Berlin' }, remote: true }), false);
-  assert.equal(yc.keepPlace('Berlin, Germany', { search: { place: 'Berlin' }, remote: false }), true);
+  assert.equal(yc.placeSlug(places, { search: { place: 'Berlin' } }), null, 'no place page: the whole role page goes to review');
+  assert.equal(yc.keepPlace, undefined, 'no place text filter');
 });
 
 // robots.txt is never fetched at run time. The curated paths were checked against the recorded copy, and this test keeps it so:

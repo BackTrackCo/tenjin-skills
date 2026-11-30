@@ -1,4 +1,6 @@
 // The shape of profile.json, checked when it is set, so a bad shape never reaches the sweep.
+// YC's role pages, by their own slugs: `search.ycRole` names the one the model judged fits the role, or none.
+export const YC_ROLES = ['software-engineer', 'science', 'designer', 'product-manager', 'recruiting-hr', 'sales-manager', 'marketing', 'support', 'operations'];
 const isStr = (v) => typeof v === 'string';
 const strList = (v) => Array.isArray(v) && v.every(isStr);
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -54,6 +56,7 @@ export function validateProfile(p) {
       if (s.roleWords !== undefined) need(strList(s.roleWords), 'search.roleWords must be a list of strings');
       if (s.sources !== undefined) need(s.sources && typeof s.sources === 'object' && Object.values(s.sources).every(isStr), 'search.sources must say where each value came from (resume, linkedin or person)');
       if (s.variants !== undefined) need(strList(s.variants), 'search.variants must be a list of strings (role-word variants: a synonym or a level)');
+      if (s.ycRole !== undefined) need([...YC_ROLES, 'none'].includes(s.ycRole), `search.ycRole must be one of ${YC_ROLES.join(', ')} or none`);
     }
   }
   if (has('facts')) need(p.facts && typeof p.facts === 'object' && !Array.isArray(p.facts) && Object.values(p.facts).every((v) => ['string', 'number', 'boolean'].includes(typeof v)), 'facts must be an object of text, number or true/false values');
