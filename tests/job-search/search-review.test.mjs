@@ -184,12 +184,10 @@ test('27: Hacker News sends every non-empty top-level comment to review (no word
   assert.deepEqual(r.kept.map((p) => p.url), ['hn:1', 'hn:2'], 'every non-empty top-level comment reaches review');
 });
 
-test('28: role title matching is deleted from verify.mjs; hasWord remains for writing specificity checks', () => {
+test('28: role title matching and the word helper are deleted from verify.mjs', () => {
   assert.equal(verify.titleMatchesRole, undefined, 'role word list is deleted');
   assert.equal(verify.roleWords, undefined, 'roleWords helper is deleted');
-  assert.equal(verify.hasWord('Software Engineer, Platform', 'engineer'), true);
-  assert.equal(verify.hasWord('Director, Engineering', 'engineer'), false);
-  assert.equal(verify.hasWord('HTML Coder', 'ml'), false);
+  assert.equal(verify.hasWord, undefined, 'no code word test on drafts either');
 });
 
 // ---- 29 -----------------------------------------------------------------------------------------------------------

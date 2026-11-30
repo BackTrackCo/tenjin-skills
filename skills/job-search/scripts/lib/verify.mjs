@@ -3,10 +3,6 @@ import { applyRulesToJob } from './overlay.mjs';
 
 const DAY = 86400000;
 
-const escapeRe = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// A whole word in a text: "engineer" is not in "engineering", and "ml" is not in "html".
-export const hasWord = (text, w) => new RegExp(`(^|[^a-z0-9])${escapeRe(w)}([^a-z0-9]|$)`).test(String(text).toLowerCase());
-
 // The city of a place the person gave ("San Francisco, CA", "New York City"), used for event-page slugs.
 export const placeKey = (place) => String(place || '').split(',')[0].toLowerCase().replace(/\b(city|metro|area|greater)\b/g, ' ').replace(/\s+/g, ' ').trim();
 

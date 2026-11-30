@@ -24,7 +24,7 @@ import { hintState, findTenjin } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, draftSpecificityWarnings, parseIntroResult, parseWritingResult, readWritingRules } from './lib/writing.mjs';
+import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
@@ -620,7 +620,6 @@ const commands = {
     }
     const profile = readProfile();
     const r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), loadQuestions(flags.questions), profile);
-    let specificityWarnings = [];
     updateState((s) => {
       logRun(s, 'writer', 1);
       const job = s.jobs[key];
@@ -628,13 +627,9 @@ const commands = {
       if (!r.ok) {
         job.status === 'shortlisted' && (job.status = 'stopped');
         s.held.push({ reason: 'stopped', detail: `${job.company}: writing failed` });
-      } else {
-        specificityWarnings = draftSpecificityWarnings(r.drafts, job);
-        if (specificityWarnings.length) job.draftWarnings = specificityWarnings.map((x) => x.warning);
-        else delete job.draftWarnings;
       }
     });
-    return out(specificityWarnings.length ? { ...r, specificityWarnings } : r, r.ok ? 0 : 4);
+    return out(r, r.ok ? 0 : 4);
   },
 
   // The default report is short: one count line, the jobs planned, and what needs the person now. `--all` is the full report.

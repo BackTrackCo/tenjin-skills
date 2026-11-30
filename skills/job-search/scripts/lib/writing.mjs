@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import { FACT_KEYS, checkDraft } from './sheet.mjs';
 import { writingRulesPath } from './paths.mjs';
-import { employerName, employerWords } from './employer.mjs';
+import { employerName } from './employer.mjs';
 import { confirmedEvents } from './events.mjs';
-import { hasWord } from './verify.mjs';
 
 export const WRITER_MODEL = 'opus';
 export const MAX_RULES_CHARS = 6000;
@@ -35,25 +34,6 @@ export function companyContextFor(state, job) {
   const warm = coKey && state.alsoWorked && state.alsoWorked[coKey] && Array.isArray(state.alsoWorked[coKey].hints) ? state.alsoWorked[coKey].hints : [];
   if (warm.length) ctx.alsoWorked = warm.slice(0, 3).map((h) => ({ pastCompany: h.pastCompany, ...(h.title ? { title: h.title } : {}) }));
   return Object.keys(ctx).length ? ctx : null;
-}
-
-const GENERIC_TITLE_WORDS = new Set(['the', 'and', 'for', 'with', 'senior', 'sr', 'junior', 'jr', 'staff', 'lead', 'principal', 'associate', 'intern', 'software', 'engineer', 'engineering', 'developer', 'manager', 'role', 'position', 'team', 'full', 'time', 'remote']);
-// Non-blocking specificity check: flags substantial drafted answers (>= 80 chars) that mention neither the company nor a specific word from the role title.
-export function draftSpecificityWarnings(drafts, job) {
-  if (!drafts || !job) return [];
-  const coWords = employerWords(job.company || '').filter((w) => w.length >= 2);
-  const titleWords = [...new Set(String(job.title || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !GENERIC_TITLE_WORDS.has(w)))];
-  const warnings = [];
-  for (const [label, val] of Object.entries(drafts)) {
-    const text = String(val || '').trim();
-    if (text.length < 80) continue;
-    const namesCompany = coWords.length > 0 && coWords.every((w) => hasWord(text, w));
-    const namesRole = titleWords.some((w) => hasWord(text, w));
-    if (!namesCompany && !namesRole) {
-      warnings.push({ label, warning: `generic answer: "${label}" does not name ${job.company} or specifics of the ${job.title} role` });
-    }
-  }
-  return warnings;
 }
 
 // One plain Agent call per application, always on `opus`. Everything it needs is inline.
