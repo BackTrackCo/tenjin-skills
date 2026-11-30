@@ -177,6 +177,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       forbidden.push(q.label);
       continue;
     } else if (isFile(q)) {
+      if (!m && preparing) { unmapped.push(q.label); continue; } // the writer says whether it takes the resume
       open = { label: q.label, why: 'a file field the skill has no file for', file: true };
     } else {
       const earlier = matchAnswer(q, answers);

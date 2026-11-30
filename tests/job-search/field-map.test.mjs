@@ -59,6 +59,18 @@ test('the writer\'s map is checked in code: an unknown key, or an option the for
   assert.deepEqual(dob.forbidden, ['Date of birth']);
 });
 
+test('a file field on a form read in the browser waits for the writer too; only a field mapped to the resume takes the file', () => {
+  const live = [{ label: 'Resume', required: true, type: 'file' }, { label: 'Cover letter', required: false, type: 'file' }];
+  const preparing = sheet.buildSheet({ job: mkJob({ status: 'shortlisted', fieldMap: {} }), questions: live, profile });
+  assert.deepEqual(preparing.unmapped, ['Resume', 'Cover letter']);
+  const mapped = sheet.buildSheet({ job: mkJob({ status: 'shortlisted', mappedAt: '2026-11-30T00:00:00Z', fieldMap: { resume: { source: 'resume' }, 'cover letter': { source: 'none' } } }), questions: live, profile });
+  assert.deepEqual(mapped.fields.map((f) => [f.label, f.tag]), [['Resume', 'upload']]);
+  assert.deepEqual(mapped.unanswered, [], 'an optional file field with no file stays empty');
+  const req = sheet.buildSheet({ job: mkJob({ status: 'prepared', fieldMap: { 'cover letter': { source: 'none' } } }), questions: [{ label: 'Cover letter', required: true, type: 'file' }], profile });
+  assert.equal(req.unanswered[0].file, true);
+  assert.deepEqual(prep.writableFields(req), [], 'never written as text');
+});
+
 test('Greenhouse\'s own standard field names fill the fact exactly; its custom questions wait for the writer', () => {
   const qs = sheet.parseGreenhouseQuestions(fixture('greenhouse-questions.json'));
   assert.deepEqual(qs.filter((q) => q.ghField).map((q) => [q.label, q.ghField]), [['First Name', 'first_name'], ['Last Name', 'last_name'], ['Email', 'email'], ['Resume/CV', 'resume']]);
