@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALIVE_MS, TICK_MS, beat, claimLease, heartbeat, leaseFresh, releaseLease } from './lease.mjs';
-import { checkRelease, recordRelease } from './release.mjs';
 import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
 import { compactState, loadState, updateState } from './store.mjs';
 import { pruneResults } from './router.mjs';
@@ -28,10 +27,10 @@ export function watcherCodeHash() {
   return h.digest('hex');
 }
 
-// One tick: heartbeat, sweep when due, release check once a day, then say something only if work is due.
+// One tick: heartbeat, sweep when due, compaction, then say something only if work is due.
 // Returns the lines to print. A quiet tick returns none.
 export async function tick(ctx) {
-  const { holder, now = Date.now(), fetchImpl, runner, firstTick = false, seen = { sig: null }, startHash } = ctx;
+  const { holder, now = Date.now(), fetchImpl, firstTick = false, seen = { sig: null }, startHash } = ctx;
   void ctx.routerClient;
   const lines = [];
   if (!heartbeat(holder, now)) return { lines: ['lease lost: run /job-search again to re-arm'], stop: true };
@@ -74,10 +73,6 @@ export async function tick(ctx) {
       const after = updateState((st) => { compactState(st, now); return st; });
       pruneResults(after, now);
     } catch {}
-  }
-  if (profile.updates !== false && fetchImpl && (!s2.update.lastCheckAt || now - Date.parse(s2.update.lastCheckAt) >= DAY)) {
-    const result = await checkRelease({ fetchImpl, runner, now });
-    recordRelease(result, now); // the line goes to the report and the notify set, with no wake of its own
   }
   // Mechanics in code before the work list is read: a post with a board link becomes a posting, and a sheet with no new
   // writing goes straight to apply_ready. Only what is left needs a model.
@@ -136,7 +131,7 @@ export async function tick(ctx) {
 // work only when an actionable wake is due under the wake rules, and the exit is what wakes the session. It never exits
 // because of time, and it keeps ticking with no output on a quiet state. A restarted watcher reads the stored fingerprint, so
 // it does not exit again for the same due set. A second watcher exits at once when another holds the lease.
-export async function runWatcher({ holder = Math.random().toString(36).slice(2, 10), pid = process.pid, fetchImpl, runner, write = (l) => process.stdout.write(`${l}\n`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tickMs = Number(process.env.JOB_SEARCH_TICK_MS) || TICK_MS, maxTicks = Infinity, ctx = {}, clock = () => Date.now(), timer = (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }, tickImpl = tick } = {}) {
+export async function runWatcher({ holder = Math.random().toString(36).slice(2, 10), pid = process.pid, fetchImpl, write = (l) => process.stdout.write(`${l}\n`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tickMs = Number(process.env.JOB_SEARCH_TICK_MS) || TICK_MS, maxTicks = Infinity, ctx = {}, clock = () => Date.now(), timer = (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }, tickImpl = tick } = {}) {
   // Code holds the restart rule: the watcher starts only as the last step of the turn. While any actionable due item is
   // unclaimed, it refuses with one line naming them, so a watcher started in the middle of a round cannot see the round's
   // own new items as new work.
@@ -165,7 +160,7 @@ export async function runWatcher({ holder = Math.random().toString(36).slice(2, 
   try {
     const startHash = watcherCodeHash();
     for (let i = 0, first = true; i < maxTicks; i++, first = false) {
-      const r = await tickImpl({ holder, fetchImpl, runner, firstTick: first, seen: { sig: null }, startHash, now: clock(), ...ctx });
+      const r = await tickImpl({ holder, fetchImpl, firstTick: first, seen: { sig: null }, startHash, now: clock(), ...ctx });
       for (const l of r.lines) write(l);
       if (r.stop) return { exit: 0, reason: 'stop', lines: r.lines };
       if (r.lines.length) {

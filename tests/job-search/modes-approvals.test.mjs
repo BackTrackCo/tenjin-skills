@@ -238,13 +238,13 @@ test('J chrome set on clears chrome_disconnected and no_chrome_tools holds and j
   const j = ready(41, { noChromeTools: true });
   const k = ready(42);
   reset([j, k]);
-  store.updateState((s) => { s.held.push({ reason: 'chrome_disconnected', detail: 'Co42' }, { reason: 'no_chrome_tools', detail: 'Co41' }, { reason: 'update_waiting', detail: 'x' }); });
+  store.updateState((s) => { s.held.push({ reason: 'chrome_disconnected', detail: 'Co42' }, { reason: 'no_chrome_tools', detail: 'Co41' }, { reason: 'stopped', detail: 'x' }); });
   assert.deepEqual(J('chrome', 'set', 'off').json.cleared, 0);
   assert.equal(store.loadState().held.length, 3, 'off clears nothing');
   const r = J('chrome', 'set', 'on');
   assert.equal(r.json.cleared, 3);
   const s = store.loadState();
-  assert.deepEqual(s.held.map((h) => h.reason), ['update_waiting']);
+  assert.deepEqual(s.held.map((h) => h.reason), ['stopped']);
   assert.equal(s.jobs[j.key].noChromeTools, false);
   assert.equal(ap.jobFailure({ job: s.jobs[j.key], state: s, profile: { eeoText: 'Decline every voluntary demographic question (test placeholder).' }, overlay: empty, mode: 'attended', now: Date.now() }) === 'no_chrome_tools', false);
   assert.equal(J('chrome', 'set', 'maybe').code, 2);

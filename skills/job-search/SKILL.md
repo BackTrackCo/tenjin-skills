@@ -47,7 +47,6 @@ On wake or user request, run `J work --commit` (add `--unattended` on wake), han
 | `referral_pending`, `referral_list` | `J ask referral` (attended). | `references/questions.md` |
 | `contacts_requested`, `events_due` | First time: `J ask contacts` (`J contacts count <n\|all>`). With Tenjin `J contacts route` first; Agent `model: "haiku"` runs free ways (`J leave contacts:<key> --reason none_found` if none). | `references/contacts.md`, `references/events.md` |
 | `email_due` | Published addresses only; send only what `J email next` handed out via Gmail connector (or draft/`mailto:`), then `J email sent <id>`. | `references/contacts.md` |
-| `repair_due` | One Agent `model: "haiku"` call per request: `J repair show <id>`, write mapping JSON (never edit a script), then `J repair apply <id> --file <file>`. | `references/repair.md` |
 | `follow_up_due` | Attended only: `J ask follow_up --json '{"company","title"}'`, then `J outcome <key> --status reply\|interview\|rejected\|offer\|no_reply`. | `references/track.md` |
 
 Every handled item ends with its J outcome command (`J ops`, `J ingest`, `J leave <key...> --reason <low_score|no_match|no_careers_page|sign_in|other_system|not_a_job|duplicate>`; `references/setup.md`), or the watcher shows it again.

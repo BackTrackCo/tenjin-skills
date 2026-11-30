@@ -23,11 +23,10 @@ const hnFetch = ({ threadTitle } = {}) => {
     if (url.startsWith(`${AL}/search_by_date?`)) return respond(threadTitle ? { hits: [{ objectID: '9002', title: threadTitle, created_at_i: 1 }] } : fixture('algolia-thread.json'));
     if (url.startsWith(`${AL}/search?`)) {
       const q = new URL(url).searchParams;
-      const term = q.get('query');
       const nf = q.get('numericFilters');
-      const doc = fixture(term === 'software' ? 'algolia-comments-software.json' : 'algolia-comments-engineer.json');
+      const all = [...fixture('algolia-comments-software.json').hits, ...fixture('algolia-comments-engineer.json').hits];
       const min = nf ? Number(/created_at_i>(\d+)/.exec(nf)[1]) : 0;
-      return respond({ hits: doc.hits.filter((h) => h.created_at_i > min) });
+      return respond({ hits: all.filter((h) => h.created_at_i > min) });
     }
     if (url === `${FB}/jobstories.json`) return respond(fixture('hn-jobstories.json'));
     const m = /\/item\/(\d+)\.json$/.exec(url);
@@ -46,16 +45,17 @@ test('the thread is the newest "Who is hiring?" story of whoishiring, found thro
   assert.equal(await hn.latestHiringThread(hnFetch({ threadTitle: 'Ask HN: Who wants to be hired?' })), null);
 });
 
-test('one search per role word, top-level comments only, deduped, loose role prefilter without place drop; nothing fetched per comment', async () => {
+test('one Algolia search fetches all top-level comments, deduped, without role or place drops; nothing fetched per comment', async () => {
   const f = hnFetch();
   const r = await hn.readThread({ fetch: f, profile });
-  assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9101', 'hn:9105', 'hn:9107', 'hn:9108'], 'replies are skipped, 9105 deduped, place is left for review');
+  assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9101', 'hn:9105', 'hn:9107', 'hn:9108'], 'replies are skipped, 9105 deduped, role and place are left for review');
   assert.equal(r.kept[0].text.includes('<p>'), false);
   const searches = f.calls.filter((u) => u.startsWith(`${AL}/search?`));
-  assert.equal(searches.length, 2, 'software and engineer');
+  assert.equal(searches.length, 1, 'one request fetches the whole thread');
   for (const u of searches) {
     assert.match(u, /tags=comment,story_9002/);
     assert.match(u, /hitsPerPage=1000/);
+    assert.doesNotMatch(u, /query=/, 'no narrow role-word query drops valid engineering posts');
     assert.doesNotMatch(u, /numericFilters/, 'the first read has no cursor');
   }
   assert.equal(f.calls.some((u) => /\/item\//.test(u)), false, 'no per-comment request');
@@ -78,7 +78,7 @@ test('job stories: new ids only, dead items skipped, one request at a time with 
   const saves = [];
   const r = await hn.readJobStories({ fetch: hnFetch(), seen: [], profile, sleep: async (ms) => sleeps.push(ms), save: (c) => saves.push(c.newIds.length) });
   assert.deepEqual(r.newIds, [9201, 9202, 9203]);
-  assert.deepEqual(r.kept.map((p) => p.url), ['hn:9201'], 'a role word and the place; dead and wrong-role dropped');
+  assert.deepEqual(r.kept.map((p) => p.url), ['hn:9201', 'hn:9202'], 'dead items skipped; live job stories pass to review');
   assert.equal(sleeps.length, 2);
   assert.ok(sleeps.every((ms) => ms === 1000));
   assert.deepEqual(saves, [3]);
@@ -131,12 +131,12 @@ test('the network check: no script fetches news.ycombinator.com or workatastartu
 test('kept posts are stored once, as one post_review batch', async () => {
   reset();
   const r = await hn.runHn({ fetch: hnFetch(), profile, state: store.loadState(), sleep: async () => {}, now: Date.parse('2026-11-23T10:00:00Z') });
-  assert.equal(r.kept, 5);
+  assert.equal(r.kept, 6);
   const again = await hn.runHn({ fetch: hnFetch(), profile, state: store.loadState(), sleep: async () => {}, now: Date.parse('2026-11-23T10:00:00Z') });
-  assert.equal(store.loadState().posts.length, 5, 'posts are stored once');
+  assert.equal(store.loadState().posts.length, 6, 'posts are stored once');
   const items = work.buildWorkList(store.loadState(), { rules: [], lessons: [] }, Date.parse('2026-11-23T11:00:00Z'), {}).items.filter((i) => i.reason === 'post_review');
   assert.equal(items.length, 1);
-  assert.equal(items[0].posts.length, 5);
+  assert.equal(items[0].posts.length, 6);
   assert.ok(again.done);
 });
 

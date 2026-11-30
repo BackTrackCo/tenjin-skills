@@ -45,7 +45,7 @@ export const itemWords = (reason, n) => { const w = REASON_WORDS[reason] || reas
 export const CONTACTS_LINE = 'Contacts: I can find someone to write to for the jobs above (a hiring manager, team lead or founder); messages are drafts you send.';
 export const ALL_LINE = 'That is the short report. `J report --all`, or ask for the full report, shows everything else.';
 const placeOf = (j) => [j.city, j.region].filter(Boolean).join(', ') || (j.remote ? 'remote' : '');
-const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'update_waiting', 'update_failed', 'stopped'];
+const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 
 // The short report (the default): one count line, the jobs the skill plans to apply to, and only the questions and approvals
 // that need the person now. Everything else is behind `J report --all`.

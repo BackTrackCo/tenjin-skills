@@ -143,12 +143,12 @@ test('the CLI runs from a folder whose path has a space in it, and through a sym
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobs space '));
   fs.cpSync(SKILL, path.join(dir, 'job-search'), { recursive: true });
   const env = { ...process.env, HOME: home, TENJIN_SKILLS_DIR: path.join(home, '.tenjin-skills') };
-  const r = spawnSync(process.execPath, [path.join(dir, 'job-search', 'scripts', 'jobs.mjs'), 'gates'], { encoding: 'utf8', env });
+  const r = spawnSync(process.execPath, [path.join(dir, 'job-search', 'scripts', 'jobs.mjs'), 'rules'], { encoding: 'utf8', env });
   assert.equal(r.status, 0);
-  assert.match(JSON.parse(r.stdout).gatesHash, /^[0-9a-f]{64}$/);
+  assert.ok(Array.isArray(JSON.parse(r.stdout)));
   const link = path.join(dir, 'linked');
   fs.symlinkSync(path.join(dir, 'job-search'), link);
-  const viaLink = spawnSync(process.execPath, [path.join(link, 'scripts', 'jobs.mjs'), 'gates'], { encoding: 'utf8', env });
+  const viaLink = spawnSync(process.execPath, [path.join(link, 'scripts', 'jobs.mjs'), 'rules'], { encoding: 'utf8', env });
   assert.equal(viaLink.status, 0);
-  assert.match(JSON.parse(viaLink.stdout).gatesHash, /^[0-9a-f]{64}$/);
+  assert.ok(Array.isArray(JSON.parse(viaLink.stdout)));
 });

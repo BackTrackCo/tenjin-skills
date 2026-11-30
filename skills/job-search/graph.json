@@ -167,8 +167,7 @@
     "events_due",
     "open_ready",
     "site_ready",
-    "site_applied",
-    "repair_due"
+    "site_applied"
   ],
   "heldReasons": [
     "source_empty",
@@ -176,8 +175,6 @@
     "chrome_disconnected",
     "no_chrome_tools",
     "stopped",
-    "update_waiting",
-    "update_failed",
     "tenjin_setup"
   ],
   "ruleEffects": [
@@ -200,7 +197,6 @@
   "lessonEffects": [
     "host_last",
     "host_attended",
-    "drop_query",
     "company_attended",
     "fewer_queries"
   ],
@@ -209,10 +205,6 @@
       "count": 2,
       "windowDays": 7,
       "effect": "host_attended"
-    },
-    "query_no_new_jobs": {
-      "sweeps": 5,
-      "effect": "drop_query"
     },
     "form_broke_fill": {
       "effect": "company_attended"

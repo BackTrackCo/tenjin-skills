@@ -549,21 +549,18 @@ test('R3 #11: compactState prunes old terminal jobs, old processed posts and cap
   try {
     const fOld = path.join(rdir, 'old.json');
     const fFresh = path.join(rdir, 'fresh.json');
-    const fRepair = path.join(rdir, 'repair.json');
     const fPending = path.join(rdir, 'pending.json');
-    for (const f of [fOld, fFresh, fRepair, fPending]) fs.writeFileSync(f, '{}');
+    for (const f of [fOld, fFresh, fPending]) fs.writeFileSync(f, '{}');
     const oldDate = new Date(NOW - 20 * 86400000);
     const freshDate = new Date(NOW - 2 * 86400000);
-    for (const f of [fOld, fRepair, fPending]) fs.utimesSync(f, oldDate, oldDate);
+    for (const f of [fOld, fPending]) fs.utimesSync(f, oldDate, oldDate);
     fs.utimesSync(fFresh, freshDate, freshDate);
 
-    s.repairs.requests.r1 = { id: 'r1', status: 'open', rawPath: fRepair };
     s.routed.pendingIngest = [{ kind: 'job_postings', ingest: { fullResultPath: fPending } }];
     const pr = router.pruneResults(s, NOW, { dir: rdir });
     assert.equal(pr.removed, 1);
     assert.equal(fs.existsSync(fOld), false, 'old unreferenced result deleted');
     assert.equal(fs.existsSync(fFresh), true, 'fresh result kept');
-    assert.equal(fs.existsSync(fRepair), true, 'open repair rawPath kept');
     assert.equal(fs.existsSync(fPending), true, 'pendingIngest fullResultPath kept');
   } finally {
     fs.rmSync(rdir, { recursive: true, force: true });
@@ -749,15 +746,37 @@ test('should-keep fixture (PR #2 review): none of the real-world titles, places,
     }
   }
 
-  // 3. HN "Who is hiring" posts with SF / Bay Area abbreviations: all kept for review.
-  const hnProf = { search: { role: 'Software Engineer', place: 'San Francisco, CA', roleWords: ['software', 'engineer', 'backend', 'full-stack', 'swe'] } };
-  for (const body of [
+  // 3. Real-world Greenhouse, Lever, Ashby board postings and November 2026 HN "Who is hiring" thread shapes: 0 dropped.
+  const realBoardShouldKeep = [
+    { ats: 'greenhouse', company: 'Anthropic', title: 'Accounting Analytics & BI Engineer', city: 'San Francisco', region: 'CA', country: '', remote: false },
+    { ats: 'greenhouse', company: 'Stripe', title: 'Member of Technical Staff, Payments', city: 'SF Bay Area', region: '', country: '', remote: false },
+    { ats: 'lever', company: 'Palantir', title: 'Backend Software Engineer - Defense', city: 'Palo Alto', region: 'CA', country: 'US', remote: false },
+    { ats: 'ashby', company: 'OpenAI', title: 'Research Engineer', city: 'San Francisco', region: '', country: 'United States', remote: false },
+    { ats: 'ashby', company: 'OpenAI', title: 'Software Engineer, Data Infrastructure', city: 'San Francisco', region: '', country: 'United States', remote: false },
+    { ats: 'ashby', company: 'Linear', title: 'Product Engineer', city: 'Remote', region: '', country: '', remote: true },
+  ];
+  for (const job of realBoardShouldKeep) {
+    const r = verify.screenJob(mkJob(job), sfProf, empty, NOW, { source: 'watched' });
+    assert.deepEqual(r.drop, [], `real board job "${job.company}: ${job.title}" must not be dropped`);
+  }
+
+  const hnShouldKeep = [
     'Acme | Backend Engineer | SF | Onsite | $180k',
     'Acme (YC W24) | Founding Engineer | Bay Area, hybrid',
     'Acme | SWE | SF Bay Area',
-  ]) {
-    assert.equal(hn.keepPost(body, hnProf), true, `HN post must be kept: ${body}`);
+    'ControlPlane | OpenBao Consultant, Developer | Remote (UK or EU) | Full-Time',
+    'UNICEF - REMOTE backend dev - Digital Inclusion Division',
+    'Aloe | AI Research + AI Engineering roles | ONSITE Vancouver, BC, Canada | Full-time',
+    'Rootly | engineering, GTM, product, sales | SF Bay, Toronto, APAC, Remote',
+    'telli (YC F24) - customer-facing agents - is hiring in Berlin (Eng, GTM, Design)',
+    'Vivral | ML, Systems (GPU), Hardware, and Embedded Engineers | Part-time',
+    'LiveKit | VoiceAI | webRTC | Remote | Full Time',
+  ];
+  for (const body of hnShouldKeep) {
+    assert.equal(hn.keepPost(body), true, `HN post must be kept: ${body}`);
   }
+  assert.equal(hn.keepPost('.'), false, 'single-punctuation noise comment is skipped');
+  assert.equal(hn.keepPost('India'), false, 'single-word non-post comment is skipped');
 
   // 4. Report --all shows query yield so the person decides rather than auto-dropping queries.
   const st = store.emptyState();

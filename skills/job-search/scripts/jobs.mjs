@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Job Search runtime. Every command prints JSON. Exit 0 ok (an empty work-list too: the JSON says empty), 2 error, 4 refused.
-import fs, { writeFileSync } from 'node:fs';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
@@ -17,11 +17,10 @@ import { buildRoundRequest, parseRoundResult } from './lib/writing.mjs';
 import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
-import { applyUpdate, checkRelease, gatesHash, recordRelease } from './lib/release.mjs';
 import { applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, approveWriting, loadAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
-import { hintState, defaultRun, findTenjin } from './lib/tenjin.mjs';
+import { hintState, findTenjin } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
@@ -36,7 +35,6 @@ import * as qs from './lib/questions.mjs';
 import { FREQUENCIES, frequencyOf, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
-import { showRepair, applyRepair, listRepairs } from './lib/repairs.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
 import { followUpQuestion, parseReferralList, recordOf, referralEntry, referralKey, referralListAnswered, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
@@ -71,7 +69,6 @@ const out = (o, code = 0) => {
 };
 const readJsonArg = (arg) => JSON.parse(arg === '-' ? fs.readFileSync(0, 'utf8') : fs.existsSync(arg) ? fs.readFileSync(arg, 'utf8') : arg);
 const profileFile = () => path.join(stateDir(), 'profile.json');
-const asyncRun = async (cmd, args) => defaultRun(cmd, args);
 
 function parseArgs(argv) {
   const pos = [];
@@ -663,24 +660,6 @@ const commands = {
     if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also search X live, add more job-board listings and find people to write to. Ask me to set it up.\n');
   },
 
-  async release([sub], flags) {
-    const state = loadState();
-    if (sub === 'check') {
-      const r = await checkRelease({ fetchImpl: globalThis.fetch, runner: asyncRun });
-      recordRelease(r);
-      return out(r);
-    }
-    if (sub === 'apply') {
-      const w = state.update.waiting;
-      if (!w) return out({ error: 'no update waits' }, 2);
-      const m = readJson(path.join(SKILL_DIR, 'manifest.json'), {});
-      const r = await applyUpdate({ tag: w.tag, writingTag: w.writingTag, change: w.change, runner: asyncRun, previousTag: `job-search-v${m.version}`, previousWriting: m.writing });
-      recordRelease(r);
-      return out(r);
-    }
-    return out({ error: 'release check | apply (after the person says yes)' }, 2);
-  },
-
   async ingest([file]) {
     if (!file) return out({ error: 'ingest <file>' }, 2);
     let obj;
@@ -1121,14 +1100,6 @@ const commands = {
     writeJsonAtomic(profileFile(), { ...readProfile(), freelance: v });
     return out({ freelance: v, next: v === 'off' ? 'regular job search only' : 'freelance and contract search enabled (finding only; never auto-applies on freelance marketplaces)' });
   },
-  // A form fact the person gave: kept in the profile, and the jobs that waited for it go back in the queue.
-  // A routed need whose service changed its input or its answer: the request, then the agent's mapping (data), checked against the saved answer.
-  async repair([sub, id], flags) {
-    if (!sub || sub === 'list') return out({ repairs: listRepairs() });
-    if (sub === 'show') return id ? out(showRepair(id)) : out({ error: 'repair show <id>' }, 2);
-    if (sub === 'apply') return id && flags.file ? out(applyRepair(id, String(flags.file))) : out({ error: 'repair apply <id> --file <mapping file>' }, 2);
-    return out({ error: 'repair list, repair show <id>, repair apply <id> --file <file>' }, 2);
-  },
   // Events by the companies the person wants to work at. Read-only on the event sites: nothing registers, RSVPs, signs in or fills.
   async events([sub, id, ...rest], flags) {
     const profile = readProfile();
@@ -1415,7 +1386,7 @@ const commands = {
   async watch([sub, name], flags) {
     if (!sub) {
       // the watcher: a background command that exits when work is due
-      const r = await runWatcher({ fetchImpl: globalThis.fetch, runner: asyncRun });
+      const r = await runWatcher({ fetchImpl: globalThis.fetch });
       process.exitCode = r.exit;
       return;
     }
@@ -1594,16 +1565,6 @@ const commands = {
       if (say) s.rcPushSaid = true;
       return { recorded: result, ...(reason ? { reason } : {}), say };
     }));
-  },
-
-  async gates(_, flags) {
-    const h = gatesHash();
-    if (flags.write) {
-      const f = path.join(SKILL_DIR, 'manifest.json');
-      const m = readJson(f, {});
-      writeFileSync(f, JSON.stringify({ ...m, gatesHash: h }, null, 2) + '\n');
-    }
-    return out({ gatesHash: h });
   },
 
 };

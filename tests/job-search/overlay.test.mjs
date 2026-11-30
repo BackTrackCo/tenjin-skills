@@ -28,16 +28,16 @@ test('a loosening lesson is refused; tightening ones are written from a template
 
 test('lessons expire after 14 days and renew for 30, then 60', () => {
   const t0 = NOW;
-  const a = ov.addLesson({ effect: 'drop_query', subject: 'q1', evidence: ['e'], now: t0 });
+  const a = ov.addLesson({ effect: 'fewer_queries', subject: 'sweep', evidence: ['e'], now: t0 });
   assert.equal(a.days, 14);
-  assert.equal(ov.addLesson({ effect: 'drop_query', subject: 'q1', evidence: ['e'], now: t0 + DAY }).id, a.id, 'a live lesson is not duplicated');
+  assert.equal(ov.addLesson({ effect: 'fewer_queries', subject: 'sweep', evidence: ['e'], now: t0 + DAY }).id, a.id, 'a live lesson is not duplicated');
   const t1 = t0 + 15 * DAY;
   assert.equal(ov.activeLessons(ov.loadOverlay(), t1).some((l) => l.id === a.id), false);
-  const b = ov.addLesson({ effect: 'drop_query', subject: 'q1', evidence: ['e'], now: t1 });
+  const b = ov.addLesson({ effect: 'fewer_queries', subject: 'sweep', evidence: ['e'], now: t1 });
   assert.equal(b.days, 30);
-  const c = ov.addLesson({ effect: 'drop_query', subject: 'q1', evidence: ['e'], now: t1 + 31 * DAY });
+  const c = ov.addLesson({ effect: 'fewer_queries', subject: 'sweep', evidence: ['e'], now: t1 + 31 * DAY });
   assert.equal(c.days, 60);
-  const d = ov.addLesson({ effect: 'drop_query', subject: 'q1', evidence: ['e'], now: t1 + 31 * DAY + 61 * DAY });
+  const d = ov.addLesson({ effect: 'fewer_queries', subject: 'sweep', evidence: ['e'], now: t1 + 31 * DAY + 61 * DAY });
   assert.equal(d.days, 60, 'stays at the last step');
 });
 

@@ -17,7 +17,6 @@ import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
 import { candidateEvents, eventsDue, pendingEventPages, unseenEvents } from './events.mjs';
-import { repairItems } from './repairs.mjs';
 import path from 'node:path';
 
 export const POST_BATCH = 25;
@@ -44,7 +43,7 @@ const GATES = {
   apply_ready: 'Attended: show the sheet, wait for a yes. Never submit without it.',
   follow_up_due: 'Ask the person for the status. Do not contact the employer.',
 };
-const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'update_waiting', 'update_failed', 'stopped'];
+const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 
 export function park(job, reasons) {
   const key = `${job.key}@${job.hash}`;
@@ -102,8 +101,8 @@ export function advanceSearch(state, profile) {
 export const LEAVE_REASONS = ['low_score', 'no_match', 'no_careers_page', 'sign_in', 'other_system', 'not_a_job', 'duplicate'];
 // The other work-list keys take their own reasons. A search item (the round, the free web search, a need code could not
 // run) comes back at the next period; a contacts item comes back on news about its job. A post batch is never left.
-export const ITEM_LEAVE_REASONS = { search: ['no_web_search'], contacts: ['none_found'], email: ['not_sending'], repair: ['other'] };
-export const itemKind = (key) => (key === 'search' || key === 'web' || String(key).startsWith('need:') ? 'search' : String(key).startsWith('contacts:') ? 'contacts' : key === 'email' ? 'email' : String(key).startsWith('posts:') ? 'posts' : String(key).startsWith('repair:') ? 'repair' : 'job');
+export const ITEM_LEAVE_REASONS = { search: ['no_web_search'], contacts: ['none_found'], email: ['not_sending'] };
+export const itemKind = (key) => (key === 'search' || key === 'web' || String(key).startsWith('need:') ? 'search' : String(key).startsWith('contacts:') ? 'contacts' : key === 'email' ? 'email' : String(key).startsWith('posts:') ? 'posts' : 'job');
 const RULE_EFFECTS = ['exclude_company', 'exclude_term', 'require_term', 'min_pay', 'place', 'remote', 'employment_type'];
 export const rulesVersion = (overlay) => (overlay.rules || []).filter((r) => RULE_EFFECTS.includes(r.effect)).map((r) => `${r.effect}=${r.value}`).sort().join('|');
 const hostOf = (u) => { try { return new URL(/^https?:/i.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
@@ -376,8 +375,6 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   { const cand = candidateEvents(state);
     const pages = pendingEventPages(state);
     if (profile.events === true && (eventsDue(state, profile, now) || cand.length || pages.length)) items.push({ key: 'events', reason: 'events_due', title: 'Events by your target companies', company: '', gate: GATES.events_due, rv: `${(state.events || {}).lastAt || 'new'}:${cand.map((c) => c.event.id).sort().join(',').length}:${cand.length}:${pages.length}`, candidates: cand.map((c) => ({ id: c.event.id, name: c.event.name, url: c.event.url, start: c.event.start, place: c.event.place, organizers: c.event.organizers, companies: c.matches.map((m) => m.company), quote: c.event.quote || null })), ...(pages.length ? { pages } : {}), hint: tenjinHint(state, 'events') }); }
-  // A routed need whose service changed its input or its answer: the agent is told once (references/repair.md).
-  items.push(...repairItems(state));
   const mail = pendingEmails(state);
   if (mail.length && !itemStillLeft(state, 'email', profile, now)) items.push({ key: 'email', reason: 'email_due', title: `${mail.length} intro email${mail.length > 1 ? 's' : ''} to published addresses`, company: '', gate: GATES.email_due, count: mail.length });
   for (const key of state.contactsRequested || []) {
@@ -470,7 +467,7 @@ export function waitingSetRaw(state) {
 // Every part of a push is a phrase a person understands, never an internal reason code.
 const STOP_PHRASE = { captcha: 'a bot check', login: 'a sign-in', email_code: 'an email code', assessment: 'an assessment', account: 'an account to create', upload_blocked: 'the resume could not be attached', needs_facts: 'a missing answer', unknown_field: 'a question it cannot answer', forbidden_field: 'a form asking for something it never fills', eeo_missing: 'a demographic question', fill_problem: 'a field that did not fill right', injection_suspected: 'text aimed at AI tools', writing_needs_yes: 'a written answer waiting for your yes', needs_resume_file: 'a resume file', form_changed: 'a form that changed', not_in_rules: 'outside your rules', referral_pending: 'a referral you are waiting for', referral_list_unanswered: 'your answer on which companies can refer you' };
 export const plainReason = (r) => STOP_PHRASE[r] || String(r).replace(/_/g, ' ');
-const HELD_PHRASE = { chrome_disconnected: 'Claude in Chrome lost its connection', no_chrome_tools: 'Claude in Chrome is not available in this session', update_waiting: 'an update waits for your yes', update_failed: 'the update could not be installed', stopped: 'a job stopped' };
+const HELD_PHRASE = { chrome_disconnected: 'Claude in Chrome lost its connection', no_chrome_tools: 'Claude in Chrome is not available in this session', stopped: 'a job stopped' };
 export const plainHeld = (reason, detail = '') => `${HELD_PHRASE[reason] || String(reason).replace(/_/g, ' ')}${detail ? ` (${String(detail).replace(/_/g, ' ')})` : ''}`;
 export function notifyLine(state, overlay, now = Date.now(), { unattended = false } = {}) {
   const w = waitingSet(state);

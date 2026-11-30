@@ -164,14 +164,14 @@ test('26: the place check runs from search.place and warns on another place inst
   assert.deepEqual(verify.screenJob(job('Tokyo', true), { search: { ...p.search, remote: true } }, empty, NOW).warnings, []);
 });
 
-test('27: the Hacker News prefilter uses loose role matching only and never drops on place abbreviations', () => {
-  const prof = (place) => ({ search: { role: 'software engineer', place } });
-  assert.equal(hn.keepPost('Acme | Software Engineer | San Francisco | onsite', prof('San Francisco, CA')), true);
-  assert.equal(hn.keepPost('Acme | Backend Engineer | SF | Onsite | $180k', prof('San Francisco, CA')), true);
-  assert.equal(hn.keepPost('Acme (YC W24) | Founding Engineer | Bay Area, hybrid', prof('San Francisco, CA')), true);
-  assert.equal(hn.keepPost('Acme | SWE | SF Bay Area', prof('San Francisco, CA')), true);
-  assert.equal(hn.keepPost('Acme | software engineer | New York, NY', prof('New York City')), true);
-  assert.equal(hn.keepPost('Acme | Account Executive | San Francisco', prof('San Francisco, CA')), false);
+test('27: the Hacker News prefilter drops only empty/trivial noise comments and sends all real hiring posts to review', () => {
+  assert.equal(hn.keepPost('Acme | Software Engineer | San Francisco | onsite'), true);
+  assert.equal(hn.keepPost('Acme | Backend Engineer | SF | Onsite | $180k'), true);
+  assert.equal(hn.keepPost('Acme (YC W24) | Founding Engineer | Bay Area, hybrid'), true);
+  assert.equal(hn.keepPost('Acme | SWE | SF Bay Area'), true);
+  assert.equal(hn.keepPost('Acme | AI Engineering & Eng roles | New York, NY'), true);
+  assert.equal(hn.keepPost('.'), false);
+  assert.equal(hn.keepPost('India'), false);
 });
 
 test('28: the role filter matches whole words, short words count, and a level word never decides', () => {

@@ -19,7 +19,7 @@ export const BATCH_DENIED = [
   ['consent', 'record'], ['writing', 'approve'], ['answer', 'add'], ['fact', 'set'],
   ['profile', 'set'], ['frequency', 'set'], ['start', 'record'], ['watch', 'remove'],
   ['dryrun', 'confirm'], ['batch', 'open'],
-  ['release', 'apply'], ['intros', 'save'], ['contacts', 'count'], ['leads', 'save'], ['leads', 'mark'], ['email', 'approve'], ['email', 'mode'],
+  ['intros', 'save'], ['contacts', 'count'], ['leads', 'save'], ['leads', 'mark'], ['email', 'approve'], ['email', 'mode'],
 ];
 // Also refused while an unattended batch is open: nobody is there to say yes, so nothing may record one or loosen a stop.
 export const UNATTENDED_DENIED = [

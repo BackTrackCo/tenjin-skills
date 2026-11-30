@@ -2,11 +2,10 @@ import { postSeen } from './ingest.mjs';
 import { guardedFetch } from './net.mjs';
 import { HN_API_HOST } from './platforms.mjs';
 import { updateState } from './store.mjs';
-import { hasWord, roleWords } from './verify.mjs';
 import { INTERVAL_MS, frequencyOf } from './schedule.mjs';
 
 // Hacker News through its official APIs only, never news.ycombinator.com (the YC Terms of Use ban automated access to the site):
-//  - the hiring thread's comments through the HN Search API by Algolia, one query per role word, new comments only;
+//  - the hiring thread's top-level comments through the HN Search API by Algolia in one request, new comments only;
 //  - job stories through the Firebase API, new ids only, saved as the read goes.
 const FIREBASE = `https://${HN_API_HOST}/v0`;
 const ALGOLIA = 'https://hn.algolia.com/api/v1';
@@ -39,60 +38,50 @@ export async function latestFreelancerThread(fetchImpl) {
 export const isFreelancerClientPost = (body) => !(/\bseeking work\b/i.test(body) && !/\bseeking freelancer\b/i.test(body));
 const FREELANCE_RE = /\b(freelance|freelancer|contract|contractor|fractional|consultant|consulting)\b/i;
 
-const ENG_WORDS = new Set(['software', 'engineer', 'developer', 'swe', 'backend', 'frontend', 'fullstack', 'full-stack', 'programmer', 'devops', 'sre', 'infra', 'infrastructure', 'platform', 'systems', 'mobile', 'ios', 'android']);
-const ENG_SYNONYMS = ['engineer', 'developer', 'swe', 'backend', 'frontend', 'fullstack', 'full-stack', 'founding', 'technical staff'];
-
-// A loose role prefilter only (never drops on place): place abbreviations like "SF", "Bay Area", or "NYC" are judged by
-// Haiku review so good hiring comments are never lost silently.
-export function keepPost(body, profile) {
-  const words = roleWords(profile);
-  if (!words.length) return true;
-  const t = String(body || '').toLowerCase();
-  if (words.some((w) => hasWord(t, w))) return true;
-  if (words.some((w) => ENG_WORDS.has(w))) return ENG_SYNONYMS.some((s) => (s.includes(' ') ? t.includes(s) : hasWord(t, s)));
-  return false;
+// Factual prefilter only (drops empty or trivial noise comments like "." or single-word replies).
+// Role fit and place fit are judged by Haiku review so good hiring posts (plural "Engineers", "Engineering", "Eng",
+// "Backend dev", "SF", "Bay Area", "Member of Technical Staff") are never lost silently in code.
+export function keepPost(body) {
+  const words = String(body || '').trim().split(/\s+/).filter((w) => /[a-z0-9]/i.test(w));
+  return words.length >= 4;
 }
 
-// Thread comments: one search per role word, only comments newer than the last read, only top-level ones
-// (parent_id is the thread). Nothing is fetched per comment.
-export async function readThread({ fetch, profile, lastRead = 0, threadSeen = null }) {
+// Thread comments: one Algolia request for all top-level comments newer than the last read (parent_id is the thread).
+// Nothing is fetched per comment.
+export async function readThread({ fetch, lastRead = 0, threadSeen = null }) {
   const thread = await latestHiringThread(fetch);
   if (!thread) return { thread: null, kept: [], lastRead };
   const since = threadSeen === thread.id ? lastRead : 0; // a new thread starts from the beginning
+  const filter = since > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${since}`)}` : '';
+  const r = await getJson(`${ALGOLIA}/search?tags=comment,story_${thread.id}&hitsPerPage=1000${filter}`, fetch);
   const byId = new Map();
-  for (const word of roleWords(profile)) {
-    const filter = since > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${since}`)}` : '';
-    const r = await getJson(`${ALGOLIA}/search?tags=comment,story_${thread.id}&query=${encodeURIComponent(word)}&hitsPerPage=1000${filter}`, fetch);
-    for (const h of r.hits || []) if (String(h.parent_id) === thread.id && !byId.has(h.objectID)) byId.set(h.objectID, h);
-  }
+  for (const h of r.hits || []) if (String(h.parent_id) === thread.id && !byId.has(h.objectID)) byId.set(h.objectID, h);
   let newest = since;
   const kept = [];
   for (const h of byId.values()) {
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
-    if (!keepPost(body, profile)) continue;
+    if (!keepPost(body)) continue;
     kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'comment' });
   }
   return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
 }
 
-// Freelancer thread comments: same Algolia search, skipping self-promotion ("SEEKING WORK") comments.
-export async function readFreelancerThread({ fetch, profile, lastRead = 0, threadSeen = null }) {
+// Freelancer thread comments: one Algolia request, skipping self-promotion ("SEEKING WORK") comments.
+export async function readFreelancerThread({ fetch, lastRead = 0, threadSeen = null }) {
   const thread = await latestFreelancerThread(fetch);
   if (!thread) return { thread: null, kept: [], lastRead };
   const since = threadSeen === thread.id ? lastRead : 0;
+  const filter = since > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${since}`)}` : '';
+  const r = await getJson(`${ALGOLIA}/search?tags=comment,story_${thread.id}&hitsPerPage=1000${filter}`, fetch);
   const byId = new Map();
-  for (const word of roleWords(profile)) {
-    const filter = since > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${since}`)}` : '';
-    const r = await getJson(`${ALGOLIA}/search?tags=comment,story_${thread.id}&query=${encodeURIComponent(word)}&hitsPerPage=1000${filter}`, fetch);
-    for (const h of r.hits || []) if (String(h.parent_id) === thread.id && !byId.has(h.objectID)) byId.set(h.objectID, h);
-  }
+  for (const h of r.hits || []) if (String(h.parent_id) === thread.id && !byId.has(h.objectID)) byId.set(h.objectID, h);
   let newest = since;
   const kept = [];
   for (const h of byId.values()) {
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
-    if (!keepPost(body, profile) || !isFreelancerClientPost(body)) continue;
+    if (!keepPost(body) || !isFreelancerClientPost(body)) continue;
     kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'freelancer' });
   }
   return { thread: thread.id, kept, lastRead: Math.max(newest, since) };

@@ -176,12 +176,11 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           // The router already answered (and charged its routing fee): the model step must not send it to the router again.
           leaveForModel(need, round, now, true);
           log.push({ round, need: need.kind, ok: false, status: 'model' });
-        } else if (r.noReader && ['input_break', 'output_break', 'repair_pending'].includes(r.status) && need.kind !== 'web_search') {
-          // A service the loop has no reader for: the repair request is written (and held in the report) AND the round still gets its
-          // result from the model's search step, as before. Once the repair is applied the mapped read answers and this step is not left.
+        } else if (r.noReader && ['no_input', 'parse_failure'].includes(r.status) && need.kind !== 'web_search') {
+          // A service the loop has no reader for: hold the detail and leave the round's fallback model step.
           hold(r, now);
           leaveForModel(need, round, now, true);
-          log.push({ round, need: need.kind, ok: false, status: 'model', repair: r.status });
+          log.push({ round, need: need.kind, ok: false, status: 'model', fallbackReason: r.status });
         } else if (isPaid404(r) && !need.jobKey) {
           hold(r, now, { paid404: true });
           log.push({ round, need: need.kind, ok: false, status: 'paid_404' });

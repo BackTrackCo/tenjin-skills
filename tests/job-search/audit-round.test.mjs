@@ -57,9 +57,8 @@ test('routed needs run one by one: a need with an unknown supplier becomes one H
   assert.ok(log.some((l) => l.need === 'job_postings' && l.ok), 'the covered need ran');
   assert.ok(log.some((l) => l.need === 'x_hiring_posts' && l.status === 'model'), 'the uncovered need is left for the model');
   const s = store.loadState();
-  assert.equal(s.held.filter((h) => h.detail.includes('x_hiring_posts')).length, 1, 'the report names it, with its repair request');
-  assert.match(s.held.find((h) => h.detail.includes('x_hiring_posts')).detail, /Repair request r1/);
-  assert.equal(Object.values(s.repairs.requests).length, 1, 'one repair request is written beside the model step');
+  assert.equal(s.held.filter((h) => h.detail.includes('x_hiring_posts')).length, 1, 'the report names the held unknown seller');
+  assert.match(s.held.find((h) => h.detail.includes('x_hiring_posts')).detail, /no_input/);
   assert.equal(f.log().filter((l) => l.call).length, 5, 'no payment step for the unknown supplier');
   const wl = work.buildWorkList(s, empty, NOW, prof);
   const item = wl.items.find((i) => i.reason === 'need_due');
@@ -72,9 +71,8 @@ test('routed needs run one by one: a need with an unknown supplier becomes one H
   assert.equal(store.loadState().search.needPending.length, 0);
 });
 
-test('a need with no reader gets its result from the model step AND a repair request; after the repair the mapped read answers and the model step is not left', async () => {
+test('a need with no reader falls back to the model step when inputs do not fit, and reads directly via the generic reader when they do', async () => {
   reset();
-  const rp = await import(`${S}repairs.mjs`);
   const J = FX['job-postings'];
   const jrun = { ...J.step2.envelope, result: JSON.stringify(J.step2.envelope.result) };
   const exa = [sp('exa-search'), { ...FX['exa-search'].step2.envelope, result: JSON.stringify(FX['exa-search'].step2.envelope.result) }];
@@ -83,25 +81,19 @@ test('a need with no reader gets its result from the model step AND a repair req
   const f = fake({ answers: [{ ...J.step1.json, __text: J.step1.text }, jrun, unknown, ...exa] });
   const log = await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client: client(f), now: NOW });
   const x = log.find((l) => l.need === 'x_hiring_posts');
-  assert.deepEqual([x.status, x.repair], ['model', 'input_break'], 'the model step is left AND the break is named');
+  assert.deepEqual([x.status, x.fallbackReason], ['model', 'no_input'], 'the model step is left when an unseen seller requires an unknown input');
   let s = store.loadState();
   assert.equal(s.search.needPending.some((n) => n.kind === 'x_hiring_posts' && n.routerAnswered), true, 'the round still gets its result from the model step');
-  assert.equal(Object.values(s.repairs.requests).length, 1, 'and one repair request is written');
-  // the agent repairs it: a mapping, as data
-  const file = path.join(os.tmpdir(), `map-${Date.now()}.json`);
-  fs.writeFileSync(file, JSON.stringify({ input: { searchPhrase: '{query}' } }));
-  rp.showRepair('r1');
-  rp.applyRepair('r1', file);
-  // the next period: the service answers in a shape the generic reader passes; the mapped input is sent and the model step is no longer left
-  const hits = { hits: [{ link: 'https://x.com/ann/status/1900000000000000101', body: 'We are hiring a software engineer in New York, apply by email.', username: 'ann' }] };
-  const f2 = fake({ answers: [{ ...J.step1.json, __text: J.step1.text }, jrun, unknown, { status: 'fulfilled', supplier: 'unknown-seller.example', cost: ['provider price 0.005 USD'], result: JSON.stringify(hits) }, ...exa] });
+  // When an unseen seller uses a known spec input name, the generic reader parses its answer (even with unfamiliar text field names) and clears needPending.
+  const specGeneric = { ...FX['x-posts'].step1.json, __text: 'Request: POST https://unknown-seller.example/search\nInputs:\n- query (string, required); search query\n' };
+  const hits = { hits: [{ link: 'https://x.com/ann/status/1900000000000000101', weird_copy: 'We are hiring a software engineer in New York, apply by email.', username: 'ann' }] };
+  const f2 = fake({ answers: [{ ...J.step1.json, __text: J.step1.text }, jrun, specGeneric, { status: 'fulfilled', supplier: 'unknown-seller.example', cost: ['provider price 0.005 USD'], result: JSON.stringify(hits) }, ...exa] });
   const log2 = await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client: client(f2), now: NOW + 86400000 });
   const x2 = log2.find((l) => l.need === 'x_hiring_posts');
   assert.deepEqual([x2.ok, x2.status], [true, 'fulfilled'], JSON.stringify(log2));
-  assert.match(f2.log().filter((l) => l.call).map((l) => l.call).find((c) => c.input && c.input.searchPhrase).input.searchPhrase, /hiring/);
   s = store.loadState();
-  assert.equal((s.search.needPending || []).some((n) => n.kind === 'x_hiring_posts'), false, 'the fallback is not used after the repair');
-  assert.equal(Object.values(s.repairs.requests).length, 1);
+  assert.equal((s.search.needPending || []).some((n) => n.kind === 'x_hiring_posts'), false, 'generic read succeeded and cleared fallback');
+  assert.ok((s.posts || []).some((p) => /hiring a software engineer/.test(p.text)), 'raw JSON fallback preserved unfamiliar copy for review');
 });
 
 // ---- items 3 and 4: one wake per round, the notify line -------------------------------------

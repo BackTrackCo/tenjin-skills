@@ -146,7 +146,7 @@ test('every part of the push line is a plain phrase, never a bare reason code', 
     assert.doesNotMatch(line, /[a-z]+_[a-z_]+/, `${r}: ${line}`);
   }
   reset();
-  store.updateState((s) => { s.held = ['chrome_disconnected', 'no_chrome_tools', 'update_waiting', 'update_failed', 'stopped'].map((reason) => ({ reason, detail: reason === 'stopped' ? 'Acme Placeholder: writing failed' : '' })); });
+  store.updateState((s) => { s.held = ['chrome_disconnected', 'no_chrome_tools', 'stopped'].map((reason) => ({ reason, detail: reason === 'stopped' ? 'Acme Placeholder: writing failed' : '' })); });
   const line = work.notifyLine(store.loadState(), { rules: [], lessons: [] }, Date.now()).line;
   assert.doesNotMatch(line, /[a-z]+_[a-z_]+/, line);
   assert.doesNotMatch(line, /needs you: stopped/);

@@ -80,7 +80,6 @@ const TEMPLATES = {
   host_attended: (l) => `Two bot checks stopped applications on ${l.subject} within 7 days, so jobs there wait for the person. Evidence: ${l.evidence.join(', ')}.`,
   host_last: (l) => `Jobs on ${l.subject} go last. Evidence: ${l.evidence.join(', ')}.`,
   company_attended: (l) => `A form at ${l.subject} broke the fill, so its jobs wait for the person. Evidence: ${l.evidence.join(', ')}.`,
-  drop_query: (l) => `The query "${l.subject}" found no new job in 5 sweeps and is paused. Evidence: ${l.evidence.join(', ')}.`,
   fewer_queries: (l) => `A step ran over its time, so the next run uses fewer queries. Evidence: ${l.evidence.join(', ')}.`,
 };
 

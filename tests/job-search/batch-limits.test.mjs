@@ -28,7 +28,6 @@ const LIMIT_COMMANDS = [
   ['watch', 'remove', 'acme'],
   ['dryrun', 'confirm'],
   ['batch', 'open', '--unattended'],
-  ['release', 'apply'],
   ['intros', 'save', 'k1', '--result', '/tmp/x'],
 ];
 

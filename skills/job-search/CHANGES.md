@@ -8,6 +8,6 @@ First release. Job Search finds jobs that fit a person, checks that each is stil
 - **Apply:** through Claude in Chrome, attended with a yes on each application or unattended under your own rules, consents and a dry run first, plus fill-only and open-the-page modes. New writing has its own separate consent.
 - **Contacts and events:** hiring managers or team leads for target jobs, with example intros you send and Gmail outreach only to addresses published word for word in hiring posts, plus opt-in tracking of upcoming company events.
 - **Safety:** no hook; gates live in `SKILL.md` and code enforces batch locks, URL/host deny lists, upload staging and consents. Your data stays on your computer.
-- **Self-repair:** existing supplier readers stay in place while unseen or changed services fall back to generic field matching. Input or output breaks hold only that need, save the paid answer, write one repair request (`J repair show` with fenced untrusted content), validate and store the agent's JSON mapping (`J repair apply`), and replay the saved answer on the next run of that need with no second payment (see `references/repair.md`).
+- **Generic fallback:** existing supplier readers stay in place while unseen services fill inputs from the spec and read answers through one generic reader (with raw JSON fallback on unfamiliar shapes).
 
 The search sources, the search rounds and the contact rules build on [vraspar/find-jobs](https://github.com/vraspar/find-jobs).
