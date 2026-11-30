@@ -59,7 +59,7 @@ Use `"posts":[{"url","author","postedAt","text"}]` for `x_hiring_posts`, and `"s
 Jobs found on platforms (LinkedIn, Indeed, Glassdoor, ZipRecruiter, etc.) or X are never automated (`J open` opens them for the person as `open_ready`). Include `employerWebsite` when present. Resolution order:
 
 1. **Apply link (`exact`):** direct Greenhouse, Lever or Ashby apply link.
-2. **Board probe (`confirmed`):** code probes up to 3 board slug guesses (max 9 requests) and accepts only an employer-owned board with a unique title/place/date match.
+2. **Board probe (`confirmed`):** code probes up to 3 board slug guesses (max 9 requests) and accepts only an employer-owned board with one job of exactly the same normalized title (and the same city or both remote, posted within 60 days); anything less stays unresolved for the careers-page step or the person, never a near match.
 3. **Careers page (`employer_page`):** for reviewed jobs with no match yet, code tries the routed careers-page finder first with Tenjin; otherwise Haiku finds and reads the employer's careers page via web search (code never fetches it) and ingests:
    `{"need":"careers_page","jobKey":"<key>","careersUrl":"https://...","status":"fulfilled","boardLinks":[...],"otherLinks":[...],"listings":[{"title":"..","url":"<application page>","city":"..","remote":false}],"signIn":false}` (plus optional `"linkedinUrl"`).
    Linked boards or matching listings on the employer's own domain (off the deny list) become `confirmed`; deny-listed hosts become `"apply yourself"` (`other_system`); `signIn: true` stops. `reverify` re-reads the page to confirm the listing is still open.
