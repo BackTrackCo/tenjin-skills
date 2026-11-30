@@ -31,4 +31,5 @@ export const handleOfXUrl = (url) => {
   const m = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})(?:[/?#]|$)/i.exec(String(url));
   return m && !['i', 'intent', 'home', 'search', 'hashtag'].includes(m[1].toLowerCase()) ? m[1] : null;
 };
+export const subredditOf = (url) => (/reddit\.com\/r\/([^/?#]+)/i.exec(String(url)) || [])[1]?.toLowerCase() || null;
 export const linkedinSlugOf = (url) => (/linkedin\.com\/in\/([^/?#\s]+)/i.exec(String(url)) || [])[1] || null;

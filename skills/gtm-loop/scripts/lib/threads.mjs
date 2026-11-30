@@ -6,7 +6,7 @@ import { centsOf } from './prices.mjs';
 import { addPosts } from './dedupe.mjs';
 import { readHnThread } from './hn.mjs';
 import { fillNeed, recordHeld, clearHeld, subsOf } from './routed.mjs';
-import { subredditOf } from './queries.mjs';
+import { subredditOf } from './platforms.mjs';
 import { noWords } from './postinfo.mjs';
 
 // Thread comment reads for kept Reddit and Hacker News leads: reads each kept top-level thread at most once and hands up to

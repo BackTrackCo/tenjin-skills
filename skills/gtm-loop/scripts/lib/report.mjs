@@ -58,12 +58,10 @@ export function report(state, profile = {}, now = Date.now(), overlay = null, { 
     if (retired.length) parts.push(`retired: ${retired.map((q) => `${q.id} (${q.retiredWhy || 'retired'})`).join(', ')}`);
     lines.push(`Queries, ${src}: ${parts.join('; ')}.`);
   }
-  const yq = Object.values(state.queryYield || {}).filter((y) => !y.stored);
-  if (yq.length) lines.push(`Built queries (found, to review): ${yq.map((y) => `${y.offerId} ${y.source} "${String(y.label).slice(0, 30)}" ${y.found}, ${y.kept}`).join('; ')}.`);
-  // The queries code builds when none is stored are loose on purpose and have never been tried live.
-  const fallback = [];
-  for (const o of offersOf(profile)) for (const src of ['x', 'reddit', 'linkedin', 'web', 'hn']) if (o.phrases.length && !o.queries[src] && (!profile.sources || profile.sources.includes(src))) fallback.push(`${o.id} ${src}`);
-  if (fallback.length) lines.push(`Untested live: these use the queries code builds, not a query the model wrote and tested: ${fallback.join(', ')}.`);
+  // Code builds no query: a source with no active query for an offer is not searched until the model writes one.
+  const none = [];
+  for (const o of offersOf(profile)) for (const src of ['x', 'reddit', 'linkedin', 'web', 'hn']) if (o.phrases.length && (!profile.sources || profile.sources.includes(src)) && !set.some((q) => q.offerId === o.id && q.source === src && q.status === 'active')) none.push(`${o.id} ${src}`);
+  if (none.length) lines.push(`Not searched, no query yet: ${none.join(', ')}. The model writes one at its next queries step.`);
   const drops = Object.entries(state.dropTally || {}).map(([k, n]) => `${k.replace(/_/g, ' ')} ${n}`);
   if (drops.length) lines.push(`Dropped before review by code filters, all time: ${drops.join(', ')}.`);
   if (all && (state.recentDrops || []).length) {

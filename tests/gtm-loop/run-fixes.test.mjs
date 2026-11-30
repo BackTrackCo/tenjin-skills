@@ -6,7 +6,6 @@ import { SKILL, fixture, tmpHome } from './helpers/env.mjs';
 import { fake, runAnswer, specAnswer } from './helpers/fake-router.mjs';
 
 tmpHome();
-const q = await import('../../skills/gtm-loop/scripts/lib/queries.mjs');
 const offers = await import('../../skills/gtm-loop/scripts/lib/offers.mjs');
 import { inputFor } from './helpers/mapping.mjs';
 const d = await import('../../skills/gtm-loop/scripts/lib/dedupe.mjs');
@@ -25,8 +24,8 @@ const profile = {
   sender: { name: 'Sam', company: 'Co' },
   sources: ['x', 'reddit', 'linkedin', 'hn', 'web'],
   offers: [
-    { id: 'gtm', name: 'LoopA', what: 'finds people who want what you sell', who: 'founders', link: 'https://example.org/a', phrases: ['how did you get your first users', 'my cold emails get no replies'], subreddits: ['startups', 'r/SaaS'] },
-    { id: 'jobs', name: 'LoopB', what: 'finds jobs that fit', who: 'job searchers', link: 'https://example.net/b', phrases: ['anyone using Claude for job applications'], subreddits: ['cscareerquestions'] },
+    { id: 'gtm', name: 'LoopA', what: 'finds people who want what you sell', who: 'founders', link: 'https://example.org/a', phrases: ['how did you get your first users', 'my cold emails get no replies'], subreddits: ['startups', 'r/SaaS'], queries: { x: ['first users', 'cold emails no replies'], reddit: 'first users', linkedin: 'first users', web: 'A forum post where a founder asks how to get their first users.', hn: 'first users' } },
+    { id: 'jobs', name: 'LoopB', what: 'finds jobs that fit', who: 'job searchers', link: 'https://example.net/b', phrases: ['anyone using Claude for job applications'], subreddits: ['cscareerquestions'], queries: { x: 'claude job applications', reddit: 'claude job applications', linkedin: 'claude job applications', web: 'A forum post where someone asks about using Claude for job applications.', hn: 'claude job applications' } },
   ],
 };
 
@@ -41,21 +40,9 @@ test('LinkedIn: the date window is one the seller accepts, never past-week or pa
   for (const days of [0.1, 1, 2, 7, 8, 30, 31, 32, 200]) assert.ok(['last-hour', 'last-day', 'last-week', 'last-month', 'last-year'].includes(win(days)), String(days));
 });
 
-test('a phrase becomes key words: first person and filler words go, the order stays', () => {
-  assert.deepEqual(q.keywords('how did you get your first users'), ['first', 'users']);
-  assert.deepEqual(q.keywords('my cold emails get no replies'), ['cold', 'emails', 'replies']);
-  assert.deepEqual(q.keywords('anyone using Claude for outbound', 4), ['using', 'claude', 'outbound']);
-  assert.deepEqual(q.keywords('the and of'), ['the', 'and', 'of'].slice(0, 3), 'a phrase of only filler keeps its own words');
-  assert.equal(q.keywords('one two three four five six', 3).length, 3);
-});
-
-test('X: the fallback is loose (the markers OR the key words, English, no link-only posts); HN has no quotes', () => {
-  const MARK = '"any recommendations" OR "looking for" OR "how do you" OR "has anyone" OR "struggling to"';
-  assert.equal(q.xQuery('my cold emails get no replies'), `(${MARK} OR (cold emails replies)) lang:en -filter:links`);
-  assert.equal(inputFor('x_posts', 'glim.sh', { query: q.xQuery('how did you get your first users'), since: '2026-11-20' }).query, `(${MARK} OR (first users)) lang:en -filter:links since:2026-11-20`);
+test('X: the stored query goes to the seller as written, with the window added; with no sort it asks for top posts', () => {
+  assert.equal(inputFor('x_posts', 'glim.sh', { query: 'first users lang:en -filter:retweets', since: '2026-11-20' }).query, 'first users lang:en -filter:retweets since:2026-11-20');
   assert.equal(inputFor('x_posts', 'glim.sh', { query: 'a', since: '2026-11-20' }).sort, 'top', 'not plain latest');
-  assert.equal(q.hnQuery('my cold emails get no replies'), 'cold emails replies');
-  assert.doesNotMatch(q.hnQuery('how did you get your first users'), /"/);
 });
 
 test('a post with no words besides links and handles is dropped in code; any word, in any language, goes to review', () => {
@@ -110,20 +97,18 @@ test('Web: every page, a pricing page included, reaches review; review judges wh
   assert.equal(r.added.length, 4);
 });
 
-test('several offers: each has its own queries, subreddits and lead offer; phrases are shaped per source', () => {
+test('several offers: each has its own queries, subreddits and lead offer; every need is a query the model wrote', () => {
   assert.deepEqual(offers.offersOf(profile).map((o) => [o.id, o.subreddits]), [['gtm', ['startups', 'saas']], ['jobs', ['cscareerquestions']]]);
   const s = store.emptyState();
   const needs = routed.postNeeds({ profile, overlay: { rules: [] }, state: s, now: NOW });
-  assert.equal(needs.length, 3 * 4, 'three phrases, four sources');
+  assert.equal(needs.length, 5 + 4, 'one need per stored query');
   const byKind = (k, o) => needs.filter((n) => n.kind === k && n.fields.offerId === o);
-  assert.equal(byKind('x_posts', 'gtm')[0].fields.query, q.xQuery('how did you get your first users'));
-  assert.match(byKind('x_posts', 'gtm')[0].fields.query, /OR \(first users\)\) lang:en -filter:links$/, 'the ask markers OR the key words');
-  assert.equal(byKind('reddit_posts', 'gtm')[0].fields.query, 'first users', 'Reddit: the key words; the subreddit operators are added by the mapper');
+  assert.deepEqual(byKind('x_posts', 'gtm').map((n) => n.fields.query), ['first users lang:en -filter:retweets', 'cold emails no replies lang:en -filter:retweets']);
+  assert.equal(byKind('reddit_posts', 'gtm')[0].fields.query, 'first users', 'Reddit: the stored query; the subreddit operators are added by the mapper');
   assert.equal(byKind('reddit_posts', 'jobs')[0].fields.subreddits, 'cscareerquestions');
   assert.match(byKind('reddit_posts', 'gtm')[0].text, /Only in these subreddits: startups, saas/);
   assert.equal(byKind('web_research', 'jobs')[0].fields.mode, 'discussion');
-  assert.ok(needs.filter((n) => n.kind !== 'web_research').every((n) => !/how did you get your first users|my cold emails/.test(n.fields.query)), 'the raw phrase is never a key-word query');
-  assert.deepEqual(needs.map((n) => n.query).filter((x, i, a) => a.indexOf(x) === i), ['how did you get your first users', 'my cold emails get no replies', 'anyone using Claude for job applications']);
+  assert.ok(needs.every((n) => n.query.startsWith('query:')), 'no need is built from a phrase');
 });
 
 test('an offer with no subreddits has no Reddit need, and the round says so', async () => {
@@ -179,10 +164,12 @@ test('the writer and the review get the offer the lead belongs to, and a draft i
 
 test('the free web-search plan and the free post file follow the offers: a phrase from any offer is valid, a Reddit post is held to that offer\'s list', () => {
   const plan = search.searchPlan(profile, { rules: [] });
-  assert.equal(plan.queries.length, 3 * 4);
-  const red = plan.queries.find((x) => x.source === 'reddit' && x.offerId === 'gtm');
-  assert.match(red.query, /site:reddit\.com\/r\/startups OR site:reddit\.com\/r\/saas/);
-  assert.match(plan.queries.find((x) => x.source === 'web').query, /forum OR discussion OR community/);
+  assert.equal(plan.searches.length, 3 * 4);
+  const red = plan.searches.find((x) => x.source === 'reddit' && x.offerId === 'gtm');
+  assert.deepEqual(red.sites, ['reddit.com/r/startups', 'reddit.com/r/saas']);
+  assert.deepEqual(plan.searches.find((x) => x.source === 'web').sites, []);
+  assert.ok(plan.searches.every((x) => x.query === undefined), 'code names the phrase and the sites; the model writes the query');
+  assert.match(plan.note, /write one web-search query from its phrase/);
   assert.deepEqual(ing.checkPostFile({ phrase: 'anyone using Claude for job applications', status: 'fulfilled', posts: [] }, profile), []);
   assert.ok(ing.checkPostFile({ phrase: 'something else', status: 'fulfilled', posts: [] }, profile).some((b) => /phrase must be one/.test(b)));
   const s = store.emptyState();
@@ -194,12 +181,12 @@ test('the free web-search plan and the free post file follow the offers: a phras
   assert.equal(s.leads[r.added[0]].offerId, 'jobs');
 });
 
-test('Hacker News is searched per phrase of every offer, with key words and no quotes', async () => {
+test('Hacker News is searched per stored HN query of every offer, as written', async () => {
   store.updateState((st) => Object.assign(st, store.emptyState()));
   const calls = [];
   const fetchImpl = async (u) => { calls.push(u); return { ok: true, status: 200, json: async () => ({ hits: [] }) }; };
   await hn.runHn({ fetch: fetchImpl, profile, overlay: { rules: [] }, now: NOW, gapMs: 0 });
-  assert.equal(calls.length, 6, 'two searches per phrase');
+  assert.equal(calls.length, 4, 'two searches per query, one query per offer');
   assert.ok(calls.every((c) => !c.includes('%22')), 'no quotes');
   assert.ok(calls[0].includes('query=first%20users&'));
 });
@@ -210,8 +197,8 @@ test('a profile from before the offers list still loads as one offer, and the ne
   const [o] = offers.offersOf(legacy);
   assert.deepEqual([o.id, o.name, o.phrases, o.subreddits, o.buyer.roles], ['main', 'Thing', ['looking for a lead generation tool'], [], ['Founder']]);
   assert.equal(offers.offerOfLead(legacy, { offerId: null }).name, 'Thing');
-  // the search still runs on it
-  assert.equal(routed.postNeeds({ profile: legacy, overlay: { rules: [] }, state: store.emptyState(), now: NOW }).length, 2);
+  // an old profile has no queries yet, so nothing is searched until the model writes them
+  assert.equal(routed.postNeeds({ profile: legacy, overlay: { rules: [] }, state: store.emptyState(), now: NOW }).length, 0);
   const { startStatus } = await import('../../skills/gtm-loop/scripts/gtm.mjs');
   const st = startStatus(legacy, { start: { at: 'x' } });
   assert.equal(st.legacy, true);
@@ -219,7 +206,7 @@ test('a profile from before the offers list still loads as one offer, and the ne
   assert.ok(st.missing.some((m) => /subreddits for "Thing"/.test(m)) === false, 'reddit is not a chosen source here');
   const withReddit = startStatus({ ...legacy, sources: undefined }, { start: { at: 'x' } });
   assert.ok(withReddit.missing.some((m) => /subreddits for "Thing"/.test(m)));
-  assert.equal(startStatus({ ...profile, offers: profile.offers.map((o2) => ({ ...o2, buyerAsked: true, queriesAsked: true })) }, { start: { at: 'x' } }).done, true);
+  assert.equal(startStatus({ ...profile, offers: profile.offers.map((o2) => ({ ...o2, buyerAsked: true })) }, { start: { at: 'x' } }).done, true);
   // a lead found before offers existed is reviewed and written against the one offer
   assert.equal(offers.offerOfLead(legacy, { offerId: undefined }).id, 'main');
 });
@@ -264,7 +251,7 @@ test('Hacker News search sends every non-empty Algolia hit to review with thread
       : [{ objectID: '103', _tags: ['story', 'show_hn'], author: 'carol', title: 'Show HN: my agent tool', story_text: 'Built a tool for agent keys.', created_at_i: 1795596002 }];
     return { ok: true, status: 200, json: async () => ({ hits }) };
   };
-  const posts = await hn.searchHn({ fetch, phrase: 'agent API keys' });
+  const posts = await hn.searchHn({ fetch, query: 'agent API keys' });
   assert.equal(calls.length, 2);
   assert.match(calls[0], /tags=\(ask_hn,show_hn\).*hitsPerPage=50/);
   assert.match(calls[1], /tags=comment.*hitsPerPage=50/);

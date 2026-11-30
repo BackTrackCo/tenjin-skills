@@ -61,7 +61,7 @@ test('each round runs every active query, the person\'s and pinned ones first, t
   assert.equal(needs.some((n) => n.fields.phrase === 'query:gtm:x:1'), false);
   s.queries['gtm:x:2'].status = 'retired';
   s.queries['gtm:x:3'].status = 'retired';
-  assert.match(routed.postNeeds({ profile, overlay: { rules: [] }, state: s, now: NOW })[0].fields.phrase, /how did you get your first customers/, 'with no active query the code builds one from the phrase');
+  assert.deepEqual(routed.postNeeds({ profile, overlay: { rules: [] }, state: s, now: NOW }), [], 'with no active query nothing is searched: code builds no query');
 });
 
 test('the start question offers the searches per round with the cost of each option; the answer is the person\'s own rule', () => {
@@ -107,10 +107,12 @@ test('the count table has the query text and the counts and no post: a variant i
   assert.match(md, /In a variant step never run `G query test`/);
 });
 
-test('variants are due only where no query kept a lead, a round ran, nothing waits for review and no variant waits for its first run', () => {
+test('a query is due from the model where a source has none yet, or where no query kept a lead, a round ran, nothing waits for review and no variant waits for its first run', () => {
   const s = store.emptyState();
-  assert.deepEqual(qs.needVariants(s, profile), [], 'no round has run');
-  s.queryYield['gtm:x:a built query'] = { offerId: 'gtm', source: 'x', rounds: 1, found: 2, kept: 0, history: [] };
+  assert.deepEqual(qs.needVariants(s, profile), [{ offerId: 'gtm', source: 'x' }], 'no query yet: code builds none, so the model writes the first');
+  qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X2, now: NOW });
+  assert.deepEqual(qs.needVariants(s, profile), [], 'the first query has not run yet');
+  s.queryYield['query:gtm:x:1'] = { offerId: 'gtm', source: 'x', rounds: 1, found: 2, kept: 0, history: [] };
   assert.deepEqual(qs.needVariants(s, profile), [{ offerId: 'gtm', source: 'x' }]);
   s.leads.a = { key: 'a', offerId: 'gtm', source: 'x', status: 'new' };
   assert.deepEqual(qs.needVariants(s, profile), [], 'a lead waits for review');
@@ -120,9 +122,10 @@ test('variants are due only where no query kept a lead, a round ran, nothing wai
   assert.equal(qs.needVariants(s, profile).length, 1);
   qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X1, now: NOW });
   assert.deepEqual(qs.needVariants(s, profile), [], 'the variant has not run yet: no more are written');
-  s.queryYield['query:gtm:x:1'] = { offerId: 'gtm', source: 'x', rounds: 1, found: 0, kept: 0, history: [] };
+  s.queryYield['query:gtm:x:2'] = { offerId: 'gtm', source: 'x', rounds: 1, found: 0, kept: 0, history: [] };
   assert.equal(qs.needVariants(s, profile).length, 1);
-  assert.deepEqual(qs.needVariants(s, { ...profile, sources: ['reddit'] }), [], 'only the sources the person chose');
+  assert.deepEqual(qs.needVariants(s, { ...profile, sources: ['reddit'] }), [{ offerId: 'gtm', source: 'reddit' }], 'only the sources the person chose');
+  assert.deepEqual(qs.needVariants(s, { sources: ['reddit'], offers: [{ ...OFFER, subreddits: [] }] }), [], 'Reddit with no subreddits is held, not written for');
 });
 
 test('G queries add, remove, pin, unpin: the model adds variants even in a woken turn; the rest are the person\'s, attended only', () => {
@@ -177,6 +180,4 @@ test('a need the router sends to another kind of seller, whose input fields the 
   assert.match(r.reason, /no input fields and the loop has no mapping for web_research from api\.getanyapi\.com/);
   assert.equal(f.calls().length, 1, 'nothing was paid: only the spec call went out');
   assert.doesNotMatch(need.text, /reddit|twitter|linkedin/i, 'the need text names no other source');
-  const q = await import('../../skills/gtm-loop/scripts/lib/queries.mjs');
-  assert.doesNotMatch(q.webDescription({ who: 'founders' }, 'how did you get your first customers'), /reddit|twitter|linkedin/i);
 });

@@ -6,7 +6,6 @@ import { postNeedKinds, centsOf } from './prices.mjs';
 import { addPosts, linkIdentity } from './dedupe.mjs';
 import { linkedinSlugOf } from './platforms.mjs';
 import { offersOf, liveHeld } from './offers.mjs';
-import { xQuery, redditQuery, linkedinQuery, webDescription } from './queries.mjs';
 import { checkQuery, normalizeXQuery } from './querycheck.mjs';
 import { activeOf, querySetOf, outcomeOf, labelOf } from './queryset.mjs';
 
@@ -37,18 +36,12 @@ export const windowSince = (win, fallbackSince, now) => {
   return w in WINDOW_DAYS ? new Date(now - WINDOW_DAYS[w] * DAY).toISOString().slice(0, 10) : fallbackSince;
 };
 
-// One need per source per offer when the person has a stored query for it (written by the model in an attended turn, checked by code
-// before every run); otherwise one need per phrase per source, in the query shape code builds (key words and that source's operators).
-// An offer's Reddit need searches inside its own list of subreddits; an offer with none has no Reddit need and says so. The person's
-// own caps cut the list: phrases per round (built queries only), searches per day.
+// One need per active stored query of each offer and source. The model writes every query (a query is a judgment) and code checks
+// each one before every run. A source with no query for an offer is not searched: the report names it and the model's next queries
+// step writes one. An offer's Reddit need searches inside its own list of subreddits; an offer with none has no Reddit need and says
+// so. The person's own caps cut the list: searches per round, searches per day.
 const SRC_OF = { x_posts: 'x', reddit_posts: 'reddit', linkedin_posts: 'linkedin', web_research: 'web' };
 export const queryLabel = (offerId, src) => `query:${offerId}:${src}`;
-function builtNeed(kind, offer, phrase, base) {
-  if (kind === 'x_posts') return fillNeed(kind, { ...base, phrase, query: xQuery(phrase) });
-  if (kind === 'reddit_posts') return offer.subreddits.length ? fillNeed(kind, { ...base, phrase, query: redditQuery(phrase), subreddits: offer.subreddits.join(', ') }) : null;
-  if (kind === 'linkedin_posts') return fillNeed(kind, { ...base, phrase, query: linkedinQuery(phrase) });
-  return fillNeed(kind, { ...base, phrase, query: webDescription(offer, phrase), mode: 'discussion' });
-}
 export function queryRefusals(profile, state = null) {
   const out = [];
   for (const q of querySetOf(profile, state)) {
@@ -63,30 +56,25 @@ const rank = (state, n) => (n.priority.pinned ? 1e6 : 0) + (n.priority.kept || 0
 export function postNeeds({ profile, overlay, state, now = Date.now() }) {
   const kinds = postNeedKinds(profile.sources);
   const since = sinceOf(state, now);
-  const cap = capOf(overlay, 'phrases_per_round');
   const active = activeOf(profile, state);
   let needs = [];
   for (const offer of offersOf(profile)) {
     for (const kind of kinds) {
       const src = SRC_OF[kind];
       const base = { since, offerId: offer.id };
-      const set = active.filter((q) => q.offerId === offer.id && q.source === src);
-      if (set.length) {
-        // Every active query runs, the person's own and pinned ones first, then the ones that kept the most.
-        for (const q of set) {
-          if (checkQuery(src, q.text, offer).length) continue; // refused: named in a held line
-          const query = kind === 'x_posts' ? normalizeXQuery(q.text) : q.text;
-          const f = { ...base, since: windowSince(q.window, since, now), phrase: labelOf(q.id), query };
-          if (q.window) f.window = q.window;
-          if (q.sort) f.sort = q.sort;
-          if (kind === 'reddit_posts') f.subreddits = offer.subreddits.join(', ');
-          if (kind === 'web_research') f.mode = 'discussion';
-          const n = fillNeed(kind, f);
-          n.priority = { pinned: q.pinned, kept: outcomeOf(state, labelOf(q.id)).kept, age: q.addedAt ? Date.parse(q.addedAt) / 1e11 : 0 };
-          needs.push(n);
-        }
-      } else {
-        for (const phrase of offer.phrases.slice(0, cap || undefined)) { const n = builtNeed(kind, offer, phrase, base); if (n) { n.priority = { pinned: false, kept: 0, age: 0 }; needs.push(n); } }
+      if (kind === 'reddit_posts' && !offer.subreddits.length) continue; // held as no_subreddits
+      // Every active query runs, the person's own and pinned ones first, then the ones that kept the most.
+      for (const q of active.filter((x) => x.offerId === offer.id && x.source === src)) {
+        if (checkQuery(src, q.text, offer).length) continue; // refused: named in a held line
+        const query = kind === 'x_posts' ? normalizeXQuery(q.text) : q.text;
+        const f = { ...base, since: windowSince(q.window, since, now), phrase: labelOf(q.id), query };
+        if (q.window) f.window = q.window;
+        if (q.sort) f.sort = q.sort;
+        if (kind === 'reddit_posts') f.subreddits = offer.subreddits.join(', ');
+        if (kind === 'web_research') f.mode = 'discussion';
+        const n = fillNeed(kind, f);
+        n.priority = { pinned: q.pinned, kept: outcomeOf(state, labelOf(q.id)).kept, age: q.addedAt ? Date.parse(q.addedAt) / 1e11 : 0 };
+        needs.push(n);
       }
     }
   }

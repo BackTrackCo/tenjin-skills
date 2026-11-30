@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SKILL_DIR } from './paths.mjs';
-import { DISCUSSION_HOSTS } from './queries.mjs';
 
 // One small generic reader for routed answers and one input builder for routed needs.
 // Takes url, text, author, date (or profile/company/enrichment fields) where they clearly exist, and falls back
@@ -9,6 +8,8 @@ import { DISCUSSION_HOSTS } from './queries.mjs';
 let READS;
 export const reads = () => (READS ||= JSON.parse(fs.readFileSync(path.join(SKILL_DIR, 'reads.json'), 'utf8')));
 export const kindOf = (kind) => reads().needs[kind] || null;
+// The sites a discussion search (web_research, mode discussion) is limited to: where people ask in public.
+export const DISCUSSION_HOSTS = ['news.ycombinator.com', 'reddit.com', 'indiehackers.com', 'stackoverflow.com', 'stackexchange.com', 'quora.com', 'lobste.rs', 'producthunt.com/discussions', 'community.openai.com', 'discuss.huggingface.co', 'github.com', 'lemmy.world'];
 
 const TOK = /([^.[\]]+)|\[(\d*)\]/g;
 const BAD_KEY = new Set(['__proto__', 'prototype', 'constructor']);

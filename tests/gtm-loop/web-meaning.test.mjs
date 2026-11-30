@@ -4,31 +4,22 @@ import { fixture, tmpHome } from './helpers/env.mjs';
 import { fake, runAnswer, specAnswer } from './helpers/fake-router.mjs';
 
 tmpHome();
-const q = await import('../../skills/gtm-loop/scripts/lib/queries.mjs');
 import { inputFor, readFor } from './helpers/mapping.mjs';
 const routed = await import('../../skills/gtm-loop/scripts/lib/routed.mjs');
 const router = await import('../../skills/gtm-loop/scripts/lib/router.mjs');
 const store = await import('../../skills/gtm-loop/scripts/lib/store.mjs');
 const rep = await import('../../skills/gtm-loop/scripts/lib/report.mjs');
 
-const offer = { id: 'gtm', name: 'LoopA', who: 'founders and GTM folks', phrases: ['how did you get your first customers'], subreddits: ['startups'] };
+const WEB = 'A forum or community post where a founder asks how to get their first customers.';
+const offer = { id: 'gtm', name: 'LoopA', who: 'founders and GTM folks', phrases: ['how did you get your first customers'], subreddits: ['startups'], queries: { web: WEB } };
 const NOW = Date.parse('2026-11-27T08:00:00Z');
 
-test('the web query is a plain description of the post to find: the phrase and who asks, with no quotes and no operators', () => {
-  const d = q.webDescription(offer, 'how did you get your first customers');
-  assert.equal(d, 'A forum, Q&A or community post where someone asks: how did you get your first customers? The person asking is one of: founders and GTM folks, looking for help.');
-  assert.doesNotMatch(d, /["'()]|site:|lang:|-filter|\bOR\b/);
-  assert.doesNotMatch(q.webDescription({ who: '"a" OR (b)' }, 'my "cold" emails (OR) fail?'), /["()]|\bOR\b/);
-  assert.match(q.webDescription({}, 'anyone using Claude for outbound'), /^A forum, Q&A or community post where someone asks: anyone using Claude for outbound\? The person asking is looking for help\.$/);
-  assert.ok(q.webDescription({ who: 'x'.repeat(900) }, 'a phrase').length <= 400);
-});
-
-test('a discussion need sends that description, the meaning-based tier and the discussion hosts; research stays on key words and the cheap tier', () => {
+test('a discussion need sends the model\'s web query as written, the meaning-based tier and the discussion hosts; research stays on the cheap tier', () => {
   const need = routed.postNeeds({ profile: { offers: [offer], sources: ['web'] }, overlay: { rules: [] }, state: store.emptyState(), now: NOW })[0];
   assert.equal(need.kind, 'web_research');
-  assert.equal(need.fields.query, q.webDescription(offer, 'how did you get your first customers'));
+  assert.equal(need.fields.query, WEB);
   assert.equal(need.fields.mode, 'discussion');
-  assert.match(need.text, /the page described here: A forum, Q&A or community post where someone asks/);
+  assert.match(need.text, /the page described here: A forum or community post where a founder asks/);
   const input = inputFor('web_research', 'api.exa.ai', need.fields);
   assert.equal(input.type, 'auto');
   assert.equal(input.query, need.fields.query);

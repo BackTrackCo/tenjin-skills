@@ -8,7 +8,7 @@ import { offerOfLead, offersOf } from './offers.mjs';
 import { pickLead, CHANNEL_LABEL } from './outreach.mjs';
 import { addressFor, buildCandidate, approveEmail, buildFooter } from './email.mjs';
 import { contactProblem } from './dedupe.mjs';
-import { wordsIn } from './queries.mjs';
+import { wordsIn } from './postinfo.mjs';
 
 // The drafts are parked in a dated Markdown file for the person to read and edit on their own time. Nothing waits on them: no question
 // is asked, and the watcher starts again at once. `G drafts sync` reads the person's marks back. Only two kinds of line count in a

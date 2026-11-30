@@ -44,7 +44,7 @@ On watcher wake or user request, run `G work --commit` (add `--unattended` on wa
 | The person asks to search now | With Tenjin ready: run `G hn`, then `G search route` (`G fit route` for buyer fit), then `G review next` and `G report`. Without a funded Tenjin: ask via `G ask tenjin` (`G tenjin ask-done yes\|no`) first; only on "Not now", run `G hn` and the free `G search plan` step. Never answer "no work is due" to a request to search. | `references/find.md` |
 | Retry one held search | Run `G search route --need "<key>"` (that search only). | `references/find.md` |
 | `Held:` lines | Refused-input or parse holds are a skill defect to report; do not ask the person for a field, a subreddit or a phrase because of them. | `references/find.md` |
-| `queries_due` (also in a woken turn, with no yes) | Write variants from `G queries table` only (never a post, sample or `G query test`); add via `G queries add --offer <id> --source <source> --text "<query>"`. | `references/find.md` |
+| `queries_due` (also in a woken turn, with no yes) | Write the first query for a source that has none, or variants, from `G queries table` only (never a post, sample or `G query test`); add via `G queries add --offer <id> --source <source> --text "<query>"`. Code builds no query, so a source without one is not searched. | `references/find.md` |
 | `search_due` | With Tenjin ready, watcher searches in code; without a funded Tenjin, run `G search plan` (if it returns `ask: "tenjin"`, ask first and record `G tenjin ask-done yes\|no`; only on "Not now" or unattended, run one Agent `model: "haiku"` step and ingest each file). | `references/find.md` |
 | `review_due` | `G review next` (batches of 100). Start every batch in one message as parallel Agent calls with `model: "haiku"`, judge each lead against its own offer, then `G review ingest --file`. Main model does not re-check reviews post by post: report printed counts/reasons only. | `references/review.md` |
 | `write_due` | One Agent `model: "opus"` call per round: `G write-prompt`, then `G write-result --file`. Park drafts in dated Markdown file, say "N drafts in <full path>", and restart `G watch`. | `references/write.md`, `references/send.md` |
@@ -61,4 +61,4 @@ Requires the person's own rules, `G consent record email` in an attended turn, a
 
 - `G report`: short report (leads, parked drafts, sent, replies, opt-outs, cost, funnel, queries); `G report --all` adds held details.
 - `G rules`, `G rules remove <id>`; writing rules live in the `writing` skill.
-- Data stays local in `~/.tenjin-skills/gtm-loop/`. Searches send phrases to the router; writing sends signal, offer and writing rules to Opus; email sends from your Gmail; social replies are sent by the person.
+- Data stays local in `~/.tenjin-skills/gtm-loop/`. Searches send the queries to the router; writing sends signal, offer and writing rules to Opus; email sends from your Gmail; social replies are sent by the person.

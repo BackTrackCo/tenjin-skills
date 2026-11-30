@@ -19,7 +19,7 @@ test('start offers the current workspace and completes without a sender name, co
   assert.equal(G('offers', 'set', '--json', JSON.stringify([{ id: 'main', name: 'Thing' }])).code, 0);
   assert.ok(G('start', 'status').json.missing.some((x) => x.startsWith('offer details for "Thing"')));
   const offers = [{ id: 'main', name: 'Thing', what: 'lets an agent pay for APIs', who: 'founders and builders', link: 'https://example.org/thing', phrases: ['agent pay for APIs', 'pay per call for Claude'], subreddits: ['ClaudeAI', 'r/LocalLLaMA'] }];
-  const asked = [{ ...offers[0], buyerAsked: true, queriesAsked: true }];
+  const asked = [{ ...offers[0], buyerAsked: true, queries: { web: 'A forum post where someone asks how an agent can pay for APIs.', hn: 'agent pay apis' } }];
   assert.equal(G('offers', 'set', '--json', JSON.stringify(offers)).code, 0);
   const m = G('start', 'status').json.missing;
   assert.ok(m.some((x) => x.startsWith('a buyer for "Thing"')), 'a buyer is proposed when only who it helps is given');
@@ -29,7 +29,7 @@ test('start offers the current workspace and completes without a sender name, co
   assert.equal(ask.code, 0);
   assert.equal(ask.json.questions.length, 4);
   assert.deepEqual(ask.json.questions.map((q) => q.header), ['Email', 'Search', 'Sources', 'Searches']);
-  assert.match(ask.json.questions[3].options[0].description, /searches? a round, about [\d.]+ cents? a round/);
+  assert.match(ask.json.questions[3].options[0].description, /\d+ search(es)? a round, about [\d.]+ cents? a round/);
   assert.ok(ask.json.questions.every((q) => q.options[0].label.endsWith('(Recommended)')));
   assert.match(G('start', 'record').json.error, /needs --email-mode/);
   assert.equal(G('start', 'record', '--email-mode', 'drafts', '--frequency', 'weekly', '--sources', 'free').json.recorded.sources.join(), 'hn,web');
@@ -80,8 +80,8 @@ test('the work list shows review_due for new leads, and the plan of the free ste
   assert.deepEqual(w.items.map((i) => i.reason).sort(), ['review_due', 'write_due'], 'two leads reviewed earlier wait for the writer');
   assert.equal(w.items.find((i) => i.reason === 'review_due').count, 1);
   const plan = G('search', 'plan').json;
-  assert.equal(plan.queries.length, 2, 'Hacker News and the web were chosen: one web query per phrase, Hacker News runs in code');
-  assert.deepEqual(plan.queries.map((q) => q.source), ['web', 'web']);
+  assert.equal(plan.searches.length, 2, 'Hacker News and the web were chosen: one web search per phrase, Hacker News runs in code');
+  assert.deepEqual(plan.searches.map((q) => q.source), ['web', 'web']);
 });
 
 test('G search route refuses without Tenjin ready, and no command here runs the live router', () => {

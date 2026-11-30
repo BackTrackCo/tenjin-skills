@@ -19,7 +19,6 @@ const router = await import(`${S}router.mjs`);
 const routed = await import(`${S}routed.mjs`);
 const threads = await import(`${S}threads.mjs`);
 const qs = await import(`${S}queryset.mjs`);
-const queries = await import(`${S}queries.mjs`);
 const qc = await import(`${S}querycheck.mjs`);
 const hn = await import(`${S}hn.mjs`);
 const search = await import(`${S}search.mjs`);
@@ -31,8 +30,8 @@ const G = (...a) => runGtm(home, a);
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 const profile = {
   offers: [
-    { id: 'gtm', name: 'LoopA', what: 'finds buyers asking for tools', who: 'founders', link: 'https://example.org/a', phrases: ['how to find customers'], subreddits: ['startups'] },
-    { id: 'other', name: 'LoopB', what: 'monitors uptime', who: 'devops', link: 'https://example.org/b', phrases: ['uptime alert tool'], subreddits: ['devops'] },
+    { id: 'gtm', name: 'LoopA', what: 'finds buyers asking for tools', who: 'founders', link: 'https://example.org/a', phrases: ['how to find customers'], subreddits: ['startups'], queries: { x: 'find customers', web: 'A forum post where a founder asks how to find customers.' } },
+    { id: 'other', name: 'LoopB', what: 'monitors uptime', who: 'devops', link: 'https://example.org/b', phrases: ['uptime alert tool'], subreddits: ['devops'], queries: { x: 'uptime alert tool' } },
   ],
   sender: { name: 'Sam Rivera', company: 'PayCo', postal: '1 Main Street, Springfield, 00000, USA' },
   sources: ['x', 'web'],
@@ -624,7 +623,7 @@ test('should-keep fixture (PR #4 review): realistic posts, blogs, short queries,
   });
   const f = fake({ answers: [specAnswer(xFx.host), runAnswer(xFx.host, { tweets: [] })] });
   const cli = new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 500, collect: 40, poll: 10 } });
-  const res = await routed.runPostRound({ profile: { ...profile, offers: [profile.offers[0]], sources: ['x'] }, overlay: { rules: [] }, client: cli, now: NOW });
+  const res = await routed.runPostRound({ profile: { ...profile, offers: [{ ...profile.offers[0], queries: {} }], sources: ['x'] }, overlay: { rules: [] }, client: cli, now: NOW });
   assert.equal(res.needs, 1, 'dry model query was not silently auto-retired');
   assert.equal(store.loadState().queries[addedQ.id].status, 'active');
   assert.match(f.calls()[1].input.query, /lang:en.*-filter:retweets/, 'plain X query had lang:en -filter:retweets added in code');

@@ -8,7 +8,6 @@ import { runPostRound, runIdentityReads } from './routed.mjs';
 import { RouterClient } from './router.mjs';
 import { runFitRound, hasBuyer } from './fit.mjs';
 import { phrasePairs, allPhrases } from './offers.mjs';
-import { kw } from './queries.mjs';
 import { tenjinHint } from './prices.mjs';
 import { setupActive, tenjinAskDue } from './work.mjs';
 
@@ -21,19 +20,19 @@ export const searchDue = (state, profile, now = Date.now()) => {
   return searchIsDue({ lastAt: last, now, frequency: frequencyOf(profile), hour: profile.sweepHour ?? graph().sweep.defaultHour });
 };
 
-// The free step's queries: each phrase, then the phrase on each platform the person chose, as web-search queries.
+// The free step's searches: each phrase on each source the person chose, with the sites that source lives on. The Haiku step writes
+// each web-search query itself from the phrase, because writing a query is a judgment; code only names the phrase and the sites.
 export function searchPlan(profile, overlay) {
   const sources = profile.sources && profile.sources.length ? profile.sources : ['x', 'reddit', 'linkedin', 'web'];
-  const queries = [];
+  const searches = [];
   for (const { offer, phrase } of phrasePairs(profile, capOf(overlay, 'phrases_per_round'))) {
-    const k = kw(phrase, 4);
-    const subs = offer.subreddits.map((r) => `site:reddit.com/r/${r}`).join(' OR ');
-    if (sources.includes('web')) queries.push({ phrase, offerId: offer.id, source: 'web', query: `${k} forum OR discussion OR community` });
-    if (sources.includes('x')) queries.push({ phrase, offerId: offer.id, source: 'x', query: `${k} site:x.com` });
-    if (sources.includes('reddit') && subs) queries.push({ phrase, offerId: offer.id, source: 'reddit', query: `${k} (${subs})` });
-    if (sources.includes('linkedin')) queries.push({ phrase, offerId: offer.id, source: 'linkedin', query: `${k} site:linkedin.com/posts` });
+    const subs = offer.subreddits.map((r) => `reddit.com/r/${r}`);
+    if (sources.includes('web')) searches.push({ phrase, offerId: offer.id, source: 'web', sites: [] });
+    if (sources.includes('x')) searches.push({ phrase, offerId: offer.id, source: 'x', sites: ['x.com'] });
+    if (sources.includes('reddit') && subs.length) searches.push({ phrase, offerId: offer.id, source: 'reddit', sites: subs });
+    if (sources.includes('linkedin')) searches.push({ phrase, offerId: offer.id, source: 'linkedin', sites: ['linkedin.com/posts'] });
   }
-  return { queries, note: 'Search the web with each query. Keep only a person asking or complaining in their own words: not a guide, not a vendor page, not a post that only holds links, not someone selling their own tool. Keep the link, the author handle if shown, the date if shown and the snippet as text (1000 characters at most). Write one file per phrase: {"phrase", "status": "fulfilled", "posts": [{"url", "author", "postedAt", "text", "source"}]}, then run G ingest --file <file>. Never fetch x.com, linkedin.com or reddit.com.' };
+  return { searches, note: 'For each search, write one web-search query from its phrase: a few of its words, as the asker would write them, limited to its sites with site: when it lists any. Search the web with it. Keep only a person asking or complaining in their own words: not a guide, not a vendor page, not a post that only holds links, not someone selling their own tool. Keep the link, the author handle if shown, the date if shown and the snippet as text (1000 characters at most). Write one file per phrase: {"phrase", "status": "fulfilled", "posts": [{"url", "author", "postedAt", "text", "source"}]}, then run G ingest --file <file>. Never fetch x.com, linkedin.com or reddit.com.' };
 }
 
 const stamp = (n) => n;

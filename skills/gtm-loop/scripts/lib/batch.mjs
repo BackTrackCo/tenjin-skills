@@ -11,7 +11,7 @@ export const STALE_MS = 2 * 60 * 60 * 1000;
 export const BATCH_DENIED = [
   ['rules', 'add'], ['rules', 'remove'], ['consent', 'record'], ['consent', 'revoke'], ['profile', 'set'], ['offers', 'set'], ['phrases', 'set'],
   ['start', 'record'], ['dryrun', 'confirm'], ['batch', 'open'], ['email', 'connector'], ['email', 'approve'],
-  ['queries', 'set'], ['queries', 'decline'], ['queries', 'remove'], ['queries', 'pin'], ['queries', 'unpin'], ['query', 'test'],
+  ['queries', 'set'], ['queries', 'remove'], ['queries', 'pin'], ['queries', 'unpin'], ['query', 'test'],
 ];
 // Also refused while an unattended batch is open: nobody is there to say yes.
 export const UNATTENDED_DENIED = [['query', null], ['pick', null], ['approve', null], ['ask', null], ['open', null], ['sent', null], ['follow-up', null], ['replied', null], ['email', 'unknown']];

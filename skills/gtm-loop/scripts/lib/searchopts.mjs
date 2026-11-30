@@ -11,7 +11,7 @@ export function searchOptions(profile, state, now = Date.now()) {
   const n = needs.length;
   const opt = (label, k, extra = '') => ({ label, description: `${Math.min(k, n)} search${Math.min(k, n) === 1 ? '' : 'es'} a round, about ${fmt(cost(k))} a round, ${fmt(cost(k))} a day at one round a day.${extra}` });
   return [
-    opt('Every active query (Recommended)', n, ' Variants the model adds are included, so it can grow; a model query that keeps nothing for 2 rounds retires.'),
+    opt('Every active query (Recommended)', n, ' Variants the model adds are included, so it can grow.'),
     opt('At most 10 a round', 10, ' The person\'s own and pinned queries first, then the ones that kept the most.'),
     opt('At most 5 a round', 5, ' The person\'s own and pinned queries first, then the ones that kept the most.'),
   ];

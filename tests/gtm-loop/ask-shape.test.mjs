@@ -6,7 +6,6 @@ import { SKILL, tmpHome } from './helpers/env.mjs';
 import { fakeBins } from './helpers/fakebin.mjs';
 
 tmpHome();
-const q = await import('../../skills/gtm-loop/scripts/lib/queries.mjs');
 const d = await import('../../skills/gtm-loop/scripts/lib/dedupe.mjs');
 const store = await import('../../skills/gtm-loop/scripts/lib/store.mjs');
 const ing = await import('../../skills/gtm-loop/scripts/lib/ingest.mjs');
@@ -40,15 +39,6 @@ test('asks, complaints, workarounds, launches with pain and long posts all reach
   const r = d.addPosts(s, texts.map((text, i) => ({ url: `https://x.com/user_${i}/status/1900000000000000${String(i).padStart(3, '0')}`, author: `user_${i}`, source: 'x', text })));
   assert.equal(r.added.length, texts.length, 'every post passes to review; model judges intent');
   assert.equal(r.dropped.length, 0);
-});
-
-test('the fallback query is loose on purpose: it keeps the ask markers or the key words, never both, and no negations', () => {
-  const x = q.xQuery('my cold emails get no replies');
-  for (const m of q.ASK_MARKERS) assert.ok(x.includes(`"${m}"`), m);
-  assert.match(x, /OR \(cold emails replies\)\) lang:en -filter:links$/);
-  assert.doesNotMatch(x, /-"|retweets|replies -/);
-  assert.equal(q.redditQuery('how did you get your first users'), 'first users', 'no marker group for Reddit');
-  assert.equal(q.hnQuery('how did you get your first users'), 'first users', 'Hacker News is narrowed by the Ask HN tag, not by markers');
 });
 
 test('factual drops are counted and shown in report --all; content judgments, a vendor page included, pass to review', () => {

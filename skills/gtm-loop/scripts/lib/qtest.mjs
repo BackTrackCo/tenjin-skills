@@ -6,7 +6,7 @@ import { addPosts } from './dedupe.mjs';
 import { fillNeed, sinceOf, windowSince, recordHeld, clearHeld, queryLabel, FUNNEL_DROPS, is404, recordPaid404 } from './routed.mjs';
 import { searchHn } from './hn.mjs';
 import { centsOf } from './prices.mjs';
-import { subredditOf } from './queries.mjs';
+import { subredditOf } from './platforms.mjs';
 
 // G query test <offer> <source>: one query, run once, in the attended turn, with the person's own router limits. It prints how many
 // results came back, how many pass each code filter and three short sample lines (cut short, with no handles and no links), and what the
@@ -74,7 +74,7 @@ export async function testQuery({ profile, overlay, offerId, source, query = nul
   const state = loadState();
   const since = sinceOf(state, now);
   if (source === 'hn') {
-    const posts = await searchHn({ fetch, phrase: spec.text, query: spec.text, sinceTs: hnSinceTs(spec, since, now) });
+    const posts = await searchHn({ fetch, query: spec.text, sinceTs: hnSinceTs(spec, since, now) });
     return finalizeResult({ profile, overlay, offer, source, text: spec.text, posts, cost: 'free', droppedOld: 0, now });
   }
   const need = buildNeed(offer, source, spec, since, now);
@@ -109,7 +109,7 @@ export async function testQueries({ profile, overlay, items, client = new Router
     const bad = checkQueryEntry(source, spec, offer);
     if (bad.length) { results[i] = { ran: false, offer: offer.id, source, refused: bad }; continue; }
     if (source === 'hn') {
-      const posts = await searchHn({ fetch, phrase: spec.text, query: spec.text, sinceTs: hnSinceTs(spec, since, now) });
+      const posts = await searchHn({ fetch, query: spec.text, sinceTs: hnSinceTs(spec, since, now) });
       results[i] = finalizeResult({ profile, overlay, offer, source, text: spec.text, posts, cost: 'free', droppedOld: 0, now });
     } else {
       paid.push({ i, offer, source, text: spec.text, need: buildNeed(offer, source, spec, since, now) });
