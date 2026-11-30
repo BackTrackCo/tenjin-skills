@@ -77,9 +77,8 @@ export function ingestPeople(s, need, r, now, overlay) {
     if (!person.company) person.company = p.company || c.name || null;
     if (!person.domain) person.domain = c.domain;
     if (!person.location && p.address) person.location = String(p.address).slice(0, 120);
-    // The person's own place goes to the writer, which names its country. The company's exact two-letter code stands in only when the
-    // seller gave no place for the person.
-    if (!person.country && !person.location && c.country && /^[A-Za-z]{2}$/.test(c.country)) person.country = c.country.toUpperCase();
+    // The person's own place goes to the writer, which names its country. The company's country is not the person's, so it never
+    // stands in: with no place, the country stays unknown and a found address is a draft.
     if (contactProblem(s, person.key, { now })) continue;
     const key = `fit:${c.domain}:${slug.toLowerCase()}`;
     const lead = { key, person: { ...person, name: p.name, profileUrl: p.profileUrl }, source: 'people', text: '', phrase: null, offerId: need.fields.offerId || null, now };
