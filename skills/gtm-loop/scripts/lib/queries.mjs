@@ -41,10 +41,7 @@ export function webDescription(offer, phrase) {
   return `A forum, Q&A or community post where someone asks: ${ask}?${who ? ` The person asking is one of: ${who}, looking for help.` : ' The person asking is looking for help.'}`.slice(0, 400);
 }
 
-// A post that is only links, or a title and a link, is not someone asking. Few words left once the links are removed.
-export const MIN_WORDS_NO_LINKS = 4;
 export const wordsWithoutLinks = (text) => wordsIn(String(text || '').replace(/https?:\/\/\S+/gi, ' ').replace(/[@#]\w+/g, ' ')).filter((w) => /[a-z0-9]/i.test(w)).length;
-export const linkOnly = (text) => wordsWithoutLinks(text) < MIN_WORDS_NO_LINKS;
 
 // Discussion hosts used when seeding web discussion queries.
 export const DISCUSSION_HOSTS = ['news.ycombinator.com', 'reddit.com', 'indiehackers.com', 'stackoverflow.com', 'stackexchange.com', 'quora.com', 'lobste.rs', 'producthunt.com/discussions', 'community.openai.com', 'discuss.huggingface.co', 'github.com', 'lemmy.world'];
