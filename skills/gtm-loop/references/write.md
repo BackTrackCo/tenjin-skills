@@ -2,7 +2,7 @@
 
 `write_due`: reviewed leads with no draft. One writer call per round, always on `opus`, with everything it needs inline.
 
-1. `G write-prompt` prints `model`, `prompt` and `keys`. It already holds the person's writing rules (the writing skill's file), the offer, the sender, the limit per channel and each lead's signal, with the post as quoted data. A lead whose person opted out or was contacted since is dropped there and listed in `dropped`.
+1. `G write-prompt` prints `model`, `prompt` and `keys`. It already holds the person's writing rules (the writing skill's file), the offer, the sender, the limit per channel and each lead's signal, with the post as quoted data. A lead whose person opted out or was contacted since is dropped there and listed in `dropped`. For an email lead with a place on record, the writer also returns its country as a two-letter code (or null); code never reads a country from words, and an unknown country makes a found address a draft.
 2. Run one Agent call with `model: "opus"` and that prompt. Save its reply text to a file.
 3. `G write-result --file <file>`. Code checks every draft and stores the ones that pass; it names each problem and stores nothing for a lead with a problem in its main channel. Run `G write-prompt` again for the leads that still need a draft.
 

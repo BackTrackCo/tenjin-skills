@@ -48,7 +48,7 @@ export function identitiesOf(post) {
 }
 
 // ---- people ---------------------------------------------------------------------------------------------------------
-// state.people[key] = {key, ids, name, emails: [{addr, source, status}], country, company, domain}; state.ids[id] = person key.
+// state.people[key] = {key, ids, name, emails: [{addr, source, status}], location, country, company, domain}; state.ids[id] = person key.
 export function resolvePerson(state, ids, info = {}) {
   const keys = [...new Set(ids.map((i) => state.ids[i]).filter(Boolean))];
   let p;
@@ -72,7 +72,7 @@ function mergePeople(state, into, from) {
   if (!from || from === into) return;
   for (const i of from.ids) addId(state, into, i);
   for (const e of from.emails) if (!into.emails.some((x) => x.addr === e.addr)) into.emails.push(e);
-  for (const f of ['name', 'country', 'company', 'domain']) if (!into[f] && from[f]) into[f] = from[f];
+  for (const f of ['name', 'location', 'country', 'company', 'domain']) if (!into[f] && from[f]) into[f] = from[f];
   for (const l of Object.values(state.leads)) if (l.personKey === from.key) l.personKey = into.key;
   delete state.people[from.key];
 }

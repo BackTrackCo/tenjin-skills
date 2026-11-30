@@ -4,7 +4,6 @@ import { loadState, updateState } from './store.mjs';
 import { capOf } from './overlay.mjs';
 import { postNeedKinds, centsOf } from './prices.mjs';
 import { addPosts, linkIdentity } from './dedupe.mjs';
-import { countryFrom } from './geo.mjs';
 import { linkedinSlugOf } from './platforms.mjs';
 import { offersOf, liveHeld } from './offers.mjs';
 import { xQuery, redditQuery, linkedinQuery, webDescription } from './queries.mjs';
@@ -212,8 +211,8 @@ export async function runPostRound({ profile, overlay, client = new RouterClient
 }
 
 // ---- the identity reads ----------------------------------------------------------------------------------------------
-// For every kept lead: the X or LinkedIn profile, because the country and company feed the email gates. A profile link inside the
-// answer is evidence that links an identity (never a guess).
+// For every kept lead: the X or LinkedIn profile, for the name, the company and the place the profile names (kept as written; the
+// writer reads the country from it for the email gates). A profile link inside the answer is evidence that links an identity.
 export function identityNeed(state, lead) {
   const p = state.people[lead.personKey];
   if (!p) return null;
@@ -229,8 +228,7 @@ export function applyIdentity(state, lead, result, now = Date.now()) {
   if (!p) return;
   if (result.name && !p.name) p.name = result.name;
   if (result.company && !p.company) p.company = result.company;
-  const country = countryFrom(result.location);
-  if (country && !p.country) p.country = country;
+  if (result.location && !p.location) p.location = String(result.location).slice(0, 120);
   for (const l of result.links || []) {
     const slug = linkedinSlugOf(l);
     if (slug) linkIdentity(state, p.key, `linkedin:${slug}`, 'x_profile_link');

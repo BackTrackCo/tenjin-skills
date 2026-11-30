@@ -420,7 +420,7 @@ register('email', async ({ sub, args, flags }) => {
     } catch (e) {
       return { ...r, ready: false, why: e.message };
     }
-    return { ...r, ready: true, id: cand.id, to: cand.to, subject: cand.subject, text: cand.text, source: cand.source, country: cand.country, notice: cand.notice, via: viaOf(st, cand), mustDraft: cand.mustDraft };
+    return { ...r, ready: true, id: cand.id, to: cand.to, subject: cand.subject, text: cand.text, source: cand.source, country: cand.country, location: (st.people[cand.personKey] || {}).location || null, notice: cand.notice, via: viaOf(st, cand), mustDraft: cand.mustDraft };
   }
   if (sub === 'approve') {
     if (!args[1] || !flags.id) return fail('email approve <lead key> --id <the id email resolve printed>');

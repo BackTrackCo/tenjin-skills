@@ -33,7 +33,7 @@ Run `G ingest --file <file>` for each (rewrite refused files; never `sed`), then
 When an offer has a `buyer` (roles, industry, size, place) and Tenjin is ready, code also finds buyer-fit leads (`G fit route` manually):
 
 1. **Company list** by industry, size and place (runs only when no company is waiting for people search). Add domains manually with `G companies add <domain...>` (`G companies` lists them).
-2. **People search** at each waiting company by buyer roles, recording LinkedIn profile, company, domain and country, and dropping opted-out, contacted or excluded people.
+2. **People search** at each waiting company by buyer roles, recording LinkedIn profile, company, domain and place, and dropping opted-out, contacted or excluded people.
 3. **Recent LinkedIn posts** (within 60 days) as the signal; people with no recent post are reviewed as `no signal`.
 
 Fit leads never asked for anything: the writer may not claim they did, and full email gates apply (`references/send.md`). A company cap exists only if the person sets `companies_per_search`.

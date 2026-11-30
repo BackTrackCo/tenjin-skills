@@ -53,6 +53,20 @@ test('the writer request is one opus call with the rules, the offer and the post
   fs.rmSync(rulesFile);
 });
 
+test('the writer reads the country from an email lead\'s place; code keeps only an exact two-letter code', () => {
+  const { s, keys } = seed();
+  const web = keys.find((k) => s.leads[k].source === 'web');
+  const p = s.people[s.leads[web].personKey];
+  p.location = 'Darmstadt';
+  const { request } = w.buildRoundRequest({ state: s, profile });
+  assert.match(request.prompt, /"location":"Darmstadt"/);
+  assert.match(request.prompt, /ISO 3166 two-letter code/);
+  w.applyWriteResult(s, { leads: { [web]: { country: 'Germany' } } }, { keys: [web], profile });
+  assert.equal(p.country, null, 'a country in words is not kept');
+  w.applyWriteResult(s, { leads: { [web]: { country: 'DE' } } }, { keys: [web], profile });
+  assert.equal(p.country, 'DE');
+});
+
 test('every draft is checked: length per channel, links, the connection to the offer, no placeholder, no address', () => {
   const lead = { kind: 'post', url: 'https://x.com/dev_one/status/1' };
   const ok = { text: 'We built PayRouter for exactly this: it lets an agent pay per call. https://example.org/payrouter' };

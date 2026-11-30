@@ -3,7 +3,6 @@ import { loadState, updateState } from './store.mjs';
 import { capOf } from './overlay.mjs';
 import { fillNeed, recordHeld, clearHeld } from './routed.mjs';
 import { addFitLead, contactProblem, excludedBy, resolvePerson } from './dedupe.mjs';
-import { countryFrom } from './geo.mjs';
 import { centsOf } from './prices.mjs';
 import { linkedinSlugOf } from './platforms.mjs';
 import { offersOf, buyerOk } from './offers.mjs';
@@ -77,7 +76,10 @@ export function ingestPeople(s, need, r, now, overlay) {
     const person = resolvePerson(s, [`linkedin:${slug.toLowerCase()}`], { name: p.name, now: iso(now) });
     if (!person.company) person.company = p.company || c.name || null;
     if (!person.domain) person.domain = c.domain;
-    if (!person.country) person.country = countryFrom(p.address) || (c.country && /^[A-Za-z]{2}$/.test(c.country) ? c.country.toUpperCase() : null);
+    if (!person.location && p.address) person.location = String(p.address).slice(0, 120);
+    // The person's own place goes to the writer, which names its country. The company's exact two-letter code stands in only when the
+    // seller gave no place for the person.
+    if (!person.country && !person.location && c.country && /^[A-Za-z]{2}$/.test(c.country)) person.country = c.country.toUpperCase();
     if (contactProblem(s, person.key, { now })) continue;
     const key = `fit:${c.domain}:${slug.toLowerCase()}`;
     const lead = { key, person: { ...person, name: p.name, profileUrl: p.profileUrl }, source: 'people', text: '', phrase: null, offerId: need.fields.offerId || null, now };

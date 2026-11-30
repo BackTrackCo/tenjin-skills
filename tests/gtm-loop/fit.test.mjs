@@ -50,7 +50,7 @@ test('the mappers make the fixture inputs: roles split, a bare domain, "any" is 
   assert.equal(r.status, 'no_input', 'a list with no industry and no place is never sent');
 });
 
-test('a fit round: one company list, people at each company, a lead per person with the profile identity, the company, the country, and the recent post as the signal', async () => {
+test('a fit round: one company list, people at each company, a lead per person with the profile identity, the company, the place, and the recent post as the signal', async () => {
   const c = seqClient(router.RouterClient, router.TIMEOUTS, [
     { answers: pair(FX['company-list']) },
     { answers: [...pair(FX['people-search']), specAnswer(FX['people-search'].host), { status: 'needs_approval', reason: 'over the daily budget' }] },
@@ -73,8 +73,9 @@ test('a fit round: one company list, people at each company, a lead per person w
   assert.equal(pat.signalUrl, 'https://www.linkedin.com/posts/pat-lee-123_new-activity-2-bb', 'the newest post, not the old one');
   assert.equal(s.people['linkedin:pat-lee-123'].company, 'Acme Robotics');
   assert.equal(s.people['linkedin:pat-lee-123'].domain, 'acme-robotics.example');
-  assert.equal(s.people['linkedin:pat-lee-123'].country, 'CA');
-  assert.equal(s.people['linkedin:sam-ito-9'].country, 'DE');
+  assert.equal(s.people['linkedin:pat-lee-123'].location, 'Toronto, Ontario, Canada');
+  assert.equal(s.people['linkedin:sam-ito-9'].location, 'Berlin, Germany');
+  assert.equal(s.people['linkedin:sam-ito-9'].country, null, 'the person\'s own place goes to the writer; the company\'s CA does not stand in for it');
   assert.equal(s.leads['fit:acme-robotics.example:sam-ito-9'].text, '');
   assert.equal(s.leads['fit:acme-robotics.example:sam-ito-9'].postsRead, true);
   assert.deepEqual(f.calls().filter((x) => x.query).map((x) => x.query.split(' ').slice(0, 3).join(' ')), ['List companies in', 'Find people with', 'Find people with', 'Read the recent', 'Read the recent']);

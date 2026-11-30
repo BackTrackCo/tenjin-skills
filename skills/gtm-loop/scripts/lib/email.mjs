@@ -8,8 +8,8 @@ import { offerOfLead } from './offers.mjs';
 
 // Email goes out through the person's Gmail connector, which only the model can call; code decides what may go. These are the
 // gates (SKILL.md gates 1 to 6): a recorded yes for the exact address and text, a footer built here and never edited, an address
-// that is published or found-and-valid, a draft instead of a send for Germany, Austria, Canada and Australia, one contact per
-// person, suppression checked at handout, and a handout that is never repeated.
+// that is published or found-and-valid, a draft instead of a send for a found address in Germany, Austria, Canada, Australia or an
+// unknown country, one contact per person, suppression checked at handout, and a handout that is never repeated.
 const DAY = 86400000;
 const lower = (a) => String(a || '').trim().toLowerCase();
 export const emailState = (s) => (s.emails ||= { drafts: {}, sent: {}, connector: null, log: [] });
@@ -61,9 +61,10 @@ export function addressFor(state, lead) {
 }
 
 export const mailto = ({ to, subject, text }) => `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
-export const isMustDraft = (country, source) => source === 'lookup' && graph().draftCountries.includes(country);
+// A found address whose country is not known is a draft too: the rule is a legal guard, so not knowing fails closed.
+export const isMustDraft = (country, source) => source === 'lookup' && (!country || graph().draftCountries.includes(country));
 
-// The effective way an email leaves: the connector's mode, lowered to drafts for a found address in a draft-only country.
+// The effective way an email leaves: the connector's mode, lowered to drafts for a found address in a draft-only or unknown country.
 export function viaOf(state, c) {
   const mode = MODES.includes(emailState(state).connector) ? emailState(state).connector : 'none';
   if (mode === 'send' && c.mustDraft) return 'drafts';
