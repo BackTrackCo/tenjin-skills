@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { graph } from './graph.mjs';
 import { platformOf, tweetIdOf, linkedinSlugOf, handleOfXUrl } from './platforms.mjs';
-import { emailsIn, domainOfEmail, injectionSuspected, postFacts } from './postinfo.mjs';
+import { emailsIn, domainOfEmail, postFacts } from './postinfo.mjs';
 import { linkOnly, isNonPersonWebPage, subredditOf } from './queries.mjs';
 import { bump } from './store.mjs';
 
@@ -261,10 +261,6 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
     const rule = excludedBy(overlay.rules, lead, person);
     if (rule) { drop(rule); continue; }
     if (cap !== null && added.length >= cap) { drop('cap:leads_per_round'); continue; }
-    if (injectionSuspected(text)) {
-      lead.status = 'stopped';
-      lead.warnings.push('injection_suspected');
-    }
     state.leads[key] = lead;
     added.push(key);
   }
