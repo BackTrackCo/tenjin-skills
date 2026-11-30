@@ -10,7 +10,7 @@ Input: up to 20 jobs from `J work` (title, company, place, description excerpt, 
 
 ## Decision rules
 
-- **Drop only on title/work mismatch:** transition to `skipped` with a reason from `too_senior`, `too_junior`, `place`, `pay`, `company`, `stack`, `other`:
+- **Drop only on title/work/place mismatch:** code keeps watched-board, routed, and HN jobs even when the title or place looks unusual (tagging them with warnings like `title has no role word`, `place may not match`, or `posted YYYY-MM-DD, not confirmed open`). Judge real title equivalence (for example `Member of Technical Staff`, `SWE II`, `Backend Developer`, `Full-Stack Developer` for Software Engineer) and real-world geography (for example `SF Bay Area`, `Palo Alto`, `NYC`, `Vancouver WA`, `London ON`). Transition non-matches to `skipped` with a reason from `too_senior`, `too_junior`, `place`, `pay`, `company`, `stack`, `other`:
   `{"op":"transition","key":"..","to":"skipped","reason":"<why>"}`
   Every dropped job and its reason appear in the report.
 - **Warnings (never drop for these):**

@@ -46,10 +46,10 @@ test('the thread is the newest "Who is hiring?" story of whoishiring, found thro
   assert.equal(await hn.latestHiringThread(hnFetch({ threadTitle: 'Ask HN: Who wants to be hired?' })), null);
 });
 
-test('one search per role word, top-level comments only, deduped, prefiltered; nothing fetched per comment', async () => {
+test('one search per role word, top-level comments only, deduped, loose role prefilter without place drop; nothing fetched per comment', async () => {
   const f = hnFetch();
   const r = await hn.readThread({ fetch: f, profile });
-  assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9101', 'hn:9105', 'hn:9108'], 'a reply and a Tokyo post are not kept, 9105 once');
+  assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9101', 'hn:9105', 'hn:9107', 'hn:9108'], 'replies are skipped, 9105 deduped, place is left for review');
   assert.equal(r.kept[0].text.includes('<p>'), false);
   const searches = f.calls.filter((u) => u.startsWith(`${AL}/search?`));
   assert.equal(searches.length, 2, 'software and engineer');
@@ -65,7 +65,7 @@ test('one search per role word, top-level comments only, deduped, prefiltered; n
 test('the cursor is the last read time: the next read asks only for newer comments', async () => {
   const f = hnFetch();
   const r = await hn.readThread({ fetch: f, profile, lastRead: 1795000200, threadSeen: '9002' });
-  assert.deepEqual(r.kept.map((p) => p.url), ['hn:9107'].filter(() => false).concat(['hn:9108']));
+  assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9107', 'hn:9108']);
   for (const u of f.calls.filter((x) => x.includes('/search?'))) assert.match(decodeURIComponent(u), /numericFilters=created_at_i>1795000200/);
   // a new thread starts from the beginning
   const g = hnFetch();
@@ -131,12 +131,12 @@ test('the network check: no script fetches news.ycombinator.com or workatastartu
 test('kept posts are stored once, as one post_review batch', async () => {
   reset();
   const r = await hn.runHn({ fetch: hnFetch(), profile, state: store.loadState(), sleep: async () => {}, now: Date.parse('2026-11-23T10:00:00Z') });
-  assert.equal(r.kept, 4);
+  assert.equal(r.kept, 5);
   const again = await hn.runHn({ fetch: hnFetch(), profile, state: store.loadState(), sleep: async () => {}, now: Date.parse('2026-11-23T10:00:00Z') });
-  assert.equal(store.loadState().posts.length, 4, 'posts are stored once');
+  assert.equal(store.loadState().posts.length, 5, 'posts are stored once');
   const items = work.buildWorkList(store.loadState(), { rules: [], lessons: [] }, Date.parse('2026-11-23T11:00:00Z'), {}).items.filter((i) => i.reason === 'post_review');
   assert.equal(items.length, 1);
-  assert.equal(items[0].posts.length, 4);
+  assert.equal(items[0].posts.length, 5);
   assert.ok(again.done);
 });
 

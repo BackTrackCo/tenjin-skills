@@ -142,7 +142,7 @@ test('rounds: the CLI answers search next', () => {
 });
 
 // ---- 4 and 5. old postings, and open state --------------------------------
-test('an older routed posting stays only when its board confirms it is open, with the warning', async () => {
+test('an older routed posting is kept with a warning whether confirmed on a board or unconfirmed', async () => {
   reset();
   const old = { id: 3, title: 'Software Engineer', at: '2026-10-20T00:00:00Z' };
   const f = fakeFetch({ [`${GH}/acme/`]: ghBoard('Acme', [old]) });
@@ -153,9 +153,11 @@ test('an older routed posting stays only when its board confirms it is open, wit
   const j = Object.values(store.loadState().jobs)[0];
   assert.ok(j.warnings.includes('posted 2026-10-20, still open'));
   reset();
-  const dropped = await run(doc([posting({ applyLinks: [], title: 'Backend Developer', employer: 'Globex' })]), fakeFetch({}));
-  assert.equal(dropped.added, 0);
-  assert.equal(dropped.dropped, 1, 'old, and no board confirms it');
+  const unconfirmed = await run(doc([posting({ applyLinks: [], title: 'Backend Developer', employer: 'Globex' })]), fakeFetch({}));
+  assert.equal(unconfirmed.added, 1, 'older unconfirmed posting is kept with warning so review and the person decide');
+  assert.equal(unconfirmed.dropped, 0);
+  const uj = Object.values(store.loadState().jobs)[0];
+  assert.ok(uj.warnings.includes('posted 2026-10-20, not confirmed open'));
   reset();
   const fresh = await run(doc([posting({ postedAt: '2026-11-20T00:00:00Z' })]), f);
   assert.deepEqual(Object.values(store.loadState().jobs)[0].warnings.filter((w) => /still open/.test(w)), [], 'a recent posting needs no such warning');

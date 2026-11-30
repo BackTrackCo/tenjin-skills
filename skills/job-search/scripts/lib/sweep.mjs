@@ -67,7 +67,7 @@ export async function runSweep({ state, profile, overlay, fetch, now = Date.now(
     for (const j of res.jobs) {
       const screen = screenJob(j, eff, overlay, now, { source: 'watched' });
       if (screen.drop.length) {
-        dropped.push({ url: j.url, reasons: screen.drop });
+        dropped.push({ title: j.title || '', company: j.company || '', url: j.url, reasons: screen.drop });
         continue;
       }
       jobs.push({ ...j, warnings: screen.warnings });
@@ -94,7 +94,7 @@ export function persist(payload) {
       } else j.warnings = [...new Set([...(j.warnings || []), 'closed on its board'])];
     }
     state.sources = { ...state.sources, ...payload.sources };
-    state.lastSweep = { at: payload.at, kept: (payload.jobs || []).length, dropCounts: payload.dropCounts || {} };
+    state.lastSweep = { at: payload.at, kept: (payload.jobs || []).length, dropCounts: payload.dropCounts || {}, dropped: (payload.dropped || []).slice(0, 200) };
     state.watched = { checked: Object.keys(payload.sources || {}).length, ok: Object.values(payload.sources || {}).filter((x) => x.ok).length, at: payload.at };
     state.held = [...state.held.filter((h) => !(h.reason === 'source_empty' && !String(h.detail).startsWith('routed:'))), ...(payload.held || [])];
     state.sweep.lastAt = payload.at;

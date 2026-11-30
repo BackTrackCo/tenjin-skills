@@ -151,7 +151,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
   const obj = normalizeWeb(given);
   const reason = validateIngest(obj);
   const need = obj && NEEDS.includes(obj.need) ? obj.need : 'unknown';
-  const plan = { need, held: [], jobs: [], unresolved: 0, careers: null, posts: [], dropped: (obj && obj.droppedRaw) || 0, closed: 0, cost: obj && obj.cost !== undefined ? String(typeof obj.cost === 'object' ? JSON.stringify(obj.cost) : obj.cost).slice(0, 80) : null };
+  const plan = { need, held: [], jobs: [], unresolved: 0, careers: null, posts: [], dropped: (obj && obj.droppedRaw) || 0, droppedItems: [], closed: 0, cost: obj && obj.cost !== undefined ? String(typeof obj.cost === 'object' ? JSON.stringify(obj.cost) : obj.cost).slice(0, 80) : null };
   if (reason) {
     plan.held.push({ reason: 'source_empty', detail: `routed:${need}: ${reason}` });
     return plan;
@@ -178,6 +178,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
       plan.closed += sub.closed;
       plan.unresolved += sub.unresolved;
       plan.dropped += sub.dropped;
+      plan.droppedItems.push(...(sub.droppedItems || []));
       plan.held.push(...sub.held.map((h) => ({ ...h, detail: h.detail.replace('routed:web_search', 'routed:x_hiring_posts') })));
     }
     return plan;
@@ -216,8 +217,10 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     // A routed posting older than the window stays only when its board confirms that it is open.
     // A Hacker News post is dated from its own comment, so its age says nothing about the job: the board decides whether it is open.
     const tooOld = need !== 'hn_hiring_posts' && screen.drop.includes('outside_date_window');
-    if (screen.drop.filter((d) => d !== 'outside_date_window').length) {
+    const ruleDrops = screen.drop.filter((d) => d !== 'outside_date_window');
+    if (ruleDrops.length) {
       plan.dropped++;
+      plan.droppedItems.push({ title: p.title || '', company: p.employer || '', url: (p.applyLinks && p.applyLinks[0] && p.applyLinks[0].url) || p.sourceUrl || '', reasons: ruleDrops });
       continue;
     }
     // Step 1: an apply link on Greenhouse, Lever or Ashby is exact. A platform link is never used or opened.
@@ -251,19 +254,17 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
         if (cl.yc && !cl.other && ['no_board', 'no_apply_link', 'unconfirmed_board', 'no_match'].includes(unresolved)) unresolved = 'yc_platform_only';
       }
     }
-    if (tooOld && !ep) {
-      plan.dropped++; // too old, and no board confirms that it is open
-      continue;
-    }
-    if (tooOld) screen.warnings.push(`posted ${String(p.postedAt).slice(0, 10)}, still open`);
+    if (tooOld && ep) screen.warnings.push(`posted ${String(p.postedAt).slice(0, 10)}, still open`);
     if (ep) {
       plan.jobs.push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.salary || salaryText(p.salary), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
       continue;
     }
-    // Unresolved: kept as a job so review can run; it never reaches the apply queue without an exact or confirmed posting.
+    // Unresolved (including older postings with no confirming Greenhouse/Lever/Ashby board): kept with a warning so review and
+    // the person decide; never reaches the apply queue without an exact or confirmed posting.
     const key = p.applyLinks.length ? p.applyLinks[0].url : p.sourceUrl;
     const yc = p.applyLinks.map((l) => l.url).find((u) => /workatastartup\.com/.test(u)) || p.applyLinks.map((l) => l.url).find(isYc) || null;
-    plan.jobs.push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, 'not confirmed open'], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
+    const unconfirmedWarn = tooOld && p.postedAt ? `posted ${String(p.postedAt).slice(0, 10)}, not confirmed open` : 'not confirmed open';
+    plan.jobs.push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
     plan.unresolved++;
   }
   return plan;
@@ -485,7 +486,7 @@ export function persistIngest(plan, now = Date.now()) {
         j.applyLinks = [r.employerPosting.url];
         j.openConfirmed = true;
         j.verifiedAt = at;
-        j.warnings = (j.warnings || []).filter((w) => w !== 'not confirmed open');
+        j.warnings = (j.warnings || []).filter((w) => !/not confirmed open/i.test(w));
       } else if (plan.careers.reverify) {
         // the page could not be read this time (a sign-in, no listings): nothing changes about an open job
       } else {
@@ -525,6 +526,9 @@ export function persistIngest(plan, now = Date.now()) {
     if (plan.round !== undefined) {
       if (!state.search.session || (state.search.session.finished && plan.round === 0)) state.search.session = { startedAt: at, round: plan.round, roundAdded: 0, finished: false };
       if (plan.round === state.search.session.round) state.search.session.roundAdded += added.length;
+    }
+    if ((plan.droppedItems || []).length) {
+      state.lastIngestDrops = [...(state.lastIngestDrops || []), ...plan.droppedItems.map((d) => ({ ...d, at }))].slice(-200);
     }
     state.held = [...state.held.filter((h) => !String(h.detail).startsWith(`routed:${plan.need}`)), ...plan.held];
     state.routed = { ...(state.routed || {}), skipReason: null, lastSearchAt: plan.noClock || plan.need === 'people_search' ? (state.routed || {}).lastSearchAt || null : at, lastCost: plan.cost || (state.routed || {}).lastCost || null };

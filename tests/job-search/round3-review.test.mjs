@@ -397,9 +397,9 @@ test('R3 #8: routeWarmPaths looks up each unique past employer once across all t
 });
 
 // ---- Finding 9: country-wide & state-wide place matching ---------------------------------------------------------
-test('R3 #9: country-wide and state-wide places match board city/state locations without false positives', () => {
+test('R3 #9: country-wide and state-wide places match board city/state locations cleanly (and screenJob warns instead of dropping)', () => {
   const usProf = { search: { place: 'United States', remote: false }, includeOld: true };
-  const drop = (loc, prof = usProf) => verify.screenJob(mkJob({ city: '', region: '', country: '', remote: false, ...loc }), prof, [], NOW).drop;
+  const screen = (loc, prof = usProf) => verify.screenJob(mkJob({ city: '', region: '', country: '', remote: false, ...loc }), prof, [], NOW);
 
   for (const keep of [
     { city: 'San Francisco, CA' },
@@ -409,7 +409,12 @@ test('R3 #9: country-wide and state-wide places match board city/state locations
     { city: 'San Francisco' },
     { city: 'Remote - US' },
     { city: 'Denver', country: 'USA' },
-  ]) assert.deepEqual(drop(keep), [], `US keeps ${JSON.stringify(keep)}`);
+    { city: 'Vancouver, WA' },
+    { city: 'Paris, TX' },
+  ]) {
+    assert.deepEqual(screen(keep).drop, [], `US keeps ${JSON.stringify(keep)}`);
+    assert.deepEqual(screen(keep).warnings, [], `US matches without warning ${JSON.stringify(keep)}`);
+  }
 
   for (const out of [
     { city: 'Berlin', country: 'Germany' },
@@ -419,17 +424,21 @@ test('R3 #9: country-wide and state-wide places match board city/state locations
     { city: 'Toronto, ON' },
     { city: 'Brussels', country: 'Belgium' },
     { city: 'Tokyo' },
-  ]) assert.deepEqual(drop(out), ['outside_place'], `US drops ${JSON.stringify(out)}`);
+  ]) {
+    assert.deepEqual(screen(out).drop, [], `US warns instead of dropping ${JSON.stringify(out)}`);
+    assert.ok(screen(out).warnings.includes('place may not match'), `US flags ${JSON.stringify(out)}`);
+  }
 
   const caProf = { search: { place: 'Canada', remote: false }, includeOld: true };
-  assert.deepEqual(drop({ city: 'Toronto, ON' }, caProf), []);
-  assert.deepEqual(drop({ city: 'Vancouver', region: 'BC' }, caProf), []);
-  assert.deepEqual(drop({ city: 'San Francisco, CA' }, caProf), ['outside_place']);
+  assert.deepEqual(screen({ city: 'Toronto, ON' }, caProf).warnings, []);
+  assert.deepEqual(screen({ city: 'Vancouver', region: 'BC' }, caProf).warnings, []);
+  assert.deepEqual(screen({ city: 'London, Ontario' }, caProf).warnings, []);
+  assert.ok(screen({ city: 'San Francisco, CA' }, caProf).warnings.includes('place may not match'));
 
   const calProf = { search: { place: 'California', remote: false }, includeOld: true };
-  assert.deepEqual(drop({ city: 'San Francisco, CA' }, calProf), []);
-  assert.deepEqual(drop({ city: 'Austin, TX' }, calProf), ['outside_place']);
-  assert.deepEqual(drop({ city: 'Toronto', country: 'CA' }, calProf), ['outside_place']);
+  assert.deepEqual(screen({ city: 'San Francisco, CA' }, calProf).warnings, []);
+  assert.ok(screen({ city: 'Austin, TX' }, calProf).warnings.includes('place may not match'));
+  assert.ok(screen({ city: 'Toronto', country: 'CA' }, calProf).warnings.includes('place may not match'));
 
   // Also works in unattendedRuleFailure (apply.mjs).
   const uProf = { unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } };
@@ -713,4 +722,46 @@ test('cross-win: paid 404 short-circuits same-round and later-round search calls
     now: NOW,
   });
   assert.equal(store.loadState().posts.length, 1, 'cross-posted identical hiring post queued only once');
+});
+
+test('should-keep fixture (PR #2 review): none of the real-world titles, places, HN posts, or older unconfirmed jobs is dropped before review', async () => {
+  const hn = await import('../../skills/job-search/scripts/lib/hn.mjs');
+  const report = await import('../../skills/job-search/scripts/lib/report.mjs');
+  const sfProf = { search: { role: 'Software Engineer', place: 'San Francisco, CA', remote: false }, places: ['San Francisco, CA'], includeOld: true };
+
+  // 1. Watched-board titles: none dropped.
+  for (const title of ['Backend Developer', 'Member of Technical Staff', 'SWE II', 'Full-Stack Developer', 'Software Engineer']) {
+    const r = verify.screenJob(mkJob({ title, city: 'San Francisco, CA' }), sfProf, empty, NOW, { source: 'watched' });
+    assert.deepEqual(r.drop, [], `watched board title "${title}" must not be dropped`);
+  }
+
+  // 2. Real-world places across SF Bay Area, US, Canada, and NYC: none dropped.
+  const placeCases = [
+    [sfProf, ['SF Bay Area', 'Bay Area', 'Hybrid - SF', 'Palo Alto, CA']],
+    [{ search: { role: 'Software Engineer', place: 'United States' }, places: ['United States'], includeOld: true }, ['Vancouver, WA', 'Paris, TX', 'Hoboken', 'Cambridge']],
+    [{ search: { role: 'Software Engineer', place: 'Canada' }, places: ['Canada'], includeOld: true }, ['London, Ontario', 'Kitchener']],
+    [{ search: { role: 'Software Engineer', place: 'New York' }, places: ['New York'], includeOld: true }, ['NYC']],
+  ];
+  for (const [prof, cities] of placeCases) {
+    for (const city of cities) {
+      const r = verify.screenJob(mkJob({ title: 'Software Engineer', city, region: '', country: '', remote: false }), prof, empty, NOW, { source: 'watched' });
+      assert.deepEqual(r.drop, [], `place "${city}" for ${prof.places[0]} must not be dropped`);
+    }
+  }
+
+  // 3. HN "Who is hiring" posts with SF / Bay Area abbreviations: all kept for review.
+  const hnProf = { search: { role: 'Software Engineer', place: 'San Francisco, CA', roleWords: ['software', 'engineer', 'backend', 'full-stack', 'swe'] } };
+  for (const body of [
+    'Acme | Backend Engineer | SF | Onsite | $180k',
+    'Acme (YC W24) | Founding Engineer | Bay Area, hybrid',
+    'Acme | SWE | SF Bay Area',
+  ]) {
+    assert.equal(hn.keepPost(body, hnProf), true, `HN post must be kept: ${body}`);
+  }
+
+  // 4. Report --all shows query yield so the person decides rather than auto-dropping queries.
+  const st = store.emptyState();
+  st.queryYield = { 'staff go engineer': { dry: 5 } };
+  const full = report.renderReport(st, empty, { now: NOW });
+  assert.match(full, /## Query yield[\s\S]*"staff go engineer": 5 dry sweeps/);
 });

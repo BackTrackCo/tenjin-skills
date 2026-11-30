@@ -154,20 +154,24 @@ test('25: a Hacker News job is not dropped for the age of its comment', async ()
 });
 
 // ---- 26, 27, 28 ---------------------------------------------------------------------------------------------------
-test('26: the place filter runs from search.place and drops a job in another place', () => {
+test('26: the place check runs from search.place and warns on another place instead of dropping silently', () => {
   const p = { search: { role: 'software engineer', place: 'Berlin' } };
   const job = (city, remote = false) => mkJob({ title: 'Software Engineer', city, region: '', country: '', remote });
-  assert.deepEqual(verify.screenJob(job('Tokyo'), p, empty, NOW).drop, ['outside_place']);
-  assert.deepEqual(verify.screenJob(job('Berlin'), p, empty, NOW).drop, []);
-  assert.deepEqual(verify.screenJob(job('Tokyo', true), { ...p, remote: true }, empty, NOW).drop, [], 'remote is kept when the person wants it');
-  assert.deepEqual(verify.screenJob(job('Tokyo', true), { search: { ...p.search, remote: true } }, empty, NOW).drop, []);
+  assert.deepEqual(verify.screenJob(job('Tokyo'), p, empty, NOW).drop, []);
+  assert.ok(verify.screenJob(job('Tokyo'), p, empty, NOW).warnings.includes('place may not match'));
+  assert.deepEqual(verify.screenJob(job('Berlin'), p, empty, NOW).warnings, []);
+  assert.deepEqual(verify.screenJob(job('Tokyo', true), { ...p, remote: true }, empty, NOW).warnings, [], 'remote has no place warning when the person wants it');
+  assert.deepEqual(verify.screenJob(job('Tokyo', true), { search: { ...p.search, remote: true } }, empty, NOW).warnings, []);
 });
 
-test('27: the Hacker News prefilter matches the city, not the whole place string', () => {
+test('27: the Hacker News prefilter uses loose role matching only and never drops on place abbreviations', () => {
   const prof = (place) => ({ search: { role: 'software engineer', place } });
   assert.equal(hn.keepPost('Acme | Software Engineer | San Francisco | onsite', prof('San Francisco, CA')), true);
+  assert.equal(hn.keepPost('Acme | Backend Engineer | SF | Onsite | $180k', prof('San Francisco, CA')), true);
+  assert.equal(hn.keepPost('Acme (YC W24) | Founding Engineer | Bay Area, hybrid', prof('San Francisco, CA')), true);
+  assert.equal(hn.keepPost('Acme | SWE | SF Bay Area', prof('San Francisco, CA')), true);
   assert.equal(hn.keepPost('Acme | software engineer | New York, NY', prof('New York City')), true);
-  assert.equal(hn.keepPost('Acme | software engineer | Paris', prof('New York City')), false);
+  assert.equal(hn.keepPost('Acme | Account Executive | San Francisco', prof('San Francisco, CA')), false);
 });
 
 test('28: the role filter matches whole words, short words count, and a level word never decides', () => {

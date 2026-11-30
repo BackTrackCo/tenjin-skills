@@ -123,7 +123,17 @@ function jobCountry(job) {
       return s;
     }
   }
+  const hay = `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase();
+  const codes = extractStateCodes(job);
   const firstCity = placeKey(segs[0] || '').replace(/\b(remote|hybrid|onsite|on site)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (CA_PROVINCE_NAMES.some((n) => hasWord(hay, n))) return 'ca';
+  if (US_STATE_NAMES.some((n) => hasWord(hay, n))) return 'us';
+  // Disambiguate two-letter codes that collide between US states and foreign countries (DE/Germany, IN/India, CA/Canada).
+  if (codes.includes('de') && DE_CITIES.has(firstCity)) return 'de';
+  if (codes.includes('in') && IN_CITIES.has(firstCity)) return 'in';
+  if (codes.includes('ca') && CA_CITIES.has(firstCity)) return 'ca';
+  if (codes.some((c) => c in CA_PROVINCES)) return 'ca';
+  if (codes.some((c) => c in US_STATES)) return 'us';
   if (CA_CITIES.has(firstCity)) return 'ca';
   if (UK_CITIES.has(firstCity)) return 'uk';
   if (DE_CITIES.has(firstCity)) return 'de';
@@ -131,14 +141,12 @@ function jobCountry(job) {
   if (AU_CITIES.has(firstCity)) return 'au';
   if (IN_CITIES.has(firstCity)) return 'in';
   if (NON_US_CITIES.has(firstCity)) return 'non_us';
-  const hay = `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase();
-  const codes = extractStateCodes(job);
-  if (codes.some((c) => c in CA_PROVINCES) || CA_PROVINCE_NAMES.some((n) => hasWord(hay, n))) return 'ca';
-  if (codes.some((c) => c in US_STATES) || US_STATE_NAMES.some((n) => hasWord(hay, n)) || US_CITIES.has(firstCity) || /\b(united states|usa|u\.s\.a?\.|us)\b/.test(hay)) return 'us';
+  if (US_CITIES.has(firstCity) || /\b(united states|usa|u\.s\.a?\.|us)\b/.test(hay)) return 'us';
   return null;
 }
 
 // Match a person's place ("San Francisco, CA", "United States", "US", "California", "Canada", "Berlin") against a job's location.
+// Used as a warning hint for review (never as a silent drop).
 export function placeMatches(place, job) {
   const raw = String(place || '').trim().toLowerCase();
   const pk = placeKey(place);
@@ -167,10 +175,10 @@ export function placeMatches(place, job) {
   return pk.length <= 2 ? hasWord(hay, pk) : hay.includes(pk);
 }
 
-// Code drops a job only when it is outside the date window, the place or the role,
-// or a rule of the person's drops it. Everything else becomes a warning.
-// source "routed" (a search result, an HN post): the catch-up window applies, checked first.
-// source "watched" (an employer's own board): it lists only open jobs, so age never drops a job, it only warns.
+// Code drops a job only on explicit user rules (or flags outside_date_window for ingest to mark older unconfirmed postings).
+// Title fit and place fit are judgments: code marks them as warnings so Haiku review judges them with full world knowledge.
+// source "routed" (a search result, an HN post): outside_date_window is flagged for ingest to warn when unconfirmed open.
+// source "watched" (an employer's own board): it lists only open jobs, so age never flags a drop, it only warns over 60 days.
 export function screenJob(job, profile, rules, now, { source = 'routed' } = {}) {
   const drops = [];
   const warnings = [];
@@ -180,15 +188,15 @@ export function screenJob(job, profile, rules, now, { source = 'routed' } = {}) 
     if (source === 'routed' && age > windowDays * DAY && !profile.includeOld) drops.push('outside_date_window');
     else if (age > graph().staleListingDays * DAY) warnings.push('listed over 60 days');
   }
-  if (source === 'watched' && !titleMatchesRole(job.title, profile)) drops.push('outside_role');
+  if (source === 'watched' && !titleMatchesRole(job.title, profile)) warnings.push('title has no role word');
   const places = placesOf(profile);
   const remoteOk = (profile.remote !== undefined ? profile.remote : (profile.search || {}).remote) === true;
   if (places.length) {
     const hay = `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase().trim();
     const inPlace = places.some((p) => placeMatches(p, job));
-    // A posting that names no place at all is kept with a warning: nothing says it is somewhere else.
+    // A posting that names no place at all is kept with a warning; an unrecognised place warns instead of dropping so review decides.
     if (!hay && !job.remote) warnings.push('no place named');
-    else if (!inPlace && !(job.remote && remoteOk)) drops.push('outside_place');
+    else if (!inPlace && !(job.remote && remoteOk)) warnings.push('place may not match');
   }
   if (/contract|temporary|temp\b|freelance/i.test(job.type || '') || /\bcontract\b/i.test(job.title)) warnings.push('contract');
   const byRules = applyRulesToJob(job, rules, now);

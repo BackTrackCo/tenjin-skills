@@ -41,7 +41,7 @@ test('lessons expire after 14 days and renew for 30, then 60', () => {
   assert.equal(d.days, 60, 'stays at the last step');
 });
 
-test('triggers: two captcha stops on a host in 7 days, a dry query, a broken form', () => {
+test('triggers: two captcha stops on a host in 7 days and a broken form (dry queries are shown in report, not auto-dropped)', () => {
   const state = { stops: [
     { key: 'a', kind: 'captcha', host: 'lever', at: new Date(NOW - DAY).toISOString() },
     { key: 'b', kind: 'captcha', host: 'lever', at: new Date(NOW - 2 * DAY).toISOString() },
@@ -49,7 +49,7 @@ test('triggers: two captcha stops on a host in 7 days, a dry query, a broken for
     { key: 'd', kind: 'form_broke', host: 'greenhouse', company: 'Globex', at: new Date(NOW).toISOString() },
   ], queryYield: { 'staff go engineer': { dry: 5 }, other: { dry: 2 } } };
   const made = ov.deriveLessons(state, NOW).map((l) => `${l.effect}:${l.subject}`).sort();
-  assert.deepEqual(made, ['company_attended:Globex', 'drop_query:staff go engineer', 'host_attended:lever', 'host_last:lever']);
+  assert.deepEqual(made, ['company_attended:Globex', 'host_attended:lever', 'host_last:lever']);
 });
 
 test('rules take effect on jobs: exclusions, required terms, pay floor', () => {

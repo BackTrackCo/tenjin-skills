@@ -2,7 +2,7 @@ import { postSeen } from './ingest.mjs';
 import { guardedFetch } from './net.mjs';
 import { HN_API_HOST } from './platforms.mjs';
 import { updateState } from './store.mjs';
-import { hasWord, placeKey, roleWords } from './verify.mjs';
+import { hasWord, roleWords } from './verify.mjs';
 import { INTERVAL_MS, frequencyOf } from './schedule.mjs';
 
 // Hacker News through its official APIs only, never news.ycombinator.com (the YC Terms of Use ban automated access to the site):
@@ -39,14 +39,18 @@ export async function latestFreelancerThread(fetchImpl) {
 export const isFreelancerClientPost = (body) => !(/\bseeking work\b/i.test(body) && !/\bseeking freelancer\b/i.test(body));
 const FREELANCE_RE = /\b(freelance|freelancer|contract|contractor|fractional|consultant|consulting)\b/i;
 
-// A code prefilter: the post names a role word (search.roleWords widens the list) and the person's place or "remote".
+const ENG_WORDS = new Set(['software', 'engineer', 'developer', 'swe', 'backend', 'frontend', 'fullstack', 'full-stack', 'programmer', 'devops', 'sre', 'infra', 'infrastructure', 'platform', 'systems', 'mobile', 'ios', 'android']);
+const ENG_SYNONYMS = ['engineer', 'developer', 'swe', 'backend', 'frontend', 'fullstack', 'full-stack', 'founding', 'technical staff'];
+
+// A loose role prefilter only (never drops on place): place abbreviations like "SF", "Bay Area", or "NYC" are judged by
+// Haiku review so good hiring comments are never lost silently.
 export function keepPost(body, profile) {
   const words = roleWords(profile);
-  const t = body.toLowerCase();
-  if (!words.length || !words.some((w) => hasWord(t, w))) return false;
-  // The person's city, not the whole string a resume gave: "San Francisco, CA" and "New York City" match "San Francisco" and "New York, NY".
-  const place = placeKey((profile.search || {}).place);
-  return /\bremote\b/.test(t) || (place !== '' && t.includes(place));
+  if (!words.length) return true;
+  const t = String(body || '').toLowerCase();
+  if (words.some((w) => hasWord(t, w))) return true;
+  if (words.some((w) => ENG_WORDS.has(w))) return ENG_SYNONYMS.some((s) => (s.includes(' ') ? t.includes(s) : hasWord(t, s)));
+  return false;
 }
 
 // Thread comments: one search per role word, only comments newer than the last read, only top-level ones

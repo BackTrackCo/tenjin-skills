@@ -18,13 +18,13 @@ const doc = () => JSON.parse(JSON.stringify(fixture('ingest-job-postings.json'))
 const run = (obj, extra = {}) => ing.ingest({ obj, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board }), now: NOW, ...extra });
 const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState()); });
 
-test('a valid file: the Greenhouse posting is verified on its board and queued; the rest are kept as unresolved jobs', async () => {
+test('a valid file: the Greenhouse posting is verified on its board and queued; the rest are kept as unresolved jobs (place warns instead of dropping)', async () => {
   reset();
   const r = await run(doc());
-  assert.equal(r.added, 2);
-  assert.equal(r.applyYourself, 1, 'one posting has no employer posting yet');
+  assert.equal(r.added, 3);
+  assert.equal(r.applyYourself, 2, 'two postings have no employer posting yet (including Paris with place warning)');
   assert.equal(r.closedOnBoard, 1, 'a board that no longer lists the job means closed');
-  assert.equal(r.dropped, 1, 'outside the place');
+  assert.equal(r.dropped, 0, 'place is warned, not dropped in code');
   const s = store.loadState();
   const jobs = Object.values(s.jobs);
   const job = jobs.find((j) => j.employerPosting);
@@ -32,10 +32,12 @@ test('a valid file: the Greenhouse posting is verified on its board and queued; 
   assert.equal(job.board, 'greenhouse:figma');
   assert.equal(job.employerPosting.confidence, 'exact');
   assert.equal(job.employerPosting.source, 'apply_link');
-  const open = jobs.find((j) => !j.employerPosting);
+  const open = jobs.find((j) => !j.employerPosting && j.company === 'Globex');
   assert.equal(open.company, 'Globex');
   assert.equal(open.unresolved, 'unconfirmed_board', 'a board answered under the guessed name, but it is Figma, not Globex');
   assert.equal(open.status, 'new');
+  const paris = jobs.find((j) => j.company === 'Initech');
+  assert.ok(paris.warnings.includes('place may not match'));
   assert.equal(s.routed.lastCost, '$0.01');
   assert.ok(s.routed.lastSearchAt);
 });
@@ -51,7 +53,7 @@ test('only an apply link on Greenhouse, Lever or Ashby with a token and an id re
 test('a second ingest of the same file adds nothing: dedupe across runs', async () => {
   const again = await run(doc());
   assert.equal(again.added, 0);
-  assert.equal(Object.keys(store.loadState().jobs).length, 2);
+  assert.equal(Object.keys(store.loadState().jobs).length, 3);
 });
 
 test('dedupe across routed postings and watched boards: one job, same key', async () => {
@@ -149,7 +151,7 @@ test('the report: new jobs with their board, apply yourself with a reason, held 
   s.watched = { checked: 2, ok: 1, at: 'x' };
   const text = report.renderReport(s, empty, { now: NOW, profile: { watch: [{ url: 'https://boards.greenhouse.io/figma' }] } });
   assert.match(text, /0 reviewed jobs have an employer posting ready to apply on \(no board yet\); 1 new job still waits for review\./);
-  assert.match(text, /## Apply yourself \(1\)[\s\S]*Globex: only a board that may not be the employer's was found\. https:\/\/www\.example-jobs\.test\/view\/2/);
+  assert.match(text, /## Apply yourself \(2\)[\s\S]*Globex: only a board that may not be the employer's was found\. https:\/\/www\.example-jobs\.test\/view\/2/);
   assert.match(text, /## Sources held this run[\s\S]*http 500/);
   assert.match(text, /Watched boards checked: 1 of 2 answered/);
   assert.match(text, /Cost the router reported: \$0\.01/);

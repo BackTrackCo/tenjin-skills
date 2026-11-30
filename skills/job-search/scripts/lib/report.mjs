@@ -170,7 +170,22 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   const waiting = jobs.filter((j) => j.status === 'new' && !j.unresolved);
   L.push('', `${ready.length} reviewed job${ready.length === 1 ? ' has' : 's have'} an employer posting ready to apply on (${[...new Set(ready.map((j) => j.board).filter(Boolean))].join(', ') || 'no board yet'}); ${waiting.length} new job${waiting.length === 1 ? ' still waits' : 's still wait'} for review.`);
   const dc = (state.lastSweep && state.lastSweep.dropCounts) || {};
+  const sweepDrops = (state.lastSweep && state.lastSweep.dropped) || [];
+  const ingestDrops = state.lastIngestDrops || [];
   if (Object.keys(dc).length) L.push(`Dropped by code in the last sweep: ${Object.entries(dc).map(([k, n]) => `${n} ${k.replace(/_/g, ' ')}`).join(', ')}.`);
+  const allCodeDrops = [...sweepDrops, ...ingestDrops];
+  if (allCodeDrops.length) {
+    L.push('', `## Dropped by code (${allCodeDrops.length})`);
+    for (const d of allCodeDrops.slice(-40)) {
+      const label = [d.title, d.company].filter(Boolean).join(', ') || d.url || '(untitled)';
+      L.push(`- ${label}: ${(d.reasons || []).join(', ')}${d.url ? ` | ${d.url}` : ''}`);
+    }
+  }
+  const qy = Object.entries(state.queryYield || {});
+  if (qy.length) {
+    L.push('', '## Query yield');
+    for (const [q, y] of qy) L.push(`- "${q}": ${y.dry || 0} dry sweep${(y.dry || 0) === 1 ? '' : 's'}`);
+  }
   const dropped = jobs.filter((j) => j.status === 'skipped' && j.skipReason && (!since || Date.parse(j.statusAt || 0) >= Date.parse(since)));
   if (dropped.length) {
     L.push('', `## Dropped in review (${dropped.length})`);

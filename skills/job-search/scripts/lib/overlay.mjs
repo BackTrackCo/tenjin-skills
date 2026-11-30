@@ -120,9 +120,7 @@ export function deriveLessons(state, now = Date.now()) {
       made.push(addLesson({ effect: 'host_last', subject: host, evidence: keys, now }));
     }
   }
-  for (const [q, y] of Object.entries(state.queryYield || {})) {
-    if (y.dry >= t.query_no_new_jobs.sweeps) made.push(addLesson({ effect: 'drop_query', subject: q, evidence: [`query:${q}`], now }));
-  }
+  // Query yield is shown in J report --all so the person decides whether to drop a query; code does not auto-pause queries.
   return made;
 }
 

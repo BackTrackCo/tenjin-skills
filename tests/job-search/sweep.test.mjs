@@ -42,13 +42,14 @@ test('a source that returns nothing is held for the run and named', async () => 
   assert.equal(p.jobs.length, 0);
 });
 
-test('a city query drops a remote-only job unless remote was said', () => {
+test('a city query warns on a remote-only job unless remote was said (never drops silently)', () => {
   const remoteOnly = mkJob({ city: '', region: '', country: '', remote: true });
   const berlin = mkJob({ city: 'Berlin' });
   const base = { places: ['Berlin'], includeOld: true };
-  assert.ok(screenJob(remoteOnly, base, empty, NOW).drop.includes('outside_place'));
-  assert.deepEqual(screenJob(berlin, base, empty, NOW).drop, []);
-  assert.deepEqual(screenJob(remoteOnly, { ...base, remote: true }, empty, NOW).drop, []);
+  assert.deepEqual(screenJob(remoteOnly, base, empty, NOW).drop, []);
+  assert.ok(screenJob(remoteOnly, base, empty, NOW).warnings.includes('place may not match'));
+  assert.deepEqual(screenJob(berlin, base, empty, NOW).warnings, []);
+  assert.deepEqual(screenJob(remoteOnly, { ...base, remote: true }, empty, NOW).warnings, []);
 });
 
 test('routed postings: the catch-up window is checked first, includeOld widens it, the 60-day warning only on a kept job', () => {
@@ -77,23 +78,30 @@ test('contracts are a warning, not a drop', () => {
   assert.ok(screenJob(mkJob({ type: 'Contract' }), {}, empty, NOW).warnings.includes('contract'));
 });
 
-test('watched boards: a role filter on the title, widened by search.roleWords, counted in the sweep', async () => {
+test('watched boards: title mismatch warns instead of dropping; explicit user rules drop with title and reason in report --all', async () => {
   const roleProfile = { search: { role: 'software engineer' } };
-  const w = (title, extra = {}) => screenJob(mkJob({ title }), { ...roleProfile, ...extra }, empty, NOW, { source: 'watched' }).drop;
-  for (const t of ['Account Executive, Enterprise', 'Executive Assistant, CEO', 'Sales Operations Manager']) assert.deepEqual(w(t), ['outside_role'], t);
-  for (const t of ['Senior Software Engineer', 'Staff Software Engineering Manager', 'Engineer, Platform']) assert.deepEqual(w(t), [], t);
-  assert.deepEqual(w('Developer Advocate'), ['outside_role']);
-  assert.deepEqual(w('Developer Advocate', { search: { role: 'software engineer', roleWords: ['developer', 'engineer'] } }), [], 'roleWords widens the filter');
-  assert.deepEqual(screenJob(mkJob({ title: 'Account Executive' }), {}, empty, NOW, { source: 'watched' }).drop, [], 'no role set, no filter');
-  assert.deepEqual(screenJob(mkJob({ title: 'Account Executive' }), roleProfile, empty, NOW).drop, [], 'routed postings are not filtered by title');
-  const board = { jobs: [{ id: 1, title: 'Account Executive, Enterprise' }, { id: 2, title: 'Executive Assistant, CEO' }, { id: 3, title: 'Software Engineer' }].map((j) => ({ ...j, company_name: 'Figma', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: '' })) };
+  const w = (title, extra = {}) => screenJob(mkJob({ title }), { ...roleProfile, ...extra }, empty, NOW, { source: 'watched' });
+  for (const t of ['Account Executive, Enterprise', 'Executive Assistant, CEO', 'Member of Technical Staff', 'SWE II', 'Backend Developer', 'Full-Stack Developer']) {
+    assert.deepEqual(w(t).drop, [], `${t} is not dropped in code`);
+    assert.ok(w(t).warnings.includes('title has no role word'), `${t} carries warning for review`);
+  }
+  for (const t of ['Senior Software Engineer', 'Engineer, Platform']) assert.deepEqual(w(t).warnings, [], t);
+  assert.deepEqual(w('Developer Advocate', { search: { role: 'software engineer', roleWords: ['developer', 'engineer'] } }).warnings, [], 'roleWords widens the hint');
+  assert.deepEqual(screenJob(mkJob({ title: 'Account Executive' }), {}, empty, NOW, { source: 'watched' }).warnings, [], 'no role set, no warning');
+  assert.deepEqual(screenJob(mkJob({ title: 'Account Executive' }), roleProfile, empty, NOW).warnings, [], 'routed postings are not warned by title');
+  const board = { jobs: [{ id: 1, title: 'Member of Technical Staff' }, { id: 2, title: 'SWE II' }, { id: 3, title: 'Software Engineer' }].map((j) => ({ ...j, company_name: 'Figma', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: '' })) };
   const payload = await sweep.runSweep({ state: store.emptyState(), profile: { ...roleProfile, watch: [{ url: 'https://boards.greenhouse.io/figma' }] }, overlay: empty, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board }), now: NOW });
-  assert.equal(payload.jobs.length, 1);
-  assert.deepEqual(payload.dropCounts, { outside_role: 2 });
+  assert.equal(payload.jobs.length, 3, 'all 3 watched-board jobs reach Haiku review');
+  // Explicit user rules still drop in code and report --all lists each dropped job with title and reason.
+  const ruleOverlay = { rules: [{ id: 'r1', effect: 'exclude_term', value: 'executive' }], lessons: [] };
+  const board2 = { jobs: [{ id: 1, title: 'Account Executive, Enterprise' }, { id: 3, title: 'Software Engineer' }].map((j) => ({ ...j, company_name: 'Figma', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: '' })) };
+  const payload2 = await sweep.runSweep({ state: store.emptyState(), profile: { ...roleProfile, watch: [{ url: 'https://boards.greenhouse.io/figma' }] }, overlay: ruleOverlay, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board2 }), now: NOW });
+  assert.equal(payload2.jobs.length, 1);
+  assert.deepEqual(payload2.dropCounts, { rule: 1 });
   store.updateState((s) => { Object.assign(s, store.emptyState()); });
-  sweep.persist(payload);
-  const text = (await import('../../skills/job-search/scripts/lib/report.mjs')).renderReport(store.loadState(), empty, { now: NOW });
-  assert.match(text, /Dropped by code in the last sweep: 2 outside role/);
+  sweep.persist(payload2);
+  const text = (await import('../../skills/job-search/scripts/lib/report.mjs')).renderReport(store.loadState(), ruleOverlay, { now: NOW });
+  assert.match(text, /## Dropped by code \(1\)[\s\S]*Account Executive, Enterprise, Figma: rule:exclude_term:r1/);
 });
 
 test('cross-source merge keeps one job and records the other URL', () => {
