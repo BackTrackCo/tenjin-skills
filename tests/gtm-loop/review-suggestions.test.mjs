@@ -391,7 +391,7 @@ test('writing passes grounded buyer title and company context', () => {
   assert.match(request.prompt, /50-200/, 'company size passed in writer prompt');
 });
 
-test('cross-post text deduplication merges identical X and Reddit posts into one lead with alsoAt', () => {
+test('the same text on X and Reddit is one lead with alsoAt; a post that adds words to it is its own lead', () => {
   reset();
   const s = store.emptyState();
   const body = 'Our whole outbound workflow broke when the old Reddit research tool shut down last week and we still have no replacement.';
@@ -401,12 +401,16 @@ test('cross-post text deduplication merges identical X and Reddit posts into one
   assert.equal(r1.added.length, 1);
 
   const r2 = dd.addPosts(s, [
-    { url: 'https://www.reddit.com/r/startups/comments/abc123/broken_workflow/', author: 'founder_rd', source: 'reddit', subreddit: 'startups', text: `Broken workflow\n${body}`, postedAt: new Date(NOW - 1800000).toISOString() },
+    { url: 'https://www.reddit.com/r/startups/comments/abc123/broken_workflow/', author: 'founder_rd', source: 'reddit', subreddit: 'startups', text: `${body.toUpperCase().replace(/\./g, '!')} https://example.org/x`, postedAt: new Date(NOW - 1800000).toISOString() },
   ], { profile, overlay: { rules: [] }, phrase: 'reddit research', offerId: 'gtm', subreddits: ['startups'], now: NOW });
-  assert.equal(r2.added.length, 0, 'cross-post on Reddit is deduplicated against existing X lead');
+  assert.equal(r2.added.length, 0, 'the same text, up to case, punctuation and links, is one lead');
   assert.equal(r2.repeated, 1);
   const existing = s.leads[r1.added[0]];
   assert.ok((existing.alsoAt || []).includes('https://www.reddit.com/r/startups/comments/abc123/broken_workflow/'), 'duplicate URL preserved in alsoAt');
+  const titled = dd.addPosts(s, [
+    { url: 'https://www.reddit.com/r/startups/comments/abc124/broken_workflow/', author: 'founder_rd2', source: 'reddit', subreddit: 'startups', text: `Broken workflow\n${body}` },
+  ], { profile, overlay: { rules: [] }, phrase: 'reddit research', offerId: 'gtm', subreddits: ['startups'], now: NOW });
+  assert.equal(titled.added.length, 1, 'a text that contains another is not the same text: no fuzzy match');
 
   // Short generic posts from different people are NOT falsely merged.
   const r3 = dd.addPosts(s, [
