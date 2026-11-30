@@ -61,7 +61,9 @@ test('every draft is checked: length per channel, links, the connection to the o
   assert.ok(w.checkDraft(lead, 'reddit_comment', { text: 'PayRouter ' + 'a'.repeat(600) }, profile).some((b) => /600 characters/.test(b)));
   assert.ok(w.checkDraft(lead, 'x_reply', { text: 'We built PayRouter. See https://evil.example/x' }, profile).some((b) => /not the offer's own or the lead's source/.test(b)));
   assert.deepEqual(w.checkDraft(lead, 'x_reply', { text: 'We built PayRouter. Your post: https://x.com/dev_one/status/1' }, profile), []);
-  assert.ok(w.checkDraft(lead, 'x_reply', { text: 'Try this, it is great.' }, profile).some((b) => /connection to the offer/.test(b)));
+  assert.deepEqual(w.checkDraft(lead, 'x_reply', { text: 'How are you handling image generation inside Claude Code right now, a separate API key or something else?' }, profile), [], 'question-first draft without product name or link passes');
+  assert.deepEqual(w.checkDraft(lead, 'x_reply', { text: 'Happy to run that exact search for you and paste what comes back, if that helps.' }, profile), [], 'work-first draft without product name or link passes');
+  assert.ok(w.checkDraft(lead, 'x_reply', { text: 'Try this link, it is great: https://example.org/payrouter' }, profile).some((b) => /connection to it/.test(b)), 'linking the offer without naming it or the company is still refused');
   assert.deepEqual(w.checkDraft(lead, 'x_reply', { text: 'I work at PayCo and this helps.' }, profile), []);
   assert.ok(w.checkDraft(lead, 'x_reply', { text: 'We built PayRouter, [name]' }, profile).some((b) => /placeholder/.test(b)));
   assert.ok(w.checkDraft(lead, 'x_reply', { text: 'We built PayRouter, write me at a@b.example' }, profile).some((b) => /email address/.test(b)));
@@ -91,7 +93,7 @@ test('the writer result stores a draft per offered channel, moves the lead to dr
   assert.equal(s.leads[x].draft.channel, 'x_reply');
   assert.equal(s.leads[web].drafts.email.subject, 'Paying for APIs');
   const t = seed();
-  const bad = w.applyWriteResult(t.s, { leads: { [t.keys[0]]: { x_reply: { text: 'no connection here' } } } }, { keys: t.keys, profile, now: NOW });
+  const bad = w.applyWriteResult(t.s, { leads: { [t.keys[0]]: { x_reply: { text: 'Check out https://example.org/payrouter' } } } }, { keys: t.keys, profile, now: NOW });
   assert.deepEqual(bad.written, []);
   assert.ok(bad.problems[t.keys[0]].some((p) => /connection/.test(p)));
   assert.deepEqual(bad.missing, [t.keys[1]]);

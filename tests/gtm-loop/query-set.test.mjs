@@ -32,9 +32,9 @@ test('a query set per offer and source: each query records author, when added, p
   assert.deepEqual([q1.id, q1.author, q1.addedAt, q1.pinned, q1.status], ['gtm:x:1', 'model', new Date(NOW).toISOString(), false, 'active']);
   const q2 = qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X2, author: 'person', now: NOW });
   assert.deepEqual([q2.id, q2.author, q2.pinned], ['gtm:x:2', 'person', true], 'a person\'s query is pinned');
-  assert.throws(() => qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: 'first customers' }), /refused, rewrite: X needs lang:en/);
+  assert.throws(() => qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: '"unclosed quote' }), /refused, rewrite: a quote is not closed/);
   assert.throws(() => qs.addQuery(s, profile, { offerId: 'gtm', source: 'reddit', text: '(subreddit:gardening) first customers' }), /not in this offer's list/);
-  assert.throws(() => qs.addQuery(s, profile, { offerId: 'gtm', source: 'web', text: 'A post where someone on reddit asks how to find customers' }), /names no other source/);
+  assert.throws(() => qs.addQuery(s, profile, { offerId: 'gtm', source: 'web', text: 'Check https://example.org/post for users' }), /holds no link/);
   assert.throws(() => qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X1.toUpperCase().replace('LANG:EN', 'lang:en').replace('-FILTER', '-filter') }), /already in the set|refused/);
   assert.throws(() => qs.addQuery(s, profile, { offerId: 'gtm', source: 'x', text: X1 }), /already in the set/);
   assert.throws(() => qs.addQuery(s, profile, { offerId: 'nope', source: 'x', text: X1 }), /no offer/);
@@ -154,9 +154,9 @@ test('G queries add, remove, pin, unpin: the model adds variants even in a woken
   const G = (...a) => runGtm(home, a);
   fresh();
   G('profile', 'set', '--json', JSON.stringify({ sender: { name: 'S' }, sources: ['x'], offers: [OFFER] }));
-  const bad = G('queries', 'add', '--offer', 'gtm', '--source', 'x', '--text', 'first customers');
+  const bad = G('queries', 'add', '--offer', 'gtm', '--source', 'x', '--text', '"unclosed quote');
   assert.equal(bad.code, 1);
-  assert.match(bad.json.error, /refused, rewrite: X needs lang:en/);
+  assert.match(bad.json.error, /refused, rewrite: a quote is not closed/);
   const ok = G('queries', 'add', '--offer', 'gtm', '--source', 'x', '--text', X1);
   assert.equal(ok.json.added.id, 'gtm:x:1');
   store.updateState((s) => { s.batch = { mode: 'unattended', openedAt: new Date().toISOString(), touchedAt: new Date().toISOString() }; });

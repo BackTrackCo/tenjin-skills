@@ -41,9 +41,8 @@ export function webDescription(offer, phrase) {
   return `A forum, Q&A or community post where someone asks: ${ask}?${who ? ` The person asking is one of: ${who}, looking for help.` : ' The person asking is looking for help.'}`.slice(0, 400);
 }
 
-// The shape of a buyer signal, checked before review: questions, request markers, complaints, workarounds and long problem posts
-// all go to Haiku review. Only unmistakable broadcasts (product launches, demo pitches, promo threads, numbered listicles,
-// third-person studies and tutorials with no ask) are dropped in code.
+// Helper patterns for recognizing ask shapes. Code no longer drops posts on `isAsk`: Haiku review judges whether a post
+// (including launches, Show HN posts, guides, or complaints) carries real buyer pain.
 export const REQUEST_MARKERS = [
   /\bi(?:'m| am)?\s+(?:looking|searching|trying|struggling|stuck|wondering|curious|hoping)\b/i,
   /\bwe(?:'re| are)?\s+(?:looking|searching|trying|struggling|stuck)\b/i,
@@ -57,22 +56,16 @@ export const REQUEST_MARKERS = [
   /\bstruggling\b/i,
   /\b(?:looking for|searching for|in need of|need (?:a|an|to|some|help|advice)|wish (?:my|i|we|there))\b/i,
 ];
-const PROMO_PITCH = /\b(?:sign up|book a demo|try it free|early access|join the waitlist|check out (?:my|our) (?:new )?(?:tool|app|product|platform))\b|\?\s*(?:our|my)\s+(?:platform|tool|product|app|software|service)\b/i;
+const PROMO_PITCH = /\b(?:sign up|book a demo|try it free|early access|join the waitlist|check out (?:my|our) (?:new )?(?:tool|app|product|platform))\b/i;
 export const NON_SIGNAL_MARKERS = [
   /\b(?:weekly|monthly|daily)\s+(?:promo|promotion|self-promo|showcase|share)\s+thread\b|\bshow us what you(?:'ve| have)? built\b/i,
-  /^\s*show hn:/i,
-  /\b(?:we|i)\s+(?:just\s+)?(?:launched|released|shipped|announced)\b[^.!?\n]{0,80}\b(?:product|platform|tool|app|service|beta|v\d|feature|startup)\b/i,
   PROMO_PITCH,
-  /^\s*\d+\s+(?:lessons?|rules?|tips?|ways?|things?|steps?|mistakes?|secrets?|reasons?|tools?)\b/i,
-  /\b(?:a|new)\s+(?:study|report|survey)\s+of\s+\d+/i,
-  /^\s*(?:complete|ultimate|step-by-step)?\s*(?:guide|tutorial)\s+(?:to|on|for)\b|\bstep-by-step guide\b/i,
 ];
 const ASKER = /\b(i|i'm|i've|i'd|my|me|we|we're|our|anyone|anybody|someone|recommend\w*|suggest\w*|advice|tips|best way|how (?:do|can|should|to)|what (?:do|should|are your)|which)\b/i;
 const questionAsked = (t) => t.split(/(?<=[.!?\n])\s+/).some((sent) => sent.trim().endsWith('?') && wordsIn(sent).length <= 35 && ASKER.test(sent));
 export const isAsk = (text) => {
   const t = String(text || '').trim();
   if (!t) return false;
-  if (PROMO_PITCH.test(t)) return false;
   if (questionAsked(t) || REQUEST_MARKERS.some((re) => re.test(t))) return true;
   return !NON_SIGNAL_MARKERS.some((re) => re.test(t));
 };
@@ -82,12 +75,22 @@ export const MIN_WORDS_NO_LINKS = 4;
 export const wordsWithoutLinks = (text) => wordsIn(String(text || '').replace(/https?:\/\/\S+/gi, ' ').replace(/[@#]\w+/g, ' ')).filter((w) => /[a-z0-9]/i.test(w)).length;
 export const linkOnly = (text) => wordsWithoutLinks(text) < MIN_WORDS_NO_LINKS;
 
-// Discussion pages: forums, community Q&A, Hacker News, Reddit, Indie Hackers and the like. Blogging/tutorial sites (such as
-// dev.to) and launch directories (such as bare producthunt.com/posts) are excluded so web search returns real discussions.
+// Discussion hosts used when seeding web discussion queries. Ingest does not drop blog, Medium, or Substack posts in code;
+// only pages that are never a person (pricing, docs, changelog, legal, login/signup) are excluded before review.
 export const DISCUSSION_HOSTS = ['news.ycombinator.com', 'reddit.com', 'indiehackers.com', 'stackoverflow.com', 'stackexchange.com', 'quora.com', 'lobste.rs', 'producthunt.com/discussions', 'community.openai.com', 'discuss.huggingface.co', 'github.com', 'lemmy.world'];
+const NON_PERSON_PATH = /^\/?(?:pricing|docs|documentation|api-docs|changelog|terms|privacy|legal|login|signin|sign-in|signup|sign-up|register|careers|jobs)(?:\/|$)/i;
 const ARTICLE_PATH = /\/(blog|blogs|tutorial|tutorials|guide|guides|docs|documentation|changelog|pricing|press|newsroom)\//i;
 const FORUM_HOST = /^(forum|forums|community|discuss|discourse|answers|ask|talk|groups|board)\./i;
 const FORUM_PATH = /\/(t|topic|topics|thread|threads|forum|forums|discuss|discussion|discussions|questions?|question|comments|c|d|post|posts|status)\//i;
+export function isNonPersonWebPage(url) {
+  let u;
+  try { u = new URL(url); } catch { return true; }
+  const h = u.hostname.toLowerCase().replace(/^www\./, '');
+  const p = u.pathname.toLowerCase();
+  if (h === 'dev.to' || h.endsWith('.dev.to')) return false;
+  if (h.startsWith('docs.') || h.startsWith('status.')) return true;
+  return NON_PERSON_PATH.test(p);
+}
 export function isDiscussion(url) {
   let u;
   try { u = new URL(url); } catch { return false; }

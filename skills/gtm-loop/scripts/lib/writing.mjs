@@ -4,7 +4,7 @@ import { writingRulesPath } from './paths.mjs';
 import { applyOp } from './store.mjs';
 import { contactProblem } from './dedupe.mjs';
 import { linksIn, emailsIn } from './postinfo.mjs';
-import { offerOfLead } from './offers.mjs';
+import { offerOfLead, offersOf } from './offers.mjs';
 
 export const WRITER_MODEL = 'opus';
 export const MAX_RULES_CHARS = 6000;
@@ -18,7 +18,7 @@ export function readWritingRules(file = writingRulesPath()) {
   }
 }
 
-const FACTS_GATE = 'Use only the offer and the signal given below. Never invent a fact, a number, a customer, a feature or a detail about the person. Say, in one plain clause, the sender\'s connection to the offer (for example that the sender makes it). Never promise anything.';
+const FACTS_GATE = 'Use only the offer and the signal given below. Never invent a fact, a number, a customer, a feature or a detail about the person. If the message names, recommends or links the offer, say in one plain clause that the sender makes it (a question-first message that does not mention the offer needs no product name or disclosure). Never promise anything.';
 const WORDS = (t) => String(t).trim().split(/\s+/).filter(Boolean).length;
 
 // Who may be written to now, and in which channels: the lead's proposed channel, and an email when an address could exist (the lead
@@ -100,14 +100,22 @@ export function checkDraft(lead, channel, d, profile) {
     if (WORDS(text) > g.maxWords) bad.push(`an email is ${g.maxWords} words at most (this is ${WORDS(text)})`);
   }
   const offer = offerOfLead(profile, lead);
+  const links = linksIn(text);
+  const offerHost = hostOf(offer.link);
   const allowed = new Set([offer.link, lead.url, ...(lead.alsoAt || [])].filter(Boolean).map(trimUrl));
-  const allowedHosts = new Set([hostOf(offer.link)].filter(Boolean));
-  for (const l of linksIn(text)) if (!allowed.has(trimUrl(l)) && !allowedHosts.has(hostOf(l))) bad.push(`a link that is not the offer's own or the lead's source: ${l}`);
+  const allowedHosts = new Set([offerHost].filter(Boolean));
+  for (const l of links) if (!allowed.has(trimUrl(l)) && !allowedHosts.has(hostOf(l))) bad.push(`a link that is not the offer's own or the lead's source: ${l}`);
   if (emailsIn(text).length) bad.push('the message holds an email address');
   const name = String(offer.name || '').toLowerCase();
   const company = String((profile.sender || {}).company || '').toLowerCase();
-  const lower = `${text} ${d.subject || ''}`.toLowerCase();
-  if (!((name && lower.includes(name)) || (company && lower.includes(company)))) bad.push('the message does not say the sender\'s connection to the offer (name the offer or the sender\'s company)');
+  const plainLower = `${text} ${d.subject || ''}`.replace(/https?:\/\/\S+/gi, ' ').toLowerCase();
+  const linksOffer = links.some((l) => (offer.link && trimUrl(l) === trimUrl(offer.link)) || (offerHost && hostOf(l) === offerHost));
+  // Disclosure is required when the draft links the offer; question-first drafts that do not mention or link the offer pass.
+  if (linksOffer && !((name && plainLower.includes(name)) || (company && plainLower.includes(company)))) {
+    bad.push('the message links the offer without saying the sender\'s connection to it (name the offer or the sender\'s company)');
+  }
+  const otherOffer = offersOf(profile).find((o) => o.id !== offer.id && o.name && String(o.name).toLowerCase() !== name && plainLower.includes(String(o.name).toLowerCase()));
+  if (otherOffer) bad.push(`the message names a different offer (${otherOffer.name}) than this lead's offer (${offer.name || offer.id})`);
   if (lead.kind === 'fit' && ASKED.test(text)) bad.push('a lead found by search never asked: the message must not say or imply it');
   if (PLACEHOLDER.test(text)) bad.push('the message holds placeholder text');
   return bad;

@@ -96,6 +96,7 @@ export function checkReview(obj, state) {
     if (of[r.key] !== undefined) batches.add(of[r.key]);
     for (const f of ['fit', 'intent', 'timing']) if (!(typeof r[f] === 'number' && r[f] >= 0 && r[f] <= 100)) bad.push(`${at}: ${f} must be 0 to 100`);
     if (typeof r.keep !== 'boolean') bad.push(`${at}: keep must be true or false`);
+    if (r.readThread !== undefined && typeof r.readThread !== 'boolean') bad.push(`${at}: readThread must be true or false`);
     if (typeof r.line !== 'string' || !r.line.trim() || r.line.length > 240) bad.push(`${at}: line is one short sentence (240 characters at most)`);
     if (r.channel !== undefined && r.channel !== null && !channelsFor(lead).includes(r.channel)) bad.push(`${at}: channel must be one of ${channelsFor(lead).join(', ')}`);
     if (r.keep === true && !r.channel) bad.push(`${at}: a kept lead needs a channel`);
@@ -141,6 +142,7 @@ export function applyReview(state, obj, { overlay = { rules: [] }, now = Date.no
       continue;
     }
     applyOp(state, { op: 'rank', key: lead.key, fit: r.fit, intent: r.intent, timing: r.timing, line: r.line, quote: r.quote, channel: r.channel || null });
+    if (r.readThread === true && !lead.parentLeadKey && ['hn', 'reddit'].includes(lead.source)) state.leads[lead.key].readThread = true;
     const overThreadCap = Boolean(lead.parentLeadKey && (threadKept[lead.parentLeadKey] || 0) >= MAX_COMMENTERS_PER_THREAD);
     if (!r.keep || (min !== undefined && state.leads[lead.key].scores.avg < Number(min)) || overThreadCap) {
       const reason = !r.keep ? 'not_a_real_ask' : overThreadCap ? 'thread_commenter_cap' : 'below_min_score';

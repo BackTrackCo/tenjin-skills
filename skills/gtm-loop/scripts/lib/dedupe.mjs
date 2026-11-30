@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { graph } from './graph.mjs';
 import { platformOf, tweetIdOf, linkedinSlugOf, handleOfXUrl } from './platforms.mjs';
 import { emailsIn, domainOfEmail, injectionSuspected, postFacts } from './postinfo.mjs';
-import { linkOnly, isAsk, isDiscussion, subredditOf } from './queries.mjs';
+import { linkOnly, isNonPersonWebPage, subredditOf } from './queries.mjs';
 import { bump } from './store.mjs';
 
 const TRACKING = /^(utm_.*|ref|ref_src|ref_url|source|src|gclid|fbclid|mc_.*|s|t|share|context|rcm|trk|trackingId|lipi|utm)$/i;
@@ -235,13 +235,13 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
       }
       continue;
     }
-    if (ids.some((i) => mine.includes(i))) { dropped.push({ url: post.url, reason: 'own_post' }); continue; }
-    // Filters in code, before review: a post that is only links, an unmistakable broadcast/promo, a web page that is not a
-    // discussion, a Reddit post from outside the offer's subreddits.
-    if (kind === 'post' && linkOnly(post.text)) { dropped.push({ url: post.url, reason: 'link_only' }); continue; }
-    if (kind === 'post' && !isAsk(post.text)) { dropped.push({ url: post.url, reason: 'not_an_ask' }); continue; }
-    if (kind === 'post' && post.source === 'web' && !isDiscussion(post.url)) { dropped.push({ url: post.url, reason: 'not_discussion' }); continue; }
-    if (kind === 'post' && post.source === 'reddit' && subreddits !== null && !subreddits.includes(String(post.subreddit || subredditOf(post.url) || '').toLowerCase())) { dropped.push({ url: post.url, reason: 'outside_subreddits' }); continue; }
+    const drop = (reason) => dropped.push({ url: post.url, source: post.source || null, snippet: String(post.text || '').replace(/\s+/g, ' ').trim().slice(0, 100), reason });
+    if (ids.some((i) => mine.includes(i))) { drop('own_post'); continue; }
+    // Factual filters only before review: link-only posts, non-person utility pages (pricing/docs/changelog),
+    // and Reddit posts outside the offer's configured subreddits. Buyer intent is judged by Haiku review.
+    if (kind === 'post' && linkOnly(post.text)) { drop('link_only'); continue; }
+    if (kind === 'post' && post.source === 'web' && isNonPersonWebPage(post.url)) { drop('non_person_page'); continue; }
+    if (kind === 'post' && post.source === 'reddit' && subreddits !== null && !subreddits.includes(String(post.subreddit || subredditOf(post.url) || '').toLowerCase())) { drop('outside_subreddits'); continue; }
     const text = String(post.text || '').slice(0, POST_TEXT);
     const textFp = textFingerprint(text);
     const lead = {
@@ -256,10 +256,10 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
     if (facts.emailFromPost) addEmail(person, facts.emailFromPost, 'post', null);
     lead.personKey = person.key;
     const problem = contactProblem(state, person.key, { now });
-    if (problem) { dropped.push({ url: post.url, reason: problem }); continue; }
+    if (problem) { drop(problem); continue; }
     const rule = excludedBy(overlay.rules, lead, person);
-    if (rule) { dropped.push({ url: post.url, reason: rule }); continue; }
-    if (cap !== null && added.length >= cap) { dropped.push({ url: post.url, reason: 'cap:leads_per_round' }); continue; }
+    if (rule) { drop(rule); continue; }
+    if (cap !== null && added.length >= cap) { drop('cap:leads_per_round'); continue; }
     if (injectionSuspected(text)) {
       lead.status = 'stopped';
       lead.warnings.push('injection_suspected');
@@ -269,6 +269,9 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
   }
   state.dropTally ||= {};
   for (const x of dropped) state.dropTally[x.reason.replace(/:.*$/, '')] = (state.dropTally[x.reason.replace(/:.*$/, '')] || 0) + 1;
+  if (dropped.length) {
+    state.recentDrops = [...(state.recentDrops || []), ...dropped.map((x) => ({ ...x, at: iso }))].slice(-200);
+  }
   return { added, repeated, dropped };
 }
 

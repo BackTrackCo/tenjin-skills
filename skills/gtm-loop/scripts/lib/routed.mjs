@@ -11,8 +11,8 @@ import { linkedinSlugOf } from './platforms.mjs';
 import { offersOf, phrasePairs, liveHeld } from './offers.mjs';
 import { codeId } from './codeid.mjs';
 import { xQuery, redditQuery, linkedinQuery, webDescription } from './queries.mjs';
-import { checkQuery } from './querycheck.mjs';
-import { activeOf, querySetOf, outcomeOf, labelOf, retireStale } from './queryset.mjs';
+import { checkQuery, normalizeXQuery } from './querycheck.mjs';
+import { activeOf, querySetOf, outcomeOf, labelOf } from './queryset.mjs';
 
 // Searches and lookups run in code in the watcher, because their inputs are fixed by code, so a model step would cost Claude usage
 // and add no judgment. Each need is sent to the router as plain text and the router picks the seller and applies the person's
@@ -79,7 +79,8 @@ export function postNeeds({ profile, overlay, state, now = Date.now() }) {
         // Every active query runs, the person's own and pinned ones first, then the ones that kept the most.
         for (const q of set) {
           if (checkQuery(src, q.text, offer).length) continue; // refused: named in a held line
-          const f = { ...base, since: windowSince(q.window, since, now), phrase: labelOf(q.id), query: q.text };
+          const query = kind === 'x_posts' ? normalizeXQuery(q.text) : q.text;
+          const f = { ...base, since: windowSince(q.window, since, now), phrase: labelOf(q.id), query };
           if (q.window) f.window = q.window;
           if (q.sort) f.sort = q.sort;
           if (kind === 'reddit_posts') f.subreddits = offer.subreddits.join(', ');
@@ -124,7 +125,7 @@ export const is404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\
 const SRC_NAME = { x_posts: 'x', reddit_posts: 'reddit', linkedin_posts: 'linkedin', web_research: 'web' };
 
 // The per-round funnel, per source: what the seller returned, what each code filter dropped, what went to review.
-export const FUNNEL_DROPS = ['link_only', 'not_an_ask', 'not_discussion', 'outside_subreddits', 'too_old', 'duplicate'];
+export const FUNNEL_DROPS = ['link_only', 'non_person_page', 'outside_subreddits', 'too_old', 'duplicate'];
 export function funnelAdd(state, source, { returned = 0, dropped = [], repeated = 0, tooOld = 0, toReview = 0, searches = 1 }) {
   const f = ((state.funnel ||= { at: null, sources: {} }).sources[source] ||= { searches: 0, returned: 0, toReview: 0, ...Object.fromEntries(FUNNEL_DROPS.map((k) => [k, 0])) });
   f.searches += searches; f.returned += returned; f.toReview += toReview; f.duplicate += repeated; f.too_old += tooOld;
@@ -186,7 +187,6 @@ for (const kind of ['x_posts', 'reddit_posts', 'linkedin_posts', 'web_research']
 export async function runPostRound({ profile, overlay, client = new RouterClient(), now = Date.now(), save, only = null, lock }) {
   const roundsCap = capOf(overlay, 'rounds_per_day');
   if (!only && roundsCap !== null && (loadState().rounds || []).filter((r) => now - Date.parse(r.at) < DAY).length >= roundsCap) return { skipped: 'rounds_per_day', needs: 0, added: 0 };
-  if (!only) updateState((s) => { retireStale(s, profile, now); });
   let needs = postNeeds({ profile, overlay, state: loadState(), now });
   if (only) {
     needs = needs.filter((n) => heldKey(n) === only);

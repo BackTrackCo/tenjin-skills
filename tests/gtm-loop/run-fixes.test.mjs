@@ -93,18 +93,20 @@ test('Reddit: the search is inside the offer\'s subreddits, most relevant first,
   assert.equal(none.added.length, 0, 'no list drops every Reddit post');
 });
 
-test('Web: a lead from a post asks only for discussion pages, and a page that is not a discussion is dropped in code', () => {
+test('Web: founder blogs, Medium and Substack reach review; non-person utility pages (pricing, docs, changelog) drop in code', () => {
   assert.equal(inputFor('web_research', 'api.exa.ai', { query: 'cold emails replies', mode: 'discussion' }).includeDomains.includes('news.ycombinator.com'), true);
   assert.equal(inputFor('web_research', 'api.exa.ai', { query: 'acme robotics funding' }).includeDomains, undefined, 'company and fit research asks the whole web');
-  for (const u of ['https://news.ycombinator.com/item?id=1', 'https://www.reddit.com/r/startups/comments/a/b', 'https://www.indiehackers.com/post/x', 'https://forum.example.org/t/1', 'https://community.example.org/c/help/12', 'https://github.com/o/r/issues/12', 'https://example.org/questions/55/how']) assert.equal(q.isDiscussion(u), true, u);
-  for (const u of ['https://vendor.example/blog/cold-email-guide', 'https://example.org/pricing', 'https://medium.com/@a/cold-email-tips', 'https://github.com/o/r', 'nope']) assert.equal(q.isDiscussion(u), false, u);
+  for (const u of ['https://example.org/pricing', 'https://docs.example.org/start', 'https://example.org/changelog', 'https://example.org/terms']) assert.equal(q.isNonPersonWebPage(u), true, u);
+  for (const u of ['https://vendor.example/blog/cold-email-pain', 'https://medium.com/@founder/i-wasted-a-week', 'https://founder.substack.com/p/api-keys', 'https://forum.example.org/t/42']) assert.equal(q.isNonPersonWebPage(u), false, u);
   const s = store.emptyState();
   const r = d.addPosts(s, [
-    { url: 'https://vendor.example/blog/cold-email-guide', source: 'web', text: 'The complete guide to cold email replies for founders Any ideas?' },
+    { url: 'https://vendor.example/pricing', source: 'web', text: 'Pricing plans for our cold email software for growing teams' },
+    { url: 'https://vendor.example/blog/cold-email-pain', source: 'web', text: 'I wasted a week trying to get replies to cold emails and nothing worked.' },
+    { url: 'https://medium.com/@founder/agent-api-keys', source: 'web', text: 'Every agent API wants its own billing account and key, driving me crazy.' },
     { url: 'https://forum.example.org/t/42', source: 'web', text: 'my cold emails get no replies, any advice from people who got some?' },
   ]);
-  assert.deepEqual(r.dropped.map((x) => x.reason), ['not_discussion']);
-  assert.equal(r.added.length, 1);
+  assert.deepEqual(r.dropped.map((x) => x.reason), ['non_person_page']);
+  assert.equal(r.added.length, 3);
 });
 
 test('several offers: each has its own queries, subreddits and lead offer; phrases are shaped per source', () => {
@@ -166,7 +168,7 @@ test('the writer and the review get the offer the lead belongs to, and a draft i
   assert.deepEqual(data.map((x) => x.offer.name), ['LoopA', 'LoopB']);
   assert.match(request.prompt, /Each lead names its own offer/);
   assert.deepEqual(w.checkDraft(s.leads[a], 'x_reply', { text: 'We built LoopA for this, it finds people who ask.' }, profile), []);
-  assert.ok(w.checkDraft(s.leads[b], 'x_reply', { text: 'We built LoopA for this, it finds people who ask.' }, profile).some((x) => /connection to the offer/.test(x)), 'the other offer\'s name is not a connection');
+  assert.ok(w.checkDraft(s.leads[b], 'x_reply', { text: 'We built LoopA for this, it finds people who ask.' }, profile).some((x) => /different offer/.test(x)), 'naming another offer on this lead is refused');
   assert.ok(w.checkDraft(s.leads[b], 'x_reply', { text: 'LoopB helps. https://example.org/a' }, profile).some((x) => /not the offer's own/.test(x)), 'the other offer\'s link is not allowed');
   const handout = ing.reviewHandout(s, profile);
   s.leads[a].status = 'new'; s.leads[b].status = 'new';

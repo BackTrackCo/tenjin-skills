@@ -77,7 +77,7 @@ registerReplay('reddit_thread', (state, need, r, { now }) => {
 export async function runThreadReads({ profile = readProfile(), overlay = loadOverlay(), fetch = globalThis.fetch, client = new RouterClient(), allowPaid = true, now = Date.now(), save, lock } = {}) {
   const state = loadState();
   const doneThreads = state.threadsRead || {};
-  const todo = Object.values(state.leads).filter((l) => l && l.status === 'reviewed' && !l.parentLeadKey && !l.commentsRead && !l.commentsHeld && !doneThreads[l.key] && ['hn', 'reddit'].includes(l.source));
+  const todo = Object.values(state.leads).filter((l) => l && (l.status === 'reviewed' || l.readThread === true) && !l.parentLeadKey && !l.commentsRead && !l.commentsHeld && !doneThreads[l.key] && ['hn', 'reddit'].includes(l.source));
   const out = { hn: 0, reddit: 0, added: 0 };
   if (!todo.length) return out;
 

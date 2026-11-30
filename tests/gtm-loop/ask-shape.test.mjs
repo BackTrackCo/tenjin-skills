@@ -15,30 +15,34 @@ const offers = await import('../../skills/gtm-loop/scripts/lib/offers.mjs');
 const o = await import('../../skills/gtm-loop/scripts/lib/outreach.mjs');
 const open = await import('../../skills/gtm-loop/scripts/lib/open.mjs');
 
-test('asks, complaints, workarounds and long posts pass to review; launches, pitches, listicles and studies are dropped', () => {
+test('asks, complaints, workarounds, launches with pain and long posts pass to review; PROMO_PITCH does not regress on "? My app"', () => {
   const asks = [
     'Anyone know how to get my first users?',
     'How do you get replies to cold emails when nobody answers?',
     'Looking for a way to let my agent pay for APIs.',
     "I'm struggling to get anyone to answer my cold emails",
     'Any recommendations for a tool that finds leads',
+    'Any recommendations? My app needs image generation and I do not want another monthly subscription.',
+    'Has anyone solved this? Our tool calls four paid APIs and each one wants its own key and billing account.',
     'Has anyone used Claude for outbound sales',
     'I need a way to follow up without being annoying',
     'Wish my agent could pay for APIs by itself.',
     'Is there a service that does this',
     "I hate that it can't research on reddit",
     'My whole product ran on them',
+    'We just launched our agent tool. Hardest part by far: every API wants its own key, card and dashboard.',
+    'Show HN: a small coding agent. The worst part of building it was paying for six different search APIs.',
+    '5 tools I tried to give my agent web search, and why none of them stuck',
+    'Guide to giving Claude Code web search (it took me 3 days and 4 API keys, never again)',
     `Anyone know how to do this? ${'real workflow detail '.repeat(50)}`,
   ];
-  const notAsks = [
+  const promos = [
     'We just launched our new product. Sign up today and grow your business.',
     'Ready to grow your business? Our platform helps you scale. Book a demo today.',
-    'What would you do with an extra 10 hours a week? Our tool gives them back.',
-    '7 rules I gave my AI after its mistakes cost me. Each rule came from a real failure.',
-    'A study of 58 companies found only 2 where AI fully eliminated a job.',
+    'Weekly promo thread: show us what you built this week.',
   ];
   for (const t of asks) assert.equal(q.isAsk(t), true, t);
-  for (const t of notAsks) assert.equal(q.isAsk(t), false, t);
+  for (const t of promos) assert.equal(q.isAsk(t), false, t);
   assert.ok(q.REQUEST_MARKERS.length >= 8, 'the list is in code');
 });
 
@@ -51,17 +55,20 @@ test('the fallback query is loose on purpose: it keeps the ask markers or the ke
   assert.equal(q.hnQuery('how did you get your first users'), 'first users', 'Hacker News is narrowed by the Ask HN tag, not by markers');
 });
 
-test('a post with no ask shape is dropped in code before review, and the drop is counted and shown in the report', () => {
+test('factual drops (link-only and non-person utility pages) are counted and shown in report --all; content judgments pass to review', () => {
   const s = store.emptyState();
   const r = d.addPosts(s, [
-    { url: 'https://x.com/a/status/1900000000000000101', author: 'a', source: 'x', text: 'We just launched our new agent platform, sign up today for early access' },
+    { url: 'https://x.com/a/status/1900000000000000101', author: 'a', source: 'x', text: 'https://example.org/only-link' },
     { url: 'https://x.com/b/status/1900000000000000102', author: 'b', source: 'x', text: 'Anyone know how to let my agent pay for APIs?' },
-    { url: 'https://www.linkedin.com/posts/c_activity-1-ab', author: 'c', source: 'linkedin', text: '7 lessons from building a startup. Lesson one: ship early. Lesson two: talk to users.' },
+    { url: 'https://www.linkedin.com/posts/c_activity-1-ab', author: 'c', source: 'linkedin', text: 'We just launched our agent tool. Hardest part by far: every API wants its own key.' },
+    { url: 'https://vendor.example/pricing', author: '', source: 'web', text: 'Pricing plans for our developer API tool starting at $49 per month' },
   ]);
-  assert.equal(r.added.length, 1);
-  assert.deepEqual(r.dropped.map((x) => x.reason), ['not_an_ask', 'not_an_ask']);
-  assert.equal(s.dropTally.not_an_ask, 2);
-  assert.match(rep.report(s, {}, Date.now()).text, /Dropped before review by code filters, all time: not an ask 2\./);
+  assert.equal(r.added.length, 2, 'both the ask and the launch-with-pain reach review');
+  assert.deepEqual(r.dropped.map((x) => x.reason), ['link_only', 'non_person_page']);
+  assert.equal(s.dropTally.link_only, 1);
+  assert.equal(s.dropTally.non_person_page, 1);
+  assert.match(rep.report(s, {}, Date.now()).text, /Dropped before review by code filters, all time: link only 1, non person page 1\./);
+  assert.match(rep.report(s, {}, Date.now(), null, { all: true }).text, /Recent code drops \(2\):[\s\S]*non_person_page[\s\S]*https:\/\/vendor\.example\/pricing/);
 });
 
 test('a discussion page with no date is not rejected: it is shown as undated, with its way to reply', () => {

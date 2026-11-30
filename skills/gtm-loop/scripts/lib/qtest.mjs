@@ -1,7 +1,7 @@
 import { RouterClient, runRound } from './router.mjs';
 import { loadState, updateState } from './store.mjs';
 import { offersOf } from './offers.mjs';
-import { checkQueryEntry, normalizeQuerySpec } from './querycheck.mjs';
+import { checkQueryEntry, normalizeQuerySpec, normalizeXQuery } from './querycheck.mjs';
 import { addPosts } from './dedupe.mjs';
 import { fillNeed, sinceOf, windowSince, recordHeld, clearHeld, queryLabel, FUNNEL_DROPS, is404, recordPaid404 } from './routed.mjs';
 import { searchHn } from './hn.mjs';
@@ -31,7 +31,7 @@ function buildNeed(offer, source, spec, since, now) {
     since: windowSince(spec.window, since, now),
     offerId: offer.id,
     phrase: queryLabel(offer.id, source),
-    query: spec.text,
+    query: source === 'x' ? normalizeXQuery(spec.text) : spec.text,
     ...(spec.window ? { window: spec.window } : {}),
     ...(spec.sort ? { sort: spec.sort } : {}),
   };

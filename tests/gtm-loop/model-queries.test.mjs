@@ -22,11 +22,12 @@ const WEB_OK = 'A forum or community post where someone asks: how did you get yo
 const client = (f) => new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300, collect: 40, poll: 10 } });
 const profileWith = (queries, extra = {}) => ({ sources: ['x', 'reddit', 'linkedin', 'web'], offers: [{ ...OFFER, queries, ...extra }] });
 
-test('X queries: English, no retweets, only operators the seller supports, no account targeting, no window of their own', () => {
+test('X queries: plain keywords pass (code adds lang:en -filter:retweets); invalid operators, unclosed quotes, links and over-length are refused', () => {
   assert.deepEqual(qc.checkQuery('x', X_OK, OFFER), []);
+  assert.deepEqual(qc.checkQuery('x', 'claude code image generation', OFFER), [], 'plain short keyword query passes without requiring operators');
+  assert.equal(qc.normalizeXQuery('claude code image generation'), 'claude code image generation lang:en -filter:retweets');
+  assert.equal(qc.normalizeXQuery(X_OK), X_OK);
   const has = (q, re) => qc.checkQuery('x', q, OFFER).some((b) => re.test(b));
-  assert.ok(has('first customers -filter:retweets', /lang:en/));
-  assert.ok(has('first customers lang:en', /-filter:retweets/));
   assert.ok(has('first customers lang:fr -filter:retweets', /English only/));
   assert.ok(has('first customers lang:en -filter:retweets site:example.org', /site: is not supported/));
   assert.ok(has('first customers lang:en -filter:retweets since:2026-11-01', /added by code/));
@@ -38,30 +39,28 @@ test('X queries: English, no retweets, only operators the seller supports, no ac
   assert.deepEqual(qc.checkQuery('x', 'first customers min_faves:5 lang:en -filter:retweets -filter:replies', OFFER), []);
 });
 
-test('Reddit queries: subreddit operators only from the offer\'s own list, at least one, title: allowed, no other operator', () => {
+test('Reddit queries: plain keywords pass (code scopes to offer subreddits); out-of-list subreddit: and unsupported operators are refused', () => {
   assert.deepEqual(qc.checkQuery('reddit', RD_OK, OFFER), []);
+  assert.deepEqual(qc.checkQuery('reddit', 'claude code api keys', OFFER), [], 'omitting subreddit: passes because code scopes to offer subreddits');
   const has = (q, re) => qc.checkQuery('reddit', q, OFFER).some((b) => re.test(b));
   assert.ok(has('(subreddit:startups OR subreddit:gardening) first customers', /subreddit:gardening is not in this offer's list/));
-  assert.ok(has('first customers', /use subreddit:name/));
   assert.ok(has('subreddit:startups author:someone first customers', /author: is not used/));
   assert.ok(has('subreddit:startups site:x.com first customers', /site: is not used/));
   assert.deepEqual(qc.checkQuery('reddit', 'subreddit:startups title:"first customers"', OFFER), []);
   assert.ok(has(`${RD_OK} ${'x'.repeat(300)}`, /300 characters/));
 });
 
-test('web, LinkedIn and Hacker News queries: plain description, or key words, and no operators', () => {
+test('web, LinkedIn and Hacker News queries: short keywords and natural queries pass; only real errors (empty, link, newline, unclosed quote, too long) are refused', () => {
   assert.deepEqual(qc.checkQuery('web', WEB_OK, OFFER), []);
-  const has = (src, q, re) => qc.checkQuery(src, q, OFFER).some((b) => re.test(b));
-  assert.ok(has('web', 'where someone asks "how did you" get (first) customers OR users site:reddit.com', /no quotes/));
-  assert.ok(has('web', 'first customers', /at least six words/));
-  assert.ok(has('web', 'a post where someone asks how to get users lang:en for help', /no operators/));
-  assert.ok(has('web', 'a post where someone asks how to get users (for help) really', /no parentheses/));
+  assert.deepEqual(qc.checkQuery('web', 'agent API keys pain', OFFER), []);
+  assert.deepEqual(qc.checkQuery('web', 'people on Reddit asking how to give Claude Code web search', OFFER), []);
   assert.deepEqual(qc.checkQuery('linkedin', 'first customers outbound', OFFER), []);
-  assert.ok(has('linkedin', '"first customers" OR outbound', /key words/));
-  assert.ok(has('linkedin', 'one two three four five six seven eight nine', /8 words at most/));
+  assert.deepEqual(qc.checkQuery('linkedin', 'how do you pay for APIs your AI agent uses', OFFER), []);
   assert.deepEqual(qc.checkQuery('hn', 'first customers', OFFER), []);
-  assert.ok(has('hn', 'first customers site:x.com', /no operators/));
-  assert.ok(has('hn', 'one two three four five six seven', /6 words at most/));
+  const has = (src, q, re) => qc.checkQuery(src, q, OFFER).some((b) => re.test(b));
+  assert.ok(has('web', 'https://example.org/foo', /no link/));
+  assert.ok(has('web', 'line one\nline two', /one line/));
+  assert.ok(has('linkedin', '"unclosed quote', /not closed/));
   assert.ok(has('hn', '', /empty/));
   assert.deepEqual(qc.checkQuery('nope', 'x', OFFER), ['unknown source: nope']);
 });
@@ -71,9 +70,9 @@ test('a profile with a bad stored query is refused with the reason; a good one s
   assert.ok(validateProfile(profileWith({ reddit: '(subreddit:gardening) first customers' })).some((b) => /offers\[0\]\.queries\.reddit: subreddit:gardening is not in this offer's list/.test(b)));
   const G = (...a) => runGtm(home, a);
   assert.equal(G('profile', 'set', '--json', JSON.stringify({ offers: [OFFER] })).code, 0);
-  const refused = G('queries', 'set', '--offer', 'gtm', '--json', JSON.stringify({ x: 'first customers', web: 'first customers' }));
+  const refused = G('queries', 'set', '--offer', 'gtm', '--json', JSON.stringify({ x: '"unclosed quote', web: 'https://example.org/x' }));
   assert.equal(refused.code, 1);
-  assert.match(refused.json.error, /refused, rewrite: x: X needs lang:en/);
+  assert.match(refused.json.error, /refused, rewrite: x: a quote is not closed/);
   assert.equal(Object.keys(G('queries').json.offers[0].queries).length, 0, 'nothing is saved when one fails');
   const ok = G('queries', 'set', '--offer', 'gtm', '--json', JSON.stringify({ x: X_OK, reddit: RD_OK }));
   assert.deepEqual(Object.keys(ok.json.queries), ['x', 'reddit']);
@@ -84,7 +83,7 @@ test('a profile with a bad stored query is refused with the reason; a good one s
   assert.equal(G('queries', 'decline', '--offer', 'gtm').json.declined, 'gtm');
 });
 
-test('the daily round runs the stored queries in code: one need per source per offer, the stored text as it is, a refused one skipped and named', async () => {
+test('the daily round runs the stored queries in code: plain X queries get lang:en -filter:retweets added, a refused one is skipped and named', async () => {
   store.updateState((s) => Object.assign(s, store.emptyState()));
   const p = profileWith({ x: X_OK, reddit: RD_OK, web: WEB_OK });
   const needs = routed.postNeeds({ profile: p, overlay: { rules: [] }, state: store.emptyState(), now: NOW });
@@ -96,12 +95,14 @@ test('the daily round runs the stored queries in code: one need per source per o
   assert.equal(by.web_research.fields.query, WEB_OK);
   assert.equal(by.web_research.fields.mode, 'discussion');
   assert.equal(by.linkedin_posts.fields.phrase, 'how did you get your first customers', 'no stored query: the code builds one from the phrase');
-  const bad = profileWith({ x: 'first customers' });
+  const plainX = routed.postNeeds({ profile: profileWith({ x: 'claude code image generation' }), overlay: { rules: [] }, state: store.emptyState(), now: NOW }).find((n) => n.kind === 'x_posts');
+  assert.equal(plainX.fields.query, 'claude code image generation lang:en -filter:retweets');
+  const bad = profileWith({ x: '"unclosed quote' });
   assert.equal(routed.postNeeds({ profile: bad, overlay: { rules: [] }, state: store.emptyState(), now: NOW }).some((n) => n.kind === 'x_posts'), false);
   assert.deepEqual(routed.queryRefusals(bad).map((r) => [r.offerId, r.src]), [['gtm', 'x']]);
   const f = fake({ answers: [] });
   await routed.runPostRound({ profile: { ...bad, sources: ['x'] }, overlay: { rules: [] }, client: client(f), now: NOW });
-  assert.match(store.loadState().held.find((h) => h.status === 'query_refused').detail, /the x query gtm:x was refused: X needs lang:en/);
+  assert.match(store.loadState().held.find((h) => h.status === 'query_refused').detail, /the x query gtm:x was refused: a quote is not closed/);
 });
 
 test('a profile with no stored queries keeps the queries code builds, and the report says they were never tried live', () => {
@@ -119,7 +120,7 @@ test('G query test runs one query once: the count, what each filter drops, three
   const rd = fixture('router/reddit-anyapi.json');
   const result = { output: { found: true, data: { posts: [
     { title: 'Looking for how to get my first customers', selftext: 'I have none, any ideas? Ask me @someone at https://example.org/x', subreddit: 'startups', author: 'a1', url: 'https://www.reddit.com/r/startups/comments/a/b/', permalink: '/r/startups/comments/a/b/', createdUtc: 1795596000 },
-    { title: 'Weekly promo thread', selftext: 'Show us what you built this week', subreddit: 'startups', author: 'a2', url: 'https://www.reddit.com/r/startups/comments/c/d/', permalink: '/r/startups/comments/c/d/', createdUtc: 1795596000 },
+    { title: 'Link only', selftext: 'https://example.org/only-link', subreddit: 'startups', author: 'a2', url: 'https://www.reddit.com/r/startups/comments/c/d/', permalink: '/r/startups/comments/c/d/', createdUtc: 1795596000 },
     { title: 'How to garden', selftext: 'How do I grow tomatoes in my garden?', subreddit: 'gardening', author: 'a3', url: 'https://www.reddit.com/r/gardening/comments/e/f/', permalink: '/r/gardening/comments/e/f/', createdUtc: 1795596000 },
   ], nextCursor: null } } };
   const p = profileWith({ reddit: RD_OK });
@@ -128,7 +129,7 @@ test('G query test runs one query once: the count, what each filter drops, three
   assert.equal(r.ok, true);
   assert.equal(r.returned, 3);
   assert.equal(r.passFilters, 1);
-  assert.equal(r.dropped.not_an_ask, 1);
+  assert.equal(r.dropped.link_only, 1);
   assert.equal(r.dropped.outside_subreddits, 1);
   assert.equal(r.samples.length, 1);
   assert.doesNotMatch(r.samples[0], /@someone|https?:/);
@@ -150,12 +151,12 @@ test('a query test of an empty answer says to rewrite; a refused query runs noth
   assert.equal(r.returned, 0);
   assert.match(r.verdict, /^empty: rewrite it/);
   const none = fake({ answers: [] });
-  const bad = await qtest.testQuery({ profile: p, overlay: { rules: [] }, offerId: 'gtm', source: 'x', query: 'first customers', client: client(none), now: NOW });
+  const bad = await qtest.testQuery({ profile: p, overlay: { rules: [] }, offerId: 'gtm', source: 'x', query: '"unclosed quote', client: client(none), now: NOW });
   assert.equal(bad.ran, false);
-  assert.ok(bad.refused.some((b) => /lang:en/.test(b)));
+  assert.ok(bad.refused.some((b) => /not closed/.test(b)));
   assert.equal(none.calls().length, 0);
   await assert.rejects(() => qtest.testQuery({ profile: p, overlay: { rules: [] }, offerId: 'gtm', source: 'web', client: client(none), now: NOW }), /no stored web query/);
-  const noise = fake({ answers: [specAnswer(x.host), runAnswer(x.host, { tweets: [{ url: 'https://x.com/a/status/1900000000000000901', text: 'We just launched our new platform, sign up today for early access', author: { username: 'a' }, created_at: '2026-11-26T10:00:00Z', entities: { urls: [] } }] })] });
+  const noise = fake({ answers: [specAnswer(x.host), runAnswer(x.host, { tweets: [{ url: 'https://x.com/a/status/1900000000000000901', text: 'https://example.org/only-link', author: { username: 'a' }, created_at: '2026-11-26T10:00:00Z', entities: { urls: [] } }] })] });
   const n = await qtest.testQuery({ profile: p, overlay: { rules: [] }, offerId: 'gtm', source: 'x', client: client(noise), now: NOW });
   assert.match(n.verdict, /only noise/);
 });
@@ -185,7 +186,7 @@ test('batch query testing runs all paid draft queries sequentially in one tenjin
       { offer: 'gtm', source: 'hn', query: 'first customers' },
       { offer: 'gtm', source: 'x', query: X_OK },
       { offer: 'gtm', source: 'reddit', query: RD_OK },
-      { offer: 'gtm', source: 'x', query: 'bad query missing operators' },
+      { offer: 'gtm', source: 'x', query: '"unclosed quote' },
     ],
     client: client(f),
     fetch: fetchImpl,
@@ -236,11 +237,11 @@ test('the report shows the funnel per source and a Queries section; where no que
   assert.match(text, /Last round, x: 1 search, 2 returned, dropped: duplicate 2; 0 sent to review, 0 kept\./);
 });
 
-test('the funnel counts every filter by source: link-only, not an ask, not a discussion, outside the list, too old', async () => {
+test('the funnel counts every factual filter by source: link-only, non-person page, outside the list, too old', async () => {
   store.updateState((s) => Object.assign(s, store.emptyState()));
   const w = fixture('router/web-research.json');
   const result = { results: [
-    { url: 'https://vendor.example/blog/guide', title: 'Guide', text: 'How do you get your first customers? Our complete guide explains it for founders.' },
+    { url: 'https://vendor.example/pricing', title: 'Pricing', text: 'Our plans start at $49 per month for growing developer teams.' },
     { url: 'https://forum.example.org/t/9', title: 'Q', text: 'How did you get your first customers? I have none yet.', publishedDate: '2026-11-25T10:00:00Z' },
     { url: 'https://forum.example.org/t/8', title: 'Old', text: 'How did you get your first customers? Asked long ago.', publishedDate: '2024-01-01T10:00:00Z' },
     { url: 'https://forum.example.org/t/7', title: 'Link', text: 'https://example.org/a https://example.org/b' },
@@ -250,7 +251,7 @@ test('the funnel counts every filter by source: link-only, not an ask, not a dis
   const f = fake({ answers: [specAnswer(w.host), runAnswer(w.host, result)] });
   await routed.runPostRound({ profile: p, overlay: { rules: [] }, client: client(f), now: NOW });
   const web = store.loadState().funnel.sources.web;
-  assert.deepEqual([web.returned, web.not_discussion, web.too_old, web.link_only, web.toReview], [4, 1, 1, 1, 1]);
+  assert.deepEqual([web.returned, web.non_person_page, web.too_old, web.link_only, web.toReview], [4, 1, 1, 1, 1]);
 });
 
 test('G search route --need runs that one search only, whatever it was held for, and leaves the round\'s schedule alone', async () => {

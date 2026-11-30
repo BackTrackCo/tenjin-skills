@@ -674,9 +674,9 @@ register('review', ({ sub, flags }) => {
 register('report', ({ flags }) => {
   const st = loadState();
   const profile = readProfile();
-  const r = report(st, profile, Date.now(), loadOverlay());
+  const r = report(st, profile, Date.now(), loadOverlay(), { all: Boolean(flags.all) });
   const loop = startStatus(profile, st).loop;
-  return flags.all ? { ...r, loop, held: st.held } : { ...r, loop };
+  return flags.all ? { ...r, loop, held: st.held, recentDrops: st.recentDrops || [] } : { ...r, loop };
 });
 // A need whose service changed its input or its answer: the request, then the agent's mapping (data), checked against the saved answer.
 register('repair', ({ sub, args, flags }) => {

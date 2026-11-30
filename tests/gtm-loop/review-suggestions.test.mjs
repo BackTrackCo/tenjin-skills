@@ -20,6 +20,7 @@ const routed = await import(`${S}routed.mjs`);
 const threads = await import(`${S}threads.mjs`);
 const qs = await import(`${S}queryset.mjs`);
 const queries = await import(`${S}queries.mjs`);
+const qc = await import(`${S}querycheck.mjs`);
 const hn = await import(`${S}hn.mjs`);
 const search = await import(`${S}search.mjs`);
 const fit = await import(`${S}fit.mjs`);
@@ -598,4 +599,84 @@ test('runThreadReads reads kept HN and Reddit threads once, attaches threadConte
   assert.equal(applied.kept.length, 3, '2 top Reddit commenters + 1 HN commenter kept');
   assert.equal(s.leads[byAuthor.commenter_three.key].status, 'skipped', '3rd commenter on same Reddit thread capped');
   assert.equal(s.leads[byAuthor.commenter_three.key].skipReason, 'thread_commenter_cap');
+});
+
+test('should-keep fixture (PR #4 review): realistic posts, blogs, short queries, question-first drafts, on-topic readThread, and no auto-retire', async () => {
+  reset();
+  const s = store.emptyState();
+  // 1. All realistic signal posts (including launches with pain, Show HN, listicles, guides, Medium, Substack, founder blogs) reach review.
+  const shouldKeepPosts = [
+    { url: 'https://x.com/u1/status/2001', author: 'u1', source: 'x', text: 'Any recommendations? My app needs image generation and I do not want another monthly subscription.' },
+    { url: 'https://x.com/u2/status/2002', author: 'u2', source: 'x', text: 'Has anyone solved this? Our tool calls four paid APIs and each one wants its own key and billing account.' },
+    { url: 'https://x.com/u3/status/2003', author: 'u3', source: 'x', text: 'We just launched our agent tool. Hardest part by far: every API wants its own key, card and dashboard.' },
+    { url: 'https://news.ycombinator.com/item?id=56000001', author: 'u4', source: 'hn', text: 'Show HN: a small coding agent. The worst part of building it was paying for six different search APIs.' },
+    { url: 'https://www.reddit.com/r/startups/comments/p5/tools/', author: 'u5', source: 'reddit', subreddit: 'startups', text: '5 tools I tried to give my agent web search, and why none of them stuck' },
+    { url: 'https://www.reddit.com/r/startups/comments/p6/guide/', author: 'u6', source: 'reddit', subreddit: 'startups', text: 'Guide to giving Claude Code web search (it took me 3 days and 4 API keys, never again)' },
+    { url: 'https://medium.com/@founder/i-wasted-a-week-on-agent-api-keys', author: 'u7', source: 'web', text: 'I wasted a week on agent API keys and billing accounts just to add web search.' },
+    { url: 'https://founder.substack.com/p/agent-api-keys', author: 'u8', source: 'web', text: 'Every paid API wants its own credit card and dashboard before our agent can call it.' },
+    { url: 'https://acme.dev/blog/agent-api-keys', author: 'u9', source: 'web', text: 'I wasted a week on agent API keys while building our Claude Code workflow.' },
+  ];
+  const r = dd.addPosts(s, shouldKeepPosts, { profile, overlay: { rules: [] }, phrase: 'agent api keys', offerId: 'gtm', subreddits: ['startups'], now: NOW });
+  assert.equal(r.added.length, shouldKeepPosts.length, `none of the ${shouldKeepPosts.length} should-keep posts may be dropped; dropped: ${JSON.stringify(r.dropped)}`);
+
+  // 2. All short keyword / natural queries pass checkQuery without style refusals.
+  const offer = profile.offers[0];
+  for (const [src, qtext] of [
+    ['web', 'agent API keys pain'],
+    ['web', 'people on Reddit asking how to give Claude Code web search'],
+    ['x', 'claude code image generation'],
+    ['reddit', 'claude code api keys'],
+    ['linkedin', 'how do you pay for APIs your AI agent uses'],
+  ]) {
+    assert.deepEqual(qc.checkQuery(src, qtext, offer), [], `${src} query "${qtext}" must pass`);
+  }
+
+  // 3. Question-first and work-first drafts with no product name or link pass checkDraft.
+  const lead = { kind: 'post', offerId: 'gtm', url: 'https://x.com/u1/status/2001' };
+  for (const draft of [
+    'How are you handling image generation inside Claude Code right now, a separate API key or something else?',
+    'Happy to run that exact search for you and paste what comes back, if that helps.',
+  ]) {
+    assert.deepEqual(w.checkDraft(lead, 'x_reply', { text: draft }, profile), [], `question-first draft must pass: ${draft}`);
+  }
+
+  // 4. On-topic thread marked readThread: true with keep: false still gets its comments read.
+  const hnLeadKey = r.added.find((k) => s.leads[k].source === 'hn');
+  const hand = ing.reviewHandout(s, profile, 25, { rules: [] });
+  const batch0 = hand.filter((h) => h.batch === 0);
+  const reviews = batch0.map((h) => (
+    h.key === hnLeadKey
+      ? { key: h.key, fit: 40, intent: 35, timing: 80, quote: 'paying for six different search APIs', line: 'Launch post on topic; read comments for buyers', channel: 'hn_reply', keep: false, readThread: true }
+      : { key: h.key, fit: 30, intent: 30, timing: 50, quote: h.text.slice(0, 24), line: 'not buyer', channel: h.channels[0], keep: false }
+  ));
+  assert.deepEqual(ing.checkReview({ reviews }, s), []);
+  ing.applyReview(s, { reviews }, { overlay: { rules: [] }, now: NOW });
+  assert.equal(s.leads[hnLeadKey].status, 'skipped');
+  assert.equal(s.leads[hnLeadKey].readThread, true);
+  store.updateState((st) => Object.assign(st, s));
+  const hnFetch = async () => ({
+    ok: true, status: 200,
+    json: async () => ({
+      id: 56000001, type: 'story', author: 'u4',
+      children: [{ id: 56000002, author: 'buyer_in_comments', text: 'Same pain here, we are looking for one wallet for all our agent API calls right now.', created_at_i: 1795596300, points: 25 }],
+    }),
+  });
+  const tr = await threads.runThreadReads({ profile, overlay: { rules: [] }, fetch: hnFetch, client: new router.RouterClient({ bin: fake({ answers: [] }).bin }), now: NOW });
+  assert.equal(tr.hn, 1, 'on-topic skipped HN thread still read for commenters');
+  assert.equal(tr.added, 1);
+
+  // 5. Model-added queries are NOT silently auto-retired after 2 dry rounds during runPostRound.
+  reset();
+  const xFx = fixture('router/x-posts.json');
+  const addedQ = store.updateState((st) => {
+    const q1 = qs.addQuery(st, profile, { offerId: 'gtm', source: 'x', text: 'claude code image generation', now: NOW });
+    st.queryYield[`query:${q1.id}`] = { offerId: 'gtm', source: 'x', rounds: 5, found: 0, kept: 0, history: [] };
+    return q1;
+  });
+  const f = fake({ answers: [specAnswer(xFx.host), runAnswer(xFx.host, { tweets: [] })] });
+  const cli = new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 500, collect: 40, poll: 10 } });
+  const res = await routed.runPostRound({ profile: { ...profile, offers: [profile.offers[0]], sources: ['x'] }, overlay: { rules: [] }, client: cli, now: NOW });
+  assert.equal(res.needs, 1, 'dry model query was not silently auto-retired');
+  assert.equal(store.loadState().queries[addedQ.id].status, 'active');
+  assert.match(f.calls()[1].input.query, /lang:en.*-filter:retweets/, 'plain X query had lang:en -filter:retweets added in code');
 });

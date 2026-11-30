@@ -10,7 +10,7 @@ import { watcherStatus } from './lease.mjs';
 const DAY = 86400000;
 const count = (state, status) => Object.values(state.leads).filter((l) => l.status === status).length;
 
-export function report(state, profile = {}, now = Date.now(), overlay = null) {
+export function report(state, profile = {}, now = Date.now(), overlay = null, { all = false } = {}) {
   const since = now - DAY;
   const newLeads = Object.values(state.leads).filter((l) => Date.parse(l.firstSeen) >= since && l.status !== 'suppressed');
   const spend = (state.spend || []).filter((s) => now - Date.parse(s.at) < 7 * DAY);
@@ -38,21 +38,21 @@ export function report(state, profile = {}, now = Date.now(), overlay = null) {
   const KEPT = ['reviewed', 'drafted', 'picked', 'approved', 'contacted', 'replied'];
   for (const [src, f] of Object.entries(fun)) {
     const kept = Object.values(state.leads).filter((l) => l.source === src && KEPT.includes(l.status) && state.funnel.at && Date.parse(l.firstSeen) >= Date.parse(state.funnel.at)).length;
-    const dr = ['link_only', 'not_an_ask', 'not_discussion', 'outside_subreddits', 'too_old', 'duplicate'].filter((k) => f[k]).map((k) => `${k.replace(/_/g, ' ')} ${f[k]}`);
+    const dr = ['link_only', 'non_person_page', 'not_an_ask', 'not_discussion', 'outside_subreddits', 'too_old', 'duplicate'].filter((k) => f[k]).map((k) => `${k.replace(/_/g, ' ')} ${f[k]}`);
     lines.push(`Last round, ${src}: ${f.searches} search${f.searches === 1 ? '' : 'es'}, ${f.returned} returned${dr.length ? `, dropped: ${dr.join(', ')}` : ''}; ${f.toReview} sent to review, ${kept} kept.`);
   }
-  // The Queries section, per source: the best queries by leads kept, the variants added this round and the retired ones. Nothing here waits
-  // for the person: the model adds variants itself where no query kept a lead, and code retires a model query that kept nothing for two rounds.
+  // The Queries section, per source: yield per query so the person can see what produces leads and remove weak ones manually.
   const set = querySetOf(profile, state);
   const bySource = {};
   for (const q of set) (bySource[q.source] ||= []).push(q);
   for (const [src, qs] of Object.entries(bySource)) {
-    const stat = (q) => { const y = (state.queryYield || {})[labelOf(q.id)] || {}; const o = outcomeOf(state, labelOf(q.id)); return { q, results: y.found || 0, kept: o.kept, toReview: o.toReview }; };
-    const best = qs.filter((q) => q.status === 'active').map(stat).sort((a, b) => b.kept - a.kept || b.results - a.results).slice(0, 3);
+    const stat = (q) => { const y = (state.queryYield || {})[labelOf(q.id)] || {}; const o = outcomeOf(state, labelOf(q.id)); return { q, rounds: y.rounds || 0, results: y.found || 0, kept: o.kept, toReview: o.toReview }; };
+    const active = qs.filter((q) => q.status === 'active').map(stat).sort((a, b) => b.kept - a.kept || b.results - a.results);
+    const best = all ? active : active.slice(0, 5);
     const added = qs.filter((q) => !q.fromProfile && q.author === 'model' && q.addedRound === (state.rounds || []).length && q.status === 'active');
     const retired = qs.filter((q) => q.status === 'retired');
     const parts = [];
-    if (best.length) parts.push(`best: ${best.map((b) => `${b.q.id} kept ${b.kept} of ${b.results} results`).join(', ')}`);
+    if (best.length) parts.push(`best: ${best.map((b) => `${b.q.id} kept ${b.kept} of ${b.results} results${all && b.rounds ? ` (${b.rounds}r)` : ''}`).join(', ')}`);
     if (added.length) parts.push(`added this round: ${added.map((q) => q.id).join(', ')}`);
     if (retired.length) parts.push(`retired: ${retired.map((q) => `${q.id} (${q.retiredWhy || 'retired'})`).join(', ')}`);
     lines.push(`Queries, ${src}: ${parts.join('; ')}.`);
@@ -65,6 +65,12 @@ export function report(state, profile = {}, now = Date.now(), overlay = null) {
   if (fallback.length) lines.push(`Untested live: these use the queries code builds, not a query the model wrote and tested: ${fallback.join(', ')}.`);
   const drops = Object.entries(state.dropTally || {}).map(([k, n]) => `${k.replace(/_/g, ' ')} ${n}`);
   if (drops.length) lines.push(`Dropped before review by code filters, all time: ${drops.join(', ')}.`);
+  if (all && (state.recentDrops || []).length) {
+    lines.push(`Recent code drops (${state.recentDrops.length}):`);
+    for (const d of state.recentDrops.slice(-40)) {
+      lines.push(`- [${d.source || '?'}] ${d.reason}: "${d.snippet || '(no text)'}" (${d.url})`);
+    }
+  }
   const skipped = Object.values(state.leads).filter((l) => l.status === 'skipped');
   if (skipped.length) {
     const why = {};
