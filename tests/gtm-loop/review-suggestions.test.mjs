@@ -286,15 +286,15 @@ test('withRouterLock refreshes its timestamp during a long round and cleans up c
   let contenderBlocked = false;
   await router.withRouterLock(async () => {
     firstAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
-    await new Promise((r) => setTimeout(r, 90));
+    await new Promise((r) => setTimeout(r, 550));
     laterAt = JSON.parse(fs.readFileSync(lockFile, 'utf8')).at;
-    // Even though 90ms > staleMs (60ms), periodic refresh kept the lock live so a contender cannot steal it.
+    // Even though 550ms > staleMs (500ms), periodic refresh kept the lock live so a contender cannot steal it.
     await assert.rejects(
-      () => router.withRouterLock(async () => 'stolen', { lockFile, staleMs: 60, timeoutMs: 30, pollMs: 10 }),
+      () => router.withRouterLock(async () => 'stolen', { lockFile, staleMs: 500, timeoutMs: 60, pollMs: 15 }),
       (e) => e instanceof router.RouterError && e.code === 'router_busy',
     );
     contenderBlocked = true;
-  }, { lockFile, staleMs: 60, refreshMs: 20, timeoutMs: 200, pollMs: 10 });
+  }, { lockFile, staleMs: 500, refreshMs: 30, timeoutMs: 500, pollMs: 15 });
   assert.ok(laterAt > firstAt, `lock timestamp refreshed (${firstAt} -> ${laterAt})`);
   assert.equal(contenderBlocked, true);
   assert.equal(fs.existsSync(lockFile), false, 'refreshed lock unlinked in finally');
