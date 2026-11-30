@@ -123,9 +123,5 @@ export const followUpQuestion = (company) => ({ questions: [{ header: 'Referral'
   { label: 'Apply without it', description: 'Apply under your apply mode with no referral.' },
 ] }] });
 
-// A form's referral field: the referrer's name the person gave, never guessed.
-export const REFERRED_BY = /\b(referred by|referrer|who referred you|employee referral|referral (name|source))\b/i;
-export const EMPLOYEE_OPTION = /\b(employee|referr|current or former)\b/i;
-
 // A pending referral shown beside a job the person submits or opens themselves (fill-only, just open the pages, a job site): it never blocks.
 export const referralNote = (profile, job) => { const r = recordOf(profile, job.company); return r && r.status === 'pending' ? `referral pending at ${job.company}${r.referrer ? `: ${r.referrer}` : ''}` : null; };

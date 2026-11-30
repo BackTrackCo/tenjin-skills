@@ -59,28 +59,32 @@ test('the follow-up has no "through Other" option and asks what they said in a p
 // ---- answers from the skill's own records ---------------------------------------------------------
 const HEAR = (options, type = 'multi_value_single_select') => [{ label: 'How did you hear about this role?', required: true, type, options, maxLength: null }];
 const build = (job, questions, extra = {}) => sheet.buildSheet({ job, questions, profile: { facts: {}, eeoText: 'Decline every voluntary demographic question (test placeholder).' }, ...extra });
-test('record: where you heard comes from the recorded source, mapped to the form\'s own option, with a record tag', () => {
+const PROF = { facts: {}, eeoText: 'Decline every voluntary demographic question (test placeholder).' };
+const heard = (job, option, by = sheet.mapContext(job, PROF)) => ({ ...job, fieldMap: { 'how did you hear about this role': { source: 'heard_about', option, by } } });
+test('record: where you heard is the writer\'s pick of the form\'s own option for where the skill found the job, kept only while that holds', () => {
   const board = mkJob({});
-  assert.deepEqual(build(board, HEAR(['LinkedIn', 'Other job boards', 'Referral', 'LLMs'])).fields[0], { label: 'How did you hear about this role?', value: 'Other job boards', tag: 'record', required: true });
-  assert.equal(build(board, HEAR(['Company website', 'Other job boards'])).fields[0].value, 'Company website');
-  assert.equal(build({ ...board, via: 'routed', sourceUrl: 'https://www.linkedin.com/jobs/view/1' }, HEAR(['LinkedIn', 'Other job boards'])).fields[0].value, 'LinkedIn');
-  assert.equal(build({ ...board, fromPost: 'https://x.com/someone/status/1' }, HEAR(['X', 'Social media', 'Referral'])).fields[0].value, 'X');
-  assert.equal(build({ ...board, fromPost: 'https://x.com/someone/status/1' }, HEAR(['Social media', 'Referral'])).fields[0].value, 'Social media');
-  assert.equal(build({ ...board, via: 'hn' }, HEAR(['Hacker News', 'Other job boards'])).fields[0].value, 'Hacker News');
-  assert.equal(build({ ...board, via: 'hn' }, HEAR(['Developer communities', 'Other'])).fields[0].value, 'Developer communities');
-  assert.equal(build({ ...board, via: 'routed' }, HEAR(['Other job boards', 'LinkedIn'])).fields[0].value, 'Other job boards');
+  assert.deepEqual(sheet.mapContext(board, PROF), { heard: 'Greenhouse job board', referrer: null });
+  assert.equal(sheet.mapContext({ ...board, via: 'routed', sourceUrl: 'https://www.linkedin.com/jobs/view/1' }, PROF).heard, 'LinkedIn');
+  assert.equal(sheet.mapContext({ ...board, fromPost: 'https://x.com/someone/status/1' }, PROF).heard, 'X');
+  assert.equal(sheet.mapContext({ ...board, via: 'hn' }, PROF).heard, 'Hacker News');
+  assert.deepEqual(build(heard(board, 'Other job boards'), HEAR(['LinkedIn', 'Other job boards', 'Referral', 'LLMs'])).fields[0], { label: 'How did you hear about this role?', value: 'Other job boards', tag: 'record', required: true, src: 'heard_about' });
+  // an option the form does not offer is no mapping; a pick made where the skill found the job differently is asked again
+  assert.equal(build(heard(board, 'Company website'), HEAR(['LinkedIn', 'Other job boards'])).fields.length, 0);
+  const moved = build(heard(board, 'Other job boards', { heard: 'LinkedIn', referrer: null }), HEAR(['LinkedIn', 'Other job boards']));
+  assert.equal(moved.fields.length, 0);
+  assert.equal(moved.unanswered[0].ask, true);
+  assert.deepEqual(moved.unanswered[0].options, ['LinkedIn', 'Other job boards']);
+  // no option picked for a choice: the person picks, never a word list
+  assert.equal(build({ ...board, fieldMap: { 'how did you hear about this role': { source: 'heard_about' } } }, HEAR(['Other job boards'])).unanswered[0].ask, true);
 });
-test('record: a saved answer wins, a free-text field gets a short phrase, no match holds as a new question, LLMs and Referral are never chosen', () => {
+test('record: a saved answer wins, a free-text field gets the phrase of where the skill found the job, and nothing is guessed', () => {
   const board = mkJob({});
   const saved = [{ q: 'how did you hear about this role', answer: 'LLMs', how: 'typed', type: 'multi_value_single_select', options: null }];
   assert.deepEqual([build(board, HEAR(['Other job boards', 'LLMs']), { answers: saved }).fields[0].value, build(board, HEAR(['Other job boards', 'LLMs']), { answers: saved }).fields[0].tag], ['LLMs', 'answer']);
   assert.equal(build(board, HEAR(null, 'input_text')).fields[0].value, 'Greenhouse job board');
   assert.equal(build({ ...board, via: 'hn' }, HEAR(null, 'input_text')).fields[0].value, 'Hacker News');
-  const none = build(board, HEAR(['Referral', 'LLMs', 'A friend']));
-  assert.equal(none.fields.length, 0);
-  assert.equal(none.unanswered.length, 1, 'no matching option: a normal new question');
   assert.ok(sheet.TAGS.includes('record'));
-  assert.deepEqual(sheet.checkSheet(build(board, HEAR(['Other job boards']))), { ok: true, problems: [] }, 'a record field needs no writing consent');
+  assert.deepEqual(sheet.checkSheet(build(heard(board, 'Other job boards'), HEAR(['Other job boards']))), { ok: true, problems: [] }, 'a record field needs no writing consent');
 });
 
 // ---- fill it, I submit; the mode; may-submit; withdraw; the state line ---------------------------------

@@ -1,17 +1,16 @@
 import { applyOp, bump, loadState, updateState } from './store.mjs';
-import { HEARD, buildSheet, checkSheet, parseGreenhouseQuestions } from './sheet.mjs';
+import { NEEDS_HISTORY, buildSheet, checkSheet, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
 import { loadAnswers } from './answers.mjs';
 import { guardedFetch } from './net.mjs';
 import { park, plannedJobs, unpark } from './work.mjs';
 import { loadOverlay } from './overlay.mjs';
-import { draftSpecificityWarnings, parseWritingResult } from './writing.mjs';
-import { EMPLOYEE_OPTION, REFERRED_BY, recordOf, referralHold } from './referral.mjs';
+import { parseWritingResult } from './writing.mjs';
+import { referralHold } from './referral.mjs';
 
 // The sheet check, shared by `J sheet check` and the prepare step: a passing sheet moves a prepared job to apply_ready; a
 // failing one parks the job with the reason and the names of what is missing.
 // A LinkedIn profile is thin: employers with dates and no job titles. A form that needs a file, or work history with titles,
 // holds only that job and asks once for a resume file or the text.
-export const NEEDS_HISTORY = /work history|employment history|job titles?|previous (employer|job|role)s?|most recent (role|employer)|current (title|role)/i;
 export const SHEET_HOLDS = ['needs_facts', 'unknown_field', 'forbidden_field', 'form_changed', 'eeo_missing', 'needs_resume_file'];
 export function checkJobSheet(job, live = null, profile = {}) {
   const r = checkSheet(job.sheet, live);
@@ -28,7 +27,8 @@ export function checkJobSheet(job, live = null, profile = {}) {
     if (!job.parked || job.parked.reasons.every((x) => SHEET_HOLDS.includes(x))) unpark(job);
     if (job.status === 'prepared') job.status = 'apply_ready';
   } else {
-    const facts = job.sheet.unanswered.filter((u) => u.factKey || u.ack).map((u) => u.factKey || `ack:${u.ack}`);
+    // What the person answers: a fact, an acknowledgment, or a question code asks as it stands (a choice, a field nobody mapped).
+    const facts = job.sheet.unanswered.filter((u) => u.factKey || u.ack || u.ask).map((u) => u.factKey || (u.ack ? `ack:${u.ack}` : u.label));
     job.missingFacts = [...new Set(facts)];
     // Attended ("Ask me each time"): a missing fact is asked inside the approval itself, so the job is not parked: it waits
     // prepared, and `J approve <key> --facts` saves the answers, completes the sheet and records the yes. An auto mode holds
@@ -39,14 +39,16 @@ export function checkJobSheet(job, live = null, profile = {}) {
       unpark(job);
       return r;
     }
-    park(job, [job.sheet.eeoMissing ? 'eeo_missing' : facts.length && facts.length === job.sheet.unanswered.length ? 'needs_facts' : job.sheet.unanswered.length ? 'unknown_field' : job.sheet.forbidden.length ? 'forbidden_field' : 'form_changed']);
+    park(job, [job.sheet.eeoMissing ? 'eeo_missing' : facts.length && facts.length === job.sheet.unanswered.length ? 'needs_facts' : job.sheet.unanswered.length || (job.sheet.unmapped || []).length ? 'unknown_field' : job.sheet.forbidden.length ? 'forbidden_field' : 'form_changed']);
   }
   return r;
 }
 
-// Required free-text questions that no fact, earlier answer or draft covers: the only work a writer is for. A fact the
-// profile lacks is a question to the person; a draft that failed its checks stops the job.
-export const writableFields = (sheet) => (sheet.unanswered || []).filter((u) => !u.factKey && !u.ack && !u.live && !/^draft failed/.test(u.why));
+// Required free-text questions that no fact, earlier answer or draft covers: the only writing a writer is for. A fact the
+// profile lacks, a choice or a file is a question to the person; a draft that failed its checks stops the job.
+export const writableFields = (sheet) => (sheet.unanswered || []).filter((u) => !u.factKey && !u.ack && !u.live && !u.ask && !u.file && !/^draft failed/.test(u.why));
+// The round's writer call has work on a sheet when a field needs writing or nobody has said yet what fills it.
+export const needsWriter = (sheet) => writableFields(sheet).length > 0 || (sheet.unmapped || []).length > 0;
 
 const questionsUrl = (job) => {
   const ep = job.employerPosting;
@@ -83,7 +85,7 @@ export async function prepareInCode({ fetch, profile }) {
       if (j.needsWriting && !Object.keys(j.drafts || {}).length) continue; // waits for the round's writer call
       const sheet = buildSheet({ job: j, questions: j.questions, profile, answers, drafts: j.drafts || {} });
       j.sheet = { ...sheet, passed: false };
-      if (writableFields(sheet).length) {
+      if (needsWriter(sheet)) {
         j.needsWriting = true;
         out.needsWriting.push(j.key);
         continue;
@@ -97,16 +99,25 @@ export async function prepareInCode({ fetch, profile }) {
   });
 }
 
-// The round's writer result for the sheets: each job's drafts are checked, the sheet is rebuilt and checked, and a passing
-// sheet moves on. A failed answer stops that job and goes in the report.
-export function applyRoundDrafts(state, answers, profile) {
-  const res = { written: 0, stopped: 0, genericDrafts: [] };
+// The round's writer result for the sheets: each job's field mapping is checked and kept (with the context its choices rest on), its
+// drafts are checked, the sheet is rebuilt and checked, and a passing sheet moves on. A failed answer stops that job and goes in the
+// report; a field the writer still did not map is asked of the person.
+export function applyRoundDrafts(state, answers, profile, maps = {}, now = Date.now()) {
+  const res = { written: 0, stopped: 0, mapped: 0 };
   const known = loadAnswers().entries;
-  for (const [key, obj] of Object.entries(answers || {})) {
+  for (const key of new Set([...Object.keys(answers || {}), ...Object.keys(maps || {})])) {
     const j = state.jobs[key];
     if (!j || j.status !== 'shortlisted' || !j.questions) continue;
-    const want = new Set(writableFields(j.sheet || { unanswered: [] }).map((u) => u.label));
-    const r = parseWritingResult(JSON.stringify(obj || {}), j.questions.filter((q) => want.has(q.label)), profile);
+    const before = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts || {} });
+    if (before.unmapped.length) {
+      j.fieldMap = { ...(j.fieldMap || {}), ...normMap(j.questions, (maps || {})[key], j.mapContext || mapContext(j, profile)) };
+      j.mappedAt = new Date(now).toISOString();
+      delete j.mapContext;
+      res.mapped++;
+    }
+    const mapped = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts || {} });
+    const want = new Set(writableFields(mapped).map((u) => u.label));
+    const r = parseWritingResult(JSON.stringify((answers || {})[key] || {}), j.questions.filter((q) => want.has(q.label)), profile);
     j.drafts = { ...(j.drafts || {}), ...r.drafts };
     if (!r.ok) {
       j.status = 'stopped';
@@ -115,11 +126,6 @@ export function applyRoundDrafts(state, answers, profile) {
       res.stopped++;
       continue;
     }
-    const sw = draftSpecificityWarnings(r.drafts, j);
-    if (sw.length) {
-      j.draftWarnings = sw.map((x) => x.warning);
-      res.genericDrafts.push({ key, company: j.company, warnings: j.draftWarnings });
-    } else delete j.draftWarnings;
     j.needsWriting = false;
     const sheet = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts });
     j.sheet = { ...sheet, passed: false };
@@ -146,9 +152,11 @@ export function syncReferralState(state, profile) {
       unparked++;
       changed = true;
     }
-    const hasRefField = (j.sheet && Array.isArray(j.sheet.fields) && j.sheet.fields.some((f) => REFERRED_BY.test(f.label) || HEARD.test(f.label) || (f.tag === 'fact' && EMPLOYEE_OPTION.test(String(f.value || '')))))
-      || (Array.isArray(j.questions) && j.questions.some((q) => REFERRED_BY.test(q.label) || HEARD.test(q.label)));
-    if (hasRefField && j.sheet && j.questions) {
+    // A sheet with a field the writer mapped to the referral or to where they heard of the job is rebuilt: a referral field takes the
+    // referrer's name now on file, and a choice made under another referral state is asked again. A changed hash needs a new yes.
+    const onField = Boolean(j.sheet && (j.sheet.fields || []).some((f) => f.src === 'referral' || f.src === 'heard_about'));
+    const onForm = (j.questions || []).some((q) => ['referral', 'heard_about'].includes((sourceOf(j, q) || {}).source));
+    if (j.sheet && j.questions && (onField || onForm)) {
       const prevHash = j.sheet.hash;
       const nextSheet = buildSheet({ job: j, questions: j.questions, profile, answers, drafts: j.drafts || {} });
       if (nextSheet.hash !== prevHash) {
@@ -162,24 +170,16 @@ export function syncReferralState(state, profile) {
         rebuilt++;
         changed = true;
       }
-    } else if (j.sheet && Array.isArray(j.sheet.fields)) {
-      const rec = recordOf(profile, j.company) || {};
-      const referrer = rec.referrer && ['pending', 'in'].includes(rec.status) ? rec.referrer : null;
-      const stale = j.sheet.fields.some((f) => {
-        if (REFERRED_BY.test(f.label)) return String(f.value || '') !== String(referrer || '');
-        if (f.tag === 'fact' && EMPLOYEE_OPTION.test(String(f.value || ''))) return !referrer;
-        return false;
-      });
-      if (stale) {
-        delete (state.approvals || {})[j.key];
-        j.submitNow = null;
-        j.approvalShown = null;
-        j.inFlight = null;
-        j.sheet.passed = false;
-        if (j.status === 'apply_ready') j.status = 'prepared';
-        rebuilt++;
-        changed = true;
-      }
+    } else if (j.sheet && !j.questions && onField) {
+      // No questions to rebuild from: a value that rests on the referral state needs the sheet built again before any yes.
+      delete (state.approvals || {})[j.key];
+      j.submitNow = null;
+      j.approvalShown = null;
+      j.inFlight = null;
+      j.sheet.passed = false;
+      if (j.status === 'apply_ready') j.status = 'prepared';
+      rebuilt++;
+      changed = true;
     }
     if (changed) bump(j);
   }

@@ -22,7 +22,7 @@ import { addAnswer, approveWriting, loadAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
-import { buildSheet, checkReadBack, checkSheet, completeFromLive, parseGreenhouseQuestions } from './lib/sheet.mjs';
+import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
 import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, draftSpecificityWarnings, parseIntroResult, parseWritingResult, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
@@ -561,14 +561,18 @@ const commands = {
     if (flags.round) {
       // One writer call per round: the sheets that need writing, the new leads and the contacts that can be messaged.
       const st = loadState();
+      const profile = readProfile();
       const sheets = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).map((j) => {
         const want = new Set(writableFields(j.sheet).map((u) => u.label));
-        return { job: j, fields: j.questions.filter((q) => want.has(q.label)), context: companyContextFor(st, j) };
-      }).filter((x) => x.fields.length);
+        const unmapped = new Set(j.sheet.unmapped || []);
+        return { job: j, fields: j.questions.filter((q) => want.has(q.label)), map: j.questions.filter((q) => unmapped.has(q.label)), mapContext: mapContext(j, profile), context: companyContextFor(st, j) };
+      }).filter((x) => x.fields.length || x.map.length);
+      // The context a mapped choice rests on is kept as it was shown, so the result is checked against what the writer saw.
+      if (sheets.some((x) => x.map.length)) updateState((s) => { for (const x of sheets) if (x.map.length && s.jobs[x.job.key]) s.jobs[x.job.key].mapContext = x.mapContext; });
       const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro);
       const intros = Object.values(st.jobs).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length);
       try {
-        return out(buildRoundRequest({ sheets, leads, intros, profile: readProfile() }));
+        return out(buildRoundRequest({ sheets, leads, intros, profile }));
       } catch (e) {
         return out({ nothing: true, note: e.message });
       }
@@ -595,7 +599,7 @@ const commands = {
       const profile = readProfile();
       const r = parseRoundResult(fs.readFileSync(flags.result, 'utf8'));
       return out(updateState((s) => {
-        const sheets = applyRoundDrafts(s, r.answers, profile);
+        const sheets = applyRoundDrafts(s, r.answers, profile, r.map);
         const leads = saveLeadIntros(s, r.leads, { strict: false });
         let refused = s.__refusedLeadIntros || 0;
         delete s.__refusedLeadIntros;

@@ -17,7 +17,7 @@ export function collectFacts(state) {
       const form = (job.questions || []).find((x) => x.label === u.label) || {};
       const options = (form.options || u.options || []).filter(Boolean);
       // A question with the form's own fixed options is a fact to ask, known or not; free writing is the writer's job.
-      if (!u.factKey && !u.live && !options.length) continue;
+      if (!u.factKey && !u.live && !u.ask && !options.length) continue;
       const id = u.factKey ? `fact:${u.factKey}` : `q:${normalizeQuestion(u.label)}`;
       const g = groups.get(id) || { id, label: u.label, factKey: u.factKey || null, jobs: [] };
       const parts = Array.isArray(form.parts) && form.parts.length ? form.parts : Array.isArray(u.parts) && u.parts.length ? u.parts : null;

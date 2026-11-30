@@ -250,7 +250,7 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
   // A fact question never shares a call with the approval that follows it: the sheet the approval shows must be complete.
   const facts = [];
   const plainFacts = [];
-  for (const u of (sheet.unanswered || []).filter((x) => x.factKey || x.ack || x.live)) {
+  for (const u of (sheet.unanswered || []).filter((x) => x.factKey || x.ack || x.live || x.ask)) {
     const form = (job.questions || []).find((x) => x.label === u.label) || {};
     const options = (form.options || u.options || []).filter(Boolean);
     // A legal acknowledgment (and the fill-only attestation) is its own yes, asked here with the job's other questions, before the fill.

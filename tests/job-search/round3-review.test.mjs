@@ -145,7 +145,9 @@ test('R3 #2: referral without, remove and name rebuild sheets and drop stale app
     { label: 'Referred by', required: false, type: 'input_text' },
     { label: 'How did you hear about this job?', required: true, type: 'multi_value_single_select', options: ['Job board', 'Employee referral', 'Other'] },
   ];
-  const a = mkReadyJob(3, 'Acme Placeholder', { status: 'prepared', questions: qs, via: 'routed' });
+  // the writer picked "Employee referral" while a referrer was on file
+  const fieldMap = { 'first name': { source: 'first_name' }, 'referred by': { source: 'referral' }, 'how did you hear about this job': { source: 'heard_about', option: 'Employee referral', by: { heard: 'Job board', referrer: 'Alice' } } };
+  const a = mkReadyJob(3, 'Acme Placeholder', { status: 'prepared', questions: qs, via: 'routed', fieldMap });
   reset([a], { eeoText: EEO, applyMode: 'attended', facts: { first_name: 'Ada' } });
   J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)');
   const qFile = path.join(home, 'q-r3-2.json');
@@ -170,16 +172,19 @@ test('R3 #2: referral without, remove and name rebuild sheets and drop stale app
   assert.equal(st.jobs[a.key].submitNow, null, 'stale submitNow dropped on rename');
   assert.equal(approval.maySubmit(st, profileFile(), empty, a.key, hAlice, true).ok, false);
 
-  // Approve Bob's sheet, then switch to referral without: Bob disappears, Employee referral reverts to Job board, approval cleared.
+  assert.equal(st.jobs[a.key].sheet.fields.find((f) => /hear/i.test(f.label)).value, 'Employee referral', 'a referrer is still on file');
+
+  // Approve Bob's sheet, then switch to referral without: Bob disappears, the pick made with a referrer is asked again, approval cleared.
   assert.equal(J('approve', a.key).code, 0);
   assert.equal(J('referral', 'without', 'Acme Placeholder').code, 0);
   st = store.loadState();
   const hWithout = st.jobs[a.key].sheet.hash;
   assert.notEqual(hWithout, hBob);
   assert.equal(st.jobs[a.key].sheet.fields.find((f) => f.label === 'Referred by'), undefined, 'referrer removed from sheet');
-  assert.equal(st.jobs[a.key].sheet.fields.find((f) => /hear/i.test(f.label)).value, 'Job board');
+  assert.equal(st.jobs[a.key].sheet.fields.find((f) => /hear/i.test(f.label)), undefined, 'never a guess');
+  assert.deepEqual(st.jobs[a.key].sheet.unanswered.map((u) => [u.label, u.ask]), [['How did you hear about this job?', true]]);
   assert.equal(st.approvals[a.key], undefined, 'stale approval dropped on without');
-  assert.equal(st.jobs[a.key].sheet.passed, true);
+  assert.equal(st.jobs[a.key].sheet.passed, false);
 
   // Required Referred by field becomes failing/prepared when referral is removed.
   const reqQs = [
@@ -434,7 +439,7 @@ test('R3 #9: unattended place guard fails closed on review placeFit verdict, val
 });
 
 // ---- Finding 10: company context in writing prompts & generic draft specificity flag -----------------------------
-test('R3 #10: write-prompt passes company context without raw event quotes, and generic drafts get a non-blocking flag', () => {
+test('R3 #10: write-prompt passes company context without raw event quotes', () => {
   const qs = [{ label: 'Why do you want to work here?', required: true, type: 'textarea', maxLength: 500 }];
   const j = mkReadyJob(13, 'Acme Robotics', {
     status: 'shortlisted',
@@ -472,20 +477,12 @@ test('R3 #10: write-prompt passes company context without raw event quotes, and 
   assert.match(round.json.prompt, /low-latency telemetry/);
   assert.doesNotMatch(round.json.prompt, /SECRET_UNTRUSTED_QUOTE_DO_NOT_LEAK/);
 
-  // Generic >= 80 char answer gets flagged non-blockingly in applyRoundDrafts and report.
-  const genericText = 'I am passionate about building high quality products and collaborating with talented teams to deliver great impact across the organization every day.';
-  const res = store.updateState((s) => prep.applyRoundDrafts(s, { [j.key]: { 'Why do you want to work here?': genericText } }, profileFile()));
+  // A drafted answer that passes the draft checks lands; how specific it is stays the writer's job (no code flag).
+  const text = 'I am passionate about building high quality products and collaborating with talented teams to deliver great impact across the organization every day.';
+  const res = store.updateState((s) => prep.applyRoundDrafts(s, { [j.key]: { 'Why do you want to work here?': text } }, profileFile()));
   assert.equal(res.written, 1);
-  assert.equal(res.genericDrafts.length, 1);
-  assert.equal(store.loadState().jobs[j.key].status, 'apply_ready', 'non-blocking');
-  const shortRep = report.renderReport(store.loadState(), empty, { now: NOW, profile: profileFile(), short: true });
-  assert.match(shortRep, /- flag: generic answer:/);
-  const fullRep = report.renderReport(store.loadState(), empty, { now: NOW, profile: profileFile(), short: false });
-  assert.match(fullRep, /- flag: generic answer:/);
-
-  // Tailored answer naming the company gets zero warnings.
-  const tailored = 'I want to join Acme Robotics because my Rust telemetry work maps directly to your distributed robotics fleet.';
-  assert.deepEqual(writing.draftSpecificityWarnings({ 'Why do you want to work here?': tailored }, j), []);
+  assert.equal(store.loadState().jobs[j.key].status, 'apply_ready');
+  assert.doesNotMatch(report.renderReport(store.loadState(), empty, { now: NOW, profile: profileFile(), short: false }), /flag: generic answer/);
 });
 
 // ---- Finding 11: state compaction & results pruning --------------------------------------------------------------

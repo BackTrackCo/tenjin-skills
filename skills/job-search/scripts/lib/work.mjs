@@ -36,7 +36,7 @@ const GATES = {
   new_job: 'Review: judge role, work and place against the profile. Score 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Warn, never drop except on a mismatch.',
   review_due: 'The posting changed. Review again.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
-  prepare_due: 'The sheet needs new writing, or its questions need the browser first (Lever, Ashby). Round writer call: `J write-prompt --round`, then `J write-result --round`. Facts only from the profile.',
+  prepare_due: 'The sheet needs field mapping or new writing, or its questions need the browser first (Lever, Ashby). Round writer call: `J write-prompt --round`, then `J write-result --round`. Facts only from the profile.',
   site_ready: 'The person applies on a job site: in an attended turn `J site show <key>` opens the job\'s page there in their Chrome (`J open`), with no question, and prints the link, the prepared answers and the job\'s other job-site links; show them in the reply. In a turn the watcher woke it opens nothing and holds the job as `open_ready`. Never read, fetch, fill or click anything on the site.',
   open_ready: 'Open the page for the person: `J open <key...>` (attended turns only) opens each job\'s page in their own browser; then show each job\'s sheet as text so they can copy the answers. Nothing is filled or submitted; the outcome is their word (`J submitted <key>`).',
   site_applied: 'A job-site page was opened: ask once, `J ask applied --key <key>`, then `J site applied <key> yes|not_yet|skip`. Applied is recorded only on the person\'s word.',
@@ -366,7 +366,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       if (!(j.reviewedHash && j.reviewedHash === j.hash)) { add(j, j.reviewedHash ? 'review_due' : 'new_job'); items[items.length - 1].places = verdictPlaces(profile); }
     }
     else if (j.status === 'shortlisted') {
-      // Model work only when the sheet has new writing, or its questions need the browser first (Lever, Ashby, a failed fetch).
+      // Model work only when the sheet needs mapping or new writing, or its questions need the browser first (Lever, Ashby, a failed fetch).
       if (j.needsWriting || (!j.questions && (j.questionsTried || j.ats !== 'greenhouse'))) add(j, 'prepare_due');
     }
     else if (j.status === 'apply_ready') add(j, 'apply_ready');

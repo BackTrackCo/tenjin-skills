@@ -16,7 +16,7 @@ const g = await import('../../skills/job-search/scripts/lib/batch.mjs');
 const NOW = Date.parse('2026-11-23T12:00:00Z');
 const empty = { rules: [], lessons: [] };
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minScore: 70, hosts: ['greenhouse'] };
-const profile = { eeoText: 'Decline every voluntary demographic question (test placeholder).', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' }, resumePath: '/r.pdf', facts: { first_name: 'Ada', email: 'ada@example.com', authorized_to_work: 'Yes' }, unattended: U };
+const profile = { eeoText: 'Decline every voluntary demographic question (test placeholder).', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' }, resumePath: '/r.pdf', facts: { first_name: 'Ada', email: 'ada@example.com', authorized_to_work: 'Yes', start_date: 'immediately' }, unattended: U };
 const Q = [
   { label: 'First Name', required: true, type: 'input_text' },
   { label: 'Resume/CV', required: true, type: 'input_file' },
@@ -25,7 +25,7 @@ const Q = [
   { label: 'Gender', required: false, type: 'input_text' },
   { label: 'Preferred start date', required: true, type: 'select', options: ['Immediately', 'In a month'] },
 ];
-const DRAFTS = { 'Why do you want to work here?': 'I enjoy building developer tools.', 'Anything else?': 'Happy to talk.', 'Preferred start date': 'Immediately' };
+const DRAFTS = { 'Why do you want to work here?': 'I enjoy building developer tools.', 'Anything else?': 'Happy to talk.' };
 const build = (over = {}) => sheet.buildSheet({ job: mkJob({ key: 'k1', eeoAnswers: { gender: 'Decline to self-identify' } }), questions: Q, profile, drafts: DRAFTS, answers: [], ...over });
 const tagOf = (sh, label) => sh.fields.find((f) => f.label === label).tag;
 
@@ -35,6 +35,7 @@ test('each source tag is set correctly', () => {
   assert.equal(tagOf(sh, 'Resume/CV'), 'upload');
   assert.equal(tagOf(sh, 'Gender'), 'fact', 'the EEO choice is a fact');
   assert.equal(tagOf(sh, 'Why do you want to work here?'), 'new_writing');
+  assert.deepEqual([tagOf(sh, 'Preferred start date'), sh.fields.find((f) => f.label === 'Preferred start date').value], ['fact', 'Immediately'], 'a stored fact fills a choice only as one of the form\'s own options');
   const earlier = [{ q: 'why do you want to work here', answer: 'I like compilers.', how: 'approved', type: 'textarea', options: null }];
   assert.equal(tagOf(build({ answers: earlier }), 'Why do you want to work here?'), 'answer');
   assert.ok(sheet.checkSheet(sh).ok);
@@ -190,10 +191,10 @@ test('approving the text, as it is or edited, makes each field an earlier answer
   fs.writeFileSync(edits, JSON.stringify({ 'Why do you want to work here?': 'I like small teams.' }));
   const r = runJobs(home, ['writing', 'approve', j.key, '--edits', edits]);
   assert.equal(r.code, 0, r.stdout);
-  assert.equal(r.json.approved, 3);
+  assert.equal(r.json.approved, 2);
   assert.equal(r.json.passed, true);
   const entries = ans.loadAnswers().entries.filter((e) => e.source === j.key);
-  assert.equal(entries.length, 3);
+  assert.equal(entries.length, 2);
   assert.equal(entries.find((e) => e.q === 'why do you want to work here').answer, 'I like small teams.');
   assert.ok(entries.every((e) => e.how === 'approved'));
   assert.equal(store.loadState().jobs[j.key].parked, null);

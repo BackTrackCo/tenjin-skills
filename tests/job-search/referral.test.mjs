@@ -217,17 +217,20 @@ test('the follow-up comes 7 days after the first planned job, or after the perso
   assert.equal(J('referral', 'without', 'Acme Placeholder').code, 0);
 });
 
-test('the Referred by field gets the name given and wins over where-you-heard; with no name a required field is a missing fact', () => {
+test('the Referred by field gets the name given; the writer\'s pick for a choice holds only for the referral state it saw; with no name a required field is asked', () => {
   const j = job(9, 'Acme Placeholder', { source: 'indeed' });
   const questions = [
     { label: 'Referred by', required: true, type: 'input_text' },
     { label: 'How did you hear about this job?', required: true, type: 'multi_value_single_select', options: ['Job board', 'Employee referral', 'Other'] },
   ];
-  const base = { job: j, questions, answers: [], drafts: {} };
-  const withName = sheet.buildSheet({ ...base, profile: { referrals: { 'acme placeholder': { company: 'Acme Placeholder', status: 'pending', referrer: 'Pat Placeholder' } } } });
-  assert.deepEqual(withName.fields.map((f) => [f.label, f.value, f.tag]), [['Referred by', 'Pat Placeholder', 'fact'], ['How did you hear about this job?', 'Employee referral', 'fact']]);
+  const pending = { referrals: { 'acme placeholder': { company: 'Acme Placeholder', status: 'pending', referrer: 'Pat Placeholder' } } };
+  const mapped = { ...j, fieldMap: { 'referred by': { source: 'referral' }, 'how did you hear about this job': { source: 'heard_about', option: 'Employee referral', by: sheet.mapContext(j, pending) } } };
+  const base = { job: mapped, questions, answers: [], drafts: {} };
+  const withName = sheet.buildSheet({ ...base, profile: pending });
+  assert.deepEqual(withName.fields.map((f) => [f.label, f.value, f.tag]), [['Referred by', 'Pat Placeholder', 'fact'], ['How did you hear about this job?', 'Employee referral', 'record']]);
   const listedNoName = sheet.buildSheet({ ...base, profile: { referrals: { 'acme placeholder': { company: 'Acme Placeholder', status: 'pending' } } } });
-  assert.deepEqual(listedNoName.unanswered.map((u) => u.label), ['Referred by'], 'a missing fact, never guessed');
+  assert.deepEqual(listedNoName.unanswered.map((u) => u.label), ['Referred by', 'How did you hear about this job?'], 'asked, never guessed: the pick was made with a referrer on file');
+  assert.ok(listedNoName.unanswered.every((u) => u.ask));
   const unlisted = sheet.buildSheet({ ...base, profile: {} });
   assert.ok(!unlisted.fields.some((f) => f.label === 'Referred by'));
 });

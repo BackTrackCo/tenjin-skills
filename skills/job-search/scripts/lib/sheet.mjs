@@ -1,27 +1,18 @@
 import { canonical } from './overlay.mjs';
 import { eeoTextOf } from './profile.mjs';
 import { sha } from './dedupe.mjs';
-import { employerName } from './employer.mjs';
-import { EMPLOYEE_OPTION, REFERRED_BY, recordOf } from './referral.mjs';
+import { recordOf } from './referral.mjs';
 import { normLabel } from './store.mjs';
 import { matchAnswer } from './answers.mjs';
 import { hasParts, matchParts } from './parts.mjs';
 
-// Labels that always stop a job: the profile has no field for these.
+// Fail-closed stops by label, a layer under the writer's own mapping: a field stops when one of these matches OR the writer marks it
+// sensitive. They only ever stop or ask; they never fill a value.
 const FORBIDDEN = /\b(ssn|social security|national id|government id|passport|driver'?s? licen[cs]e|date of birth|birth ?date|birthday|\bdob\b|bank|routing number|account number|iban|password|tax id)\b|\bid number\b|\bid card\b/i;
 const EEO = /\b(gender|race|ethnic|hispanic|latino|veteran|disability|sexual orientation|pronoun|transgender)\b/i;
-const FACTS = [
-  [/first name|given name/, 'first_name'], [/last name|surname|family name/, 'last_name'], [/^(full )?name$|your name/, 'full_name'],
-  [/e-?mail/, 'email'], [/phone|mobile/, 'phone'], [/linkedin/, 'linkedin'], [/github/, 'github'], [/website|portfolio/, 'website'],
-  [/current company|current employer/, 'current_company'], [/\bcity\b|\blocation\b|where are you based/, 'location'],
-  [/sponsorship|visa/, 'requires_sponsorship'], [/authori[sz]ed to work|work authori[sz]ation|legally authori/, 'authorized_to_work'],
-  [/salary|compensation expectation/, 'salary_expectation'],
-  [/citizen/, 'us_citizen'], [/clearance/, 'security_clearance'],
-  [/current (job )?title|current role|job title/, 'current_title'], [/\b(school|university|college)\b/, 'school'],
-  [/earliest start|start date|when can you start|available to start/, 'start_date'], [/notice period/, 'notice_period'],
-  [/\b(student|new grad|recent graduate)\b/, 'student_status'],
-];
 const PLACEHOLDER = /\[[^\]]*(path|insert|your|company|name|todo)[^\]]*\]|\bTODO\b|lorem ipsum|\{\{|<insert|\bXXX+\b|\[PATH TO/i;
+// A resume given as text only has no work history with titles: a form that asks for one holds the job, which asks once for the file.
+export const NEEDS_HISTORY = /work history|employment history|job titles?|previous (employer|job|role)s?|most recent (role|employer)|current (title|role)/i;
 
 // A legal acknowledgment (an arbitration agreement, a privacy notice, terms) always needs the person's own yes. An attestation ("I
 // confirm the information is accurate") is covered by the approval in the submit modes; in the fill-only mode, which has no
@@ -29,22 +20,67 @@ const PLACEHOLDER = /\[[^\]]*(path|insert|your|company|name|todo)[^\]]*\]|\bTODO
 const LEGAL = /\b(arbitration|privacy (notice|policy|statement)|terms (of (use|service)|and conditions)|data (processing|protection)|i (agree|accept|consent|acknowledge)|consent to|acknowledg)/i;
 const ATTEST = /\b(i (confirm|certify|attest|declare|affirm)|accurate and complete|true and (correct|complete)|information (provided |given )?is (true|accurate))/i;
 export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? 'attest' : null);
-export const factKeyFor = (label) => { const hit = FACTS.find(([re]) => re.test(normLabel(label))); return hit ? hit[1] : null; };
 
-// Greenhouse's questions=true shape: questions, location_questions, compliance, demographic_questions.
-export function parseGreenhouseQuestions(json) {
-  const out = [];
-  const take = (q, group) => {
-    if (!q || !q.label) return;
-    const f = (q.fields && q.fields[0]) || {};
-    out.push({ label: q.label, required: q.required === true, type: f.type || q.type || 'input_text', group, options: (f.values || []).map((v) => v.label), maxLength: q.max_length || null });
-  };
-  for (const q of json.questions || []) take(q, 'application');
-  for (const q of json.location_questions || []) take(q, 'location');
-  for (const c of json.compliance || []) for (const q of c.questions || []) take(q, 'eeo');
-  for (const q of (json.demographic_questions && json.demographic_questions.questions) || []) take({ ...q, label: q.label || q.question }, 'eeo');
+// ---- what fills a field: the writer's mapping, checked in code ----------------------------------------------------------
+// What a label means is the writer's judgment (the round's writer call maps every field once, `J write-prompt --round`). Code only
+// checks the answer's shape and fills the exact stored value: a profile fact by its key, the resume file, the referrer's name, where the
+// skill found the job. A key it does not know, or a value it does not have, goes to the person or to new writing, never a guess.
+export const FACT_KEYS = ['first_name', 'last_name', 'full_name', 'email', 'phone', 'linkedin', 'github', 'website', 'current_company', 'location', 'requires_sponsorship', 'authorized_to_work', 'salary_expectation', 'us_citizen', 'security_clearance', 'current_title', 'school', 'start_date', 'notice_period', 'student_status'];
+export const SOURCES = [...FACT_KEYS, 'resume', 'referral', 'heard_about', 'sensitive', 'none'];
+// Greenhouse's own field names for its standard fields (the questions API's fields[].name) name the fact exactly.
+const GREENHOUSE_FIELDS = { first_name: 'first_name', last_name: 'last_name', email: 'email', phone: 'phone', resume: 'resume' };
+const isFile = (q) => /file/i.test(String(q.type || ''));
+const same = (a, b) => String(a).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim() === String(b).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+// One mapping entry, checked: a known source; a choice (heard_about, referral) only when it is one of the form's own options.
+export function validSource(entry, q) {
+  const e = typeof entry === 'string' ? { source: entry } : entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : null;
+  if (!e || !SOURCES.includes(e.source)) return null;
+  const out = { source: e.source };
+  if (e.option !== undefined && e.option !== null && ['heard_about', 'referral'].includes(e.source)) {
+    if (!(q.options || []).includes(e.option)) return null;
+    out.option = e.option;
+    if (e.by) out.by = e.by;
+  }
   return out;
 }
+// The writer's map for one job, checked field by field against the form's own questions and keyed by the normalized label; a choice
+// keeps the context it rests on. An entry that does not check out is left out, so its field stays unmapped.
+export function normMap(questions, given, ctx) {
+  const out = {};
+  if (!given || typeof given !== 'object' || Array.isArray(given)) return out;
+  const byLabel = new Map(Object.entries(given).map(([k, v]) => [normLabel(k), v]));
+  for (const q of questions || []) {
+    const e = validSource(byLabel.get(normLabel(q.label)), q);
+    if (e) out[normLabel(q.label)] = e.option !== undefined ? { ...e, by: ctx } : e;
+  }
+  return out;
+}
+export const sourceOf = (job, q) => (q.ghField && GREENHOUSE_FIELDS[q.ghField] ? { source: GREENHOUSE_FIELDS[q.ghField] } : validSource(((job && job.fieldMap) || {})[normLabel(q.label)], q));
+
+// Where the skill found the job, from the URLs and the record it keeps (a fact): the answer to "where did you hear about us".
+export function recordedSource(job) {
+  const from = String(job.fromPost || job.sourceUrl || '');
+  if (/(^|\/\/)(www\.)?(x|twitter)\.com\//i.test(from)) return 'x';
+  if (job.via === 'hn' || /ycombinator\.com|hacker-?news/i.test(from)) return 'hn';
+  if (/linkedin\.com/i.test(from)) return 'linkedin';
+  if (job.via === 'routed' || job.via === 'web') return 'posting';
+  return 'employer';
+}
+const PHRASE = { linkedin: 'LinkedIn', x: 'X', hn: 'Hacker News', posting: 'Job board' };
+export function heardPhrase(job) {
+  const src = recordedSource(job);
+  if (src !== 'employer') return PHRASE[src];
+  const sys = job.employerPosting && job.employerPosting.system;
+  return sys && sys !== 'employer_site' ? `${sys[0].toUpperCase()}${sys.slice(1).replace(/_/g, ' ')} job board` : 'Company careers page';
+}
+// What the writer's choice for a "heard about" or referral field rests on: a choice made under another context is no choice.
+export function mapContext(job, profile = {}) {
+  const rec = recordOf(profile, job.company) || {};
+  return { heard: heardPhrase(job), referrer: rec.referrer && ['pending', 'in'].includes(rec.status) ? rec.referrer : null };
+}
+// A pick rests on where the job was found and on whether a referrer is on file (not on the referrer's name).
+const sameContext = (a, b) => Boolean(a && b) && a.heard === b.heard && Boolean(a.referrer) === Boolean(b.referrer);
 
 export function checkDraft(text, { limit = null, profile = {} } = {}) {
   const problems = [];
@@ -59,69 +95,44 @@ export function checkDraft(text, { limit = null, profile = {} } = {}) {
   return problems;
 }
 
+// Greenhouse's questions=true shape: questions, location_questions, compliance, demographic_questions.
+export function parseGreenhouseQuestions(json) {
+  const out = [];
+  const take = (q, group) => {
+    if (!q || !q.label) return;
+    const f = (q.fields && q.fields[0]) || {};
+    out.push({ label: q.label, required: q.required === true, type: f.type || q.type || 'input_text', group, options: (f.values || []).map((v) => v.label), maxLength: q.max_length || null, ...(typeof f.name === 'string' && GREENHOUSE_FIELDS[f.name] ? { ghField: f.name } : {}) });
+  };
+  for (const q of json.questions || []) take(q, 'application');
+  for (const q of json.location_questions || []) take(q, 'location');
+  for (const c of json.compliance || []) for (const q of c.questions || []) take(q, 'eeo');
+  for (const q of (json.demographic_questions && json.demographic_questions.questions) || []) take({ ...q, label: q.label || q.question }, 'eeo');
+  return out;
+}
+
 export const TAGS = ['fact', 'upload', 'answer', 'record', 'ack', 'new_writing'];
 
 // Every field carries one source tag:
-//   fact: a profile value (a voluntary demographic answer matched from the person's own text included)
+//   fact: a profile value by the writer's mapped key, or the referrer's name the person gave (a voluntary demographic answer matched
+//         from the person's own text included)
 //   upload: the resume file
-//   answer: an earlier answer that matches by the code-only rule (answers.mjs)
-//   record: a value from the skill's own records about this job (where it was found), mapped to the form's own option by code
+//   answer: an earlier answer the person gave to the same normalized question (answers.mjs)
+//   record: where the skill found the job, as a phrase, or the form's own option the writer picked for it
 //   new_writing: drafted text the person has not approved for this exact question
-// ---- answers from the skill's own records ----------------------------------------------------------------
-// "Where did you hear about this role?" is answered from the source the search recorded for the job, mapped by code to one of
-// the form's own options, word for word, with a fixed word list per source. A saved answer for the same question comes first
-// (earlier answers are matched before this), and a free-text field gets a short phrase of the source, not new writing. With no
-// matching option the question stays a normal new question. "Referral" only on the person's word; an AI-assistant option is
-// never the default.
-export const HEARD = /\b(hear|heard|find out|found out|learn|learned|come across|discover)\b.*\b(role|position|job|us|opportunity|company|vacancy)\b|\bhow did you (hear|find|learn)\b|\bsource\b.*\b(applicant|application)\b|\breferral source\b/i;
-const WORDS = {
-  employer: [['company website', 'careers page', 'company careers', 'career page', 'careers site', 'company site', 'corporate website', 'job board', 'job boards', 'other job boards', 'other']],
-  posting: [['job board', 'job boards', 'other job boards', 'online job board', 'other']],
-  linkedin: [['linkedin']],
-  x: [['x', 'twitter', 'x (twitter)', 'social media']],
-  hn: [['hacker news', 'developer communities', 'developer community', 'online community', 'online communities', 'community']],
-};
-const PHRASE = { linkedin: 'LinkedIn', x: 'X', hn: 'Hacker News', posting: 'Job board' };
-export function recordedSource(job) {
-  const from = String(job.fromPost || job.sourceUrl || '');
-  if (/(^|\/\/)(www\.)?(x|twitter)\.com\//i.test(from)) return 'x';
-  if (job.via === 'hn' || /ycombinator\.com|hacker-?news/i.test(from)) return 'hn';
-  if (/linkedin\.com/i.test(from)) return 'linkedin';
-  if (job.via === 'routed' || job.via === 'web') return 'posting';
-  return 'employer';
-}
-const lc = (t) => String(t).toLowerCase().replace(/\s+/g, ' ').trim();
-export function recordAnswer(job, q) {
-  if (!HEARD.test(q.label)) return null;
-  const src = recordedSource(job);
-  const options = (q.options || []).filter(Boolean);
-  if (!options.length) {
-    if (q.type && !/text/.test(q.type)) return null;
-    const ep = job.employerPosting;
-    return src === 'employer' ? (ep && ep.system ? `${ep.system[0].toUpperCase()}${ep.system.slice(1).replace(/_/g, ' ')} job board` : 'Company careers page') : PHRASE[src];
-  }
-  for (const list of WORDS[src]) {
-    for (const w of list) {
-      const hit = options.find((o) => lc(o) === w);
-      if (hit) return hit;
-    }
-    // a looser word: an option that contains it as a whole word (never the AI-assistant options, never Referral)
-    for (const w of list.filter((x) => x.length > 3)) {
-      const hit = options.find((o) => new RegExp(`\\b${w}\\b`).test(lc(o)) && !/referral|\bai\b|llm|assistant/.test(lc(o)));
-      if (hit) return hit;
-    }
-  }
-  return null;
-}
-
+// A field nobody has mapped yet waits for the round's writer call while the job is being prepared (`unmapped`); after that, a required
+// one is asked of the person and an optional one stays empty.
 export function buildSheet({ job, questions, profile, answers = [], drafts = {} }) {
   const facts = profile.facts || {};
   const fields = [];
   const unanswered = [];
   const forbidden = [];
+  const unmapped = [];
   let eeoMissing = false;
   const eeoFields = [];
+  const preparing = !job.mappedAt && ['new', 'reviewed', 'shortlisted'].includes(job.status);
+  const ctx = mapContext(job, profile);
   for (const q of questions) {
+    const m = sourceOf(job, q);
     if (FORBIDDEN.test(q.label)) {
       forbidden.push(q.label);
       continue;
@@ -129,7 +140,10 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
     const nl = normLabel(q.label);
     let value;
     let tag;
-    if (q.type === 'input_file' && /resume|cv/.test(nl)) {
+    let src = null;
+    const ask = (why, extra = {}) => ({ label: q.label, why, ask: true, ...(q.options && q.options.length ? { options: q.options } : {}), ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}), ...extra });
+    let open = null; // why a required field has no value, for the person
+    if (isFile(q) && m && m.source === 'resume') {
       value = '<resume>';
       tag = 'upload';
     } else if (ackKind(q.label) && /check|boolean|bool/i.test(q.type || 'checkbox')) {
@@ -159,25 +173,47 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
         eeoMissing = true;
         eeoFields.push({ label: q.label, options: q.options || [], required: q.required === true, noText: !eeoTextOf(profile) });
       }
+    } else if (m && m.source === 'sensitive') {
+      forbidden.push(q.label);
+      continue;
+    } else if (isFile(q)) {
+      open = { label: q.label, why: 'a file field the skill has no file for', file: true };
     } else {
       const earlier = matchAnswer(q, answers);
-      const hit = FACTS.find(([re]) => re.test(nl));
-      // A referral field gets the referrer's name the person gave, never a guess; it wins over the where-you-heard mapping.
-      const rec = recordOf(profile, job.company) || {};
-      const referrer = rec.referrer && ['pending', 'in'].includes(rec.status) ? rec.referrer : null;
-      const employeeOption = referrer && HEARD.test(q.label) && Array.isArray(q.options) ? q.options.find((o) => EMPLOYEE_OPTION.test(o)) : null;
-      if (referrer && (REFERRED_BY.test(q.label) || employeeOption)) {
-        value = employeeOption || referrer;
+      const options = (q.options || []).filter(Boolean);
+      // The referrer's name the person gave wins over an earlier answer, never a guess.
+      if (m && m.source === 'referral' && ctx.referrer && !options.length) {
+        value = ctx.referrer;
         tag = 'fact';
+        src = 'referral';
+      } else if (m && m.source === 'referral' && ctx.referrer && m.option && sameContext(m.by, ctx)) {
+        value = m.option;
+        tag = 'record';
+        src = 'referral';
       } else if (earlier) {
         value = earlier.answer;
         tag = 'answer';
-      } else if (recordAnswer(job, q)) {
-        value = recordAnswer(job, q);
-        tag = 'record';
-      } else if (hit && facts[hit[1]] !== undefined && facts[hit[1]] !== '') {
-        value = String(facts[hit[1]]);
-        tag = 'fact';
+      } else if (!m) {
+        if (preparing) unmapped.push(q.label);
+        else open = ask('no one said what fills this field');
+        if (preparing) continue;
+      } else if (FACT_KEYS.includes(m.source)) {
+        const v = facts[m.source];
+        if (v === undefined || v === '') open = { label: q.label, why: 'no fact, earlier answer or checked draft', factKey: m.source, ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) };
+        else if (!options.length) { value = String(v); tag = 'fact'; }
+        else {
+          // The stored value, only when it is one of the form's own options; anything else is the person's choice, never a guess.
+          const hit = options.find((o) => same(o, v));
+          if (hit) { value = hit; tag = 'fact'; } else open = ask('the profile value is not one of the form\'s options');
+        }
+      } else if (m.source === 'heard_about') {
+        if (!options.length) { value = ctx.heard; tag = 'record'; src = 'heard_about'; }
+        else if (m.option && sameContext(m.by, ctx)) { value = m.option; tag = 'record'; src = 'heard_about'; }
+        else open = ask('which option fits is the person\'s choice');
+      } else if (m.source === 'referral') {
+        open = ask('no referrer is recorded for this company');
+      } else if (options.length) {
+        open = ask('a choice the profile does not answer');
       } else if (drafts[q.label] !== undefined) {
         const problems = checkDraft(drafts[q.label], { limit: q.maxLength, profile });
         if (!problems.length) {
@@ -190,7 +226,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       }
     }
     if (value === undefined) {
-      if (q.required && !(EEO.test(q.label) && eeoMissing)) unanswered.push({ label: q.label, why: 'no fact, earlier answer or checked draft', factKey: factKeyFor(q.label), ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) });
+      if (q.required && !(EEO.test(q.label) && eeoMissing)) unanswered.push(open || { label: q.label, why: 'no fact, earlier answer or checked draft', ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) });
       continue;
     }
     // A field made of several controls carries each part's value, as the form spells it; an answer that does not match every part's own
@@ -198,23 +234,24 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
     if (Array.isArray(q.parts) && q.parts.length && tag !== 'upload' && tag !== 'ack') {
       const pv = matchParts(q.parts, value);
       if (!pv) {
-        if (q.required) unanswered.push({ label: q.label, why: 'the answer does not match the form\'s own parts', factKey: factKeyFor(q.label), type: q.type, parts: q.parts });
+        if (q.required) unanswered.push({ label: q.label, why: 'the answer does not match the form\'s own parts', ...(m && FACT_KEYS.includes(m.source) ? { factKey: m.source } : { ask: true }), type: q.type, parts: q.parts });
         continue;
       }
-      fields.push({ label: q.label, value: pv.map((p) => p.value).join(' '), tag, required: q.required, parts: pv });
+      fields.push({ label: q.label, value: pv.map((p) => p.value).join(' '), tag, required: q.required, parts: pv, ...(src ? { src } : {}) });
       continue;
     }
-    fields.push({ label: q.label, value, tag, required: q.required });
+    fields.push({ label: q.label, value, tag, required: q.required, ...(src ? { src } : {}) });
   }
-  const sheet = { job: job.key, fields, unanswered, forbidden, eeoMissing, eeoFields };
-  sheet.hash = sha(canonical({ job: job.key, fields: fields.map((f) => [f.label, f.value]), open: [...unanswered.map((u) => u.label), ...forbidden].sort() })).slice(0, 16);
+  const sheet = { job: job.key, fields, unanswered, forbidden, unmapped, eeoMissing, eeoFields };
+  sheet.hash = sha(canonical({ job: job.key, fields: fields.map((f) => [f.label, f.value]), open: [...unanswered.map((u) => u.label), ...forbidden, ...unmapped].sort() })).slice(0, 16);
   return sheet;
 }
 
 // sheet check: the sheet itself, then the live form against the sheet.
 export function checkSheet(sheet, live = null) {
   const problems = [];
-  if (sheet.forbidden.length) problems.push(`form asks for something the profile never holds: ${sheet.forbidden.join(', ')}`);
+  if (sheet.forbidden.length) problems.push(`form asks for something the skill never fills: ${sheet.forbidden.join(', ')}`);
+  if ((sheet.unmapped || []).length) problems.push(`fields wait for the writer to say what fills them: ${sheet.unmapped.join(', ')}`);
   if (sheet.unanswered.length) problems.push(`unanswered required fields: ${sheet.unanswered.map((u) => u.label).join(', ')}`);
   if (sheet.eeoMissing) problems.push('a voluntary demographic field has no answer from the person\'s own text yet');
   if (sheet.fields.some((f) => !TAGS.includes(f.tag))) problems.push('a field has no source tag');

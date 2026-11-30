@@ -41,7 +41,7 @@ On wake or user request, run `J work --commit` (add `--unattended` on wake), han
 | `post_review` | Up to 100 hiring posts, Agent `model: "haiku"`, one ingest file; `J leads mark <url> done\|not_interested`. Never leave a post batch. | `references/search.md` |
 | `employer_page` (or `reverify: true`) | Agent `model: "haiku"` reads employer's careers page and ingests listings. | `references/search.md` |
 | `new_job`, `review_due` | Agent `model: "haiku"` scores fit, adds warnings, returns ops JSON. | `references/review.md` |
-| `prepare_due` | New writing or browser-read forms. One Agent `model: "opus"` call per round: `J write-prompt --round`, `J write-result --round --result <file>`. | `references/prepare.md` |
+| `prepare_due` | Field mapping, new writing or browser-read forms. One Agent `model: "opus"` call per round: `J write-prompt --round`, `J write-result --round --result <file>`. | `references/prepare.md` |
 | `apply_ready`, `fill_ready` | Approve (`J ask approval --key <job>` or `J ask approve`, `J approve <key> [--fill-only\|--submit-now\|--via employer\|site]`), then browser subagents fill/submit, one job per host at a time (`J apply next --all`). Fill-only: `J fill done <key>` -> `J submitted <key>`. | `references/apply.md` |
 | `open_ready`, `site_ready`, `site_applied` | Attended: `J open <key...>` or `J site show <key>` (opens Chrome, shows link/answers) -> `J submitted <key>`. `site_applied`: `J ask applied --key <key>` -> `J site applied <key> yes\|not_yet\|skip`. Woken: open nothing. | `references/apply.md` |
 | `referral_pending`, `referral_list` | `J ask referral` (attended). | `references/questions.md` |
