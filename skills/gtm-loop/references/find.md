@@ -27,7 +27,6 @@ Run `G ingest --file <file>` for each (rewrite refused files; never `sed`), then
 - **Pre-review drops (factual only; counts in `G report`, items listed in `G report --all`):** link-only posts, non-person utility web pages (pricing, docs, changelog, legal, login/signup), Reddit posts outside the offer's subreddits, the person's own handles, excluded terms/people/domains, opted-out or bounced people, and anyone already contacted on any channel. All other posts (including launches, Show HN posts, guides, Medium/Substack/founder blog posts, complaints, and workarounds) reach Haiku review to judge buyer intent.
 - **Deduplication and identity:** One lead per post across sellers, x.com/twitter.com aliases, tracking params, and cross-posted normalized text across sources (e.g. the same post shared on both X and Reddit). One person per identity (platform handle, LinkedIn profile, published email), linked only on evidence code holds, never by guess.
 - **Thread comments:** For each kept or on-topic (`readThread: true`) top-level Reddit or Hacker News lead, code reads the thread once and hands up to 5 substantive non-poster comments (with `threadContext`) to review; review keeps at most 2 commenters per thread.
-- **Prompt injection:** Any post addressing an AI agent is stopped as `injection_suspected` and never reviewed.
 
 ## Leads by fit
 
