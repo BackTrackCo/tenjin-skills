@@ -4,7 +4,7 @@ First time requested, ask how many jobs via `J ask contacts` ("5 jobs (Recommend
 
 ## Finding contacts
 
-1. **Code first:** a hiring post's author (X handle or email in post text) is already a contact. With Tenjin, `J contacts route` runs company lookup and people search in code (no subagent); the search filters by the job's city, and each contact keeps the place its record names. Never open `profileUrl` yourself.
+1. **Code first:** a hiring post's author (X handle or email in post text) is already a contact. With Tenjin, `J contacts route` runs company lookup and people search in code (no subagent), filtered by the job's city. Never open `profileUrl` yourself.
 2. **Free ways (Agent `model: "haiku"`):** team pages, talks, blog posts, GitHub and LinkedIn profile URLs visible in search snippets. Never fetch or sign in to LinkedIn, and never use YC company pages.
 
 Every contact requires a source link, how to reach them, and one thing they care about (`J ops` refuses incomplete records):
@@ -15,7 +15,7 @@ Mark inferred contacts `"basis":"likely","notConfirmed":true`. Never guess a nam
 ## Company lookup before people search
 
 - Before `J contacts route` runs people search, code resolves `employerWebsite` from: job record (`record`), routed posting (`posting`), board/posting homepage link (`board_page`), or with Tenjin a `company_lookup` by catalog tool id (spec fetched free first; bare `domain` is trusted only if `name` or `legalName` matches the job/board company name; registered address is never used as job city; LinkedIn company page is kept for matching).
-- Without a website, people search still runs by company name and city: people whose company host, LinkedIn page or name shows another company are dropped, matches are likely contacts, and one whose company nothing confirms is marked weak. Before you suggest a contact, judge from the title, headline and place whether they are someone to write to for this job (a sales or solutions title, a headline naming another company, a place far from the job), since code reads none of that.
+- Without a website, people search runs by company name and city: people of another company are dropped, the rest are likely contacts, and one whose company nothing confirms is weak. Code reads no title, headline or place, so judge from them whether to suggest a contact.
 - `J contacts route` lists unsearched jobs in `notSearched` with reasons; report them as `"not searched: <reason>"` and say `"returned nothing"` only when a search actually ran and came back empty.
 
 ## Example intros and sending
