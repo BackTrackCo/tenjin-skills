@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { readJson, stateDir, writeJsonAtomic } from './paths.mjs';
 import { withLock } from './store.mjs';
-import { MAX_PHRASE_WORDS, wordsIn } from './queries.mjs';
+import { wordsIn } from './postinfo.mjs';
 import { checkQueries } from './querycheck.mjs';
 
 export const profileFile = () => path.join(stateDir(), 'profile.json');
@@ -11,6 +11,7 @@ const isStr = (v) => typeof v === 'string';
 const strList = (v) => Array.isArray(v) && v.every(isStr);
 const SOURCES = ['x', 'reddit', 'linkedin', 'hn', 'web'];
 export const EMAIL_MODES = ['ask', 'drafts', 'show'];
+export const MAX_PHRASE_WORDS = 10;
 
 // The shape of profile.json, checked when it is set. Types only: a partial answer is saved as it comes (handles first, the sender's
 // name later), and `G start status` lists what is still missing. Fields: offers [{id, name, what, who, link, phrases[], subreddits[],
@@ -42,7 +43,6 @@ export function validateProfile(p) {
         if (o.subreddits !== undefined) need(strList(o.subreddits), `${at}.subreddits must be a list of subreddit names`);
         if (o.buyer !== undefined && o.buyer !== null) checkBuyer(o.buyer, `${at}.buyer`);
         if (o.buyerAsked !== undefined) need(typeof o.buyerAsked === 'boolean', `${at}.buyerAsked must be true or false`);
-        if (o.queriesAsked !== undefined) need(typeof o.queriesAsked === 'boolean', `${at}.queriesAsked must be true or false`);
         for (const b of checkQueries(o.queries, o)) bad.push(`${at}.queries.${b}`);
       });
     }

@@ -12,18 +12,20 @@ const search = await import('../../skills/gtm-loop/scripts/lib/search.mjs');
 const store = await import('../../skills/gtm-loop/scripts/lib/store.mjs');
 const report = await import('../../skills/gtm-loop/scripts/lib/report.mjs');
 
-const profile = { phrases: ['agent pay for APIs'], subreddits: ['ClaudeAI', 'LocalLLaMA'], sources: ['x', 'reddit', 'linkedin', 'hn', 'web'], sender: { handles: { x: 'me_handle' } } };
+const Q = { x: 'agent pay apis', reddit: 'agent pay apis', linkedin: 'agent pay apis', web: 'A forum post where someone asks how an agent can pay for APIs.', hn: 'agent pay apis' };
+const OFFER = { id: 'main', name: 'PayRouter', phrases: ['agent pay for APIs'], subreddits: ['ClaudeAI', 'LocalLLaMA'], queries: Q };
+const profile = { offers: [OFFER], sources: ['x', 'reddit', 'linkedin', 'hn', 'web'], sender: { handles: { x: 'me_handle' } } };
 const overlay = { rules: [] };
 const client = (f) => new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 500, collect: 40, poll: 10 } });
 const NOW = Date.parse('2026-11-26T08:00:00Z');
 
-test('Hacker News is read free through the search API only: one search per phrase, items become leads, the HN site is never fetched', async () => {
+test('Hacker News is read free through the search API only: one search per stored query, items become leads, the HN site is never fetched', async () => {
   const ff = fakeFetch({ 'https://hn.algolia.com/api/v1/search_by_date': fixture('hn-search.json') });
   const r = await hn.runHn({ fetch: ff, profile, overlay, now: NOW, gapMs: 0 });
   assert.equal(ff.calls.length, 2, 'one search for Ask/Show HN stories, one for comments');
   assert.match(ff.calls[0], /tags=\(ask_hn,show_hn\)/);
   assert.match(ff.calls[1], /tags=comment/);
-  assert.match(ff.calls[0], /query=agent%20pay%20apis&/, 'key words, no quotes');
+  assert.match(ff.calls[0], /query=agent%20pay%20apis&/, 'the stored query, as written');
   assert.match(ff.calls[0], /created_at_i%3E/);
   assert.equal(r.added, 5, 'every non-empty Algolia hit reaches review; only the empty comment drops');
   const s = store.loadState();
@@ -36,11 +38,13 @@ test('Hacker News is read free through the search API only: one search per phras
   assert.match(s.leads['https://news.ycombinator.com/item?id=41000001'].text, /I'm looking for a way/);
   assert.equal(s.leads['https://news.ycombinator.com/item?id=41000002'].source, 'hn');
   assert.ok(s.ids['hn:hn_user_a']);
-  assert.equal(s.phraseYield['agent pay for APIs'].hn, 5);
+  assert.equal(s.phraseYield['query:main:hn'].hn, 5);
+  const none = await hn.runHn({ fetch: ff, profile: { ...profile, offers: [{ ...OFFER, queries: {} }] }, overlay, now: NOW, gapMs: 0 });
+  assert.equal(none.added, 0, 'no HN query: nothing is searched, code builds none');
   assert.ok(ff.calls.every((c) => c.startsWith('https://hn.algolia.com/')));
   // the second read starts after the last one
   await hn.runHn({ fetch: ff, profile, overlay, now: NOW + 3600000, gapMs: 0 });
-  assert.ok(decodeURIComponent(ff.calls[2]).includes(`created_at_i>${Math.floor(NOW / 1000)}`));
+  assert.ok(decodeURIComponent(ff.calls[ff.calls.length - 2]).includes(`created_at_i>${Math.floor(NOW / 1000)}`));
 });
 
 test('a failing HN search throws and records nothing', async () => {
@@ -48,7 +52,7 @@ test('a failing HN search throws and records nothing', async () => {
   await assert.rejects(() => hn.runHn({ fetch: ff, profile, overlay, now: NOW, gapMs: 0 }), /http 503/);
 });
 
-test('a routed post round: one need per phrase per source, each result kept at once, leads deduped across sellers, held needs named', async () => {
+test('a routed post round: one need per stored query per source, each result kept at once, leads deduped across sellers, held needs named', async () => {
   const fx = { x: fixture('router/x-posts.json'), red: fixture('router/reddit-anyapi.json'), li: fixture('router/linkedin-posts.json'), web: fixture('router/web-research.json') };
   const f = fake({ answers: [
     specAnswer(fx.x.host, 'id-1'), runAnswer(fx.x.host, fx.x.result),
@@ -65,23 +69,23 @@ test('a routed post round: one need per phrase per source, each result kept at o
   assert.deepEqual(calls.filter((c) => c.query).map((c) => c.query.split(':')[0]), ['Search recent public X posts for', 'Search public Reddit posts for', 'Search recent public LinkedIn posts for the keywords', 'Search the web for the page described here']);
   const s = store.loadState();
   assert.equal(Object.values(s.leads).filter((l) => l.source === 'x').length, 2);
-  assert.ok(s.held.some((h) => h.key === 'need:web_research:agent pay for APIs' && /over the per-call limit/.test(h.detail)));
+  assert.ok(s.held.some((h) => h.key === 'need:web_research:query:main:web' && /over the per-call limit/.test(h.detail)));
   assert.equal(s.routed.lastSearchAt, new Date(NOW).toISOString());
   assert.equal(s.spend.length, 3);
   assert.ok(s.spend.every((x) => x.cents === 0.5), 'cost is read from the envelope');
-  assert.equal(s.phraseYield['agent pay for APIs'].reddit, 2);
+  assert.equal(s.phraseYield['query:main:reddit'].reddit, 2);
   // the report names the cost per lead and the yield per phrase and source
   const text = report.report(s, profile, NOW + 1000).text;
   assert.match(text, /per new lead/);
-  assert.match(text, /"agent pay for APIs": .*from reddit/);
+  assert.match(text, /"query:main:reddit": .*from reddit/);
   assert.match(text, /Held: web_research/);
 });
 
-test('the person\'s own caps cut a round: phrases per round, searches per day, rounds per day; with none every need runs', async () => {
-  const p2 = { ...profile, phrases: ['one', 'two', 'three'], sources: ['x'] };
+test('the person\'s own caps cut a round: searches per round, searches per day, rounds per day; with none every need runs', async () => {
+  const p2 = { ...profile, offers: [{ ...OFFER, queries: { x: ['one', 'two', 'three'] } }], sources: ['x'] };
   const s = store.emptyState();
   assert.equal(routed.postNeeds({ profile: p2, overlay, state: s, now: NOW }).length, 3);
-  assert.equal(routed.postNeeds({ profile: p2, overlay: { rules: [{ effect: 'phrases_per_round', value: 2 }] }, state: s, now: NOW }).length, 2);
+  assert.equal(routed.postNeeds({ profile: p2, overlay: { rules: [{ effect: 'searches_per_round', value: 2 }] }, state: s, now: NOW }).length, 2);
   const used = { ...s, spend: [{ at: new Date(NOW - 3600000).toISOString(), search: true }, { at: new Date(NOW - 7200000).toISOString(), search: true }] };
   assert.equal(routed.postNeeds({ profile: p2, overlay: { rules: [{ effect: 'searches_per_day', value: 3 }] }, state: used, now: NOW }).length, 1);
   store.updateState((st) => { st.rounds.push({ at: new Date(NOW - 1000).toISOString() }); });
@@ -135,8 +139,9 @@ test('the search step: free sources in code, the routed round only with Tenjin r
   assert.equal(store.loadState().search.modelDue, false);
   assert.equal(search.searchDue(store.loadState(), profile, NOW + 6000), false, 'the next round is a period later');
   const plan = search.searchPlan(profile, overlay);
-  assert.deepEqual(plan.queries.map((q) => q.source), ['web', 'x', 'reddit', 'linkedin']);
-  assert.match(plan.queries[1].query, /site:x\.com/);
+  assert.deepEqual(plan.searches.map((q) => q.source), ['web', 'x', 'reddit', 'linkedin']);
+  assert.deepEqual(plan.searches[1].sites, ['x.com']);
+  assert.equal(plan.searches[1].query, undefined, 'the model writes the web-search query');
   assert.match(plan.note, /Never fetch x\.com/);
 });
 

@@ -87,7 +87,8 @@ export function pinQuery(state, id, pinned) {
   return q;
 }
 
-// Offers and sources where no query kept a lead, a round has run, nothing waits for review and no variant is waiting for its first run.
+// Offers and sources that need a query from the model: one with no active query yet (code builds none, so it is not searched), or one
+// where no query kept a lead, a round has run, nothing waits for review and no variant is waiting for its first run.
 export function needVariants(state, profile) {
   const out = [];
   const all = querySetOf(profile, state);
@@ -96,6 +97,10 @@ export function needVariants(state, profile) {
     for (const src of SOURCES) {
       if (profile.sources && !profile.sources.includes(src)) continue;
       const mine = all.filter((q) => q.offerId === o.id && q.source === src);
+      if (!mine.some((q) => q.status === 'active')) {
+        if (src !== 'reddit' || o.subreddits.length) out.push({ offerId: o.id, source: src });
+        continue;
+      }
       const ran = (state.funnel && state.funnel.sources && state.funnel.sources[src]) || null;
       const leadsOf = Object.values(state.leads).filter((l) => l.offerId === o.id && l.source === src);
       if (!ran && !Object.values((state.queryYield || {})).some((y) => y.offerId === o.id && y.source === src)) continue;

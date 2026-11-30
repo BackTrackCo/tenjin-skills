@@ -12,7 +12,7 @@ const prices = await import('../../skills/gtm-loop/scripts/lib/prices.mjs');
 const search = await import('../../skills/gtm-loop/scripts/lib/search.mjs');
 const rep = await import('../../skills/gtm-loop/scripts/lib/report.mjs');
 
-const OFFERS = [{ id: 'main', name: 'LoopA', what: 'finds warm leads', who: 'founders', phrases: ['how did you get your first users'], subreddits: ['SaaS'], buyerAsked: true, queriesAsked: true }];
+const OFFERS = [{ id: 'main', name: 'LoopA', what: 'finds warm leads', who: 'founders', phrases: ['how did you get your first users'], subreddits: ['SaaS'], buyerAsked: true, queries: { x: 'first users', hn: 'first users' } }];
 
 const reset = (tenjin) => {
   fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'gtm-loop', 'profile.json'), { force: true });
@@ -49,12 +49,12 @@ test('tenjinAskDue and tenjinOffer name benefits and costs with no seller names'
   assert.match(outdated, /two search rounds a day/);
 });
 
-test('G search plan asks to install, update or fund Tenjin before handing out free queries, and steers to routed search when ready', () => {
+test('G search plan asks to install, update or fund Tenjin before handing out free searches, and steers to routed search when ready', () => {
   reset({ status: 'missing' });
   const a = G('search', 'plan').json;
   assert.equal(a.ask, 'tenjin');
   assert.equal(a.moment, 'search');
-  assert.equal(a.queries, undefined, 'no free queries before the Tenjin ask is answered');
+  assert.equal(a.searches, undefined, 'no free searches before the Tenjin ask is answered');
   assert.equal(a.question.questions[0].options[0].label, 'Set up Tenjin (Recommended)');
 
   reset({ status: 'unfunded' });
@@ -67,14 +67,14 @@ test('G search plan asks to install, update or fund Tenjin before handing out fr
   assert.equal(o.ask, 'tenjin');
   assert.equal(o.question.questions[0].options[0].label, 'Update Tenjin (Recommended)');
 
-  // Unattended: no ask that blocks, free queries run
+  // Unattended: no ask that blocks, free searches run
   const un = G('search', 'plan', '--unattended').json;
-  assert.ok(Array.isArray(un.queries) && un.queries.length > 0);
+  assert.ok(Array.isArray(un.searches) && un.searches.length > 0);
 
   // Declining unlocks free fallback and remembers the decline
   assert.equal(G('tenjin', 'ask-done', 'no').code, 0);
   const afterNo = G('search', 'plan').json;
-  assert.ok(Array.isArray(afterNo.queries) && afterNo.queries.length > 0);
+  assert.ok(Array.isArray(afterNo.searches) && afterNo.searches.length > 0);
   assert.equal(afterNo.ask, undefined);
 
   // Ready: no setup ask, explicitly steers to routed search rather than free-first

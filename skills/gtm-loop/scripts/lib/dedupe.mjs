@@ -1,8 +1,7 @@
 import crypto from 'node:crypto';
 import { graph } from './graph.mjs';
-import { platformOf, tweetIdOf, linkedinSlugOf, handleOfXUrl } from './platforms.mjs';
+import { platformOf, tweetIdOf, linkedinSlugOf, handleOfXUrl, subredditOf } from './platforms.mjs';
 import { emailsIn, domainOfEmail, postFacts, noWords } from './postinfo.mjs';
-import { subredditOf } from './queries.mjs';
 import { bump } from './store.mjs';
 
 const TRACKING = /^(utm_.*|ref|ref_src|ref_url|source|src|gclid|fbclid|mc_.*|s|t|share|context|rcm|trk|trackingId|lipi|utm)$/i;

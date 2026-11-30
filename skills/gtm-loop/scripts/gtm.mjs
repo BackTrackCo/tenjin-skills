@@ -210,7 +210,7 @@ export function startStatus(profile, state) {
     }
     if (!o.phrases.length) missing.push(`phrases for "${o.name || o.id}": short, first person, as a buyer writes a post (G phrases set --offer ${o.id})`);
     if ((!profile.sources || profile.sources.includes('reddit')) && !o.subreddits.length) missing.push(`subreddits for "${o.name || o.id}": propose five to eight where its buyer asks, the person edits them`);
-    if (o.phrases.length && !Object.keys(o.queries).length && !o.queriesAsked) missing.push(`queries for "${o.name || o.id}": write a set of short keyword queries (2 to 5 words each, about 10 to 20 per offer across X, Reddit, LinkedIn, web, Hacker News, with optional window/sort for rare words) in the same step as the phrases, test them in one batch with G query test, and show them with their cost for the person's yes (G queries set), noting they can always ask to edit, add, pin or remove queries later; or G queries decline --offer ${o.id} to use the loose queries code builds`);
+    if (o.phrases.length && !Object.keys(o.queries).length) missing.push(`queries for "${o.name || o.id}": write a set of short keyword queries (2 to 5 words each, about 10 to 20 per offer across X, Reddit, LinkedIn, web, Hacker News, with optional window/sort for rare words) in the same step as the phrases, test them in one batch with G query test, and show them with their cost for the person's yes (G queries set), noting they can always ask to edit, add, pin or remove queries later. Code builds no query: a source without one is not searched`);
     if (o.who && !o.buyer && !o.buyerAsked) missing.push(`a buyer for "${o.name || o.id}": propose a role, company type and place from "${o.who}" and ask once whether, alongside finding public posts asking for "${o.name || o.id}", they also want outbound company and role lookup for matching buyers who have not posted (${hintLines(profile).fit.replace(/^With Tenjin, I can also find people who fit your buyer: /, '').replace(/\.$/, '')}), or start with public asks only (save as buyer, or buyerAsked: true if declined)`);
   }
   if (!state.start) missing.push('the start question (G ask start, then G start record)');
@@ -532,11 +532,6 @@ register('queries', ({ sub, args, flags }) => {
     if (!Array.isArray(profile.offers)) return fail('save the offers list first (G offers set): queries are kept per offer');
     const nextProfile = setProfile({ offers: profile.offers.map((o) => (o.id === offerId ? { ...o, queries: { ...(o.queries || {}), ...given } } : o)) });
     return { queries: nextProfile.offers.find((o) => o.id === offerId).queries, ...setupFollowup(nextProfile, loadState()) };
-  }
-  if (sub === 'decline') {
-    if (!Array.isArray(profile.offers) || !profile.offers.some((o) => o.id === offerId)) return fail('queries decline --offer <id>');
-    const nextProfile = setProfile({ offers: profile.offers.map((o) => (o.id === offerId ? { ...o, queriesAsked: true } : o)) });
-    return { declined: offerId, note: 'the queries code builds are used for this offer', ...setupFollowup(nextProfile, loadState()) };
   }
   if (sub === 'add') {
     const author = flags.author === 'person' ? 'person' : 'model';

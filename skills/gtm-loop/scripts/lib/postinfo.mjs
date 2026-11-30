@@ -2,6 +2,7 @@
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const trim = (u) => u.replace(/[.,;:!?]+$/, '');
+export const wordsIn = (s) => String(s || '').trim().split(/\s+/).filter(Boolean);
 
 export const linksIn = (text) => [...new Set(((String(text || '').match(URL_RE)) || []).map(trim))];
 export const emailsIn = (text) => [...new Set(((String(text || '').match(EMAIL_RE)) || []).map((e) => e.toLowerCase().replace(/[.,;:!?]+$/, '')))];

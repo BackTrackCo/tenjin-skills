@@ -4,15 +4,13 @@ import { strip } from './postinfo.mjs';
 import { HN_SITE } from './platforms.mjs';
 import { addPosts } from './dedupe.mjs';
 import { loadState, updateState } from './store.mjs';
-import { capOf } from './overlay.mjs';
 import { offersOf } from './offers.mjs';
 import { checkQuery } from './querycheck.mjs';
 import { funnelAdd, recordYield } from './routed.mjs';
 import { activeOf, labelOf } from './queryset.mjs';
-import { hnQuery } from './queries.mjs';
 
 // Hacker News comments and stories, free, through the HN Search API only (never news.ycombinator.com, which is only shown to the
-// person and opened by them). One keyword search per phrase, newest first, only items newer than the last read.
+// person and opened by them). One search per stored HN query, newest first, only items newer than the last read.
 const ALGOLIA = 'https://hn.algolia.com/api/v1';
 export const itemUrl = (id) => `https://${HN_SITE}/item?id=${id}`;
 export const hnItemId = (url) => (/item\?id=(\d+)/.exec(String(url || '')) || [])[1] || null;
@@ -59,11 +57,12 @@ async function getJson(url, fetchImpl) {
   return res.json();
 }
 
-// phrase -> posts. Two searches: Ask HN / Show HN stories, and comments, capped at 50 hits each.
+// query -> posts. Two searches: Ask HN / Show HN stories, and comments, capped at 50 hits each.
 // Algolia already matched the query words, so every non-empty hit goes straight to review (with the thread title as context on comments).
-export async function searchHn({ fetch, phrase, query = null, sinceTs = 0, hits = 50 }) {
+export async function searchHn({ fetch, query, sinceTs = 0, hits = 50 }) {
+  if (!String(query || '').trim()) throw new Error('no query for the Hacker News search');
   const filter = sinceTs > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${Math.floor(sinceTs)}`)}` : '';
-  const q = encodeURIComponent(query || hnQuery(phrase));
+  const q = encodeURIComponent(query);
   const posts = [];
   for (const tag of ['(ask_hn,show_hn)', 'comment']) {
     const r = await getJson(`${ALGOLIA}/search_by_date?query=${q}&tags=${tag}&hitsPerPage=${hits}${filter}`, fetch);
@@ -100,20 +99,20 @@ const querySinceTs = (qWindow, fallbackTs, now) => {
   return w in WIN_DAYS ? (now - WIN_DAYS[w] * 86400000) / 1000 : fallbackTs;
 };
 
-// One round: every active HN query (honoring its own window if set), or every phrase up to phrases_per_round.
+// One round: every active HN query (honoring its own window if set), written by the model and checked by code. An offer with no HN
+// query is not searched here; the report names it.
 export async function runHn({ fetch, profile, overlay, now = Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 250 }) {
   const since = sinceTsOf(loadState(), now);
-  // Stored queries (written by the model, checked by code) run per offer; without any, one search per phrase.
   const jobs = [];
   const state0 = loadState();
   for (const offer of offersOf(profile)) {
-    const set = activeOf(profile, state0).filter((q) => q.offerId === offer.id && q.source === 'hn' && !checkQuery('hn', q.text, offer).length);
-    if (set.length) for (const q of set) jobs.push({ offer, label: labelOf(q.id), query: q.text, phrase: q.text, sinceTs: querySinceTs(q.window, since, now) });
-    else for (const phrase of offer.phrases.slice(0, capOf(overlay, 'phrases_per_round') || undefined)) jobs.push({ offer, label: phrase, query: null, phrase, sinceTs: since });
+    for (const q of activeOf(profile, state0).filter((x) => x.offerId === offer.id && x.source === 'hn' && !checkQuery('hn', x.text, offer).length)) {
+      jobs.push({ offer, label: labelOf(q.id), query: q.text, phrase: q.text, sinceTs: querySinceTs(q.window, since, now) });
+    }
   }
   const found = [];
   for (const j of jobs) {
-    found.push({ ...j, posts: await searchHn({ fetch, phrase: j.phrase, query: j.query, sinceTs: j.sinceTs }) });
+    found.push({ ...j, posts: await searchHn({ fetch, query: j.query, sinceTs: j.sinceTs }) });
     if (gapMs) await sleep(gapMs);
   }
   return updateState((state) => {

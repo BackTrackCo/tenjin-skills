@@ -78,9 +78,9 @@ test('a profile with a bad stored query is refused with the reason; a good one s
   assert.deepEqual(Object.keys(ok.json.queries), ['x', 'reddit']);
   assert.equal(G('queries', 'set', '--offer', 'nope', '--json', '{}').code, 1);
   store.updateState((s) => { s.batch = { mode: 'unattended', openedAt: new Date().toISOString(), touchedAt: new Date().toISOString() }; });
-  for (const a of [['queries', 'set', '--offer', 'gtm', '--json', '{}'], ['queries', 'decline', '--offer', 'gtm'], ['query', 'test', 'gtm', 'x']]) assert.match(G(...a).json.error, /a batch is open/, a.join(' '));
+  for (const a of [['queries', 'set', '--offer', 'gtm', '--json', '{}'], ['query', 'test', 'gtm', 'x']]) assert.match(G(...a).json.error, /a batch is open/, a.join(' '));
   store.updateState((s) => { s.batch = null; });
-  assert.equal(G('queries', 'decline', '--offer', 'gtm').json.declined, 'gtm');
+  assert.equal(G('queries', 'decline', '--offer', 'gtm').json.declined, undefined, 'there is no decline: code builds no query');
 });
 
 test('the daily round runs the stored queries in code: plain X queries get lang:en -filter:retweets added, a refused one is skipped and named', async () => {
@@ -88,13 +88,13 @@ test('the daily round runs the stored queries in code: plain X queries get lang:
   const p = profileWith({ x: X_OK, reddit: RD_OK, web: WEB_OK });
   const needs = routed.postNeeds({ profile: p, overlay: { rules: [] }, state: store.emptyState(), now: NOW });
   const by = Object.fromEntries(needs.map((n) => [n.kind, n]));
-  assert.equal(needs.length, 4, 'three stored, one built for LinkedIn (no stored query)');
+  assert.equal(needs.length, 3, 'three stored; LinkedIn has no stored query and is not searched');
   assert.equal(by.x_posts.fields.query, X_OK);
   assert.equal(by.x_posts.fields.phrase, 'query:gtm:x');
   assert.equal(by.reddit_posts.fields.query, RD_OK);
   assert.equal(by.web_research.fields.query, WEB_OK);
   assert.equal(by.web_research.fields.mode, 'discussion');
-  assert.equal(by.linkedin_posts.fields.phrase, 'how did you get your first customers', 'no stored query: the code builds one from the phrase');
+  assert.equal(by.linkedin_posts, undefined, 'no stored query: code builds none');
   const plainX = routed.postNeeds({ profile: profileWith({ x: 'claude code image generation' }), overlay: { rules: [] }, state: store.emptyState(), now: NOW }).find((n) => n.kind === 'x_posts');
   assert.equal(plainX.fields.query, 'claude code image generation lang:en -filter:retweets');
   const bad = profileWith({ x: '"unclosed quote' });
@@ -105,14 +105,11 @@ test('the daily round runs the stored queries in code: plain X queries get lang:
   assert.match(store.loadState().held.find((h) => h.status === 'query_refused').detail, /the x query gtm:x was refused: a quote is not closed/);
 });
 
-test('a profile with no stored queries keeps the queries code builds, and the report says they were never tried live', () => {
+test('a profile with no stored queries searches nothing, and the report names each source with no query', () => {
   const p = { sources: ['x', 'hn'], offers: [OFFER] };
-  const needs = routed.postNeeds({ profile: p, overlay: { rules: [] }, state: store.emptyState(), now: NOW });
-  assert.equal(needs.length, 1);
-  assert.match(needs[0].fields.query, /^\("any recommendations" OR .* OR \(first customers\)\) lang:en -filter:links$/);
-  const text = rep.report(store.emptyState(), p, NOW).text;
-  assert.match(text, /Untested live: these use the queries code builds, not a query the model wrote and tested: gtm x, gtm hn\./);
-  assert.doesNotMatch(rep.report(store.emptyState(), profileWith({ x: X_OK }), NOW).text.match(/Untested live[^\n]*/)[0], /gtm x(,|\.)/);
+  assert.deepEqual(routed.postNeeds({ profile: p, overlay: { rules: [] }, state: store.emptyState(), now: NOW }), []);
+  assert.match(rep.report(store.emptyState(), p, NOW).text, /Not searched, no query yet: gtm x, gtm hn\./);
+  assert.doesNotMatch(rep.report(store.emptyState(), { ...profileWith({ x: X_OK }), sources: ['x', 'hn'] }, NOW).text, /no query yet: gtm x/);
 });
 
 test('G query test runs one query once: the count, what each filter drops, three short samples with no handles, and the cost; nothing is stored', async () => {
@@ -318,6 +315,7 @@ test('the skill text names the setup steps: write the queries with the phrases, 
   assert.match(read('references/find.md'), /answers 404 is held after one 404/);
   const { startStatus } = await import('../../skills/gtm-loop/scripts/gtm.mjs');
   const st = startStatus({ sender: { name: 'S' }, sources: ['x'], offers: [{ ...OFFER, buyerAsked: true }] }, { start: { at: 'x' } });
-  assert.ok(st.missing.some((m) => /^queries for "LoopA": write a set of short keyword queries/.test(m)), 'the start step offers once to write them');
-  assert.equal(startStatus({ sender: { name: 'S' }, sources: ['x'], offers: [{ ...OFFER, buyerAsked: true, queriesAsked: true }] }, { start: { at: 'x' } }).done, true);
+  assert.ok(st.missing.some((m) => /^queries for "LoopA": write a set of short keyword queries/.test(m)), 'the start step asks the model to write them');
+  assert.equal(startStatus({ sender: { name: 'S' }, sources: ['x'], offers: [{ ...OFFER, buyerAsked: true, queriesAsked: true }] }, { start: { at: 'x' } }).done, false, 'an old decline no longer skips them');
+  assert.equal(startStatus({ sender: { name: 'S' }, sources: ['x'], offers: [{ ...OFFER, buyerAsked: true, queries: { x: X_OK } }] }, { start: { at: 'x' } }).done, true);
 });
