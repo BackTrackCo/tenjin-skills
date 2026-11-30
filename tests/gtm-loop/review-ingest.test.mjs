@@ -41,7 +41,7 @@ function seeded() {
 }
 const review = (s, over = {}) => Object.keys(s.leads).map((key) => ({ key, fit: 70, intent: 90, timing: 40, quote: 'a way for an agent to pay for APIs', line: 'Asks for a way for an agent to pay', channel: s.leads[key].source === 'x' ? 'x_reply' : 'email', keep: true, ...over }));
 
-test('review handout gives every new lead at once, in batches of 25, each with its offer; a file must cover every lead of the batch it touches', () => {
+test('review handout gives every new lead at once, in batches of 100, each with its offer; a file must cover every lead of the batch it touches', () => {
   const s = seeded();
   const hand = ing.reviewHandout(s, { offers: [{ id: 'main', name: 'PayRouter', what: 'lets an agent pay', phrases: ['agent pay for APIs'] }] });
   assert.equal(hand.length, 3);
@@ -52,16 +52,16 @@ test('review handout gives every new lead at once, in batches of 25, each with i
   assert.ok(missing.some((m) => /same batch and has no review/.test(m)));
   assert.ok(ing.checkReview({ reviews: [] }, s).some((m) => /reviews must be a list with a review/.test(m)));
   const many = store.emptyState();
-  d.addPosts(many, Array.from({ length: 30 }, (_, i) => P(100 + i)), { profile });
+  d.addPosts(many, Array.from({ length: 105 }, (_, i) => P(100 + i)), { profile });
   const all = ing.reviewHandout(many, profile);
-  assert.equal(all.length, 30, 'every lead is handed out, none waits for a later call');
-  assert.deepEqual(ing.batchesOf(all).map((b) => b.leads.length), [25, 5]);
+  assert.equal(all.length, 105, 'every lead is handed out, none waits for a later call');
+  assert.deepEqual(ing.batchesOf(all).map((b) => b.leads.length), [100, 5]);
   // the second batch can be reviewed alone, in its own file, and the first stays handed out
   const second = all.filter((l) => l.batch === 1).map((l) => ({ key: l.key, fit: 70, intent: 70, timing: 70, quote: 'a way for an agent to pay for APIs', line: 'asks', channel: 'email', keep: true }));
   assert.deepEqual(ing.checkReview({ reviews: second }, many), []);
   const out = ing.applyReview(many, { reviews: second }, { overlay: { rules: [] } });
-  assert.equal(many.reviewHand.length, 25);
-  assert.deepEqual(ing.summarizeReview(many, out), { kept: 5, left: 0, stopped: 0, dropped_since: 0, left_reasons: {}, still_waiting: 25 });
+  assert.equal(many.reviewHand.length, 100);
+  assert.deepEqual(ing.summarizeReview(many, out), { kept: 5, left: 0, stopped: 0, dropped_since: 0, left_reasons: {}, still_waiting: 100 });
 });
 
 test('the review checks scores, the channel for the source, and that the quote is the post\'s own words', () => {

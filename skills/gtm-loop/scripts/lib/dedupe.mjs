@@ -248,7 +248,8 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
       key, url: post.url, source: post.source, kind, author: post.author || null, text, ...(textFp ? { textFp } : {}),
       postedAt: post.postedAt || null, phrase, phrases: phrase ? [phrase] : [], links: facts.links, emailFromPost: facts.emailFromPost,
       offerId, status: 'new', v: 1, firstSeen: iso, lastSeen: iso, warnings: [],
-      ...(post.parentLeadKey ? { parentLeadKey: post.parentLeadKey, isComment: true, ...(post.threadContext ? { threadContext: String(post.threadContext).slice(0, 240) } : {}) } : {}),
+      ...(post.parentLeadKey ? { parentLeadKey: post.parentLeadKey, isComment: true } : {}),
+      ...(post.threadContext ? { threadContext: String(post.threadContext).slice(0, 240) } : {}),
     };
     lead.hash = contentHash(lead);
     // The person: one per identity, merged on shared identity. A post with no identity is its own person.

@@ -53,7 +53,7 @@ const CHANNELS_BY_SOURCE = {
 export const channelsFor = (lead) => CHANNELS_BY_SOURCE[lead.source] || ['email'];
 
 const REVIEW_RULE_EFFECTS = new Set(['exclude_term', 'exclude_domain', 'exclude_person', 'note', 'min_score']);
-// Every new lead is handed out at once, in batches of 25, each with the offer it belongs to (and active confirmed rules for that
+// Every new lead is handed out at once, in batches of 100, each with the offer it belongs to (and active confirmed rules for that
 // offer, never raw skip-reason history). The model starts every batch in one message as parallel calls, and each batch has its own
 // review file that must cover the whole batch.
 export const reviewHandout = (state, profile = {}, batchSize = graph().reviewBatch, overlay = null) => {
@@ -69,7 +69,8 @@ export const reviewHandout = (state, profile = {}, batchSize = graph().reviewBat
       key: k, batch: Math.floor(i / batchSize), dated: Boolean(l.postedAt), reply: l.source === 'web' ? 'the person opens the page and answers there' : null,
       source: l.source, kind: l.kind, author: l.author, postedAt: l.postedAt, text: l.text, phrase: l.phrase,
       offer: { id: o.id, name: o.name, what: o.what, who: o.who }, channels: channelsFor(l),
-      ...(l.isComment ? { isComment: true, parentLeadKey: l.parentLeadKey, ...(l.threadContext ? { threadContext: l.threadContext } : {}) } : {}),
+      ...(l.isComment ? { isComment: true, parentLeadKey: l.parentLeadKey } : {}),
+      ...(l.threadContext ? { threadContext: l.threadContext } : {}),
       ...(rules.length ? { rules } : {}),
     };
   });

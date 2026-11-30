@@ -166,7 +166,7 @@
     "maxDaysBack": 14,
     "firstRoundDays": 90
   },
-  "reviewBatch": 25,
+  "reviewBatch": 100,
   "followUp": {
     "defaultDays": 4
   },

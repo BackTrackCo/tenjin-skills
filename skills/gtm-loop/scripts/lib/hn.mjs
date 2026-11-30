@@ -9,7 +9,7 @@ import { offersOf } from './offers.mjs';
 import { checkQuery } from './querycheck.mjs';
 import { funnelAdd, recordYield } from './routed.mjs';
 import { activeOf, labelOf } from './queryset.mjs';
-import { hnQuery, keywords } from './queries.mjs';
+import { hnQuery } from './queries.mjs';
 
 // Hacker News comments and stories, free, through the HN Search API only (never news.ycombinator.com, which is only shown to the
 // person and opened by them). One keyword search per phrase, newest first, only items newer than the last read.
@@ -59,26 +59,8 @@ async function getJson(url, fetchImpl) {
   return res.json();
 }
 
-const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9']+/g, ' ').trim();
-const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
-const hasKeyword = (words, kw) => {
-  const s = stem(kw);
-  return words.some((w) => w === kw || stem(w) === s);
-};
-// Keep Ask HN and Show HN stories, comments under Ask HN / Show HN, and comments matching all
-// of the phrase's key words anywhere in the text (not only literally adjacent). Review judges buyer intent.
-export function keepHit(h, phrase) {
-  const tags = h._tags || [];
-  if (tags.includes('story')) return tags.includes('ask_hn') || tags.includes('show_hn') || /^(?:ask|show)\s+hn\b/i.test(String(h.title || ''));
-  const title = String(h.story_title || '');
-  if (/^(?:ask|show)\s+hn\b/i.test(title)) return true;
-  const ks = keywords(phrase, 3);
-  if (!ks.length) return false;
-  const words = norm(strip(h.comment_text || '')).split(/\s+/).filter(Boolean);
-  return ks.every((k) => hasKeyword(words, k));
-}
-
-// phrase -> posts. Two searches: Ask HN / Show HN stories, and comments. `sinceTs` is unix seconds.
+// phrase -> posts. Two searches: Ask HN / Show HN stories, and comments, capped at 50 hits each.
+// Algolia already matched the query words, so every non-empty hit goes straight to review (with the thread title as context on comments).
 export async function searchHn({ fetch, phrase, query = null, sinceTs = 0, hits = 50 }) {
   const filter = sinceTs > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${Math.floor(sinceTs)}`)}` : '';
   const q = encodeURIComponent(query || hnQuery(phrase));
@@ -86,11 +68,20 @@ export async function searchHn({ fetch, phrase, query = null, sinceTs = 0, hits 
   for (const tag of ['(ask_hn,show_hn)', 'comment']) {
     const r = await getJson(`${ALGOLIA}/search_by_date?query=${q}&tags=${tag}&hitsPerPage=${hits}${filter}`, fetch);
     for (const h of r.hits || []) {
-      if (!keepHit({ ...h, _tags: h._tags || (tag === 'comment' ? ['comment'] : ['story', 'ask_hn']) }, query || phrase)) continue;
+      const title = strip(h.title || '');
+      const storyTitle = strip(h.story_title || '');
       const body = strip(h.comment_text || h.story_text || '');
-      const text = [strip(h.title || ''), body].filter(Boolean).join('\n');
+      const text = [title, body].filter(Boolean).join('\n');
       if (!text || !h.objectID) continue;
-      posts.push({ url: itemUrl(h.objectID), author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: text.slice(0, 1000), links: h.url ? [h.url] : [], source: 'hn' });
+      posts.push({
+        url: itemUrl(h.objectID),
+        author: h.author || '',
+        postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null,
+        text: text.slice(0, 1000),
+        links: h.url ? [h.url] : [],
+        source: 'hn',
+        ...(storyTitle && !title ? { threadContext: storyTitle } : {}),
+      });
     }
   }
   return posts;

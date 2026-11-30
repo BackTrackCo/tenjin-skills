@@ -25,16 +25,18 @@ test('Hacker News is read free through the search API only: one search per phras
   assert.match(ff.calls[1], /tags=comment/);
   assert.match(ff.calls[0], /query=agent%20pay%20apis&/, 'key words, no quotes');
   assert.match(ff.calls[0], /created_at_i%3E/);
-  assert.equal(r.added, 4, 'Ask HN story, Show HN story, Ask HN comment, and keyword-matching comment reach review; loose partial match and empty item drop');
+  assert.equal(r.added, 5, 'every non-empty Algolia hit reaches review; only the empty comment drops');
   const s = store.loadState();
-  assert.ok(s.leads['https://news.ycombinator.com/item?id=41000001']);
-  assert.ok(s.leads['https://news.ycombinator.com/item?id=41000004']);
-  assert.ok(s.leads['https://news.ycombinator.com/item?id=41000005']);
-  for (const id of ['41000003', '41000006']) assert.equal(s.leads[`https://news.ycombinator.com/item?id=${id}`], undefined, id);
+  for (const id of ['41000001', '41000002', '41000003', '41000004', '41000005']) {
+    assert.ok(s.leads[`https://news.ycombinator.com/item?id=${id}`], id);
+  }
+  assert.equal(s.leads['https://news.ycombinator.com/item?id=41000006'], undefined, 'empty comment drops');
+  assert.equal(s.leads['https://news.ycombinator.com/item?id=41000001'].threadContext, 'Ask HN: How do agents pay for APIs?');
+  assert.equal(s.leads['https://news.ycombinator.com/item?id=41000003'].threadContext, 'Some kernel release notes');
   assert.match(s.leads['https://news.ycombinator.com/item?id=41000001'].text, /I'm looking for a way/);
   assert.equal(s.leads['https://news.ycombinator.com/item?id=41000002'].source, 'hn');
   assert.ok(s.ids['hn:hn_user_a']);
-  assert.equal(s.phraseYield['agent pay for APIs'].hn, 4);
+  assert.equal(s.phraseYield['agent pay for APIs'].hn, 5);
   assert.ok(ff.calls.every((c) => c.startsWith('https://hn.algolia.com/')));
   // the second read starts after the last one
   await hn.runHn({ fetch: ff, profile, overlay, now: NOW + 3600000, gapMs: 0 });
@@ -120,7 +122,7 @@ test('the search step: free sources in code, the routed round only with Tenjin r
   const ff = fakeFetch({ 'https://hn.algolia.com/api/v1/search_by_date': fixture('hn-search.json') });
   assert.equal(search.searchDue(store.loadState(), profile, NOW), true);
   const out = await search.searchStep({ profile, overlay, fetchImpl: ff, now: NOW, sleep: async () => {} });
-  assert.equal(out.hn.added, 4);
+  assert.equal(out.hn.added, 5);
   assert.equal(out.routed, undefined, 'no routed round without Tenjin');
   const s = store.loadState();
   assert.equal(s.search.modelDue, true);

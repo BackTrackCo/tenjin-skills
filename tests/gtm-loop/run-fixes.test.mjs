@@ -250,14 +250,25 @@ test('SKILL.md: every review batch is started in one message as parallel calls, 
   assert.match(setup, /one message/);
 });
 
-test('Hacker News keeps Ask HN / Show HN stories, comments under them, and comments matching the phrase keywords anywhere in text', () => {
-  const k = (h) => hn.keepHit(h, 'how did you get your first users');
-  assert.equal(k({ _tags: ['story', 'ask_hn'], title: 'Ask HN: first users?' }), true);
-  assert.equal(k({ _tags: ['story', 'show_hn'], title: 'Show HN: my agent tool' }), true, 'Show HN stories reach review');
-  assert.equal(k({ _tags: ['story'], title: 'Random news link' }), false, 'bare link story outside Ask/Show HN');
-  assert.equal(k({ _tags: ['comment'], story_title: 'Ask HN: Who is hiring?', comment_text: 'x' }), true);
-  assert.equal(k({ _tags: ['comment'], story_title: 'Show HN: Coding agent', comment_text: 'pain with API keys' }), true);
-  assert.equal(k({ _tags: ['comment'], story_title: 'A blog post', comment_text: 'Our first users came from a forum.' }), true, 'key words together');
-  assert.equal(hn.keepHit({ _tags: ['comment'], story_title: 'Claude Code thread', comment_text: 'Our sales agent looks for an anthropic api key before falling back.' }, 'agent API keys'), true, 'non-adjacent keyword match with singular/plural stem');
-  assert.equal(k({ _tags: ['comment'], story_title: 'Tell HN: something', comment_text: 'unrelated' }), false);
+test('Hacker News search sends every non-empty Algolia hit to review with threadContext on comments and no keyword re-check', async () => {
+  assert.equal(hn.keepHit, undefined, 'keyword re-check is deleted');
+  const calls = [];
+  const fetch = async (url) => {
+    calls.push(url);
+    const hits = url.includes('tags=comment')
+      ? [
+          { objectID: '101', _tags: ['comment'], author: 'alice', story_title: 'Show HN: Coding agent', comment_text: 'We keep hitting key sprawl across tools.', created_at_i: 1795596000 },
+          { objectID: '102', _tags: ['comment'], author: 'bob', story_title: 'Tell HN: something', comment_text: 'unrelated comment that review should judge', created_at_i: 1795596001 },
+        ]
+      : [{ objectID: '103', _tags: ['story', 'show_hn'], author: 'carol', title: 'Show HN: my agent tool', story_text: 'Built a tool for agent keys.', created_at_i: 1795596002 }];
+    return { ok: true, status: 200, json: async () => ({ hits }) };
+  };
+  const posts = await hn.searchHn({ fetch, phrase: 'agent API keys' });
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /tags=\(ask_hn,show_hn\).*hitsPerPage=50/);
+  assert.match(calls[1], /tags=comment.*hitsPerPage=50/);
+  assert.equal(posts.length, 3, 'every non-empty story and comment reaches review');
+  assert.equal(posts.find((p) => p.url.endsWith('101')).threadContext, 'Show HN: Coding agent');
+  assert.equal(posts.find((p) => p.url.endsWith('102')).threadContext, 'Tell HN: something');
+  assert.equal(posts.find((p) => p.url.endsWith('103')).threadContext, undefined);
 });
