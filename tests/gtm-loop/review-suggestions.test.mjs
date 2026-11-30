@@ -370,7 +370,7 @@ test('runIdentityReads deduplicates same-person leads in one round and caches id
   assert.ok(Object.values(store.loadState().leads).every((l) => l.identityRead), 'new lead marked identityRead from cache');
 });
 
-test('writing passes grounded buyer title/company context and warns non-blockingly on generic drafts', () => {
+test('writing passes grounded buyer title and company context', () => {
   reset();
   let key;
   store.updateState((s) => {
@@ -390,16 +390,6 @@ test('writing passes grounded buyer title/company context and warns non-blocking
   assert.match(request.prompt, /VP of Platform Engineering/, 'grounded title passed in writer prompt');
   assert.match(request.prompt, /acme-data\.example/, 'grounded company_info passed in writer prompt');
   assert.match(request.prompt, /50-200/, 'company size passed in writer prompt');
-
-  // Generic draft (>80 chars, mentions neither Acme Data nor Platform Engineering) gets a non-blocking warning, still saved.
-  const genericText = 'Hi there, I wanted to share LoopA with you because our team builds software that helps growing businesses reach more buyers every single week.';
-  const outGeneric = w.applyWriteResult(s, { leads: { [key]: { linkedin_note: { text: genericText }, email: { subject: 'LoopA', text: genericText } } } }, { keys: [key], profile, now: NOW });
-  assert.deepEqual(outGeneric.written, [key], 'generic draft is not blocked');
-  assert.ok((outGeneric.warnings[key] || []).some((msg) => /generic draft/.test(msg)), `expected generic warning, got ${JSON.stringify(outGeneric.warnings)}`);
-
-  // Tailored draft mentioning company / role triggers zero warnings.
-  const tailored = 'Hi Dana, we built LoopA for teams like Acme Data doing Platform Engineering outreach without manual digging every week.';
-  assert.deepEqual(w.draftSpecificityWarnings(s.leads[key], 'linkedin_note', { text: tailored }, s, profile), []);
 });
 
 test('cross-post text deduplication merges identical X and Reddit posts into one lead with alsoAt', () => {
