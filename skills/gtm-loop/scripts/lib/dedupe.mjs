@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { graph } from './graph.mjs';
 import { platformOf, tweetIdOf, linkedinSlugOf, handleOfXUrl } from './platforms.mjs';
 import { emailsIn, domainOfEmail, postFacts } from './postinfo.mjs';
-import { linkOnly, isNonPersonWebPage, subredditOf } from './queries.mjs';
+import { linkOnly, subredditOf } from './queries.mjs';
 import { bump } from './store.mjs';
 
 const TRACKING = /^(utm_.*|ref|ref_src|ref_url|source|src|gclid|fbclid|mc_.*|s|t|share|context|rcm|trk|trackingId|lipi|utm)$/i;
@@ -237,10 +237,9 @@ export function addPosts(state, posts, { profile = {}, overlay = { rules: [] }, 
     }
     const drop = (reason) => dropped.push({ url: post.url, source: post.source || null, snippet: String(post.text || '').replace(/\s+/g, ' ').trim().slice(0, 100), reason });
     if (ids.some((i) => mine.includes(i))) { drop('own_post'); continue; }
-    // Factual filters only before review: link-only posts, non-person utility pages (pricing/docs/changelog),
-    // and Reddit posts outside the offer's configured subreddits. Buyer intent is judged by Haiku review.
+    // Factual filters only before review: link-only posts and Reddit posts outside the offer's subreddits. What a post or page
+    // means (a buyer, a person, on topic) is judged by review.
     if (kind === 'post' && linkOnly(post.text)) { drop('link_only'); continue; }
-    if (kind === 'post' && post.source === 'web' && isNonPersonWebPage(post.url)) { drop('non_person_page'); continue; }
     if (kind === 'post' && post.source === 'reddit' && subreddits !== null && !subreddits.includes(String(post.subreddit || subredditOf(post.url) || '').toLowerCase())) { drop('outside_subreddits'); continue; }
     const text = String(post.text || '').slice(0, POST_TEXT);
     const textFp = textFingerprint(text);

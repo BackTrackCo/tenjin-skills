@@ -237,7 +237,7 @@ test('the report shows the funnel per source and a Queries section; where no que
   assert.match(text, /Last round, x: 1 search, 2 returned, dropped: duplicate 2; 0 sent to review, 0 kept\./);
 });
 
-test('the funnel counts every factual filter by source: link-only, non-person page, outside the list, too old', async () => {
+test('the funnel counts every factual filter by source: link-only, outside the list, too old; a pricing page goes to review', async () => {
   store.updateState((s) => Object.assign(s, store.emptyState()));
   const w = fixture('router/web-research.json');
   const result = { results: [
@@ -251,7 +251,7 @@ test('the funnel counts every factual filter by source: link-only, non-person pa
   const f = fake({ answers: [specAnswer(w.host), runAnswer(w.host, result)] });
   await routed.runPostRound({ profile: p, overlay: { rules: [] }, client: client(f), now: NOW });
   const web = store.loadState().funnel.sources.web;
-  assert.deepEqual([web.returned, web.non_person_page, web.too_old, web.link_only, web.toReview], [4, 1, 1, 1, 1]);
+  assert.deepEqual([web.returned, web.too_old, web.link_only, web.toReview], [4, 1, 1, 2]);
 });
 
 test('G search route --need runs that one search only, whatever it was held for, and leaves the round\'s schedule alone', async () => {
