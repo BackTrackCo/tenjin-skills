@@ -34,7 +34,7 @@ test('the start: the resume is a plain question, then one call with four questio
   assert.deepEqual(p.questions[3].options.map((o) => o.label), ['Employer\'s site (Recommended)', 'A job site, I apply', 'Ask me each job']);
   assert.match(q.autoModeQuestion().questions[0].options[0].description, /the answer is drafted and that job waits for your yes/);
   assert.deepEqual(q.autoModeQuestion().questions[0].options.map((o) => o.label), ['Auto apply, approve new answers', 'Fully auto apply']);
-  assert.match(p.questions[1].options[0].description, /runs in code at the router's price, with no Claude usage for the searches/);
+  assert.match(p.questions[1].options[0].description, /your session plans it and short helper runs do it, which uses some Claude usage, plus the router's price for each paid search/);
 });
 
 test('the other questions go through the same tool: resume choice, Tenjin ask, EEO, optional writing, facts, the yes', () => {
@@ -80,6 +80,7 @@ test('the frequency sets when search_due comes up', () => {
   const at = (h) => new Date(NOW - h * H).toISOString();
   const due = (freq, hoursAgo) => {
     const s = store.emptyState();
+    s.held.push({ reason: 'tenjin_missing', detail: 'missing' }); // the free search is the one that follows the frequency
     s.routed.lastSearchAt = at(hoursAgo);
     return work.buildWorkList(s, empty, NOW, { ...profile, frequency: freq, sweepHour: 0 }).items.some((i) => i.reason === 'search_due');
   };

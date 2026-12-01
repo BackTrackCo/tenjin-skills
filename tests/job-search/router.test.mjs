@@ -18,7 +18,7 @@ const run = (name, key = 'step2') => ({ ...FX[name][key].envelope, result: JSON.
 const J = { spec: spec('job-postings'), fulfilled: run('job-postings') };
 // A repair request one test writes must not hold the next test's need.
 beforeEach(() => store.updateState((s) => { s.repairs = { seq: 0, requests: {}, replays: {} }; }));
-const need = { kind: 'job_postings', text: FX['job-postings'].step1.query, fields: { role: 'software engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null, variant: null, round: 0 } };
+const need = { kind: 'job_postings', tool: 'openwebninja-jsearch', text: null, fields: { query: 'software engineer jobs in new york city', remote: false, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null } };
 
 // A `tenjin` on PATH that is the fake MCP server. Nothing here calls the real Tenjin.
 function fake(script) {
@@ -33,18 +33,16 @@ function fake(script) {
 }
 const client = (f, timeouts) => new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 500, ...timeouts } });
 
-test('the need goes as {query} from text, then {id, input}; a fulfilled envelope becomes an ingest file with the result saved', async () => {
+test('a row goes by catalog tool id, then {id, input}; a fulfilled envelope becomes an ingest file with the result saved', async () => {
   const f = fake({ answers: [J.spec, J.fulfilled] });
   const [r] = await router.runRound([need], { client: client(f) });
   assert.equal(r.ok, true);
   assert.equal(r.cost, 'provider price 0.003 USD');
   const calls = f.log().filter((l) => l.call).map((l) => l.call);
-  assert.deepEqual(Object.keys(calls[0]), ['query']);
-  assert.equal(calls[0].query, 'job postings for software engineer roles in New York City, posted in the last 3 days');
-  assert.doesNotMatch(calls[0].query, /openwebninja|jsearch/i, 'the need names no seller');
+  assert.deepEqual(calls[0], { tool: 'openwebninja-jsearch' }, 'the free spec by tool id: no {query}, no routing decision');
   assert.deepEqual(Object.keys(calls[1]).sort(), ['id', 'input']);
   assert.equal(calls[1].id, J.spec.id, 'the offer id is read from the top level of the spec answer');
-  assert.deepEqual(calls[1].input, FX['job-postings'].step2.input, 'the mapper makes the input the recorded run used');
+  assert.deepEqual(calls[1].input, { ...FX['job-postings'].step2.input, num_pages: 3 }, 'the mapper makes the input the recorded run used, with three pages for the same price');
   assert.equal(r.ingest.need, 'job_postings');
   assert.equal(r.ingest.status, 'fulfilled');
   assert.ok(fs.existsSync(r.ingest.fullResultPath), 'result saved to a file and passed as fullResultPath');
@@ -88,7 +86,7 @@ test('only fulfilled delivers: every other status holds that search with its rea
 
 test('an offer id only at the top level counts: a spec with offers[] or offer.id is not read, and a spec with no known supplier host, or an envelope from another supplier, holds only that search', async () => {
   const unknown = fake({ answers: [{ status: 'spec', id: 'o', nextStep: 'Request: GET https://someone-else.test/x' }] });
-  const [a] = await router.runRound([need], { client: client(unknown) });
+  const [a] = await router.runRound([{ kind: 'careers_page', text: 'find the careers page of Acme', fields: { jobKey: 'k', website: 'acme.test', company: 'Acme' }, query: null }], { client: client(unknown) });
   assert.equal(a.status, 'no_input');
   assert.match(a.reason, /Nothing was paid\./);
   const mismatch = fake({ answers: [J.spec, { ...J.fulfilled, supplier: 'another.example.test' }] });

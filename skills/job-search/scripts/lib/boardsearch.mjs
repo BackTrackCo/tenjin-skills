@@ -401,7 +401,7 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
 // Writes one batch of a box sweep. It stores jobs and notes boards; it never closes or removes a job, and it leaves profile.watch, the
 // watched sources and the sweep clock alone.
 export function persistBox(state, part) {
-  const added = mergeJobs(state, part.jobs.map((j) => ({ ...j, foundBy: 'sweep' })), part.at);
+  const added = mergeJobs(state, part.jobs.map((j) => ({ ...j, foundBy: part.foundBy || 'sweep' })), part.at);
   const list = boardsOf(state);
   for (const { b, ok } of part.entries) {
     const have = list.find((x) => boardId(x) === boardId(b));

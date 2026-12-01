@@ -18,8 +18,8 @@ const empty = { rules: [], lessons: [] };
 const GH = 'https://boards-api.greenhouse.io/v1/boards';
 const ghBoard = (name, jobs) => ({ jobs: jobs.map((j) => ({ id: j.id, title: j.title, company_name: name, location: { name: j.loc || 'Berlin, Germany' }, first_published: j.at || '2026-11-15T00:00:00Z', content: '' })) });
 const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState()); });
-const prof = { places: ['Berlin'], search: { role: 'software engineer', place: 'Berlin', variants: ['backend engineer', 'platform engineer'] } };
-const webDoc = (results, round = 0) => ({ need: 'web_search', query: { role: 'software engineer', place: 'Berlin', remote: false, since: null, variant: null, round }, status: 'fulfilled', results });
+const prof = { places: ['Berlin'], search: { role: 'software engineer', place: 'Berlin' } };
+const webDoc = (results) => ({ need: 'web_search', query: { role: 'software engineer', place: 'Berlin', remote: false, since: null }, status: 'fulfilled', results });
 const run = (obj, f, profile = prof) => ing.ingest({ obj, state: store.loadState(), profile, overlay: empty, fetch: f, now: NOW });
 
 // ---- 1. free web searches ------------------------------------------------
@@ -67,7 +67,7 @@ test('web search: an X result is stored as a post for review, never fetched or o
 
 test('web search: the schema is checked, and nothing is guessed', async () => {
   reset();
-  assert.match((await run(webDoc([{ url: 'https://www.linkedin.com/jobs/view/1' }]), fakeFetch({}))).held[0], /needs title and company/);
+  assert.match((await run(webDoc([{ url: 'https://www.linkedin.com/jobs/view/1' }]), fakeFetch({}))).held[0], /needs a title and company, or the text the search found/);
   assert.match((await run(webDoc([]), fakeFetch({}))).held[0], /the list is empty/);
   assert.match((await run({ ...webDoc([{ url: 'x' }]) }, fakeFetch({}))).held[0], /url is required/);
   assert.match((await run({ ...webDoc([{ url: 'https://x.com/a/1' }]), status: 'failed' }, fakeFetch({}))).held[0], /not a delivered result/);
@@ -96,49 +96,6 @@ test('every need, the free web search included, is delivered only with the one w
   assert.equal((await run({ ...jp, status: 'fulfilled' }, f)).added, 1);
   reset();
   assert.match((await run({ ...webDoc([]), status: 'fulfilled' }, f)).held[0], /the list is empty/);
-});
-
-// ---- 2. search rounds -----------------------------------------------------
-test('rounds: a round that adds a new job moves to the next variant; an empty round or the end of the variants stops', async () => {
-  reset();
-  const profile = prof;
-  store.updateState((s) => { s.routed.lastSearchAt = null; });
-  const item = () => work.buildWorkList(store.loadState(), empty, NOW, profile).items.find((i) => i.reason === 'search_due');
-  assert.deepEqual([item().query.round, item().query.variant], [0, null]);
-  const f = fakeFetch({ [`${GH}/acme/`]: ghBoard('Acme', [{ id: 1, title: 'Software Engineer' }, { id: 2, title: 'Backend Engineer' }]) });
-  await run(webDoc([{ url: 'https://boards.greenhouse.io/acme/jobs/1' }], 0), f);
-  assert.equal(store.loadState().search.session.roundAdded, 1);
-  let r = store.updateState((s) => work.advanceSearch(s, profile));
-  assert.deepEqual(r, { done: false, round: 1, variant: 'backend engineer' });
-  store.updateState((s) => { s.routed.lastSearchAt = new Date(NOW).toISOString(); });
-  assert.deepEqual([item().query.round, item().query.variant], [1, 'backend engineer'], 'the next round shows in the work-list');
-  await run(webDoc([{ url: 'https://boards.greenhouse.io/acme/jobs/2' }], 1), f);
-  r = store.updateState((s) => work.advanceSearch(s, profile));
-  assert.deepEqual(r, { done: false, round: 2, variant: 'platform engineer' });
-  await run(webDoc([{ url: 'https://boards.greenhouse.io/acme/jobs/1' }], 2), f); // nothing new: a duplicate
-  r = store.updateState((s) => work.advanceSearch(s, profile));
-  assert.equal(r.done, true);
-  assert.match(r.reason, /no new job/);
-  assert.equal(item(), undefined, 'the work-list shows no round after the search ends');
-});
-
-test('rounds: the variants running out stops the search, and a new day starts again at round 0', async () => {
-  reset();
-  const profile = { ...prof, search: { ...prof.search, variants: ['backend engineer'] } };
-  store.updateState((s) => { s.search.session = { startedAt: 'x', round: 1, roundAdded: 3, finished: false }; });
-  assert.match(store.updateState((s) => work.advanceSearch(s, profile)).reason, /variants ran out/);
-  assert.equal(work.advanceSearch(store.loadState(), profile).done, true, 'nothing to advance once finished');
-  store.updateState((s) => { s.routed.lastSearchAt = new Date(NOW - 27 * 3600000).toISOString(); });
-  assert.equal(work.buildWorkList(store.loadState(), empty, NOW, profile).items.find((i) => i.reason === 'search_due').query.round, 0);
-  const f = fakeFetch({ [`${GH}/acme/`]: ghBoard('Acme', [{ id: 1, title: 'Software Engineer' }]) });
-  await run(webDoc([{ url: 'https://boards.greenhouse.io/acme/jobs/1' }], 0), f);
-  assert.deepEqual([store.loadState().search.session.round, store.loadState().search.session.finished], [0, false], 'a new session');
-});
-
-test('rounds: the CLI answers search next', () => {
-  reset();
-  runJobs(home, ['profile', 'set', JSON.stringify(prof)]);
-  assert.equal(runJobs(home, ['search', 'next']).json.done, true);
 });
 
 // ---- 4 and 5. old postings, and open state --------------------------------

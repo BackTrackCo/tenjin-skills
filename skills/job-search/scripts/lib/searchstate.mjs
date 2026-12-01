@@ -1,0 +1,121 @@
+import { graph } from './graph.mjs';
+import { noteOf } from './prefs.mjs';
+import { periodLimit } from './apply.mjs';
+import { frequencyOf, periodStart } from './schedule.mjs';
+import { searchCostCents } from './prices.mjs';
+import { sweepLimit } from './boardsearch.mjs';
+
+// The search state and its plain counts. The parent session plans each search round and sizes it from what the round needs; nothing
+// here plans, repeats or caps a search. Code counts, the model decides. The state lives in `state.search`:
+//   history: [{id, kind, input, at, found, new, ...}]  one entry for each search that ran (an information list, never replayed)
+//   seq: the last number of a search id
+// A job records the search that found it (`foundBy`: a search id such as `s4`, or a free source: `sweep`, `hn`, `yc`).
+export const searchOf = (state) => {
+  const se = (state.search ||= {});
+  se.boards ||= [];
+  se.history ||= [];
+  se.seq ||= 0;
+  return se;
+};
+export const KINDS = ['sweep', 'boards', 'hn', 'yc', 'paid', 'web'];
+const live = (j) => !['skipped', 'closed'].includes(j.status);
+const WAITING = ['reviewed', 'shortlisted', 'prepared', 'apply_ready'];
+
+// Starts the entry of a search and returns its id. `found` and `new` are filled when the search ends (`finishSearch`).
+export function startSearch(state, { kind, input, now = Date.now(), ...extra }) {
+  if (!KINDS.includes(kind)) throw new Error(`a search kind is one of ${KINDS.join(', ')}`);
+  const se = searchOf(state);
+  const id = `s${++se.seq}`;
+  se.history.push({ id, kind, input, at: new Date(now).toISOString(), found: 0, new: 0, ...extra });
+  return id;
+}
+export function finishSearch(state, id, patch) {
+  const e = searchOf(state).history.find((x) => x.id === id);
+  if (e) Object.assign(e, patch);
+  return e || null;
+}
+
+// What a search found, counted from the jobs that carry its id. Counts only: the check decides fit and possible.
+export const countsBy = (state, by, match = (j) => j.foundBy === by) => {
+  const n = { fit: 0, possible: 0, waiting: 0 };
+  for (const j of Object.values(state.jobs)) {
+    if (!match(j) || !live(j)) continue;
+    if (j.mark === 'fit') n.fit++;
+    else if (j.mark === 'possible') n.possible++;
+    if (j.status === 'new' && !(j.reviewedHash && j.reviewedHash === j.hash)) n.waiting++;
+  }
+  return n;
+};
+
+// The fit jobs that wait for the person (checked, and not yet applied to).
+export const fitWaiting = (state) => Object.values(state.jobs).filter((j) => live(j) && j.mark === 'fit' && WAITING.includes(j.status)).length;
+// What waits for the check: new jobs that were not checked at their last text, and the posts of the post review.
+export const awaitingCheck = (state) => Object.values(state.jobs).filter((j) => j.status === 'new' && !j.parked && !j.left && !(j.reviewedHash && j.reviewedHash === j.hash)).length + (state.posts || []).filter((p) => p.status === 'new').length;
+
+// The size of the search when the person set no number: the size of the setup question's recommended answer, 50 in the first
+// period and then 10 a day (graph.json `search.recommended`), scaled to the search frequency as the person's own number is.
+// The first period is the one with no search before it. It is a size for the search, never a cap on what is prepared or applied to.
+export function recommendedNumber(state, profile, now) {
+  const rec = graph().search.recommended;
+  const start = periodStart(now, frequencyOf(profile));
+  const first = !searchOf(state).history.some((h) => Date.parse(h.at) < start);
+  if (first) return rec.first;
+  const freq = frequencyOf(profile);
+  if (freq === 'weekly') return rec.perDay * 7;
+  if (freq === 'twice_daily') return new Date(now).getHours() < 12 ? Math.ceil(rec.perDay / 2) : Math.floor(rec.perDay / 2);
+  return rec.perDay;
+}
+
+// The need of a round: the person's number for the period (or the recommended size when there is none), less the fit jobs that wait.
+export function needOf(state, profile, overlay, now) {
+  const set = periodLimit(overlay, { profile, now });
+  const number = set === null || set === undefined ? recommendedNumber(state, profile, now) : set;
+  const waiting = fitWaiting(state);
+  return { number, sizeFrom: set === null || set === undefined ? 'recommended' : 'number', fitWaiting: waiting, need: Math.max(0, number - waiting) };
+}
+
+// What the parent reads to plan one round.
+export function searchFacts(state, profile, overlay, now) {
+  const se = searchOf(state);
+  const freq = frequencyOf(profile);
+  const start = periodStart(now, freq);
+  const jobs = Object.values(state.jobs);
+  const s = profile.search || {};
+  const need = needOf(state, profile, overlay, now);
+  const entries = se.history.map((h) => ({ ...h, ...countsBy(state, h.id) }));
+  const tools = graph().rows.tools;
+  const recent = entries.filter((h) => now - Date.parse(h.at) <= 30 * 86400000);
+  const sources = (by) => ({ ...countsBy(state, by), found: jobs.filter((j) => j.foundBy === by).length });
+  return {
+    note: noteOf(),
+    person: { role: s.role || null, roleWords: s.roleWords || [], places: profile.places || (s.place ? [s.place] : []), remote: s.remote === true, freelance: profile.freelance || 'off' },
+    need: { ...need, period: { start: new Date(start).toISOString(), frequency: freq }, rule: 'the number for the period (or the recommended size when the person set none), less the fit jobs that wait' },
+    counts: { jobsSeen: jobs.length, fit: jobs.filter((j) => live(j) && j.mark === 'fit').length, possible: jobs.filter((j) => live(j) && j.mark === 'possible').length, awaitingCheck: awaitingCheck(state), withFinderNumber: jobs.filter((j) => live(j) && j.status === 'new' && j.finder).length },
+    paid: { tools: Object.entries(tools).map(([id, t]) => ({ id, kind: t.kind, ...(id === 'exa-search' ? { host: `a host name, a list, or "boards" for ${graph().rows.boardHosts.length} board hosts` } : {}) })), spentThisPeriod: { searches: entries.filter((h) => h.paid && Date.parse(h.at) >= start).length, cents: searchCostCents(entries.filter((h) => Date.parse(h.at) >= start)) } },
+    free: { boards: se.boards.length, sweepLimit: sweepLimit(), hn: { off: profile.hn === false ? 'Hacker News is off for this person' : undefined, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }, yc: { lastAt: (state.yc || {}).lastAt || null } },
+    sources: { watched: sources('sweep'), hn: sources('hn'), yc: sources('yc') },
+    harness: graph().search.harness,
+    history: recent,
+  };
+}
+
+// The finder's number: a subagent that finds a job gives it a fit number from 0 to 100 and a reason. It sorts the list for the check and
+// never sets the check's mark or score (`mark`, `fit`), and unattended apply never reads it.
+const WHY_MAX = 200;
+export function markFinder(state, list, now = Date.now()) {
+  const refused = [];
+  let stored = 0;
+  for (const [i, m] of list.entries()) {
+    const at = `[${i}]`;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) { refused.push({ at, why: 'an entry is {key, fit, why}' }); continue; }
+    const extra = Object.keys(m).filter((k) => !['key', 'fit', 'why'].includes(k));
+    if (extra.length) { refused.push({ at, key: m.key, why: `${extra.join(', ')} is not a field (the fields are key, fit, why)` }); continue; }
+    const job = typeof m.key === 'string' ? state.jobs[m.key] : null;
+    if (!job) { refused.push({ at, key: m.key, why: 'no job has this key' }); continue; }
+    if (!Number.isInteger(m.fit) || m.fit < 0 || m.fit > 100) { refused.push({ at, key: m.key, why: 'fit is a whole number from 0 to 100' }); continue; }
+    if (typeof m.why !== 'string' || !m.why.trim() || m.why.trim().length > WHY_MAX) { refused.push({ at, key: m.key, why: `why is one short line (at most ${WHY_MAX} characters)` }); continue; }
+    job.finder = { fit: m.fit, why: m.why.trim(), at: new Date(now).toISOString() };
+    stored++;
+  }
+  return { stored, refused };
+}

@@ -46,53 +46,45 @@ const sp = (name) => ({ ...FX[name].step1.json, __text: FX[name].step1.text });
 const noPosting = (i, over = {}) => mkJob({ key: `https://www.example-jobs.test/view/${i}`, status: 'reviewed', employerPosting: null, openConfirmed: false, unresolved: 'no_board', company: `Co${i}`, title: `Engineer ${i}`, employerWebsite: `co${i}.test`, v: 1, ...over });
 
 // ---- item 2: per need, no all-or-nothing --------------------------------------------------
-test('routed needs run one by one: a need with an unknown supplier becomes one Haiku item, the others still run', async () => {
+test('routed needs run one by one: a need with an unknown supplier becomes one Haiku item', async () => {
   reset();
   const J = FX['job-postings'];
   const unknown = { ...J.step1.json, __text: 'Request: GET https://unknown-seller.example/search\n' };
   const f = fake({ answers: [unknown, sp('exa-search'), { ...FX['exa-search'].step2.envelope, result: JSON.stringify(FX['exa-search'].step2.envelope.result) }] });
   const prof = { places: ['New York'], includeOld: true, search: { role: 'software engineer', place: 'New York City' } };
+  const nj = noPosting(1);
+  reset([nj]);
   const log = await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client: client(f), now: NOW });
-  assert.ok(log.some((l) => l.need === 'web_search' && l.ok), 'the covered need ran');
-  assert.ok(log.some((l) => l.need === 'job_postings' && l.status === 'model'), 'the uncovered need is left for the model');
+  assert.ok(log.some((l) => l.need === 'careers_page' && l.status === 'model'), 'the uncovered need is left for the model');
   const s = store.loadState();
-  assert.equal(s.held.filter((h) => h.detail.includes('job_postings')).length, 1, 'the report names the held unknown seller');
-  assert.match(s.held.find((h) => h.detail.includes('job_postings')).detail, /no_input/);
-  assert.equal(f.log().filter((l) => l.call).length, 3, 'no payment step for the unknown supplier');
+  assert.equal(s.held.filter((h) => h.detail.includes('careers_page')).length, 1, 'the report names the held unknown seller');
+  assert.match(s.held.find((h) => h.detail.includes('careers_page')).detail, /no_input/);
+  assert.equal(f.log().filter((l) => l.call).length, 1, 'no payment step for the unknown supplier');
   const wl = work.buildWorkList(s, empty, NOW, prof);
   const item = wl.items.find((i) => i.reason === 'need_due');
-  assert.equal(item.key, 'need:job_postings');
+  assert.equal(item.key, 'need:careers_page');
   assert.ok(!wl.items.some((i) => i.reason === 'web_search_due'), 'with Tenjin the web search is never a model item');
-  assert.ok(s.held.filter((h) => h.detail.startsWith('routed:web_search')).every((h) => /board .* unavailable/.test(h.detail)), 'the board search ran by tool id; only a board lookup may hold it');
-  assert.deepEqual(f.log().filter((l) => l.call).map((l) => l.call).filter((c) => c.tool), [{ tool: 'exa-search' }], 'the board search asks the catalog tool by id, never a {query}');
   // the item closes with its outcome command, and a left one comes back at the next period
-  assert.equal(runJobs(home, ['search', 'done', 'job_postings']).code, 0);
+  assert.equal(runJobs(home, ['search', 'done', 'careers_page']).code, 0);
   assert.equal(store.loadState().search.needPending.length, 0);
 });
 
 test('a need with no reader falls back to the model step when inputs do not fit, and reads directly via the generic reader when they do', async () => {
   reset();
   const J = FX['job-postings'];
-  const exa = [sp('exa-search'), { ...FX['exa-search'].step2.envelope, result: JSON.stringify(FX['exa-search'].step2.envelope.result) }];
+  const need = { kind: 'job_postings', text: 'job postings for software engineer roles in New York City', fields: { query: 'software engineer jobs in new york city' }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null } };
   const unknown = { ...J.step1.json, __text: 'Request: POST https://unknown-seller.example/search\nInputs:\n- searchPhrase (string, required); what to look for\n' };
-  const prof = { places: ['New York'], includeOld: true, search: { role: 'software engineer', place: 'New York City' } };
-  const f = fake({ answers: [unknown, ...exa] });
-  const log = await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client: client(f), now: NOW });
-  const x = log.find((l) => l.need === 'job_postings');
-  assert.deepEqual([x.status, x.fallbackReason], ['model', 'no_input'], 'the model step is left when an unseen seller requires an unknown input');
-  let s = store.loadState();
-  assert.equal(s.search.needPending.some((n) => n.kind === 'job_postings' && n.routerAnswered), true, 'the round still gets its result from the model step');
-  // When an unseen seller uses a known spec input name, the generic reader parses its answer (even with unfamiliar field names) and clears needPending.
+  const [x] = await router.runRound([need], { client: client(fake({ answers: [unknown] })) });
+  assert.deepEqual([x.status, x.noReader], ['no_input', true], 'the model step is left when an unseen seller requires an unknown input');
+  // When an unseen seller uses a known spec input name, the generic reader parses its answer (even with unfamiliar field names).
   const specGeneric = { ...J.step1.json, __text: 'Request: POST https://unknown-seller.example/search\nInputs:\n- query (string, required); search query\n' };
   const hits = { openings: [{ title: 'Software Engineer', company_name: 'Acme', apply_url: 'https://jobs.lever.co/acme/abc-1', weird_copy: 'We are hiring a software engineer in New York, apply by email.' }] };
-  const f2 = fake({ answers: [specGeneric, { status: 'fulfilled', supplier: 'unknown-seller.example', cost: ['provider price 0.005 USD'], result: JSON.stringify(hits) }, ...exa] });
+  const f2 = fake({ answers: [specGeneric, { status: 'fulfilled', supplier: 'unknown-seller.example', cost: ['provider price 0.005 USD'], result: JSON.stringify(hits) }] });
+  const [x2] = await router.runRound([need], { client: client(f2) });
+  assert.deepEqual([x2.ok, x2.status], [true, 'fulfilled'], JSON.stringify(x2));
   const lever = [{ id: 'abc-1', text: 'Software Engineer', categories: { location: 'New York', commitment: 'Full-time' }, createdAt: NOW, workplaceType: 'onsite' }];
-  const log2 = await routed.routedRounds({ profile: prof, fetch: fakeFetch({ 'https://api.lever.co/v0/postings/acme': lever }), client: client(f2), now: NOW + 86400000 });
-  const x2 = log2.find((l) => l.need === 'job_postings');
-  assert.deepEqual([x2.ok, x2.status], [true, 'fulfilled'], JSON.stringify(log2));
-  s = store.loadState();
-  assert.equal((s.search.needPending || []).some((n) => n.kind === 'job_postings'), false, 'generic read succeeded and cleared fallback');
-  assert.ok(Object.values(s.jobs).some((j) => j.title === 'Software Engineer' && j.company === 'Acme'), 'the unfamiliar names were read by the usual names');
+  await ing.ingest({ obj: x2.ingest, state: store.loadState(), profile: { places: ['New York'], includeOld: true, search: { role: 'software engineer', place: 'New York City' } }, overlay: empty, fetch: fakeFetch({ 'https://api.lever.co/v0/postings/acme': lever }), now: NOW });
+  assert.ok(Object.values(store.loadState().jobs).some((j) => j.title === 'Software Engineer' && j.company === 'Acme'), 'the unfamiliar names were read by the usual names');
 });
 
 // ---- items 3 and 4: one wake per round, the notify line -------------------------------------

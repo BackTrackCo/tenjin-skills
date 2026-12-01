@@ -59,7 +59,7 @@ export async function tick(ctx) {
       updateState((st) => { st.held = [...st.held.filter((h) => !String(h.detail).startsWith('yc:')), { reason: 'source_empty', detail: `yc: ${e.message}` }]; st.yc = { ...(st.yc || {}), lastAt: new Date(now).toISOString() }; });
     }
   }
-  // With Tenjin ready, the search rounds run in code, never inside an open unattended batch.
+  // With Tenjin ready, the careers lookups and the kept paid results run in code, never inside an open unattended batch.
   if (fetchImpl && profile.search && profile.search.role && (loadState().tenjin || {}).status === 'ready' && !unattendedBatchOpen()) {
     try {
       await routedRounds({ profile, fetch: fetchImpl, now, client: ctx.routerClient });

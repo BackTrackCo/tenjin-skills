@@ -82,7 +82,7 @@ export const ycDue = (state, profile, now) => Boolean(profile.search && profile.
 
 // One run. One request at a time with the fixed pace between them; a page that fails or changes
 // shape is skipped with one line, never retried; the time budget leaves the rest for the next run.
-export async function runYc({ fetch, profile, state = loadState(), sleep = sleepMs, clock = Date.now, budgetMs = DEFAULT_YC_BUDGET_MS, now = Date.now(), ingestImpl = null }) {
+export async function runYc({ fetch, profile, state = loadState(), sleep = sleepMs, clock = Date.now, budgetMs = DEFAULT_YC_BUDGET_MS, now = Date.now(), ingestImpl = null, foundBy = 'yc' }) {
   const lines = [];
   const started = clock();
   let requests = 0;
@@ -135,6 +135,7 @@ export async function runYc({ fetch, profile, state = loadState(), sleep = sleep
     for (const h of plan.held) skip(h.detail.replace(/^routed:job_postings/, 'yc'));
     plan.held = [];
     plan.need = 'yc';
+    plan.foundBy = foundBy;
     plan.noClock = true;
     const r = persistIngest(plan, now);
     updateState((s) => { s.routed = prev; }); // a YC read is not a routed search round

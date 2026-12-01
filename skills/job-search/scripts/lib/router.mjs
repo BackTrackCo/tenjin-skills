@@ -4,6 +4,7 @@ import path from 'node:path';
 import { findTenjin } from './tenjin.mjs';
 import { ensureDir, rootDir, stateDir } from './paths.mjs';
 import { SUPPLIERS, pickSupplier, pickTool } from './suppliers/index.mjs';
+import { graph } from './graph.mjs';
 import { kindOf, readResult, loopVars, specInput, fitsSpec, fillFromSpec } from './reader.mjs';
 
 // The one file that spawns `tenjin mcp`: a small JSON-RPC client over stdio, no dependency. Each need goes to the
@@ -280,6 +281,26 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
   if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`)) return again(client, need, save);
+  // A search that matched nothing is a run that found nothing, not a fault. Only for the search tools of graph.json (`rows.tools`): an answer
+  // of "unverified" whose list is present and empty (X), and the one answer that the live test saw for LinkedIn posts: provider status 404,
+  // the code provider_rejected_request and the "not found" text (a 404 with no charge). Any other answer is a fault.
+  const searchTool = need.tool && graph().rows.tools[need.tool];
+  const emptyAnswer = () => {
+    const rd = readResult(need.kind, { items: [], posts: [], results: [] }, need.fields); // the empty list in the shape that this need's caller reads
+    return { ok: true, status: 'fulfilled', cost: null, empty: true, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath: null, cost: null, ...rd.ingest } };
+  };
+  if (searchTool && env.status === 'unverified') {
+    try {
+      const res = typeof env.result === 'string' ? JSON.parse(env.result) : env.result;
+      const rd = readResult(need.kind, res, need.fields);
+      const list = rd.ok ? rd.ingest.results ?? rd.ingest.postings ?? rd.ingest.posts : undefined;
+      if (Array.isArray(list) && list.length === 0) env = { ...env, status: 'fulfilled' };
+    } catch {}
+  }
+  if (searchTool && searchTool.emptyOn404 === true && env.status !== 'fulfilled') {
+    const text = JSON.stringify(env);
+    if (/\b404\b/.test(text) && /provider_rejected_request/.test(text) && /not found/i.test(text)) return emptyAnswer();
+  }
   if (env.status !== 'fulfilled') return { ...H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env), unpaid: isUnpaid(env), ...(env.status === 'needs_approval' ? { needsApproval: true } : {}) };
   if (sup && !sup.any && String(env.supplier || '').toLowerCase() !== sup.host) return H(need, 'supplier_mismatch', 'the envelope names a different supplier than the spec');
   let result;
@@ -299,7 +320,7 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
     if (read.notFound) return H(need, 'not_found', `${need.kind} from ${seller}: ${read.reason}`);
     return H(need, 'parse_failure', `the answer of ${need.kind} from ${seller} could not be read: ${read.reason}`, env || undefined);
   }
-  return { ok: true, status: 'fulfilled', cost, ingest: { need: need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
+  return { ok: true, status: 'fulfilled', cost, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
 }
 
 // The provider's own "too many requests" answer: the call is sent one more time, with a fresh spec and offer (an offer pays once).
@@ -378,7 +399,7 @@ export function pruneResults(state = {}, now = Date.now(), { maxAgeDays = 14, di
   return { removed };
 }
 
-const SEARCH_KINDS = new Set(['job_postings', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
+const SEARCH_KINDS = new Set(['job_postings', 'job_posts_x', 'job_posts_linkedin', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
 export const isPaid404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\b404\b/.test(`${r.status} ${r.reason}`) || r.status === 'not_found'));
 
 // A whole round: serialized across sibling processes on the shared wallet channel, one process, needs one at a time, then shutdown.

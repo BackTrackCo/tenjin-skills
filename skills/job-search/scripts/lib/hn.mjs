@@ -58,7 +58,7 @@ const wordsKey = (words) => [...words].map((w) => w.toLowerCase()).sort().join('
 // Thread comments by word: one Algolia search for each word in the month's thread, newer than the last read, top-level comments only,
 // deduped. Only a comment that matches a word is kept, so the thread is never read whole and review reads only matches. Nothing is
 // fetched per comment. Whether the role and the place fit is still the check's call.
-async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind, keep = () => true }) {
+async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind, keep = () => true, foundBy = 'hn' }) {
   const thread = await threadOf(fetch);
   if (!thread || !words.length) return { thread: thread ? thread.id : null, title: thread ? thread.title : null, createdAt: thread ? thread.createdAt : null, kept: [], lastRead };
   const since = threadSeen === thread.id ? lastRead : 0; // a new thread starts from the beginning
@@ -74,14 +74,14 @@ async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
     if (!body || !keep(body)) continue;
-    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind, foundBy: 'hn' });
+    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind, foundBy });
   }
   return { thread: thread.id, title: thread.title, createdAt: thread.createdAt, kept, lastRead: Math.max(newest, since) };
 }
-export const readThread = ({ fetch, words = [], lastRead = 0, threadSeen = null }) => readThreadBy({ fetch, words, lastRead, threadSeen, threadOf: latestHiringThread, kind: 'comment', keep: isFreelancerClientPost });
+export const readThread = ({ fetch, words = [], lastRead = 0, threadSeen = null, foundBy = 'hn' }) => readThreadBy({ foundBy, fetch, words, lastRead, threadSeen, threadOf: latestHiringThread, kind: 'comment', keep: isFreelancerClientPost });
 
 // Job stories: new ids only, one request at a time, saved every 20 items and at the time budget.
-export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 1000, budgetMs = DEFAULT_BUDGET_MS, clock = Date.now, save = null }) {
+export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 1000, budgetMs = DEFAULT_BUDGET_MS, clock = Date.now, save = null, foundBy = 'hn' }) {
   const started = clock();
   const seenSet = new Set(seen);
   const ids = (await getJson(`${FIREBASE}/jobstories.json`, fetch)).filter((id) => !seenSet.has(id));
@@ -105,7 +105,7 @@ export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) =
     if (it && !it.deleted && !it.dead) {
       const body = text(`${it.title || ''} ${it.text || ''}`);
       if (body) {
-        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind: 'job', foundBy: 'hn' };
+        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind: 'job', foundBy };
         kept.push(post);
         pendingKept.push(post);
       }
@@ -139,12 +139,12 @@ export function persistHn(chunk, now = Date.now()) {
 // One run: the thread by word through Algolia (a few requests), then job stories (time-boxed). The words
 // come from the caller; with none, from the person's role. When the words change, the thread is read again from its start, so a new
 // word finds the older comments too (a comment already stored is never stored twice).
-export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now = Date.now(), gapMs, words: given }) {
+export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now = Date.now(), gapMs, words: given, foundBy = 'hn' }) {
   const prev = state.hn || {};
   const fl = profile.freelance || 'off';
   const { words, from } = wordsOf(state, profile, given);
   const same = prev.words !== undefined && wordsKey(prev.words) === wordsKey(words);
-  const t = await readThread({ fetch, words, lastRead: same ? prev.lastRead || 0 : 0, threadSeen: prev.thread || null });
+  const t = await readThread({ foundBy, fetch, words, lastRead: same ? prev.lastRead || 0 : 0, threadSeen: prev.thread || null });
   // Every matching hiring comment goes to review, in the freelance-only mode too: whether a post is contract work is the review's call.
   const threadKept = t.kept;
   let fetched = 0;
@@ -154,7 +154,7 @@ export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now
     persistHn({ newIds: [], kept: [], remaining: 0, complete: true }, now);
     return { thread: t.thread, words, fetched, kept, remaining: 0, done: true };
   }
-  const r = await readJobStories({ fetch, seen: prev.seen || [], profile, budgetMs, sleep, clock, gapMs, save: (chunk) => { const x = persistHn(chunk, now); fetched += x.fetched; kept += x.kept; } });
+  const r = await readJobStories({ foundBy, fetch, seen: prev.seen || [], profile, budgetMs, sleep, clock, gapMs, save: (chunk) => { const x = persistHn(chunk, now); fetched += x.fetched; kept += x.kept; } });
   persistHn({ newIds: [], kept: [], remaining: r.remaining, complete: r.remaining === 0 }, now);
   return { thread: t.thread, words, fetched, kept, remaining: r.remaining, done: r.remaining === 0 };
 }

@@ -10,26 +10,27 @@ const tenths = (cents) => Math.round(cents * 10);
 export const fmt = (cents) => `${Number.isInteger(cents) ? cents : (Math.round(cents * 10) / 10).toString()}¢`;
 const sumTenths = (...needs) => needs.reduce((n, k) => n + tenths(price(k)), 0);
 
-// A search round runs the postings and the board search for the role and for each variant in the person's own list, so its
-// price follows the real number of variants (the role alone when there are none). A round that adds no new job stops early, so
-// this is the most one round costs.
-export const variantCount = (profile = {}) => 1 + (Array.isArray((profile.search || {}).variants) ? profile.search.variants.length : 0);
-export const roundCents = (profile = {}) => (sumTenths('job_postings', 'board_search') * variantCount(profile)) / 10;
-const roundWords = (profile) => { const n = variantCount(profile); return n > 1 ? `a round, the role and ${n - 1} variant${n > 2 ? 's' : ''}` : 'a round'; };
+// A paid search is one call of one tool (the board search, the job listing search, X posts or LinkedIn posts), so it costs between the
+// cheapest and the dearest of these. The parent decides how many run: code adds no count and no budget.
+const SEARCH_NEEDS = ['board_search', 'job_postings', 'job_posts_x', 'job_posts_linkedin'];
+export const searchRange = () => [Math.min(...SEARCH_NEEDS.map(price)), Math.max(...SEARCH_NEEDS.map(price))];
+export const searchText = () => { const [lo, hi] = searchRange(); return lo === hi ? fmt(lo) : `${fmt(lo)} to ${fmt(hi)}`; };
+// What the paid searches of the history cost, from the prices in graph.json (a tool id has its price key).
+const TOOL_PRICE = { 'exa-search': 'board_search', 'openwebninja-jsearch': 'job_postings', 'anyapi-x-search': 'job_posts_x', 'anyapi-linkedin-search-posts': 'job_posts_linkedin' };
+export const toolCents = (tool) => price(TOOL_PRICE[tool] || 'board_search');
+export const searchCostCents = (entries = []) => entries.reduce((n, e) => n + (e.paid ? tenths(toolCents(e.tool)) : 0), 0) / 10;
 export const contactsCents = () => price('people_search');
 export const contactsWithLookupCents = () => (tenths(price('people_search')) + tenths(price('company_lookup'))) / 10;
 
-export function paceText(frequency = 'daily', profile = {}) {
-  const round = roundCents(profile);
-  if (frequency === 'twice_daily') return `At two search rounds a day, that is about ${fmt(round * 2)} a day`;
-  if (frequency === 'weekly') return `At one search round a week, that is about ${fmt(round)} a week`;
-  return `At one search round a day, that is about ${fmt(round)} a day`;
+export function paceText(frequency = 'daily') {
+  const again = frequency === 'twice_daily' ? 'twice a day' : frequency === 'weekly' ? 'once a week' : 'once a day';
+  return `Each paid search costs about ${searchText()}. A search round happens ${again}, and the number of paid searches in it depends on how many jobs you need`;
 }
 
 // The hint lines, one per moment, said once. Writing has no line until the Neon switch.
-export function hintLines(profile = {}) {
+export function hintLines() {
   return {
-    daily_search: `With Tenjin, each search round can also cover job postings from LinkedIn, Indeed and other job boards, and search company job boards directly, without using your Claude usage. About ${fmt(roundCents(profile))} ${roundWords(profile)}.`,
+    daily_search: `With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly. Your session plans the round and short helper runs do the searches, so they use some of your Claude usage, and so does the check of each new job. About ${searchText()} for each paid search.`,
     employer_posting: `With Tenjin, I can look up this company's careers page to find its own application page, for about ${fmt(price('careers_page'))}.`,
     contacts: `With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about ${fmt(contactsCents())} a job, or about ${fmt(contactsWithLookupCents())} when I first need to look up the company's website.`,
     events: `With Tenjin, I can also search the web, public X posts and public LinkedIn posts (also your contacts' own posts) for events by these companies, for about ${fmt(price('board_search') + price('event_posts_x') + price('event_posts_linkedin'))} a company, and a little more for each contact.`,
@@ -46,8 +47,8 @@ export function offerItems() {
     posting: `The company's own application page for a job you saw on another site: about ${fmt(price('careers_page'))} a job`,
     contacts: `A hiring manager or team lead to contact when the free search finds nobody: about ${fmt(contactsCents())} a job, or about ${fmt(contactsWithLookupCents())} when the company's website must be looked up first`,
     linkedin: `Your LinkedIn profile link read as your resume: about ${fmt(price('linkedin_profile'))}, once`,
-    background: 'These searches run in the background, so they use none of your Claude usage',
+    background: 'Planning the search and checking each new job use some of your Claude usage',
   };
 }
-export const searchRoundNote = (profile = {}) => `  These two run in each search round, for about ${fmt(roundCents(profile))} ${roundWords(profile)}.`;
+export const searchRoundNote = () => `  These run as paid searches, for about ${searchText()} each.`;
 export const pricesCheckedAt = () => graph().prices.checkedAt;
