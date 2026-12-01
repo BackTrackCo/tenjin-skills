@@ -100,11 +100,12 @@ test('no cap: every watched company is read, in turn', async () => {
   assert.equal(resolveWatchList({ watch: [...watch, { url: 'https://boards.greenhouse.io/co0/jobs/1' }] }).entries.length, 120, 'the same board twice is read once');
 });
 
-test('the EU API hosts are allowed and still marked not verified in code', () => {
+test('the EU API hosts are allowed, and the comments say what is known', () => {
   assert.match(boardApiUrl({ ats: 'greenhouse', region: 'eu', token: 'acme' }), /^https:\/\/boards-api\.eu\.greenhouse\.io\//);
   assert.match(boardApiUrl({ ats: 'lever', region: 'eu', token: 'acme' }), /^https:\/\/api\.eu\.lever\.co\//);
   const src = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', 'scripts', 'lib', 'net.mjs'), 'utf8');
-  assert.match(src, /boards-api\.eu\.greenhouse\.io', \/\/ not verified/);
+  assert.match(src, /boards-api\.eu\.greenhouse\.io', \/\/ does not resolve/);
+  assert.match(src, /api\.eu\.lever\.co', \/\/ verified/);
 });
 
 test('board text keeps the start and the end of the posting, about 2,000 characters, in place of the first 600', () => {
