@@ -20,14 +20,15 @@ ROWS = {
   ],
   'lever': [
     ('https://jobs.lever.co/1inch/cccc-3', 'Product Designer', '1inch', 'London', 'GB', False, False),
+    ('https://jobs.eu.lever.co/aavelabs/dddd-4', 'Product Designer', 'Aave Labs', 'Zurich', 'CH', False, False),
   ],
 }
 
 for host, rows in ROWS.items():
   data = []
   for i, (url, title, company, loc, cc, rem, stale) in enumerate(rows):
-    # a long text that does not compress, so a reader that touches the description column would show
-    desc = os.urandom(1500).hex()
+    # a long text that does not compress (each description chunk is well over 8 KB, the reader gap limit), so a reader that touches the description column would show
+    desc = os.urandom(8000).hex()
     data.append((f'{host}-{i}', url, title, company, host, loc, cc, rem, desc, '2026-11-20T10:00:00.000000+00:00', stale))
   for codec in ('zstd', 'uncompressed'):
     con = duckdb.connect()

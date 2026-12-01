@@ -66,10 +66,13 @@ export function parseCareersUrl(raw) {
 // holds the pay range and the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, so it is decoded once first.
 export const TEXT_KEEP = 2000;
 const decode = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&amp;/g, '&');
-export const strip = (h) => {
+export const strip = (h, full = false) => {
   const t = decode(String(h || '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  return t.length <= TEXT_KEEP ? t : `${t.slice(0, TEXT_KEEP / 2).trimEnd()} ... ${t.slice(-(TEXT_KEEP / 2)).trimStart()}`;
+  return full || t.length <= TEXT_KEEP ? t : `${t.slice(0, TEXT_KEEP / 2).trimEnd()} ... ${t.slice(-(TEXT_KEEP / 2)).trimStart()}`;
 };
+// With `entry.keepFull` a read also returns each posting's whole stripped text as `fullText`, for a word filter that runs before the cut.
+// The caller deletes it after the filter: it never goes into the state.
+const withFull = (entry, raw) => (entry.keepFull ? { fullText: strip(raw, true) } : {});
 function splitPlace(loc) {
   const first = String(loc || '').split(/[•|;]/)[0].trim();
   const [city = '', region = ''] = first.split(',').map((s) => s.trim());
@@ -84,7 +87,7 @@ export function normalizeGreenhouse(json, entry) {
     return {
       url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
       city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
-      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content),
+      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -104,7 +107,7 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -127,7 +130,7 @@ export function normalizeAshby(json, entry) {
       url, ats: 'ashby', board: `ashby:${entry.token}`, title: j.title, company: entry.name || entry.token,
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
       remote: j.isRemote === true || j.workplaceType === 'Remote', posted: j.publishedAt || null, type: j.employmentType || '',
-      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml),
+      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });

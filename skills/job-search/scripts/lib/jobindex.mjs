@@ -6,11 +6,13 @@ import { guardedFetch } from './net.mjs';
 // range, and never the posting text (the `description` column is about 85% of the bytes).
 export const INDEX_BASE = 'https://storage.stapply.ai/jobs/v1';
 export const INDEX_HOSTS = ['greenhouse', 'ashby', 'lever'];
+// The first read of the footer. A footer that is longer is read again, exactly.
+export const FOOTER_FETCH = 65536;
 export const INDEX_COLUMNS = ['url', 'title', 'company', 'location', 'country_iso', 'is_remote', 'posted_at', 'is_stale'];
 
 // Node 20 has no ZSTD in node:zlib: the file part is off there, and the caller says so in one line. Nothing fails at import time.
 export const hasZstd = () => typeof zlib.zstdDecompressSync === 'function';
-const NO_ZSTD = 'this Node has no ZSTD (node:zlib), so the daily job file is not read';
+export const NO_ZSTD = 'this Node has no ZSTD (node:zlib), so the daily job file is not read';
 const compressors = (zstd) => ({ ZSTD: (input) => { if (!zstd) throw new Error(NO_ZSTD); return new Uint8Array(zlib.zstdDecompressSync(input)); } });
 
 // An AsyncBuffer for hyparquet over the range reads of guardedFetch. `stats.bytes` counts what came down.
@@ -33,7 +35,7 @@ async function remoteFile(url, fetch, stats) {
 
 // Returns {ok, rows, bytes, requests} or {ok:false, reason}. A row is {url, title, company, location, country, remote, posted, stale}.
 // `remote` is true, false or null (a file may not know it). Never throws: a missing file, a changed shape or no ZSTD is a reason.
-export async function readJobIndex(host, { fetch = globalThis.fetch, zstd = hasZstd() } = {}) {
+export async function readJobIndex(host, { fetch = globalThis.fetch, zstd = hasZstd(), footerFetch = FOOTER_FETCH } = {}) {
   if (!INDEX_HOSTS.includes(host)) return { ok: false, reason: `no index for ${host}` };
   const stats = { bytes: 0, requests: 0 };
   try {
@@ -41,7 +43,7 @@ export async function readJobIndex(host, { fetch = globalThis.fetch, zstd = hasZ
     const file = await remoteFile(`${INDEX_BASE}/${host}/jobs.parquet`, fetch, stats);
     const slice = file.slice;
     file.slice = (s, e) => { stats.requests++; return slice(s, e); };
-    const metadata = await parquetMetadataAsync(file);
+    const metadata = await parquetMetadataAsync(file, { initialFetchSize: footerFetch });
     const have = new Set((metadata.schema || []).map((s) => s.name));
     const missing = INDEX_COLUMNS.filter((c) => !have.has(c));
     if (missing.length) return { ok: false, reason: `the ${host} file has no column ${missing.join(', ')}` };

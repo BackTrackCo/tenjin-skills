@@ -1481,24 +1481,27 @@ const commands = {
       const entries = readJsonArg(flags.file);
       if (!Array.isArray(entries) || !entries.length) return out({ error: 'the file is a non-empty JSON list of company names or {"name", "board"}' }, 2);
       const r = await addBoards(entries, loadState(), { fetch });
-      const saved = updateState((st) => { const keep = boardsOf(st); for (const b of r.added) { const [ats, token] = b.board.split(':'); if (!keep.some((x) => x.ats === ats && x.token === token)) keep.push({ name: b.name, ats, token, region: 'us', from: 'model', lastRead: null }); } return keep.length; });
-      return out({ added: r.added, already: r.already, noBoard: r.noBoard, boards: saved });
+      const saved = updateState((st) => { const keep = boardsOf(st); for (const b of r.added) if (!keep.some((x) => x.ats === b.ats && x.token === b.token && x.region === b.region)) keep.push({ name: b.name, ats: b.ats, token: b.token, region: b.region, from: 'model', lastRead: null }); return keep.length; });
+      return out({ added: r.added.map((b) => ({ name: b.name, board: b.board })), already: r.already, noBoard: r.noBoard, boards: saved });
     }
     if (sub === 'sweep') {
       if (!flags.words || flags.words === true) return out({ error: 'boards sweep --words <file>: {"title": [...], "place": [...], "remote": true, "countries": [...], "text": [...], "perCompany": 3}; add --show for one short line per job' }, 2);
       const t0 = Date.now();
-      const p = await runBoxSweep({ state: loadState(), profile: readProfile(), overlay: loadOverlay(), words: readJsonArg(flags.words), fetch });
-      const added = updateState((st) => persistBox(st, p));
+      let added = 0;
+      // each batch of boards is stored when it is read, so a stopped command keeps the jobs that it already read
+      const p = await runBoxSweep({ state: loadState(), profile: readProfile(), overlay: loadOverlay(), words: readJsonArg(flags.words), fetch, onBatch: (part) => { added += updateState((st) => persistBox(st, part)).length; } });
       const keys = p.jobs.map((j) => normalizeUrl(j.url));
+      const SHOW_UNREAD = 5;
       return out({
-        read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, kept: p.jobs.length, added: added.length, seconds: Math.round((Date.now() - t0) / 100) / 10,
-        ...(p.line ? { line: p.line } : {}), boards: p.counts, unread: p.unread, dropped: p.dropped.length,
+        read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, unmappedRows: p.unmappedRows, kept: p.jobs.length, added, seconds: Math.round((Date.now() - t0) / 100) / 10,
+        ...(p.line ? { line: p.line } : {}), boards: p.counts, boardsWithNoMatch: p.noMatch,
+        unread: { count: p.unread.length, first: p.unread.slice(0, SHOW_UNREAD) }, dropped: p.droppedTotal,
         ...(flags.show ? { jobs: p.jobs.map((j, i) => showLine({ ...j, key: keys[i] })) } : {}),
       });
     }
     if (sub === 'read') {
       if (!arg) return out({ error: 'boards read <job link>' }, 2);
-      const r = await readOne(arg, { fetch });
+      const r = await readOne(arg, { fetch, boards: boardsOf(loadState()) });
       if (!r.job) return out({ line: r.line, ...(r.closed ? { open: 'no' } : {}) });
       const stored = updateState((st) => storeOne(st, r.job, { profile: readProfile(), overlay: loadOverlay() }));
       return out({ open: 'yes', ...stored, job: reviewView({ ...r.job, key: normalizeUrl(r.job.url), openConfirmed: true }), line: showLine({ ...r.job, key: normalizeUrl(r.job.url) }) });
