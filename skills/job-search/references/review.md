@@ -31,7 +31,7 @@ An unattended submit goes only to a `fit` job at a score of 90 or more, so give 
 
 ## Warnings (never skip for these)
 
-- Layoff or hiring freeze in the last 3 months (one free web search per job, only for jobs that you keep).
+- Layoff or hiring freeze in the last 3 months (one WebSearch call of your own session for each `fit` job, the free web search, never a Tenjin tool; a `possible` job gets it only when the person says yes to it).
 - Stealth or unnamed company, recruiter post, contract role (only warn when `profile.freelance` is off/unset), or vague responsibilities.
 - Add `"hold": true` to a layoff, freeze, stealth or recruiter warning: code reads no warning text, and only the flag keeps the job from unattended submits.
 - Keep `"not confirmed open"` on any job not listed on an employer board; never remove it.
