@@ -108,13 +108,16 @@ test('the EU API hosts are allowed and still marked not verified in code', () =>
 });
 
 test('board text keeps the start and the end of the posting, about 2,000 characters, in place of the first 600', () => {
-  const body = `START-OF-POSTING ${'middle words '.repeat(400)} Pay range $190K - $240K. Remote in Canada. END-OF-POSTING`;
-  const [j] = normalizeLever([{ id: 'a-1', text: 'Backend Engineer', categories: { location: 'Toronto, ON', commitment: 'Full-time' }, descriptionPlain: body, workplaceType: 'onsite' }], { token: 'acme', name: 'Acme', region: 'us' });
+  const intro = `START-OF-POSTING ${'intro words '.repeat(250)}`;
+  const reqs = `<li>${'requirement words '.repeat(250)}</li>`;
+  const raw = [{ id: 'a-1', text: 'Backend Engineer', categories: { location: 'Toronto, ON', commitment: 'Full-time' }, descriptionPlain: intro, lists: [{ text: 'Requirements', content: reqs }], additionalPlain: 'Pay range $190K - $240K. Remote in Canada. END-OF-POSTING', workplaceType: 'onsite' }];
+  const [j] = normalizeLever(raw, { token: 'acme', name: 'Acme', region: 'us' });
   assert.ok(j.desc.length <= 2010, `kept ${j.desc.length}`);
   assert.ok(j.desc.length > 1900);
   assert.ok(j.desc.startsWith('START-OF-POSTING'));
   assert.ok(j.desc.endsWith('END-OF-POSTING'));
-  assert.match(j.desc, /Pay range \$190K - \$240K\. Remote in Canada\./, 'the end holds the pay and the place terms');
+  assert.match(j.desc, /Pay range \$190K - \$240K\. Remote in Canada\./, 'the end holds the pay and the place terms from additionalPlain');
+  assert.match(j.desc, /requirement words/, 'the requirements from the lists are in the text');
   assert.equal(normalizeLever([{ id: 'b', text: 'Short', categories: {}, descriptionPlain: 'a short posting' }], { token: 'acme', name: 'Acme', region: 'us' })[0].desc, 'a short posting', 'a short text is kept whole');
 });
 

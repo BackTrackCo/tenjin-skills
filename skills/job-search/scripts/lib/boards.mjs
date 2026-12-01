@@ -90,6 +90,10 @@ export function normalizeGreenhouse(json, entry) {
   });
 }
 
+// A Lever posting is in parts: the intro, then lists (each with a heading `text` and an HTML `content`: the requirements), then the
+// closing text (pay, place and work terms). Joined in that order, so the kept start and end are the real start and end.
+const leverText = (j) => [j.descriptionPlain || j.openingPlain || j.description, ...(Array.isArray(j.lists) ? j.lists.flatMap((l) => [l && l.text, l && l.content]) : []), j.additionalPlain || j.additional].filter(Boolean).join(' ');
+
 export function normalizeLever(json, entry) {
   return (Array.isArray(json) ? json : []).map((j) => {
     const c = j.categories || {};
@@ -100,7 +104,7 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(j.descriptionPlain || j.openingPlain || j.description),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
