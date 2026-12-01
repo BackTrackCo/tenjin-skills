@@ -4,6 +4,7 @@ import path from 'node:path';
 import { findTenjin } from './tenjin.mjs';
 import { ensureDir, rootDir, stateDir } from './paths.mjs';
 import { SUPPLIERS, pickSupplier, pickTool } from './suppliers/index.mjs';
+import { graph } from './graph.mjs';
 import { kindOf, readResult, loopVars, specInput, fitsSpec, fillFromSpec } from './reader.mjs';
 
 // The one file that spawns `tenjin mcp`: a small JSON-RPC client over stdio, no dependency. Each need goes to the
@@ -220,7 +221,13 @@ const sellerOf = (spec) => ((/Request:\s*[A-Z]+\s+https?:\/\/([^/\s{]+)/.exec(St
 const isUnpaidContention = (spec) => spec && spec.status === 'native' && /another routing payment was in progress|channel_busy|could not pay the routing fee in time/i.test(String(spec.reason || '')) && /nothing was routed and no provider was paid/i.test(String(spec.reason || ''));
 
 // Runs one need. Returns {ok, status, ingest, cost, reason}. Never sends a paid run twice; never retries step 2.
-export async function runNeed(client, need, { save = saveResult } = {}) {
+// `prePay` is true on a held result when the run request was never sent: nothing was paid, so the need may run again at once.
+export async function runNeed(client, need, opts = {}) {
+  const sent = { yes: false };
+  const r = await runNeedOnce(client, need, opts, sent);
+  return !r.ok && !sent.yes ? { ...r, prePay: true } : r;
+}
+async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
   let spec = null;
   let env = null;
   let sup = null;
@@ -264,6 +271,7 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
     return H(need, 'no_input', `${why}. Nothing was paid.`);
   }
   try {
+    sent.yes = true;
     env = await client.request({ id: offer, input }, client.timeouts.run);
   } catch (e) {
     // A timed-out run is never sent again in this round: the payment may have settled. A provider's 429 is the one exception.
@@ -273,6 +281,16 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
   if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`)) return again(client, need, save);
+  // A search that matched nothing is a run that found nothing, not a fault: an answer of "unverified" whose list is empty (X), and a
+  // 404 that says "no charge" for a tool that answers so when nothing matches (LinkedIn posts; graph.json rows.tools emptyOn404).
+  if (need.tool && env.status === 'unverified') {
+    try {
+      const res = typeof env.result === 'string' ? JSON.parse(env.result) : env.result;
+      const rd = readResult(need.kind, res, need.fields);
+      if (rd.ok && !(rd.ingest.results || rd.ingest.postings || rd.ingest.posts || [1]).length) env = { ...env, status: 'fulfilled' };
+    } catch {}
+  }
+  if (need.tool && env.status !== 'fulfilled' && ((graph().rows.tools[need.tool] || {}).emptyOn404 === true) && /provider_rejected_request|\bno charge\b/i.test(JSON.stringify(env))) return { ok: true, status: 'fulfilled', cost: null, empty: true, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath: null, cost: null, results: [] } };
   if (env.status !== 'fulfilled') return H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env);
   if (sup && !sup.any && String(env.supplier || '').toLowerCase() !== sup.host) return H(need, 'supplier_mismatch', 'the envelope names a different supplier than the spec');
   let result;

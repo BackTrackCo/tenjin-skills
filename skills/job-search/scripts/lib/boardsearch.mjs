@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { graph } from './graph.mjs';
 import { fetchBoard, parseBoardUrl } from './boards.mjs';
 import { employerName } from './employer.mjs';
-import { mergeJobs } from './dedupe.mjs';
+import { mergeJobs, sha } from './dedupe.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { guardedFetch } from './net.mjs';
 import { INDEX_HOSTS, NO_ZSTD, hasZstd, readJobIndex } from './jobindex.mjs';
@@ -28,7 +28,11 @@ export const STORE_BATCH = 50;
 // whose words are too wide before it reads, and a flag goes past it. At the measured rate of 215 to 280 boards a minute, 13,000 boards
 // are about 60 minutes of reads.
 export const SWEEP_BOARD_LIMIT = 13000;
+// A test may lower the limit with JOB_SEARCH_SWEEP_LIMIT; nothing else changes it.
+export const sweepLimit = () => Number(process.env.JOB_SEARCH_SWEEP_LIMIT) || SWEEP_BOARD_LIMIT;
 export const SWEEP_BOARDS_PER_MINUTE = [215, 280];
+// A board read for these words is not read again in the same period: a sweep that was stopped goes on where it stopped.
+export const wordsKey = (w) => sha(JSON.stringify(w)).slice(0, 12);
 export const sweepEstimate = (n) => ({ boards: n, minutes: [Math.ceil(n / SWEEP_BOARDS_PER_MINUTE[1]), Math.ceil(n / SWEEP_BOARDS_PER_MINUTE[0])] });
 export const overLimitLine = (est, limit) => `The words select ${est.boards} boards, over the limit of ${limit} (about ${est.minutes[0]} to ${est.minutes[1]} minutes of reads). Nothing was read. Narrow the words: more title words, a place, or the text words. Then run the sweep again, or add --past-limit to read them all.`;
 // The region of the API to ask. Greenhouse has one API host: the EU API host does not resolve, and the US API answers for EU boards.
@@ -283,7 +287,7 @@ async function readOneBoard(b, { w, eff, overlay, fetch, now }) {
 
 // `onBatch(part)` is called after each STORE_BATCH boards with {at, jobs, entries, ...}: the caller stores it, so a stopped command
 // keeps what it already read. The return value has the sums, and only the boards that have a match in `counts`.
-export async function runBoxSweep({ state, profile, overlay, words, fetch, now = Date.now(), readIndex = readJobIndex, zstd = hasZstd(), onBatch = null, batchSize = STORE_BATCH, limit = SWEEP_BOARD_LIMIT, pastLimit = false, onSelected = null }) {
+export async function runBoxSweep({ state, profile, overlay, words, fetch, now = Date.now(), readIndex = readJobIndex, zstd = hasZstd(), onBatch = null, batchSize = STORE_BATCH, limit = sweepLimit(), pastLimit = false, onSelected = null, skipReadSince = null }) {
   const w = parseWords(words);
   const [{ lists, notes: listNotes }, idx] = await Promise.all([loadLists({ fetch, now }), loadIndexes({ fetch, now, read: readIndex, zstd })]);
   const sel = selectBoards(idx.rows, lists, w);
@@ -300,6 +304,10 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   if (all.length > limit && !pastLimit) {
     return { at, jobs: [], counts: [], noMatch: 0, unread: [], dropped: [], droppedTotal: 0, words: w, fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: 0, boardsAsked: all.length, bytes: idx.bytes, estimate, stopped: overLimitLine(estimate, limit), line };
   }
+  const readKey = wordsKey(w);
+  const was = new Map(boardsOf(state).filter((b) => b.lastRead && b.lastWordsKey === readKey).map((b) => [boardId(b), Date.parse(b.lastRead)]));
+  const todo = skipReadSince === null ? all : all.filter((b) => !(was.get(boardId(b)) >= skipReadSince));
+  const skipped = all.length - todo.length;
   const counts = [];
   const unread = [];
   const dropped = [];
@@ -307,8 +315,8 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   let droppedTotal = 0;
   let noMatch = 0;
   let read = 0;
-  for (let i = 0; i < all.length; i += batchSize) {
-    const results = await pool(all.slice(i, i + batchSize), READ_AT_ONCE, (b) => readOneBoard(b, { w, eff, overlay, fetch, now }));
+  for (let i = 0; i < todo.length; i += batchSize) {
+    const results = await pool(todo.slice(i, i + batchSize), READ_AT_ONCE, (b) => readOneBoard(b, { w, eff, overlay, fetch, now }));
     const part = { at, words: w, jobs: [], entries: [] };
     for (const r of results) {
       part.entries.push({ b: r.b, ok: r.ok });
@@ -325,7 +333,7 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   }
   return {
     at, jobs: kept, counts, noMatch, unread, dropped, droppedTotal, words: w,
-    fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: read, boardsAsked: all.length, bytes: idx.bytes, estimate, line,
+    fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: read, boardsAsked: all.length, skipped, bytes: idx.bytes, estimate, line,
   };
 }
 
@@ -336,7 +344,7 @@ export function persistBox(state, part) {
   const list = boardsOf(state);
   for (const { b, ok } of part.entries) {
     const have = list.find((x) => boardId(x) === boardId(b));
-    if (have) { if (ok) have.lastRead = part.at; } else list.push({ name: b.name, ats: b.ats, token: b.token, region: b.region || 'us', from: b.from, lastRead: ok ? part.at : null });
+    if (have) { if (ok) { have.lastRead = part.at; have.lastWordsKey = wordsKey(part.words); } } else list.push({ name: b.name, ats: b.ats, token: b.token, region: b.region || 'us', from: b.from, lastRead: ok ? part.at : null, ...(ok ? { lastWordsKey: wordsKey(part.words) } : {}) });
   }
   const prev = state.search.lastBox && state.search.lastBox.at === part.at ? state.search.lastBox : { at: part.at, words: part.words, boardsRead: 0, kept: 0, added: 0 };
   state.search.lastBox = { ...prev, boardsRead: prev.boardsRead + part.entries.filter((e) => e.ok).length, kept: prev.kept + part.jobs.length, added: prev.added + added.length };

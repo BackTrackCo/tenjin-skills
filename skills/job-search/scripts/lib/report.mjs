@@ -1,3 +1,4 @@
+import { paceText } from './prices.mjs';
 import { notifyLine, plannedJobs, stillLeft, tenjinHint } from './work.mjs';
 import { dmLink, emailConsentCurrent, handleIn, mailto, due as pendingEmails, emailState } from './email.mjs';
 import { graph } from './graph.mjs';
@@ -87,6 +88,8 @@ function renderShort(state, overlay, { since, now, profile }) {
   { const kept = jobs.filter((j) => live(j) && ['reviewed', 'shortlisted', 'prepared', 'apply_ready', 'submitted', 'confirmed', 'interview', 'offer'].includes(j.status));
     const possible = kept.filter((j) => j.mark === 'possible').length;
     if (possible) L.push(`${kept.filter((j) => j.mark === 'fit').length} fit and ${possible} possible job${possible === 1 ? '' : 's'}: possible jobs come after the fit jobs and do not count toward your number.`); }
+  { const rows = ((state.search || {}).rows || []).filter((r) => !r.held);
+    if (rows.length) L.push(`${paceText((profile || {}).frequency, rows)}.`); }
   const stateOf = (j) => (j.status === 'apply_ready' ? (state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
   if (planned.length || done.length) {
     L.push('', `## Planned to apply to (${planned.length + done.length})`);

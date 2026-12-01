@@ -80,7 +80,7 @@ async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
     if (!body || !keep(body)) continue;
-    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind, foundBy: 'hn' });
+    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind, foundBy: 'hn' });
   }
   return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
 }
@@ -114,7 +114,7 @@ export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) =
     if (it && !it.deleted && !it.dead) {
       const body = text(`${it.title || ''} ${it.text || ''}`);
       if (body) {
-        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'job', foundBy: 'hn' };
+        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind: 'job', foundBy: 'hn' };
         kept.push(post);
         pendingKept.push(post);
       }

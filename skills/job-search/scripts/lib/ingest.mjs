@@ -1,5 +1,5 @@
 import { graph } from './graph.mjs';
-import { boardTarget, fetchBoard } from './boards.mjs';
+import { boardTarget, cutEnds, fetchBoard } from './boards.mjs';
 import { employerName } from './employer.mjs';
 import { companyNames, nameMatches } from './company.mjs';
 import { applyOp, bump, normLabel } from './store.mjs';
@@ -248,7 +248,10 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     const key = p.applyLinks.length ? p.applyLinks[0].url : p.sourceUrl;
     const yc = p.applyLinks.map((l) => l.url).find((u) => /workatastartup\.com/.test(u)) || p.applyLinks.map((l) => l.url).find(isYc) || null;
     const unconfirmedWarn = tooOld && p.postedAt ? `posted ${String(p.postedAt).slice(0, 10)}, not confirmed open` : 'not confirmed open';
-    plan.jobs.push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
+    // A job made from a post carries the post's own text (the start and the end, as a board job does), not the model's line.
+    const src = (state.posts || []).find((x) => x.url === p.sourceUrl);
+    const sourceText = src ? String(src.body || src.text || '').replace(/\s+/g, ' ').trim() : '';
+    plan.jobs.push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? cutEnds(sourceText) : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
     plan.unresolved++;
   }
   return plan;
@@ -332,10 +335,13 @@ async function webPostings(results, getBoard, state, foundBy = null) {
   // A post, or a result with no company (a search row's page), goes to the post review: a small model step reads its text and
   // makes the job record. Never a second path.
   const queue = (r, source) => {
-    const text = (source === 'web' ? [r.title, r.snippet].filter(Boolean).join('\n') : String(r.snippet || r.title || '')).slice(0, 1000);
+    // The post review reads the first 1,000 characters (`text`). The whole text (`body`, up to 6,000) stays on the post, and code
+    // puts it on the job record that the review makes from the post: the model never copies it.
+    const full = source === 'web' ? [r.title, r.snippet].filter(Boolean).join('\n') : String(r.snippet || r.title || '');
+    const text = full.slice(0, 1000);
     if (known.has(r.url) || postSeen(state, { url: r.url, text })) return;
     known.add(r.url);
-    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(Array.isArray(r.links) && r.links.length ? { links: r.links } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });
+    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(full.length > text.length ? { body: full.slice(0, 6000) } : {}), ...(Array.isArray(r.links) && r.links.length ? { links: r.links } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });
   };
   for (const r of results) {
     const k = resultKind(r.url);

@@ -235,7 +235,7 @@
       "exa-search": {"kind": "web_search", "fixed": {"type": "lite", "numResults": 10}, "maxHosts": 20, "maxQuery": 400},
       "openwebninja-jsearch": {"kind": "job_postings", "fixed": {"num_pages": 3}, "maxQuery": 300},
       "anyapi-x-search": {"kind": "job_posts_x", "fixed": {"queryType": "Latest"}, "maxQuery": 500},
-      "anyapi-linkedin-search-posts": {"kind": "job_posts_linkedin", "fixed": {}, "maxQuery": 300}
+      "anyapi-linkedin-search-posts": {"kind": "job_posts_linkedin", "fixed": {}, "maxQuery": 300, "emptyOn404": true}
     }
   },
   "needTemplates": {

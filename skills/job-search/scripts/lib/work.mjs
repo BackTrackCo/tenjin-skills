@@ -241,7 +241,7 @@ export function tenjinOffer(moment, state = {}, frequency = 'daily', profile = {
   const o = offerItems();
   const list = [`- ${o.sources}`, `- ${o.boards}`, searchRoundNote(), `- ${o.posting}`, `- ${o.contacts}`, `- ${o.linkedin}`, `- ${o.background}`].join('\n');
   const head = 'Set up Tenjin? It adds these to Job Search. You pay per use from a funded wallet, within your spending limits:';
-  const tail = `${paceText(frequency)}, plus any lookups and contact searches. Prices are estimates, checked on ${pricesCheckedAt()}.`;
+  const tail = `${paceText(frequency, (state.search || {}).rows || [])}, plus any lookups and contact searches. Prices are estimates, checked on ${pricesCheckedAt()}.`;
   return `${first ? `${first}\n\n` : ''}${head}\n${list}\n${tail}`;
 }
 export function tenjinHint(state, moment, profile = {}) {

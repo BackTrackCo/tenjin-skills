@@ -169,7 +169,7 @@ test('a call by catalog tool id carries no routing fee: the board search, the jo
 });
 
 test('the hint lines are the approved copy, built from the prices; one line each, once; none for writing', () => {
-  assert.equal(work.HINT_LINES.daily_search, 'With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly, without using your Claude usage. About 0.2¢ to 0.4¢ for each search row.');
+  assert.equal(work.HINT_LINES.daily_search, 'With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly. The searches run in code; a short planning step and the check of each new job use some of your Claude usage. About 0.2¢ to 0.4¢ for each search row.');
   assert.equal(work.HINT_LINES.employer_posting, 'With Tenjin, I can look up this company\'s careers page to find its own application page, for about 0.6¢.');
   assert.equal(work.HINT_LINES.contacts, 'With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about 1.2¢ a job, or about 2.5¢ when I first need to look up the company\'s website.');
   assert.equal(work.HINT_LINES.linkedin_resume, 'With Tenjin, I can read your LinkedIn profile from this link, once, for about 2.3¢.');
@@ -190,7 +190,7 @@ test('the ask is the approved copy word for word, the moment\'s line first, with
 - The company's own application page for a job you saw on another site: about 0.6¢ a job
 - A hiring manager or team lead to contact when the free search finds nobody: about 1.2¢ a job, or about 2.5¢ when the company's website must be looked up first
 - Your LinkedIn profile link read as your resume: about 2.3¢, once
-- These searches run in the background, so they use none of your Claude usage
+- These searches run in the background in code; a short planning step and the check of each new job use some of your Claude usage
 `;
   const tail = (pace) => `${pace}, plus any lookups and contact searches. Prices are estimates, checked on 2026-12-01.`;
   const missing = { tenjin: { status: 'missing' } };

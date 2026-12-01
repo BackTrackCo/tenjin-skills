@@ -15,18 +15,23 @@ const sumTenths = (...needs) => needs.reduce((n, k) => n + tenths(price(k)), 0);
 const ROW_NEEDS = ['board_search', 'job_postings', 'job_posts_x', 'job_posts_linkedin'];
 export const rowRange = () => [Math.min(...ROW_NEEDS.map(price)), Math.max(...ROW_NEEDS.map(price))];
 export const rowText = () => { const [lo, hi] = rowRange(); return lo === hi ? fmt(lo) : `${fmt(lo)} to ${fmt(hi)}`; };
+// What the saved rows cost for one run of all of them, from the rows and the prices in graph.json (a tool id has its price key).
+const ROW_PRICE = { 'exa-search': 'board_search', 'openwebninja-jsearch': 'job_postings', 'anyapi-x-search': 'job_posts_x', 'anyapi-linkedin-search-posts': 'job_posts_linkedin' };
+export const rowsCostCents = (rows = []) => rows.reduce((n, r) => n + tenths(price(ROW_PRICE[r.tool] || 'board_search')), 0) / 10;
 export const contactsCents = () => price('people_search');
 export const contactsWithLookupCents = () => (tenths(price('people_search')) + tenths(price('company_lookup'))) / 10;
 
-export function paceText(frequency = 'daily') {
+export function paceText(frequency = 'daily', rows = []) {
   const again = frequency === 'twice_daily' ? 'twice a day' : frequency === 'weekly' ? 'once a week' : 'once a day';
+  const live = rows.filter((r) => !r.held);
+  if (live.length) return `The ${live.length} saved search row${live.length > 1 ? 's' : ''} run again ${again}, about ${fmt(rowsCostCents(live))} for each time`;
   return `The saved search rows run again ${again}, about ${rowText()} for each row each time`;
 }
 
 // The hint lines, one per moment, said once. Writing has no line until the Neon switch.
 export function hintLines() {
   return {
-    daily_search: `With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly, without using your Claude usage. About ${rowText()} for each search row.`,
+    daily_search: `With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly. The searches run in code; a short planning step and the check of each new job use some of your Claude usage. About ${rowText()} for each search row.`,
     employer_posting: `With Tenjin, I can look up this company's careers page to find its own application page, for about ${fmt(price('careers_page'))}.`,
     contacts: `With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about ${fmt(contactsCents())} a job, or about ${fmt(contactsWithLookupCents())} when I first need to look up the company's website.`,
     events: `With Tenjin, I can also search the web, public X posts and public LinkedIn posts (also your contacts' own posts) for events by these companies, for about ${fmt(price('board_search') + price('event_posts_x') + price('event_posts_linkedin'))} a company, and a little more for each contact.`,
@@ -43,7 +48,7 @@ export function offerItems() {
     posting: `The company's own application page for a job you saw on another site: about ${fmt(price('careers_page'))} a job`,
     contacts: `A hiring manager or team lead to contact when the free search finds nobody: about ${fmt(contactsCents())} a job, or about ${fmt(contactsWithLookupCents())} when the company's website must be looked up first`,
     linkedin: `Your LinkedIn profile link read as your resume: about ${fmt(price('linkedin_profile'))}, once`,
-    background: 'These searches run in the background, so they use none of your Claude usage',
+    background: 'These searches run in the background in code; a short planning step and the check of each new job use some of your Claude usage',
   };
 }
 export const searchRoundNote = () => `  These run as search rows, for about ${rowText()} each.`;

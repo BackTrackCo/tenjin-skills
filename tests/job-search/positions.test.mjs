@@ -34,7 +34,7 @@ test('the start: the resume is a plain question, then one call with four questio
   assert.deepEqual(p.questions[3].options.map((o) => o.label), ['Employer\'s site (Recommended)', 'A job site, I apply', 'Ask me each job']);
   assert.match(q.autoModeQuestion().questions[0].options[0].description, /the answer is drafted and that job waits for your yes/);
   assert.deepEqual(q.autoModeQuestion().questions[0].options.map((o) => o.label), ['Auto apply, approve new answers', 'Fully auto apply']);
-  assert.match(p.questions[1].options[0].description, /runs in code at the router's price, with no Claude usage for the searches/);
+  assert.match(p.questions[1].options[0].description, /run in code at the router's price; a short planning step and the check of each new job use some Claude usage/);
 });
 
 test('the other questions go through the same tool: resume choice, Tenjin ask, EEO, optional writing, facts, the yes', () => {

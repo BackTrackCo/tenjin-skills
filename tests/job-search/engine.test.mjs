@@ -74,10 +74,20 @@ test('rows file: a bad shape is refused with the fault named, and a good file st
   assert.equal(ok.faults, undefined, JSON.stringify(ok));
   assert.deepEqual(ok.plan.rows.map((r) => [r.tool, r.remote, r.country, r.hosts]), [['openwebninja-jsearch', true, 'ca', []], ['exa-search', false, null, ['boards', 'myworkdayjobs.com']]]);
   assert.deepEqual(ok.plan.hnWords, ['golang', 'kubernetes']);
-  assert.equal(ok.plan.stop, false);
-  assert.equal(eng.validateRowsFile({ why: 'enough' }).plan.stop, true, 'no rows and no companies is a stop');
-  assert.equal(eng.validateRowsFile({ why: 'enough', rows: [], companies: [] }).plan.stop, true);
-  assert.equal(eng.validateRowsFile({ why: 'x', companies: ['Clio'] }).plan.stop, false, 'a company alone is a plan');
+  assert.deepEqual(ok.plan.drop, []);
+  assert.equal(eng.validateRowsFile({ why: 'enough' }).faults, undefined, 'a file with no rows and no companies is a valid file: the stop rule is applied when it is stored');
+  bad({ why: 'x', drop: ['4'] }, /drop must be a list of row ids/);
+  // the person's own name, email and phone are never a search word
+  const me = eng.personalOf({ facts: { first_name: 'Jane', last_name: 'Doe', email: 'Jane.Doe@mail.test', phone: '+1 (416) 555-0100' } });
+  assert.deepEqual(me.map((x) => x.label), ['name', 'email', 'phone']);
+  const refuse = (file, re) => { const v = eng.validateRowsFile(file, me); assert.ok(v.faults, JSON.stringify(file)); assert.match(v.faults.join('; '), re); };
+  refuse({ why: 'x', rows: [ROW(), ROW({ query: 'jane doe backend engineer' })] }, /rows\[1\]\.query holds the person's name: a row names no one/);
+  refuse({ why: 'x', rows: [ROW({ query: 'jane.doe@mail.test golang' })] }, /rows\[0\]\.query holds the person's email/);
+  refuse({ why: 'x', rows: [ROW({ query: 'go 4165550100' })] }, /holds the person's phone/);
+  refuse({ why: 'x', companies: ['Jane Doe Consulting'] }, /companies\[0\] holds the person's name/);
+  refuse({ why: 'x', words: { title: ['jane doe'] } }, /words holds the person's name/);
+  refuse({ why: 'x', hnWords: ['jane.doe@mail.test'] }, /hnWords holds the person's email/);
+  assert.equal(eng.validateRowsFile({ why: 'x', rows: [ROW({ query: 'jane backend engineer' })] }, me).faults, undefined, 'a first name alone is not the person');
 });
 
 test('J search rows: a bad file changes nothing and exits 2; a good file is stored; a repeated row is not stored again', () => {
@@ -102,10 +112,25 @@ test('J search rows: a bad file changes nothing and exits 2; a good file is stor
   assert.deepEqual(st.search.rows.map((x) => [x.id, x.tool, x.lastRun]), [['r1', 'openwebninja-jsearch', null], ['r2', 'exa-search', null]]);
   assert.equal(st.search.plan.batches, 2);
   assert.ok(st.runs.some((x) => x.kind === 'search_writer'), 'the writer step is logged');
+  assert.deepEqual([again.json.stopped, again.json.nothingNew], [true, true], 'a file that adds nothing new is a stop');
+  assert.match(again.json.next, /adds nothing new, so it is a stop/);
+  fs.writeFileSync(f, JSON.stringify({ why: 'words only', words: { title: ['backend'], place: ['toronto'] } }));
+  const wordsOnly = runJobs(home, ['search', 'rows', '--file', f]);
+  assert.deepEqual([wordsOnly.json.words, wordsOnly.json.stopped], [true, false], 'new words alone are not a stop: code runs them and the writer comes back');
   fs.writeFileSync(f, JSON.stringify({ why: 'enough' }));
   const stop = runJobs(home, ['search', 'rows', '--file', f]);
   assert.equal(stop.json.stopped, true);
-  assert.match(stop.json.next, /stop recorded/);
+  fs.writeFileSync(f, JSON.stringify({ why: 'drop the second', drop: ['r2', 'r9'] }));
+  const bad = runJobs(home, ['search', 'rows', '--file', f]);
+  assert.equal(bad.code, 2);
+  assert.match(bad.json.error, /drop names r9, which is not a saved row/);
+  assert.equal(store.loadState().search.rows.length, 2, 'nothing changed');
+  fs.writeFileSync(f, JSON.stringify({ why: 'drop the second', drop: ['r2'] }));
+  const dropped = runJobs(home, ['search', 'rows', '--file', f]);
+  assert.deepEqual([dropped.json.dropped, dropped.json.stopped, dropped.json.rows], [1, false, 1], 'a drop is a change: the writer is not stopped');
+  const after = store.loadState().search;
+  assert.deepEqual(after.rows.map((x) => x.id), ['r1']);
+  assert.equal(after.dropped[0].id, 'r2', 'the dropped row stays in the history with its counts');
 });
 
 // ---- the facts ----------------------------------------------------------------------------------------------------------------
@@ -167,32 +192,56 @@ test('search_due is the writer: one sonnet step at medium effort, due first, aft
   assert.equal(store.loadState().search.plan.stopped, true);
 });
 
-test('the writer plans again when the note changes, and on a day that ended short of the number; not when the number was met', async () => {
+const gj = (n, over = {}) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'reviewed', mark: 'fit', fit: 90, foundBy: 'r1', ...over });
+const add = (...jobs) => store.updateState((s) => { for (const j of jobs) s.jobs[j.key] = j; });
+const TWO = { rules: [{ id: 'r', effect: 'period_max', value: 2, words: 'two a day', date: '2026-11-30' }], lessons: [] };
+const wlTwo = (now) => work.buildWorkList(store.loadState(), TWO, now, profile).items.filter((i) => i.reason === 'search_due');
+const LATER = NOW + 26 * 3600000;
+
+test('a day after a short day: the saved rows run first, the check reads the new jobs, and only then the writer is due', async () => {
   reset();
   prefs.setNote('Backend in Toronto.');
-  const overlay = { rules: [{ id: 'r', effect: 'period_max', value: 2, words: 'two a day', date: '2026-11-30' }], lessons: [] };
-  const wl = (st, now) => work.buildWorkList(st, overlay, now, profile).items.filter((i) => i.reason === 'search_due');
-  await seedPlan({ rows: [ROW()], why: 'first' }, { now: NOW, profile, overlay });
+  await seedPlan({ rows: [ROW(), ROW({ query: 'backend engineer go', tool: 'exa-search', host: 'boards' })], why: 'first' }, { now: NOW, profile, overlay: TWO });
   markRun();
-  store.updateState((s) => { s.jobs['https://boards.greenhouse.io/acme/jobs/1'] = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/1', status: 'reviewed', mark: 'fit', fit: 90, foundBy: 'r1', firstSeen: new Date(NOW).toISOString() }); });
-  await seedPlan({ why: 'enough' }, { now: NOW, profile, overlay });
-  // the next day: the day ended with 1 fit job and the number is 2: short, so the writer plans again
-  assert.equal(wl(store.loadState(), NOW + 26 * 3600000)[0].why, 'short');
-  store.updateState((s) => { s.jobs['https://boards.greenhouse.io/acme/jobs/2'] = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/2', status: 'reviewed', mark: 'fit', fit: 80, foundBy: 'r1', firstSeen: new Date(NOW + MIN).toISOString() }); });
-  assert.equal(wl(store.loadState(), NOW + 26 * 3600000).length, 0, 'the number was met: no writer call, the saved rows run again');
+  add(gj(1, { firstSeen: new Date(NOW).toISOString() }));
+  await seedPlan({ why: 'enough' }, { now: NOW + MIN, profile, overlay: TWO });
+  // the next day the day before ended with one fit job against two: but the old rows run first, with no writer in the way
+  assert.equal(wlTwo(LATER).length, 0, 'the writer waits for the rows of the day');
+  const w = eng.engineWork(store.loadState(), ctx(LATER, profile, TWO));
+  assert.deepEqual(w.rows.map((r) => r.id), ['r1', 'r2'], 'each saved row that is due runs, old as well as new');
+  // the rows ran: the jobs they found wait for the check, and the writer still waits
+  markRun(LATER + MIN);
+  add(gj(2, { status: 'new', mark: undefined, fit: undefined, firstSeen: new Date(LATER + 2 * MIN).toISOString() }));
+  assert.equal(wlTwo(LATER + 5 * MIN).length, 0, 'the new job is not checked yet');
+  assert.equal(eng.engineWork(store.loadState(), ctx(LATER + 5 * MIN, profile, TWO)).any, false, 'no row is due twice in a day');
+  // the check ran: one fit job today against two: short, so the writer is due now
+  store.updateState((s) => { Object.assign(s.jobs['https://boards.greenhouse.io/acme/jobs/2'], { status: 'reviewed', mark: 'fit', fit: 85 }); });
+  assert.equal(wlTwo(LATER + 6 * MIN)[0].why, 'short');
+  // a second fit job: the number is met, no writer
+  add(gj(3, { firstSeen: new Date(LATER + 3 * MIN).toISOString() }));
+  assert.equal(wlTwo(LATER + 7 * MIN).length, 0);
   // a possible job does not count toward the number
-  store.updateState((s) => { s.jobs['https://boards.greenhouse.io/acme/jobs/2'].mark = 'possible'; });
-  assert.equal(wl(store.loadState(), NOW + 26 * 3600000).length, 1);
-  // the note changed: due, even on a day that met the number
-  store.updateState((s) => { s.jobs['https://boards.greenhouse.io/acme/jobs/2'].mark = 'fit'; });
+  store.updateState((s) => { s.jobs['https://boards.greenhouse.io/acme/jobs/3'].mark = 'possible'; });
+  assert.equal(wlTwo(LATER + 7 * MIN).length, 1);
+  prefs.setNote('Backend in Toronto.');
+});
+
+test('with no number set the writer is not called on a later day; a changed note calls it first, before any row is paid again', async () => {
+  reset();
+  prefs.setNote('Backend in Toronto.');
+  await plan([ROW()]);
+  markRun();
+  await seedPlan({ why: 'enough' }, { now: NOW + MIN, profile });
+  assert.equal(items(store.loadState(), LATER).length, 0, 'no number: no writer on a later day');
+  assert.equal(eng.engineWork(store.loadState(), ctx(LATER)).rows.length, 1, 'the saved row runs');
   prefs.setNote('Backend in Toronto, and platform roles.');
-  assert.equal(wl(store.loadState(), NOW + 26 * 3600000)[0].why, 'note');
-  // in a later period, after the writer ran there, the next batch is skipped once the day's fit jobs meet the number
-  const later = NOW + 26 * 3600000;
-  await seedPlan({ rows: [ROW({ query: 'platform engineer toronto' })], why: 'note changed' }, { now: later, profile, overlay });
-  markRun(later);
-  store.updateState((s) => { for (const k of [3, 4]) s.jobs[`https://boards.greenhouse.io/acme/jobs/${k}`] = mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${k}`, status: 'reviewed', mark: 'fit', fit: 80, foundBy: 'r2', firstSeen: new Date(later + 1000).toISOString() }); });
-  assert.equal(wl(store.loadState(), later + 10 * MIN).length, 0, 'the day already has the number');
+  assert.equal(items(store.loadState(), LATER)[0].why, 'note');
+  assert.equal(eng.engineWork(store.loadState(), ctx(LATER)).any, false, 'the writer comes first: no row is paid before it can drop one');
+  // the writer ran in a later period: the next batch is skipped once the day's fit jobs meet the number
+  await seedPlan({ rows: [ROW({ query: 'platform engineer toronto' })], why: 'note changed' }, { now: LATER, profile, overlay: TWO });
+  markRun(LATER);
+  add(gj(3, { foundBy: 'r2', firstSeen: new Date(LATER + 1000).toISOString() }), gj(4, { foundBy: 'r2', firstSeen: new Date(LATER + 2000).toISOString() }));
+  assert.equal(wlTwo(LATER + 10 * MIN).length, 0, 'the day already has the number');
   prefs.setNote('Backend in Toronto.');
 });
 
@@ -208,14 +257,14 @@ test('each row runs with its own since and remote flag: a month first, then from
   assert.deepEqual(inputs[2], { query: 'hiring golang toronto since:2026-11-01', queryType: 'Latest' }, 'a month back on the first run');
   const s1 = store.loadState();
   assert.ok(log.filter((l) => l.row).every((l) => l.ok), JSON.stringify(log));
-  assert.deepEqual(s1.search.rows.map((r) => [r.runs, r.lastRun.status, r.lastOkAt]), [[1, 'ok', new Date(NOW).toISOString()], [1, 'ok', new Date(NOW).toISOString()], [1, 'ok', new Date(NOW).toISOString()]]);
+  assert.deepEqual(s1.search.rows.map((r) => [r.runs, r.lastRun.status, r.lastOkAt]), [[1, 'ok', new Date(NOW).toISOString()], [1, 'ok', new Date(NOW).toISOString()], [1, 'empty', new Date(NOW).toISOString()]]);
   assert.equal(s1.routed.lastSearchAt, new Date(NOW).toISOString(), 'one stamp at the end of the run');
   // the next day each row runs again, from its own last good run
   const f2 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000b1'), jsearchRun(), jsearchSpec('00000000-0000-4000-8000-0000000000b2'), jsearchRun(), spec('00000000-0000-4000-8000-0000000000b3', 'api.getanyapi.com'), run('api.getanyapi.com', { output: { found: true, data: { items: [] } } })] });
   await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f2), now: NOW + 26 * 3600000 });
   const next = f2.calls().filter((c) => c.id).map((c) => c.input);
   assert.equal(next[0].date_posted, '3days', 'two days at most since the last good run, not a month');
-  assert.equal(next[2].query, 'hiring golang toronto since:2026-12-01');
+  assert.equal(next[2].query, 'hiring golang toronto since:2026-11-30', 'one day before the last good run: the dedupe takes the repeats');
   assert.equal(store.loadState().search.rows[0].runs, 2);
   // an ingest that carries noClock leaves the search clock where it is
   const before = store.loadState().routed.lastSearchAt;
@@ -311,7 +360,7 @@ test('a later day: the saved rows and words run again with no writer, and a post
   reset();
   await plan([ROW()], { words: { title: ['backend'], place: ['toronto'] } });
   markRun();
-  store.updateState((s) => { s.search.engine.sweepKey = eng.sweepKey(s.search.plan.words); });
+  store.updateState((s) => { s.search.engine.sweepKey = eng.sweepKey(s.search.plan.words); s.search.engine.sweepAt = new Date(NOW).toISOString(); });
   const later = NOW + 26 * 3600000;
   assert.equal(items(store.loadState(), later).length, 0, 'no writer: the note is the same and the number is not set');
   const w = eng.engineWork(store.loadState(), ctx(later));
@@ -351,6 +400,182 @@ test('the run goes in the order that puts the free sources first, and a source t
   assert.deepEqual(st.search.engine.companiesDone, ['nowhere inc']);
   assert.equal(st.search.engine.noBoard.length, 1, 'a name with no board is listed, not retried');
   assert.ok(st.search.engine.sweepKey && st.search.engine.hnKey);
-  assert.equal(eng.pendingRun(st).any, false);
+  assert.equal(eng.dueNow(st, ctx()).any, false);
+  assert.ok(st.search.engine.sweepAt);
   assert.equal(st.search.rows[0].runs, 1, 'the row ran although the hn read failed');
+});
+
+// ---- held rows, paused kinds, rows that did not run, the check of what waits -------------------------------------------------------
+const cl = (script) => client(fake(script));
+const exaSpec = (n) => ({ ...FX['exa-search'].step1.json, id: `00000000-0000-4000-8000-0000000001${n}`, __text: FX['exa-search'].step1.text });
+
+test('a row that failed after a payment is held: it does not run again by itself, the facts show it, and a drop clears it', async () => {
+  reset();
+  await plan([ROW(), ROW({ query: 'backend engineer go jobs toronto' })]);
+  const bad = { ...jsearchRun(), result: '{ not json' };
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000002a1'), bad, jsearchSpec('00000000-0000-4000-8000-0000000002a2'), jsearchRun()] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  const st = store.loadState();
+  assert.deepEqual(st.search.rows.map((r) => [r.lastRun.status, r.held && r.held.status]), [['parse_failure', 'parse_failure'], ['ok', undefined]]);
+  assert.equal(eng.dueNow(st, ctx(LATER_DAY)).rows.map((r) => r.id).join(), 'r2', 'the held row is not due by itself, not even on a later day');
+  const facts = eng.searchFacts(st, profile, empty, LATER_DAY);
+  assert.equal(facts.rows[0].held.status, 'parse_failure');
+  assert.equal(facts.perPeriod.rows, 1, 'a held row is not in the count of rows that run');
+  await seedPlan({ why: 'drop the held row', drop: ['r1'] }, { now: NOW + MIN, profile });
+  assert.deepEqual(store.loadState().search.rows.map((r) => r.id), ['r2']);
+  assert.equal(eng.searchFacts(store.loadState(), profile, empty, LATER_DAY).dropped[0].id, 'r1');
+});
+const LATER_DAY = NOW + 26 * 3600000;
+
+test('a saved row with a tool that is gone is held with one report line, and the other rows still run', async () => {
+  reset();
+  await plan([ROW(), ROW({ query: 'another jobs query' })]);
+  store.updateState((s) => { s.search.rows[0].tool = 'retired-tool'; });
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000003a1'), jsearchRun()] });
+  const log = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.deepEqual(log.filter((l) => l.row).map((l) => [l.row, l.status]), [['r1', 'unknown_tool'], ['r2', 'fulfilled']]);
+  const st = store.loadState();
+  assert.equal(st.search.rows[0].held.status, 'unknown_tool');
+  assert.ok(st.held.some((h) => /row r1 names the tool retired-tool/.test(h.detail)));
+});
+
+test('a paid 404 holds the later rows of that kind for the period, as their own status; the writer is not held in running, and the next period asks again', async () => {
+  reset();
+  await plan([{ tool: 'exa-search', query: 'one', host: 'boards', why: 'a' }, { tool: 'exa-search', query: 'two', host: 'boards', why: 'b' }, { tool: 'exa-search', query: 'three', why: 'c' }]);
+  const f = fake({ answers: [exaSpec(1), { status: 'failed', reason: 'upstream answered http 404' }] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  let st = store.loadState();
+  assert.deepEqual(st.search.rows.map((r) => r.lastRun.status), ['failed', 'paid_404', 'paid_404']);
+  assert.equal(eng.dueNow(st, ctx(NOW + 5 * MIN)).rows.length, 0, 'nothing is left pending');
+  assert.equal(eng.writerDue(st, ctx(NOW + 5 * MIN)).why, 'batch', 'the writer is not held in running');
+  // the pause ends with the period: the next day each row asks again
+  const g = fake({ answers: [exaSpec(2), run('api.exa.ai', { results: [] }), exaSpec(3), run('api.exa.ai', { results: [] }), exaSpec(4), run('api.exa.ai', { results: [] })] });
+  const log = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(g), now: LATER_DAY });
+  assert.deepEqual(log.filter((l) => l.row).map((l) => l.status), ['empty', 'empty', 'empty']);
+});
+
+test('a parked or left job is not waiting for the check, so it does not hold the writer in running', async () => {
+  reset();
+  await plan([ROW()]);
+  markRun();
+  add(gj(1, { status: 'new', mark: undefined, fit: undefined, parked: { key: 'k', reasons: ['injection_suspected'] } }), gj(2, { status: 'new', mark: undefined, fit: undefined, left: { reason: 'not_a_job' } }));
+  assert.equal(eng.writerDue(store.loadState(), ctx(NOW + MIN)).why, 'batch');
+  add(gj(3, { status: 'new', mark: undefined, fit: undefined }));
+  assert.equal(eng.writerDue(store.loadState(), ctx(NOW + MIN)).why, 'running');
+});
+
+test('a row that failed before any payment did not run: it stays due after a few minutes, with its reason, and does not hold the writer', async () => {
+  reset();
+  await plan([ROW()]);
+  const log = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: new router.RouterClient({ bin: null }), now: NOW });
+  assert.deepEqual(log.filter((l) => l.row).map((l) => l.status), ['tenjin_missing']);
+  let st = store.loadState();
+  assert.equal(st.search.rows[0].lastRun, null);
+  assert.equal(st.search.rows[0].retry.status, 'tenjin_missing');
+  assert.equal(eng.searchFacts(st, profile, empty, NOW).rows[0].notRun.status, 'tenjin_missing', 'the facts show why');
+  assert.ok(st.held.some((h) => /routed:job_postings: tenjin_missing/.test(h.detail)), 'one report line');
+  assert.equal(eng.dueNow(st, ctx(NOW + 5 * MIN)).rows.length, 0, 'not before a few minutes');
+  assert.equal(eng.dueNow(st, ctx(NOW + 11 * MIN)).rows.length, 1);
+  assert.equal(eng.writerDue(st, ctx(NOW + 11 * MIN)).why, 'batch', 'the writer is not held');
+  // a spec step that fails is the same: nothing was paid
+  const f = fake({ answers: [{ status: 'failed', reason: 'the router is down' }] });
+  const l2 = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW + 11 * MIN });
+  assert.equal(l2.filter((l) => l.row)[0].ok, false);
+  assert.equal(store.loadState().search.rows[0].lastRun, null);
+});
+
+// ---- the saved rows cost, shown from the real rows ----------------------------------------------------------------------------------
+test('the pace line and the report show the saved rows that run in a period and what one period costs, from the real rows and prices', async () => {
+  reset();
+  await plan([ROW(), { tool: 'exa-search', query: 'q', host: 'boards', why: 'w' }, { tool: 'anyapi-x-search', query: 'hiring go', why: 'w' }, ROW({ query: 'held one' })]);
+  store.updateState((s) => { s.search.rows[3].held = { status: 'parse_failure', at: 'x' }; });
+  const st = store.loadState();
+  assert.equal((await import(`${S}prices.mjs`)).rowsCostCents(st.search.rows.filter((r) => !r.held)), 0.9, '0.3 + 0.4 + 0.2');
+  assert.equal(work.tenjinOffer('daily_search', { ...st, tenjin: { status: 'missing' } }).split('\n').at(-1).slice(0, 80), 'The 3 saved search rows run again once a day, about 0.9¢ for each time, plus any l'.slice(0, 80));
+  assert.match(report.renderReport(st, empty, { now: NOW, profile, short: true }), /The 3 saved search rows run again once a day, about 0\.9¢ for each time\./);
+  assert.equal(eng.searchFacts(st, profile, empty, NOW).perPeriod.cents, 0.9);
+});
+
+// ---- the sweep goes on where it stopped --------------------------------------------------------------------------------------------
+test('a board read in this period for the same words is not read again: a stopped sweep goes on where it stopped', async () => {
+  const bs = await import(`${S}boardsearch.mjs`);
+  reset();
+  const read = [];
+  const ok = (name) => ({ ok: true, status: 200, json: async () => ({ jobs: [{ id: 1, title: 'Backend Engineer', company_name: name, location: { name: 'Toronto' }, first_published: '2026-11-28T00:00:00Z', content: 'text' }] }), text: async () => '' });
+  const fetch = async (url) => { read.push(url); if (/boards-api/.test(url)) return ok('Acme'); return { ok: false, status: 404, json: async () => ({}), text: async () => '' }; };
+  const words = { title: ['backend'], place: ['toronto'] };
+  store.updateState((s) => { s.search.boards.push({ name: 'Acme', ats: 'greenhouse', token: 'acme', region: 'us', from: 'model', lastRead: null }, { name: 'Beta', ats: 'greenhouse', token: 'beta', region: 'us', from: 'model', lastRead: null }); });
+  // the first run reads only the first board before it is stopped (one batch of one)
+  const first = await bs.runBoxSweep({ state: store.loadState(), profile, overlay: empty, words, fetch, now: NOW, zstd: false, batchSize: 1, onBatch: (part) => { store.updateState((st) => bs.persistBox(st, part)); if (part.entries.length) throw new Error('stopped'); } }).catch((e) => e.message);
+  assert.equal(first, 'stopped');
+  const boardCalls = () => read.filter((u) => /boards-api/.test(u)).length;
+  assert.equal(boardCalls(), 1);
+  const since = NOW - 3600000;
+  const second = await bs.runBoxSweep({ state: store.loadState(), profile, overlay: empty, words, fetch, now: NOW + MIN, zstd: false, skipReadSince: since, onBatch: (part) => store.updateState((st) => bs.persistBox(st, part)) });
+  assert.deepEqual([second.skipped, second.boardsRead], [1, 1], 'the board that was read is skipped');
+  assert.equal(boardCalls(), 2);
+  // other words read it again
+  const third = await bs.runBoxSweep({ state: store.loadState(), profile, overlay: empty, words: { title: ['platform'], place: ['toronto'] }, fetch, now: NOW + 2 * MIN, zstd: false, skipReadSince: since, onBatch: () => {} });
+  assert.equal(third.skipped, 0);
+});
+
+// ---- a kept result is finished at the next start, and its row is marked run before the engine looks -------------------------------
+test('a kept paid result with a row id is ingested at the next start, its row is marked run before the plan is read, and nothing is paid again', async () => {
+  reset();
+  await plan([ROW(), ROW({ query: 'second row jobs' })]);
+  const posting = { title: 'Kept Engineer', employer: 'Keptco', employerWebsite: null, city: 'Toronto', region: '', country: 'CA', remote: false, employmentType: '', postedAt: null, salary: null, applyLinks: [{ url: 'https://www.example-jobs.test/kept', publisher: 'X' }], description: 'x', sourceUrl: 'https://www.example-jobs.test/kept' };
+  store.updateState((s) => { s.routed.pendingIngest = [{ at: 'a1', kind: 'job_postings', rowId: 'r1', windowDays: 30, ingest: { need: 'job_postings', status: 'fulfilled', query: { role: 'x', place: '', remote: false, since: null }, fullResultPath: '/x', postings: [posting] } }]; });
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000004a1'), jsearchRun()] });
+  const log = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.ok(log.some((l) => l.status === 'recovered' && l.need === 'job_postings'));
+  const st = store.loadState();
+  assert.equal(st.jobs['https://www.example-jobs.test/kept'].foundBy, 'r1');
+  assert.deepEqual([st.search.rows[0].runs, st.search.rows[0].lastRun.status], [1, 'ok'], 'marked run by the recovery');
+  assert.equal(f.calls().filter((c) => c.tool).length, 1, 'only the row that had not run was paid');
+  assert.equal(st.routed.pendingIngest.length, 0, 'no mark is left for the next start');
+  assert.equal(st.search.rows[1].runs, 1);
+});
+
+// ---- what a search that found nothing, and a job from a post, look like -------------------------------------------------------------
+test('an X search with no match ("unverified", an empty list) and a LinkedIn search with no match (a 404 with no charge) are runs that found nothing; the LinkedIn 404 starts no pause', async () => {
+  reset();
+  await plan([{ tool: 'anyapi-x-search', query: 'hiring zzz', why: 'x' }, { tool: 'anyapi-linkedin-search-posts', query: 'hiring qqq', why: 'li' }, { tool: 'anyapi-linkedin-search-posts', query: 'hiring rrr', why: 'li2' }]);
+  const emptyX = { status: 'unverified', supplier: 'api.getanyapi.com', cost: ['provider price 0.00146 USD'], result: JSON.stringify({ output: { data: { items: [], nextCursor: null }, found: true } }), reason: 'The result does not satisfy its success schema: /output/data/items must NOT have fewer than 1 items' };
+  const no404 = { status: 'failed', reason: 'the seller answered 404: {"error":"the requested resource was not found (no charge)","code":"provider_rejected_request"}' };
+  const f = fake({ answers: [spec('00000000-0000-4000-8000-0000000005a1', 'api.getanyapi.com'), emptyX, spec('00000000-0000-4000-8000-0000000005a2', 'api.getanyapi.com'), no404, spec('00000000-0000-4000-8000-0000000005a3', 'api.getanyapi.com'), no404] });
+  const log = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.deepEqual(log.filter((l) => l.row).map((l) => [l.status, l.ok]), [['empty', true], ['empty', true], ['empty', true]]);
+  const st = store.loadState();
+  assert.deepEqual(st.search.rows.map((r) => [r.lastRun.status, r.lastRun.found, r.held]), [['empty', 0, undefined], ['empty', 0, undefined], ['empty', 0, undefined]]);
+  assert.equal(st.held.some((h) => h.status === 'paid_404'), false, 'a 404 here is not a broken seller: no pause');
+  assert.equal(f.calls().filter((c) => c.id).length, 3, 'the second LinkedIn row was still sent');
+  assert.equal(eng.searchFacts(st, profile, empty, NOW).rows[0].lastRun.status, 'empty');
+});
+
+test('a job that the post review makes from a post carries the post\'s own text, the start and the end, with no model copy', async () => {
+  reset();
+  const long = `We are hiring a senior backend engineer. ${'Go services and Kubernetes. '.repeat(120)}Pay 180k to 220k, Toronto or remote Canada.`;
+  const eres = { results: [{ title: 'Senior Backend Engineer - Acme', url: 'https://acme.wd1.myworkdayjobs.com/en-US/careers/job/R1', highlights: [long] }] };
+  await plan([{ tool: 'exa-search', host: ['myworkdayjobs.com'], query: 'backend', why: 'w' }]);
+  const f = fake({ answers: [spec('00000000-0000-4000-8000-0000000006a1', 'api.exa.ai'), run('api.exa.ai', eres)] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  const post = store.loadState().posts[0];
+  assert.equal(post.text.length, 1000, 'the post review reads the first 1,000 characters');
+  assert.ok(post.body.length > 3000 && post.body.length <= 6000, `the whole text stays on the post: ${post.body.length}`);
+  const url = post.url;
+  await ing.ingest({ obj: { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, batch: [url], outcomes: [{ url, outcome: 'job' }], postings: [{ title: 'Senior Backend Engineer', employer: 'Acme', city: 'Toronto', region: '', country: 'CA', employmentType: '', remote: false, postedAt: null, salary: null, applyLinks: [{ url, publisher: 'Workday' }], description: 'A short line from the model.', sourceUrl: url }] }, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  const job = Object.values(store.loadState().jobs).find((j) => j.company === 'Acme');
+  assert.ok(job.desc.length > 1900 && job.desc.length <= 2010, `${job.desc.length}`);
+  assert.match(job.desc, /^Senior Backend Engineer - Acme We are hiring/);
+  assert.match(job.desc, / \.\.\. /, 'a gap between the start and the end');
+  assert.match(job.desc, /Pay 180k to 220k, Toronto or remote Canada\.$/, 'the end, where the pay and the place terms are');
+  assert.doesNotMatch(job.desc, /A short line from the model/);
+});
+
+test('the facts say what the Hacker News numbers count: the jobs made from comments, and the comments that wait for the post review', async () => {
+  reset();
+  await plan([ROW()]);
+  store.updateState((s) => { s.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'a', foundBy: 'hn' }, { url: 'hn:2', source: 'hn', status: 'new', text: 'b', foundBy: 'hn' }]; });
+  const f = eng.searchFacts(store.loadState(), profile, empty, NOW);
+  assert.deepEqual([f.hn.found, f.hn.waiting], [0, 2]);
 });

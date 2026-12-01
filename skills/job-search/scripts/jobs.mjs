@@ -38,7 +38,7 @@ import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
 import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
 import { addAndStore, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
-import { applyRowsFile, contextOf, searchFacts, validateRowsFile, writerDue } from './lib/engine.mjs';
+import { applyRowsFile, contextOf, personalOf, searchFacts, validateRowsFile, writerDue } from './lib/engine.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
 import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
@@ -1025,19 +1025,24 @@ const commands = {
       return out(searchFacts(loadState(), profile, loadOverlay(), Date.now()));
     }
     if (sub === 'rows') {
-      if (!flags.file || flags.file === true) return out({ error: 'search rows --file <file>: {"rows": [{"tool", "query", "host", "remote", "country", "why"}], "companies": [...], "words": {...}, "hnWords": [...], "why": "...", "last": true}' }, 2);
+      if (!flags.file || flags.file === true) return out({ error: 'search rows --file <file>: {"rows": [{"tool", "query", "host", "remote", "country", "why"}], "companies": [...], "words": {...}, "hnWords": [...], "drop": ["r1"], "why": "...", "last": true}' }, 2);
       let raw;
       try {
         raw = readJsonArg(flags.file);
       } catch (e) {
         return out({ error: `the rows file is not JSON (${e.message}): rewrite it` }, 2);
       }
-      const v = validateRowsFile(raw);
+      const v = validateRowsFile(raw, personalOf(profile));
       if (v.faults) return out({ error: `the rows file was not stored: ${v.faults.join('; ')}. Nothing changed: rewrite the file.` }, 2);
       const ctx = contextOf(profile, loadOverlay(), Date.now());
-      const r = updateState((st) => { logRun(st, 'search_writer', v.plan.rows.length); return applyRowsFile(st, v.plan, { now: ctx.now, noteHash: ctx.noteHash, frequency: ctx.frequency }); });
+      let r;
+      try {
+        r = updateState((st) => { logRun(st, 'search_writer', v.plan.rows.length); return applyRowsFile(st, v.plan, { now: ctx.now, noteHash: ctx.noteHash, frequency: ctx.frequency }); });
+      } catch (e) {
+        return out({ error: `the rows file was not stored: ${e.message}. Nothing changed: rewrite the file.` }, 2);
+      }
       updateState((st) => releaseClaims(st, (key, reason) => key === 'search' && reason === 'search_due'));
-      return out({ ...r, next: r.stopped && !r.added && !r.companies && !r.words ? 'stop recorded: the saved rows run again on the next day' : 'code runs the new rows, companies and words (the watcher, or J route); the writer comes back after the check, with the counts' });
+      return out({ ...r, next: r.stopped ? (r.nothingNew ? 'the file adds nothing new, so it is a stop; the saved rows run again when each is due (a later day), and the writer comes back only when the note changes or a day ends short of the number' : 'stop recorded; the saved rows run again when each is due (a later day)') : 'code runs the new rows, companies and words (the watcher, or J route; a first J route can run for minutes, so run it in the background); the writer comes back after the check, with the counts' });
     }
     if (sub === 'plan') {
       if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);

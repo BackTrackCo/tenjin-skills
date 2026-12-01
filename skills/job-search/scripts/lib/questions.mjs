@@ -58,9 +58,9 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
         { label: 'Just open the pages', description: 'I prepare each application and open its page in your browser; you fill and submit it.' },
       ], { chromeOff, needs: ['Ask me each time', 'Auto apply', 'Fill only'] }),
       q('Search', 'How often should I search for jobs?', [
-        { label: 'Every day (Recommended)', description: 'One search round a day. With Tenjin a round runs in code at the router\'s price, with no Claude usage for the searches; without it, a round is one Haiku run (usage not measured yet).' },
-        { label: 'Twice a day', description: 'Two search rounds a day, about twice the router price (with Tenjin) or Haiku usage (without) of a daily search.' },
-        { label: 'Once a week', description: 'One search round a week, about a seventh of the daily router price or Haiku usage.' },
+        { label: 'Every day (Recommended)', description: 'One search a day. With Tenjin the saved search rows run in code at the router\'s price; a short planning step and the check of each new job use some Claude usage. Without it, one Haiku run (usage not measured yet).' },
+        { label: 'Twice a day', description: 'Two searches a day, about twice the router price (with Tenjin) or Haiku usage (without) of a daily search.' },
+        { label: 'Once a week', description: 'One search a week, about a seventh of the daily router price or Haiku usage.' },
       ]),
       q('Positions', 'How many positions should I make ready to apply to?', [
         { label: '50 now, 10 daily (Recommended)', description: 'Up to fifty jobs from the last two weeks on the first run, then up to ten a day.' },

@@ -11,8 +11,8 @@ import { bigEmployerMatch, isSmall } from './warmpath.mjs';
 import { dedupeEvents, filterEvents, matchTargets, planTargets, readPage, saveEvents, windowDays } from './events.mjs';
 import { assertEventRead } from './net.mjs';
 import { addAndStore, persistBox, runBoxSweep } from './boardsearch.mjs';
-import { contextOf, engineWork, hnKey, rowNeed, searchOf, sweepKey } from './engine.mjs';
-import { frequencyOf } from './schedule.mjs';
+import { HELD_AFTER_PAY, contextOf, engineWork, hnKey, rowNeed, searchOf, sweepKey } from './engine.mjs';
+import { frequencyOf, periodStart } from './schedule.mjs';
 import { hnDue, runHn } from './hn.mjs';
 import { ycDue, runYc } from './yc.mjs';
 
@@ -51,7 +51,7 @@ export function jobNeeds(state, profile, overlay, { kinds = ['careers_page', 'pe
 const hold = (r, now, { clock = false, paid404 = false } = {}) => updateState((s) => {
   const entry = {
     reason: 'source_empty',
-    ...(paid404 ? { status: 'paid_404', kind: r.need, paused: true } : {}),
+    ...(paid404 ? { status: 'paid_404', kind: r.need, paused: true, at: new Date(now).toISOString() } : {}),
     detail: paid404
       ? `routed:${r.need}: paid_404: the seller answered 404 on a paid search; held so later rounds do not pay for it again`
       : `routed:${r.need}: ${r.status}: ${r.reason}`,
@@ -60,7 +60,8 @@ const hold = (r, now, { clock = false, paid404 = false } = {}) => updateState((s
   if (clock) s.routed.lastSearchAt = new Date(now).toISOString();
   if (r.status === 'wallet_unavailable') s.routed.skipReason = 'wallet_unavailable: run the searches in an attended turn';
 });
-const paused404Kind = (state, kind) => (state.held || []).some((h) => h.status === 'paid_404' && h.kind === kind && h.paused === true);
+// A pause after a paid 404 lasts for the period that it was made in: the next period asks again.
+const paused404Kind = (state, kind, since = 0) => (state.held || []).some((h) => h.status === 'paid_404' && h.kind === kind && h.paused === true && Date.parse(h.at || 0) >= since);
 
 const covered = (kind) => SUPPLIERS.some((x) => x.kind === kind);
 // A need code cannot run (no input mapper for its kind, or a service it cannot fill) becomes one model item for the round.
@@ -92,14 +93,23 @@ const nameOf = (c) => (typeof c === 'string' ? c : c.name);
 // The note a free source leaves in the report when it fails; the next run replaces it.
 const sourceNote = (what, detail) => updateState((s) => { s.held = [...s.held.filter((h) => !String(h.detail).startsWith(`engine:${what}:`)), ...(detail ? [{ reason: 'source_empty', detail: `engine:${what}: ${detail}` }] : [])]; });
 // One row's run is recorded on the row: the look-back of the next run starts at the last good one.
+// A row that failed after a payment is held: it never runs again by itself. An empty answer is a good run that found nothing.
 const rowDone = (rowId, now, patch) => updateState((s) => {
   const row = searchOf(s).rows.find((x) => x.id === rowId);
   if (!row) return;
   const at = new Date(now).toISOString();
   row.lastRun = { at, ...patch };
   row.runs = (row.runs || 0) + 1;
-  if (patch.status === 'ok') row.lastOkAt = at;
+  delete row.retry;
+  if (patch.status === 'ok' || patch.status === 'empty') row.lastOkAt = at;
+  if (HELD_AFTER_PAY.includes(patch.status)) row.held = { status: patch.status, at, ...(patch.reason ? { reason: String(patch.reason).slice(0, 200) } : {}) };
 });
+// A row that did not run (no payment was made): it stays due, after a few minutes, with its reason for the facts.
+const rowNotRun = (rowId, now, status, reason) => updateState((s) => {
+  const row = searchOf(s).rows.find((x) => x.id === rowId);
+  if (row) row.retry = { at: new Date(now).toISOString(), status, reason: String(reason || '').slice(0, 200) };
+});
+const NOT_RUN = ['wallet_unavailable', 'tenjin_missing', 'router_busy'];
 const foundOf = (ingestObj) => (ingestObj.results || ingestObj.postings || []).length;
 
 // The free sources of a run, in the order that puts the free ones first. Each step is its own: one that fails leaves a line in the
@@ -118,13 +128,14 @@ async function freeSources({ work, plan, profile, fetch, now, log }) {
   if (work.sweep && plan.words) {
     try {
       let added = 0;
-      const p = await runBoxSweep({ state: loadState(), profile, overlay: loadOverlay(), words: plan.words, fetch, now, onBatch: (part) => { added += updateState((st) => persistBox(st, part)).length; } });
+      // a board read in this period for these words is not read again: a sweep that was stopped goes on where it stopped
+      const p = await runBoxSweep({ state: loadState(), profile, overlay: loadOverlay(), words: plan.words, fetch, now, skipReadSince: periodStart(now, frequencyOf(profile)), onBatch: (part) => { added += updateState((st) => persistBox(st, part)).length; } });
       // Words that select too many boards are not read: the writer sees the line in the facts and writes narrower words.
-      updateState((s) => { const e = searchOf(s).engine; e.sweepKey = sweepKey(plan.words); e.sweepStopped = p.stopped || null; });
+      updateState((s) => { const e = searchOf(s).engine; e.sweepKey = sweepKey(plan.words); e.sweepAt = new Date(now).toISOString(); e.sweepStopped = p.stopped || null; });
       sourceNote('sweep', p.stopped || '');
       log.push({ source: 'sweep', ok: !p.stopped, ...(p.stopped ? { status: 'over_limit' } : { read: p.boardsRead, added }) });
     } catch (e) {
-      updateState((s) => { searchOf(s).engine.sweepKey = sweepKey(plan.words); });
+      updateState((s) => { const e = searchOf(s).engine; e.sweepKey = sweepKey(plan.words); e.sweepAt = new Date(now).toISOString(); });
       sourceNote('sweep', e.message);
       log.push({ source: 'sweep', ok: false, status: 'failed' });
     }
@@ -152,7 +163,9 @@ async function freeSources({ work, plan, profile, fetch, now, log }) {
 
 // One engine run. Each need runs on its own: one that cannot run in code never stops the others. A paid result is kept in state the
 // moment it arrives and ingested at once, so a run that is killed between paying and ingesting finishes the ingest first at the next
-// start and never pays for it again. Rows run one after the other: part 2 runs them at the same time.
+// start and never pays for it again. The one exception is the board search: its seller's terms allow immediate use only, so its answer
+// is not saved, and a run killed between that payment and its ingest can pay that one row again. Rows run one after the other: part 2
+// runs them at the same time.
 export async function routedRounds({ profile, fetch, client = new RouterClient(), now = Date.now(), lock, lockBeatMs = LOCK_BEAT_MS, clock = null }) {
   const log = [];
   if (!takeLock(now)) return [{ need: 'round', ok: false, status: 'already_running' }];
@@ -183,8 +196,21 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
     await freeSources({ work, plan, profile, fetch, now, log });
     // 3. the paid rows, and the careers lookups of the jobs that wait for one
     const state = loadState();
-    const all = [...jobNeeds(state, profile, loadOverlay(), { kinds: ['careers_page'], now }), ...work.rows.map((r) => rowNeed(r, now))];
-    const needs = all.filter((n) => covered(n.kind) && !paused404Kind(state, n.kind));
+    // A saved row whose tool id is not in graph.json any more is held with that status and one report line, and the run goes on.
+    const known = work.rows.filter((r) => graph().rows.tools[r.tool]);
+    for (const r of work.rows.filter((x) => !graph().rows.tools[x.tool])) {
+      rowDone(r.id, now, { status: 'unknown_tool', found: 0, new: 0, reason: `the tool ${r.tool} is not one of the row tools any more` });
+      sourceNote(`row_${r.id}`, `row ${r.id} names the tool ${r.tool}, which is not a row tool any more: the writer drops or rewrites it`);
+      log.push({ need: r.tool, row: r.id, ok: false, status: 'unknown_tool' });
+    }
+    const pause = periodStart(now, frequencyOf(profile));
+    const all = [...jobNeeds(state, profile, loadOverlay(), { kinds: ['careers_page'], now }), ...known.map((r) => rowNeed(r, now))];
+    // A row that a paid 404 holds for this period counts as run for it (its own status), and the pause ends with the period.
+    for (const n of all) if (n.rowId && paused404Kind(state, n.kind, pause)) {
+      rowDone(n.rowId, now, { status: 'paused_404', found: 0, new: 0 });
+      log.push({ need: n.kind, row: n.rowId, ok: false, status: 'paused_404' });
+    }
+    const needs = all.filter((n) => covered(n.kind) && !paused404Kind(state, n.kind, pause));
     for (const n of all) if (!covered(n.kind)) {
       leaveForModel(n, 0, now, false);
       log.push({ need: n.kind, ok: false, status: 'model' });
@@ -195,6 +221,13 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
         const mark = { at: new Date().toISOString(), kind: need.kind, rowId: need.rowId || null, windowDays: need.windowDays || null, ingest: r.ingest };
         const keep = r.ingest.fullResultPath !== null; // a supplier whose terms allow immediate use only is never saved
         if (keep) updateState((s) => { (s.routed.pendingIngest ||= []).push(mark); });
+        // A search that found nothing is a good run: no ingest, and the row says "empty" so that the writer sees it matched nothing.
+        if (need.rowId && foundOf(r.ingest) === 0) {
+          if (keep) updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== mark.at); });
+          rowDone(need.rowId, now, { status: 'empty', found: 0, new: 0 });
+          log.push({ need: need.kind, row: need.rowId, ok: true, status: 'empty', added: 0 });
+          return;
+        }
         let out;
         try {
           out = await ingest({ obj: r.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now, ...ingestOpts(need) });
@@ -202,7 +235,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           // A paid result is never paid for twice: a result that cannot be ingested is held with its reason, the rest of the
           // run goes on, and every attempt on a job's careers lookup counts as tried.
           hold({ need: need.kind, status: 'ingest_failed', reason: e.message }, now);
-          if (need.rowId) rowDone(need.rowId, now, { status: 'ingest_failed', found: 0, new: 0 });
+          if (need.rowId) rowDone(need.rowId, now, { status: 'ingest_failed', found: 0, new: 0, reason: e.message });
           if (need.jobKey) updateState((s) => { if (s.jobs[need.jobKey]) (s.jobs[need.jobKey].routedTried ||= {})[need.kind] = true; });
           if (keep) updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== mark.at); });
           log.push({ need: need.kind, row: need.rowId, ok: false, status: 'ingest_failed' });
@@ -217,12 +250,17 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
         });
         if (need.rowId) rowDone(need.rowId, now, { status: 'ok', found: foundOf(r.ingest), new: out.added, posts: out.posts });
         log.push({ need: need.kind, row: need.rowId, ok: true, status: 'fulfilled', added: out.added });
+      } else if (need.rowId && (r.prePay || NOT_RUN.includes(r.status))) {
+        // Nothing was paid (the router was busy, the wallet or Tenjin was not there, the free spec step failed): the row did not run.
+        // It stays due and retries after a few minutes, and the report names the reason.
+        hold(r, now);
+        rowNotRun(need.rowId, now, r.status, r.reason);
+        log.push({ need: need.kind, row: need.rowId, ok: false, status: r.status });
       } else if (r.status === 'router_busy') {
-        // Another process held router.lock past the wait window: record the hold, and leave the row with no run, so it retries on the next tick.
         hold(r, now);
         log.push({ need: need.kind, row: need.rowId, ok: false, status: r.status });
       } else {
-        if (need.rowId) rowDone(need.rowId, now, { status: r.status, found: 0, new: 0 });
+        if (need.rowId) rowDone(need.rowId, now, { status: r.status, found: 0, new: 0, reason: r.reason });
         if (r.status === 'no_adapter' && !need.tool) {
           // The router already answered (and charged its routing fee): the model step must not send it to the router again.
           leaveForModel(need, 0, now, true);

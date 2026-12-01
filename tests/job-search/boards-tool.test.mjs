@@ -654,3 +654,23 @@ test('J boards sweep prints the selected count and the estimate; the usage names
   assert.deepEqual([r.json.selected, r.json.estimateMinutes, r.json.read], [3, [1, 1], 3]);
   assert.match((await cli(['sweep'], {}, f)).json.error, /--past-limit/);
 });
+
+test('J boards sweep above the limit: exit 4, one line that says to narrow the words, and no board is read; --past-limit reads them', async () => {
+  reset();
+  const f = world({ boards: BOARDS });
+  await bs.loadLists({ fetch: f, now: Date.now() });
+  await bs.loadIndexes({ fetch: f, now: Date.now(), zstd: true });
+  const wordsFile = writeJson('w-over.json', BOX);
+  const before = f.calls.length;
+  process.env.JOB_SEARCH_SWEEP_LIMIT = '2';
+  try {
+    const r = await cli(['sweep'], { words: wordsFile }, f);
+    assert.equal(r.code, 4);
+    assert.match(r.json.stopped, /The words select 3 boards, over the limit of 2 \(about 1 to 1 minutes of reads\)\. Nothing was read\. Narrow the words.*--past-limit/);
+    assert.deepEqual([r.json.selected, r.json.read], [3, 0]);
+    assert.equal(f.calls.slice(before).some((c) => /boards-api|api\.ashbyhq|api\.lever/.test(c.url)), false, 'no board was read');
+    assert.equal(Object.keys(store.loadState().jobs).length, 0);
+    const past = await cli(['sweep'], { words: wordsFile, 'past-limit': true }, f);
+    assert.deepEqual([past.code, past.json.read], [0, 3]);
+  } finally { delete process.env.JOB_SEARCH_SWEEP_LIMIT; }
+});

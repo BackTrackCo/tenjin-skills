@@ -9,6 +9,8 @@ import { nameMatches } from './company.mjs';
 // shape. A post whose text sits under an unfamiliar name keeps a compact raw JSON excerpt as its text, so review can still read it.
 let READS;
 export const reads = () => (READS ||= JSON.parse(fs.readFileSync(path.join(SKILL_DIR, 'reads.json'), 'utf8')));
+// The most of a post's or a page's own text that code keeps for the job record (the post review reads only the first 1,000).
+export const SOURCE_KEEP = 6000;
 export const kindOf = (kind) => reads().needs[kind] || null;
 
 const TOK = /([^.[\]]+)|\[(\d*)\]/g;
@@ -176,11 +178,11 @@ const SHAPES = {
   posts: ({ rows, recs }, k) => ({ posts: rows.map((r, i) => {
     const text = [r.text, r.repostText].filter(Boolean).join('\n');
     const links = getPath(recs[i], 'entities') !== undefined ? r.entityLinks : [...new Set([...linksIn(text), ...(/^https:\/\//.test(r.articleUrl) ? [r.articleUrl] : [])])];
-    return { url: r.url, author: r.author || slugOf(r.authorUrl), postedAt: r.postedAt || null, text: text.slice(0, 1000), links, source: k.source };
+    return { url: r.url, author: r.author || slugOf(r.authorUrl), postedAt: r.postedAt || null, text: text.slice(0, SOURCE_KEEP), links, source: k.source };
   }) }),
   // Every result with a link is kept, with the text the search found. A job link on a board is confirmed on the board's own API, whose
   // date decides; any other result goes to the post review as a post, with its title and text.
-  web_search: ({ rows }, k, result) => ({ results: rows.filter((r) => /^https?:\/\//i.test(r.url)).map((r) => ({ url: r.url, title: r.title, ...(r.snippet ? { snippet: r.snippet.slice(0, 1000) } : {}), postedAt: readPublished(r.publishedDate, r.retrievedAt || str(getPath(result, 'retrieved_at'))) })) }),
+  web_search: ({ rows }, k, result) => ({ results: rows.filter((r) => /^https?:\/\//i.test(r.url)).map((r) => ({ url: r.url, title: r.title, ...(r.snippet ? { snippet: r.snippet.slice(0, SOURCE_KEEP) } : {}), postedAt: readPublished(r.publishedDate, r.retrievedAt || str(getPath(result, 'retrieved_at'))) })) }),
   event_web: ({ rows }) => ({ results: rows.filter((r) => /^https:\/\//.test(r.url)).map((r) => ({ url: r.url, title: r.title.slice(0, 200) })) }),
   // A board candidate when the board system is Greenhouse, Lever or Ashby (it still goes through the board probe and the job match for
   // `confirmed`); otherwise only the careers page, for "apply on the employer's site".

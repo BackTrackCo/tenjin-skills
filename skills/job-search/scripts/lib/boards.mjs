@@ -66,9 +66,11 @@ export function parseCareersUrl(raw) {
 // holds the pay range and the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, so it is decoded once first.
 export const TEXT_KEEP = 2000;
 const decode = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&amp;/g, '&');
+// The same rule for any text a job record keeps: the start and the end, with a gap between them.
+export const cutEnds = (t) => (t.length <= TEXT_KEEP ? t : `${t.slice(0, TEXT_KEEP / 2).trimEnd()} ... ${t.slice(-(TEXT_KEEP / 2)).trimStart()}`);
 export const strip = (h, full = false) => {
   const t = decode(String(h || '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  return full || t.length <= TEXT_KEEP ? t : `${t.slice(0, TEXT_KEEP / 2).trimEnd()} ... ${t.slice(-(TEXT_KEEP / 2)).trimStart()}`;
+  return full ? t : cutEnds(t);
 };
 // With `entry.keepFull` a read also returns each posting's whole stripped text as `fullText`, for a word filter that runs before the cut.
 // The caller deletes it after the filter: it never goes into the state.
