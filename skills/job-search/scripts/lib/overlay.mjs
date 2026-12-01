@@ -3,7 +3,7 @@ import path from 'node:path';
 import { graph } from './graph.mjs';
 import { readJson, stateDir, writeJsonAtomic } from './paths.mjs';
 import { withLock } from './store.mjs';
-import { employerName } from './employer.mjs';
+import { companyExcludedBy } from './employer.mjs';
 
 const DAY = 86400000;
 export const rulesFile = () => path.join(stateDir(), 'rules.json');
@@ -135,14 +135,13 @@ export function deriveLessons(state, now = Date.now()) {
   return made;
 }
 
-// Rules take effect on a job. Returns drops (code removes) and warnings. The one drop is a company the person named, matched on the
-// whole normalized name ("Acme Inc" is "acme", and "Acmetron" is not). Words in a posting, pay and job type are judged by the check.
+// Rules take effect on a job. Returns drops (code removes) and warnings. The one drop is a company the person named (companyExcludedBy:
+// whole words of the normalized name, so "Acme Inc" matches "Acme" and "Acmetron" does not). Words in a posting, pay and job type are judged by the check.
 export function applyRulesToJob(job, overlay, now = Date.now()) {
   const drops = [];
   const warnings = [];
-  const company = employerName(job.company);
   for (const r of (overlay && overlay.rules) || []) {
-    if (r.effect === 'exclude_company' && company && employerName(r.value) === company) drops.push(`rule:exclude_company:${r.id}`);
+    if (r.effect === 'exclude_company' && companyExcludedBy(job.company, r.value)) drops.push(`rule:exclude_company:${r.id}`);
   }
   return { drops, warnings };
 }

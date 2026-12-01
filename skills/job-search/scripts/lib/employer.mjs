@@ -13,6 +13,15 @@ export function employerWords(name) {
   return w;
 }
 export const employerName = (name) => employerWords(name).join(' ');
+// One matcher for a company the person excluded: the normalized names are equal, or the words of the rule are whole words, in
+// sequence, in the company's normalized name. "Meta" excludes "Meta" and "Meta Platforms", never "Metabase" or "Pacme".
+export function companyExcludedBy(company, rule) {
+  const c = employerWords(company);
+  const r = employerWords(rule);
+  if (!c.length || !r.length) return false;
+  for (let i = 0; i + r.length <= c.length; i++) if (r.every((w, k) => c[i + k] === w)) return true;
+  return false;
+}
 
 const SECOND_LEVEL = ['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'];
 export function websiteLabel(site) {

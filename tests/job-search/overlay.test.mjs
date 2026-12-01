@@ -54,15 +54,27 @@ test('triggers: two captcha stops on a host in 7 days and a broken form (dry que
   assert.deepEqual(made, ['company_attended:Globex', 'host_attended:lever', 'host_last:lever']);
 });
 
-test('the only rule that drops a job is a company the person named, on the whole normalized name', () => {
+test('the only rule that drops a job is a company the person named: whole words of its normalized name, one matcher everywhere', async () => {
+  const ap = await import('../../skills/job-search/scripts/lib/apply.mjs');
   const overlay = { rules: [{ id: '1', effect: 'exclude_company', value: 'Acme' }] };
   const drops = (company) => ov.applyRulesToJob(mkJob({ company }), overlay).drops;
   assert.deepEqual(drops('Acme'), ['rule:exclude_company:1']);
   assert.deepEqual(drops('ACME Inc.'), ['rule:exclude_company:1'], 'case and a company suffix do not matter');
   assert.deepEqual(drops('Acme Corp'), ['rule:exclude_company:1']);
+  assert.deepEqual(drops('The Acme Group'), ['rule:exclude_company:1'], 'the rule words are whole words in the name');
   assert.deepEqual(drops('Acmetron'), [], 'a name that only contains the value is another company');
   assert.deepEqual(drops('Pacme Labs'), []);
-  assert.deepEqual(drops('The Acme Group'), [], 'not the same name');
+  // Meta, Meta Platforms and Metabase: the screen and apply give the same answer
+  const meta = { rules: [{ id: '2', effect: 'exclude_company', value: 'Meta' }] };
+  const rules = { unattended: { roles: ['engineer'], places: ['Berlin'], minScore: 50, hosts: ['*'] } };
+  for (const [company, excluded] of [['Meta', true], ['Meta Platforms', true], ['Metabase', false]]) {
+    const job = mkJob({ company, fit: 95, placeFit: 'yes', placeFitFor: ['Berlin'] });
+    assert.equal(ov.applyRulesToJob(job, meta).drops.length > 0, excluded, `screen: ${company}`);
+    assert.equal(ap.companyExcluded(job, {}, meta), excluded, `apply: ${company}`);
+    assert.equal(ap.unattendedRuleFailure(job, rules, meta) === 'company_excluded', excluded, `unattended: ${company}`);
+  }
+  assert.equal(ap.companyExcluded(mkJob({ company: 'Metabase' }), { unattended: { excludeCompanies: ['Meta'] } }, { rules: [] }), false, 'the profile list uses the same matcher');
+  assert.equal(ap.companyExcluded(mkJob({ company: 'Meta Platforms' }), { unattended: { excludeCompanies: ['Meta'] } }, { rules: [] }), true);
 });
 
 test('words in a posting, pay and job type never drop a job: those old rules are gone and point to the note', () => {
