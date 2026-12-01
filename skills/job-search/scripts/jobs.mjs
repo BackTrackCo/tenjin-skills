@@ -325,6 +325,14 @@ const commands = {
         groups.push({ path: file, count: keys.slice(k, k + REVIEW_MAX).length });
       }
       wl.groups = groups;
+      // each post review batch as a file with its instructions, so that its Agent prompt is one line
+      const batches = [];
+      for (const it of wl.items.filter((i) => i.reason === 'post_review')) {
+        const file = path.join(dir, `post-review-${batches.length + 1}.json`);
+        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, posts: it.posts }));
+        batches.push({ path: file, count: (it.posts || []).length });
+      }
+      if (batches.length) wl.postReview = batches;
     }
     return out(flags.commit === true ? { ...wl, then: 'start J watch last, with run_in_background, after every item is handed out or done' } : wl);
   },

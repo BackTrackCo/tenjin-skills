@@ -526,3 +526,27 @@ test('the claim of the plan item that starts a round stays until the round ends:
   store.updateState((s) => work.claimItems(s, item, after + 7200000));
   assert.equal(store.loadState().search.planClaimAt, new Date(after + 7200000).toISOString(), 'a claim after the round ended starts the next one');
 });
+
+test('J work --commit --groups also writes the post review batch as a file with its gate; the text names the real skill path, the disk search ban and the countries rule', () => {
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  st.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'Acme is hiring', author: 'a', postedAt: null }, { url: 'hn:2', source: 'hn', status: 'new', text: 'Beta is hiring', author: 'b', postedAt: null }];
+  fs.writeFileSync(file, JSON.stringify(st));
+  assert.equal(runJobs(h, ['work', '--commit'], { offline: true }).code, 0);
+  const r = runJobs(h, ['work', '--commit', '--groups', path.join(h, 'g')], { offline: true });
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(r.json.postReview.length, 1);
+  const batch = JSON.parse(fs.readFileSync(r.json.postReview[0].path, 'utf8'));
+  assert.equal(batch.posts.length, 2);
+  assert.match(batch.gate, /outcomes\[\]/);
+  const dir = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references');
+  const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
+  assert.match(search, /Write the real path of the skill folder in the prompt in place of `\$\{CLAUDE_SKILL_DIR\}`/);
+  assert.match(search, /Read the post review batch <path>/);
+  assert.match(search, /a need of 0 means stop: `J search round --done`/);
+  assert.match(search, /`countries` only judges a job that stays because it is remote/);
+  assert.match(search, /`--groups` may be added to a `J work --commit` that you already ran without it/);
+  for (const f of ['slice.md', 'review.md']) assert.match(fs.readFileSync(path.join(dir, f), 'utf8'), /Never search the disk for a file: if a path in your prompt does not exist, stop and say so/);
+});

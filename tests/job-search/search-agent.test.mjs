@@ -343,9 +343,10 @@ test('the slice file names only J commands, forbids own scripts and direct reads
   assert.doesNotMatch(slice, /curl|WebFetch|node -e|python/i, 'no direct read in the file');
   const ref = fs.readFileSync(path.join(dir, 'references', 'search.md'), 'utf8');
   const prompts = [...ref.matchAll(/```\n(J is node[\s\S]*?)```/g)].map((m) => m[1]);
-  assert.equal(prompts.length, 2, 'one short prompt for a slice and one for a check subagent');
+  assert.equal(prompts.length, 3, 'one short prompt for a slice, one for a check subagent and one for the post review');
   assert.match(prompts[0], /references\/slice\.md/);
   assert.match(prompts[1], /J review show --file <path>/);
+  assert.match(prompts[2], /post review batch <path>/);
   assert.ok(prompts.every((p) => p.split(/\s+/).length < 70), 'each is a line or two');
   const md = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
   const row = md.split('\n').find((l) => l.startsWith('| `search_due`'));
