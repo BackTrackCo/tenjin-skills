@@ -21,7 +21,7 @@ J means `node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs`. Always write it out in full
 7. **Rules & consent:** Rules come only from the person's own words (`J rules add --effect <e> --value <v> --words "<their words>"`). Record consents (`J consent record unattended --optional-writing skip|wait`, `J consent record writing`) or approve writing only in an attended turn on their words.
 8. **Browser subagent contract:** Include in every browser subagent's task (code sees no clicks): stay on the sheet's URL and off denied hosts; submit only in an open batch after `J may-submit <key> <sheet hash>` says yes right before clicking; no `javascript_tool`; a complete sheet before any fill (`J sheet check <key> --live`), read back from form values; no other tools in an unattended batch; never edit state/rules/answers/writing files. No Chrome tools: `J stop <key> --kind no_chrome_tools`.
 9. **Router boundary:** This skill changes no Tenjin setting and declines no Tenjin offer.
-10. **Model pins & caps:** Pin every subagent with the Agent `model` parameter: browser `haiku`, review `haiku` (effort `medium`), contacts `haiku`, writing `opus`. No default cap: the person sets limits as rules.
+10. **Model pins & caps:** Pin every subagent with the Agent `model` parameter: browser `haiku`, review `haiku` (effort `medium`), contacts `haiku`, search writer `sonnet` (effort `medium`), writing `opus`. No default cap: the person sets limits as rules.
 <!-- gates:end -->
 
 ## Start and recover
@@ -37,7 +37,7 @@ On wake or user request, run `J work --commit` (add `--unattended` on wake), han
 
 | Reason | Action | Reference |
 | --- | --- | --- |
-| `search_due`, `need_due` | With Tenjin ready, watcher searches in code (`J route`); without it, Agent `model: "haiku"` runs `J search plan` after ask-first. End: `J search done <kind>` / `J search next`. `J boards`: boards by words. | `references/search.md` |
+| `search_due`, `need_due` | With Tenjin ready `search_due` is the writer: Agent `model: "sonnet"` runs `J search facts`, then `J search rows --file`; code runs the rows. Without it, Agent `model: "haiku"` runs `J search plan` after ask-first. End: `J search done <kind>`. | `references/search.md` |
 | `post_review` | Up to 100 hiring posts, Agent `model: "haiku"`, one ingest file; `J leads mark <url> done\|not_interested`. Never leave a post batch. | `references/search.md` |
 | `employer_page` (or `reverify: true`) | Agent `model: "haiku"` reads employer's careers page and ingests listings. | `references/search.md` |
 | `new_job`, `review_due` | Agent `model: "haiku"` runs `J review show <keys>` and marks each job fit, possible or no, from its text and the note. | `references/review.md` |
@@ -49,7 +49,7 @@ On wake or user request, run `J work --commit` (add `--unattended` on wake), han
 | `email_due` | Published addresses only; send only what `J email next` handed out via Gmail connector (or draft/`mailto:`), then `J email sent <id>`. | `references/contacts.md` |
 | `follow_up_due` | Attended only: `J ask follow_up --json '{"company","title"}'`, then `J outcome <key> --status reply\|interview\|rejected\|offer\|no_reply`. | `references/track.md` |
 
-Every handled item ends with its J outcome command (`J ops`, `J ingest`, `J leave <key...> --reason <low_score|no_match|no_careers_page|sign_in|other_system|not_a_job|duplicate>`; `references/setup.md`), or the watcher shows it again.
+Every handled item ends with its J outcome command (`J ops`, `J ingest`, `J leave <key...> --reason <reason>`; reasons in `references/setup.md`), or the watcher shows it again.
 
 Shown: `J shown <key>`. If `notify` is set, send PushNotification as given, then `J notify result sent|not_sent|unknown [--reason off|present|none]` and say `say` if set.
 
