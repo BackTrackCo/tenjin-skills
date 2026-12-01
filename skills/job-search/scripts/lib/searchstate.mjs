@@ -35,9 +35,10 @@ export function startSearch(state, { kind, input, now = Date.now(), ...extra }) 
 export function endRound(state, { waves = null, now = Date.now(), frequency = 'daily' } = {}) {
   const se = searchOf(state);
   const prevEnd = lastRoundAt(state) || 0;
-  // The period of a round is the one in which its first search ran (or the one of its end when no search ran since the last round).
-  const first = se.history.find((h) => Date.parse(h.at) > prevEnd);
-  const period = periodStart(first ? Date.parse(first.at) : now, frequency);
+  // The period of a round is the one in which its plan item was claimed (`J work --commit`), after the last round; with no claim, the period of its end.
+  // Entries written between two rounds do not change it.
+  const claim = Date.parse(se.planClaimAt) || 0;
+  const period = periodStart(claim > prevEnd ? claim : now, frequency);
   const r = { at: new Date(now).toISOString(), period: new Date(period).toISOString(), ...(Number.isInteger(waves) && waves >= 0 ? { waves } : {}), searches: se.history.length };
   se.rounds.push(r);
   // a held line of a paid search ends with a later round: it is named in the report of its own period only
@@ -63,12 +64,15 @@ const unchecked = (j) => j.status === 'new' && !j.parked && !j.left && !(j.revie
 export const countsBy = (state, by, match = (j) => j.foundBy === by) => {
   const n = { fit: 0, possible: 0, waiting: 0, marked: 0, fromPosts: 0 };
   for (const j of Object.values(state.jobs)) {
-    if (!match(j) || !live(j)) continue;
+    if (!live(j)) continue;
+    const own = match(j);
+    // a job marked counts under each search that found it (`marked` is the marks that the search's slices gave, not the jobs it found first)
+    if (j.finder && (own || (j.alsoFoundBy || []).includes(by))) n.marked++;
+    if (!own) continue;
     if (j.mark === 'fit') n.fit++;
     else if (j.mark === 'possible') n.possible++;
     if (unchecked(j)) n.waiting++;
-    if (j.finder) n.marked++;
-    if (j.fromPost) n.fromPosts++;
+    if (j.via === 'hn' && j.fromPost) n.fromPosts++;
   }
   return n;
 };
@@ -100,7 +104,7 @@ export function recommendedNumber(state, profile, now) {
   // The first period is the one in which the person's start was recorded (the catch-up rule of the person's own number), else the one of the
   // first search or round, else this one. It does not wait for a record that a parent may never write.
   const se = searchOf(state);
-  const startAt = Date.parse((state.start || {}).positionsAt) || Math.min(...[...se.history.map((h) => Date.parse(h.at)), ...se.rounds.map((r) => Date.parse(r.at)), now]);
+  const startAt = Date.parse((state.start || {}).firstAt || (state.start || {}).positionsAt) || Math.min(...[...se.history.map((h) => Date.parse(h.at)), ...se.rounds.map((r) => Date.parse(r.at)), now]);
   const first = periodStart(startAt, frequencyOf(profile)) >= start;
   if (first) return rec.first;
   const freq = frequencyOf(profile);
@@ -178,7 +182,8 @@ export function markFinder(state, list, now = Date.now()) {
     if (!m || typeof m !== 'object' || Array.isArray(m)) { refused.push({ at, why: 'an entry is {key, fit, why}' }); continue; }
     const extra = Object.keys(m).filter((k) => !['key', 'fit', 'why'].includes(k));
     if (extra.length) { refused.push({ at, key: m.key, why: `${extra.join(', ')} is not a field (the fields are key, fit, why)` }); continue; }
-    const job = typeof m.key === 'string' ? state.jobs[m.key] : null;
+    let job = typeof m.key === 'string' ? state.jobs[m.key] : null;
+    if (!job && typeof m.key === 'string') { const hit = Object.keys(state.jobs).filter((k) => k.toLowerCase() === m.key.toLowerCase()); if (hit.length === 1) job = state.jobs[hit[0]]; }
     if (!job) { refused.push({ at, key: m.key, why: 'no job has this key' }); continue; }
     if (!Number.isInteger(m.fit) || m.fit < 0 || m.fit > 100) { refused.push({ at, key: m.key, why: 'fit is a whole number from 0 to 100' }); continue; }
     if (typeof m.why !== 'string' || !m.why.trim() || m.why.trim().length > WHY_MAX) { refused.push({ at, key: m.key, why: `why is one short line (at most ${WHY_MAX} characters)` }); continue; }

@@ -363,8 +363,9 @@ test('the first period of the recommended size is the period of the start; a rou
   assert.equal(ss.needOf(st, profile, empty, NOW).number, 50);
   const day = Date.parse('2026-12-01T22:00:00');
   st.search.history.push({ id: 's1', kind: 'sweep', input: {}, at: new Date(day).toISOString(), found: 0, new: 0 });
+  st.search.planClaimAt = new Date(day - 3600000).toISOString(); // the plan item was claimed on the evening of 1 December
   const r = ss.endRound(st, { now: day + 3 * 3600000, frequency: 'daily' });
-  assert.equal(Date.parse(r.period), new Date('2026-12-01T00:00:00').getTime(), 'the period of its first search, not of its end');
+  assert.equal(Date.parse(r.period), new Date('2026-12-01T00:00:00').getTime(), 'the period of its claim, not of its end');
   const items = (now) => work.buildWorkList(st, empty, now, profile).items.filter((i) => i.reason === 'search_due');
   assert.ok(ss.roundOfPeriod(st, new Date('2026-12-01T00:00:00').getTime()), 'the record belongs to 1 December');
   assert.equal(ss.roundOfPeriod(st, new Date('2026-12-02T00:00:00').getTime()), null, 'and not to 2 December');
@@ -402,4 +403,82 @@ test('J search paid prints the keys of the jobs it stored, and the posts that we
   assert.ok(Array.isArray(r.knownKeys));
   const e = store.loadState().search.history[0];
   assert.equal(typeof e.posts === 'number' || e.posts === undefined, true);
+});
+
+// ---- fix round 3 ------------------------------------------------------------------------------------------------------------------
+test('the mark of a saved paid answer is kept when the answer arrives, before the router process closes', async () => {
+  reset();
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000501'), jsearchRun()] });
+  const c = client(f);
+  const close = c.close.bind(c);
+  let markAtClose = null;
+  c.close = async () => { markAtClose = (store.loadState().routed.pendingIngest || []).length; return close(); };
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'a jobs')]), profile, fetch: fakeFetch({}), client: c, now: NOW });
+  assert.equal(markAtClose, 1, 'the mark was in the state when the close began');
+  assert.equal(store.loadState().routed.pendingIngest.length, 0, 'and it is gone after the ingest');
+});
+
+test('a later J start record does not start a new first period', () => {
+  reset();
+  const st = store.loadState();
+  st.start = { firstAt: new Date(NOW - 10 * DAY).toISOString(), positionsAt: new Date(NOW - 1000).toISOString() };
+  assert.equal(ss.needOf(st, profile, empty, NOW).number, 10);
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  runJobs(h, ['start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer']);
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const a = JSON.parse(fs.readFileSync(file, 'utf8')).start.firstAt;
+  assert.ok(a);
+  runJobs(h, ['start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer']);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).start.firstAt, a, 'the first start record time stays');
+});
+
+test('J work --check n --groups writes the check groups as files of 20 keys, and J search facts --person is short', () => {
+  reset();
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (let i = 0; i < 45; i++) { const j = job({ key: `https://example-jobs.test/g${i}`, title: `G ${i}`, foundBy: 's1', slice: true, finder: { fit: 50 + (i % 40), why: 'x', at: 'x' } }); st.jobs[j.key] = j; }
+  fs.writeFileSync(file, JSON.stringify(st));
+  const dir = path.join(h, 'groups');
+  const r = runJobs(h, ['work', '--check', '45', '--groups', dir], { offline: true });
+  assert.equal(r.code, 0, r.stdout);
+  assert.deepEqual(r.json.groups.map((g) => g.count), [20, 20, 5]);
+  const first = JSON.parse(fs.readFileSync(r.json.groups[0].path, 'utf8'));
+  assert.equal(first.length, 20);
+  const show = runJobs(h, ['review', 'show', '--file', r.json.groups[0].path]);
+  assert.equal(show.code, 0, show.stdout);
+  assert.equal(show.json.jobs.length, 20);
+  const person = runJobs(h, ['search', 'facts', '--person']).json;
+  assert.deepEqual(Object.keys(person).sort(), ['note', 'person']);
+});
+
+test('a pasted link and the post review clear the flag on a job that a sweep stored; marked counts under each search; a mark accepts a key in another case; J leads mark on a post with no lead is no error', async () => {
+  reset();
+  const k = 'https://boards.greenhouse.io/acme/jobs/777';
+  const j = job({ key: k, title: 'Twice', foundBy: 's1', slice: true });
+  store.updateState((st) => { st.jobs[k] = j; });
+  store.updateState((st) => { bs.storeOne(st, { ...mkJob({ key: k, title: 'Twice', status: undefined }), foundBy: 's2' }, { profile, overlay: empty }); });
+  assert.equal(store.loadState().jobs[k].slice, false, 'the person\'s own pasted link is read first');
+  store.updateState((st) => { st.jobs[k].alsoFoundBy = ['s2']; st.jobs[k].finder = { fit: 80, why: 'x', at: 'x' }; });
+  assert.equal(ss.countsBy(store.loadState(), 's2').marked, 1, 'a job marked counts under the search that found it again');
+  const m = store.updateState((st) => ss.markFinder(st, [{ key: k.toUpperCase(), fit: 70, why: 'case' }]));
+  assert.equal(m.stored, 1);
+  const h = tmpHome();
+  const r = runJobs(h, ['leads', 'mark', 'hn:123', 'done']);
+  assert.equal(r.code, 0, r.stdout);
+  assert.match(r.json.note, /no lead/);
+});
+
+test('the board probes of one hand-in run at the same time, and the jobs keep the order of the file', async () => {
+  reset();
+  let inFlight = 0;
+  let most = 0;
+  const f = async (u) => { inFlight++; most = Math.max(most, inFlight); await new Promise((r) => setTimeout(r, 15)); inFlight--; return { ok: false, status: 404, url: u, text: async () => '', json: async () => ({}) }; };
+  const list = Array.from({ length: 12 }, (_, i) => posting(100 + i, { applyLinks: [], employer: `Probe ${i}` }));
+  const out = await ing.ingest({ obj: doc(list), state: store.loadState(), profile, overlay: empty, fetch: f, now: NOW });
+  assert.equal(out.added, 12);
+  assert.ok(most > 1, `requests ran at the same time (most ${most})`);
+  assert.deepEqual(out.keys.map((k) => k.slice(-3)), list.map((p) => p.sourceUrl.slice(-3)), 'the order of the file');
 });

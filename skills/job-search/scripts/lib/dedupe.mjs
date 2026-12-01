@@ -53,7 +53,8 @@ export function mergeJobs(state, swept, nowIso) {
       const other = j.foundBy && existing.foundBy && j.foundBy !== existing.foundBy ? [...new Set([...(existing.alsoFoundBy || []), j.foundBy])] : existing.alsoFoundBy;
       const prevSlice = existing.slice; // how the job was first stored stays
       Object.assign(existing, { ...j, key, hash: h, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
-      if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
+      // how the job was first stored stays; a pasted link or the post review clears the flag (the person's job, or a post's, is read first)
+      if (j.slice === false) existing.slice = false; else if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
       if (changed) {
         delete existing.placeFit;
         delete existing.placeFitFor;

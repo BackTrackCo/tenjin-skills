@@ -2,6 +2,7 @@
 // Job Search runtime. Every command prints JSON. Exit 0 ok (an empty work-list too: the JSON says empty), 2 error, 4 refused.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib/paths.mjs';
@@ -312,6 +313,19 @@ const commands = {
     if (flags.check !== undefined && !/^\d+$/.test(String(flags.check))) return out({ error: 'work --check <n>: a whole number of jobs for the check, from the top of the order of the finder\'s number' }, 2);
     const wl = workList({ commit: flags.commit === true, unattended: flags.unattended === true, check: flags.check === undefined ? null : Number(flags.check) });
     // An empty list is not an error: wl.empty says so (exit 0 for every list). A committed round ends by starting the watcher again.
+    if (flags.groups !== undefined) {
+      // the jobs for the check as files of 20 keys each, so that the Agent prompt of a check subagent is one line
+      const dir = flags.groups === true ? fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-check-')) : String(flags.groups);
+      fs.mkdirSync(dir, { recursive: true });
+      const keys = wl.items.filter((i) => i.reason === 'new_job' || i.reason === 'review_due').map((i) => i.key);
+      const groups = [];
+      for (let k = 0; k < keys.length; k += REVIEW_MAX) {
+        const file = path.join(dir, `check-${groups.length + 1}.json`);
+        fs.writeFileSync(file, JSON.stringify(keys.slice(k, k + REVIEW_MAX)));
+        groups.push({ path: file, count: keys.slice(k, k + REVIEW_MAX).length });
+      }
+      wl.groups = groups;
+    }
     return out(flags.commit === true ? { ...wl, then: 'start J watch last, with run_in_background, after every item is handed out or done' } : wl);
   },
 
@@ -775,7 +789,7 @@ const commands = {
       return out(updateState((s) => {
         const k = leadKey(url);
         const l = (s.leads || []).find((x) => x.key === k);
-        if (!l) throw new Error('no such lead');
+        if (!l) return { marked: null, note: 'this post has no lead: nothing to mark' }; // a post that is not a lead needs no mark
         l.status = state; // kept as a dedupe key, never shown again
         return { marked: state };
       }));
@@ -1059,7 +1073,9 @@ const commands = {
     }
     if (sub === 'facts') {
       if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);
-      return out(searchFacts(loadState(), profile, loadOverlay(), Date.now()));
+      const facts = searchFacts(loadState(), profile, loadOverlay(), Date.now());
+      // `--person`: only the person and the note, a short answer for a slice
+      return out(flags.person === true ? { person: facts.person, note: facts.note } : facts);
     }
     if (sub === 'paid') {
       if (!flags.file || flags.file === true) return out({ error: 'search paid --file <file>: [{"tool": "<id>", "input": {"query": "...", "host": "boards", "remote": true, "country": "us", "days": 7}}]. The tools are in `J search facts` (paid.tools).' }, 2);
@@ -1158,7 +1174,7 @@ const commands = {
     const askReferral = !referralListAnswered(nextProfile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
     const askFreelance = nextProfile.freelance === undefined;
     updateState((s) => {
-      s.start = { ...(s.start || {}), modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
+      s.start = { ...(s.start || {}), firstAt: (s.start || {}).firstAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);

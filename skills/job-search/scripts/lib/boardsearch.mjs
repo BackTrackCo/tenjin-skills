@@ -303,7 +303,7 @@ export function selectBoards(indexRows, lists, w) {
 }
 
 // ---- the sweep -----------------------------------------------------------------------------------------------------------------
-async function pool(items, size, fn) {
+export async function pool(items, size, fn) {
   const out = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
@@ -485,6 +485,6 @@ export function storeOne(state, job, { profile, overlay, now = Date.now() }) {
   const at = new Date(now).toISOString();
   const recruiter = isRecruiter(job.board.split(':')[1], job.company);
   if (screen.drop.length) return { added: 0, dropped: screen.drop };
-  const added = mergeJobs(state, [{ ...job, warnings: [...screen.warnings, ...(recruiter ? [RECRUITER_WARNING] : [])] }], at);
+  const added = mergeJobs(state, [{ ...job, slice: false, warnings: [...screen.warnings, ...(recruiter ? [RECRUITER_WARNING] : [])] }], at);
   return { added: added.length, dropped: [] };
 }

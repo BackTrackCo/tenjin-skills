@@ -97,9 +97,12 @@ const dropMark = (mark) => {
 // Finishes the ingest of a paid result that an earlier run kept and never ingested, so it is never paid for twice.
 export async function recoverPaid({ profile, fetch, now = Date.now() }) {
   const done = [];
-  let side = [];
-  sideChange((l) => { side = l; return []; }); // taken out of the side file in one locked step
-  if (side.length) updateState((s) => { (s.routed.pendingIngest ||= []).push(...side); });
+  // into the state first, then out of the side file: a state write that fails loses nothing
+  const side = readSide();
+  if (side.length) {
+    updateState((s) => { const have = new Set((s.routed.pendingIngest ||= []).map((x) => x.at)); for (const m of side) if (!have.has(m.at)) s.routed.pendingIngest.push(m); });
+    sideChange((l) => l.filter((x) => !side.some((m) => m.at === x.at)));
+  }
   for (const p of (loadState().routed.pendingIngest || []).filter((x) => x.searchId)) {
     try {
       const out = await ingest({ obj: p.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now, noClock: true, foundBy: p.searchId, windowDays: p.windowDays });
@@ -136,11 +139,10 @@ export async function runPaid({ entries: given, profile, fetch, client = new Rou
   // lock released (the lock covers the payment only), so an answer that is not saved to disk (the seller's terms) never waits in memory.
   const paid404 = new Set();
   let stopped = false;
-  const ingestOne = async (need, r) => {
+  const markOf = (need, r) => ({ at: new Date().toISOString(), kind: need.kind, searchId: need.searchId, windowDays: need.windowDays, ingest: r.ingest });
+  const ingestOne = async (need, r, mark) => {
     const i = need.index;
-    const mark = { at: new Date().toISOString(), kind: need.kind, searchId: need.searchId, windowDays: need.windowDays, ingest: r.ingest };
-    const keep = r.ingest.fullResultPath !== null; // a supplier whose terms allow immediate use only is never saved
-    if (keep) keepMark(mark, update);
+    const keep = mark !== null; // a supplier whose terms allow immediate use only is never saved: no mark
     const paidNow = !r.empty;
     if (foundOf(r.ingest) === 0) { if (keep) dropMark(mark); clearHeld(sigs[i]); settle(i, { status: 'empty', found: 0, new: 0, paid: paidNow, cost: r.cost || null, keys: [] }); return; }
     let out;
@@ -162,8 +164,11 @@ export async function runPaid({ entries: given, profile, fetch, client = new Rou
     const i = need.index;
     if (stopped) { settle(i, { status: 'not_run', reason: 'an earlier search of this file needs the person\'s approval; not sent' }); continue; }
     if (paid404.has(need.kind)) { settle(i, { status: 'not_run', reason: `${need.kind} already answered 404 in this file; not sent` }); continue; }
-    const [r] = await runRound([need], { client, lock });
-    if (r.ok) { await ingestOne(need, r); continue; }
+    // the mark of a saved answer is kept the moment the answer arrives, before the router process closes
+    let mark = null;
+    const onResult = async (n, rr) => { if (rr.ok && rr.ingest.fullResultPath !== null) { mark = markOf(n, rr); keepMark(mark, update); } };
+    const [r] = await runRound([need], { client, lock, onResult });
+    if (r.ok) { await ingestOne(need, r, mark); continue; }
     if (r.needsApproval) { stopped = true; settle(i, { status: 'needs_approval', reason: r.reason }); continue; }
     if (r.prePay || r.unpaid || ['wallet_unavailable', 'tenjin_missing', 'router_busy'].includes(r.status)) { settle(i, { status: 'not_run', reason: `${r.status}: ${r.reason}` }); continue; }
     if (isPaid404(r)) paid404.add(need.kind);
