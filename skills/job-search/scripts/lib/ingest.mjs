@@ -80,7 +80,8 @@ export function validateIngest(o) {
       for (const k of ['title', 'company', 'city', 'region', 'country', 'snippet', 'author']) if (r[k] !== undefined && typeof r[k] !== 'string') return `${at}: ${k} must be text`;
       if (r.remote !== undefined && typeof r.remote !== 'boolean') return `${at}: remote must be true or false`;
       if (r.postedAt !== undefined && r.postedAt !== null && (!isStr(r.postedAt) || Number.isNaN(Date.parse(r.postedAt)))) return `${at}: postedAt must be a date or null`;
-      if (!resultKind(r.url).board && !resultKind(r.url).x && !resultKind(r.url).reddit && !(isStr(r.title) && isStr(r.company))) return `${at}: a result that is not a board link or an X/Reddit post needs title and company`;
+      if (r.links !== undefined && !(Array.isArray(r.links) && r.links.every(isStr))) return `${at}: links must be a list of links`;
+      if (!resultKind(r.url).board && !resultKind(r.url).post && !(isStr(r.title) && isStr(r.company)) && !isStr(r.snippet) && !isStr(r.title)) return `${at}: a result that is not a board link or a post needs a title and company, or the text the search found`;
     }
     return null;
   }
@@ -128,31 +129,38 @@ export function validateIngest(o) {
 // platform results. A result that is none of those and has no title and company from the model cannot be used and is dropped.
 export function normalizeWeb(o) {
   if (!o || o.need !== 'web_search' || !Array.isArray(o.raw)) return o;
-  const rank = (r) => { const k = resultKind(r.url); return k.board ? 0 : (k.x || k.reddit) ? 1 : 2; };
+  const rank = (r) => { const k = resultKind(r.url); return k.board ? 0 : k.post ? 1 : 2; };
   const all = flattenRaw(o.raw);
   const usable = all.filter((r) => rank(r) < 2 || (isStr(r.title) && isStr(r.company)));
   return { ...o, results: usable.sort((a, b) => rank(a) - rank(b)), droppedRaw: all.length - usable.length };
 }
 
-// A web search result is one of three things, decided by its URL alone: a board link, an X post, or the rest.
+// A web search result is one of three things, decided by its URL alone: a board link, a post (X, Reddit, LinkedIn), or the rest.
 // A platform result (LinkedIn, Indeed and similar) is used only from the search result and never fetched.
 export function resultKind(url) {
   let host = '';
+  let pathname = '';
   try {
-    host = new URL(url).hostname.toLowerCase();
+    const u = new URL(url);
+    host = u.hostname.toLowerCase();
+    pathname = u.pathname;
   } catch {}
   const board = boardTarget([{ url }]);
-  return { board, x: /(^|\.)(x|twitter)\.com$/.test(host), reddit: /(^|\.)reddit\.com$/.test(host), platform: isNeverAutomated(url) };
+  const x = /(^|\.)(x|twitter)\.com$/.test(host);
+  const reddit = /(^|\.)reddit\.com$/.test(host);
+  const linkedin = /(^|\.)linkedin\.com$/.test(host) && /^\/(posts|feed\/update|pulse)\//.test(pathname);
+  return { board, x, reddit, linkedin, post: x || reddit || linkedin, platform: isNeverAutomated(url) };
 }
 
 const salaryText = (s) => (s ? `${s.min ?? ''}-${s.max ?? ''} ${s.currency}/${s.period}` : null);
 
 // Pure with respect to state: reads a snapshot, returns what to persist.
-export async function planIngest({ obj: given, state, profile, overlay, fetch, now = Date.now() }) {
+// `foundBy` names the row or source that found each job (the job record keeps it), `windowDays` is the row's own look-back.
+export async function planIngest({ obj: given, state, profile, overlay, fetch, now = Date.now(), foundBy = null, windowDays = null, noClock = false }) {
   const obj = normalizeWeb(given);
   const reason = validateIngest(obj);
   const need = obj && NEEDS.includes(obj.need) ? obj.need : 'unknown';
-  const plan = { need, held: [], jobs: [], unresolved: 0, careers: null, posts: [], dropped: (obj && obj.droppedRaw) || 0, droppedItems: [], closed: 0, cost: obj && obj.cost !== undefined ? String(typeof obj.cost === 'object' ? JSON.stringify(obj.cost) : obj.cost).slice(0, 80) : null };
+  const plan = { need, foundBy, noClock, held: [], jobs: [], unresolved: 0, careers: null, posts: [], dropped: (obj && obj.droppedRaw) || 0, droppedItems: [], closed: 0, cost: obj && obj.cost !== undefined ? String(typeof obj.cost === 'object' ? JSON.stringify(obj.cost) : obj.cost).slice(0, 80) : null };
   if (reason) {
     plan.held.push({ reason: 'source_empty', detail: `routed:${need}: ${reason}` });
     return plan;
@@ -162,8 +170,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
   if (need === 'company_lookup') return planCompany({ obj, state, plan });
   const eff = effectiveProfile(profile, overlay);
   // The routed window runs from the last routed search, never from the board sweep's clock; a window the person set holds.
-  eff.windowDays = profile.windowDays || catchUpDays({ sweep: { lastAt: (state.routed || {}).lastSearchAt || null } }, now, 14);
-  plan.round = obj.query && obj.query.round;
+  eff.windowDays = profile.windowDays || windowDays || catchUpDays({ sweep: { lastAt: (state.routed || {}).lastSearchAt || null } }, now, 14);
   const boards = new Map();
   const getBoard = async (t) => {
     const id = `${t.ats}:${t.token}`;
@@ -182,7 +189,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
   const via = need === 'hn_hiring_posts' ? 'hn' : need === 'web_search' ? 'web' : 'routed';
   let postings = obj.postings || [];
   if (need === 'web_search') {
-    const w = await webPostings(obj.results, getBoard, state);
+    const w = await webPostings(obj.results, getBoard, state, foundBy);
     postings = w.postings;
     plan.posts.push(...w.posts);
     plan.closed += w.closed;
@@ -319,16 +326,21 @@ export function leadKey(url) {
 
 // A web search result becomes a posting, a post for review, or nothing. A board link is read from the board's own API
 // (the result's title and place are not trusted over it). A platform result is used only from the result itself.
-async function webPostings(results, getBoard, state) {
+async function webPostings(results, getBoard, state, foundBy = null) {
   const out = { postings: [], posts: [], closed: 0, held: [] };
   const known = new Set((state.posts || []).map((p) => p.url));
+  // A post, or a result with no company (a search row's page), goes to the post review: a small model step reads its text and
+  // makes the job record. Never a second path.
+  const queue = (r, source) => {
+    const text = (source === 'web' ? [r.title, r.snippet].filter(Boolean).join('\n') : String(r.snippet || r.title || '')).slice(0, 1000);
+    if (known.has(r.url) || postSeen(state, { url: r.url, text })) return;
+    known.add(r.url);
+    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(Array.isArray(r.links) && r.links.length ? { links: r.links } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });
+  };
   for (const r of results) {
     const k = resultKind(r.url);
-    if (k.x || k.reddit) {
-      if (!known.has(r.url) && !postSeen(state, { url: r.url, text: String(r.snippet || r.title || '').slice(0, 1000) })) {
-        known.add(r.url);
-        out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text: String(r.snippet || r.title || '').slice(0, 1000), status: 'new', source: k.x ? 'x' : 'reddit' });
-      }
+    if (k.post) {
+      queue(r, k.x ? 'x' : k.reddit ? 'reddit' : 'linkedin');
       continue;
     }
     if (k.board) {
@@ -343,6 +355,11 @@ async function webPostings(results, getBoard, state) {
         continue;
       }
       out.postings.push({ title: j.title, employer: j.company, city: j.city, region: j.region, country: j.country, remote: j.remote, postedAt: j.posted, employmentType: j.type || '', salary: null, applyLinks: [{ url: k.board.url, publisher: k.board.ats }], description: j.desc || '', sourceUrl: r.url, __fromBoard: true });
+      continue;
+    }
+    // A result with no company (from a search row) goes to the post review.
+    if (!isStr(r.company)) {
+      queue(r, 'web');
       continue;
     }
     // everything else, a LinkedIn or Indeed result included, is used from the search result only
@@ -417,6 +434,8 @@ export function joinLeads(state) {
 export function persistIngest(plan, now = Date.now()) {
   const at = new Date(now).toISOString();
   return updateState((state) => {
+    // Each new job records the row or source that found it (a job from a post: the one that found the post).
+    for (const j of plan.jobs) if (!j.foundBy) { const from = j.fromPost && (state.posts || []).find((p) => p.url === j.fromPost); j.foundBy = (from && from.foundBy) || plan.foundBy || undefined; }
     const added = mergeJobs(state, plan.jobs, at);
     noteFoundBoards(state, plan.jobs);
     if (plan.company) {
@@ -500,10 +519,6 @@ export function persistIngest(plan, now = Date.now()) {
         (state.leads ||= []).push(l);
       }
       joinLeads(state);
-    }
-    if (plan.round !== undefined) {
-      if (!state.search.session || (state.search.session.finished && plan.round === 0)) state.search.session = { startedAt: at, round: plan.round, roundAdded: 0, finished: false };
-      if (plan.round === state.search.session.round) state.search.session.roundAdded += added.length;
     }
     if ((plan.droppedItems || []).length) {
       state.lastIngestDrops = [...(state.lastIngestDrops || []), ...plan.droppedItems.map((d) => ({ ...d, at }))].slice(-200);

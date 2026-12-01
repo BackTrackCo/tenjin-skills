@@ -266,11 +266,13 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   try {
     env = await client.request({ id: offer, input }, client.timeouts.run);
   } catch (e) {
-    // A timed-out run is never sent again in this round: the payment may have settled.
+    // A timed-out run is never sent again in this round: the payment may have settled. A provider's 429 is the one exception.
+    if (need.tool && !need.retried && is429(e.message)) return again(client, need, save);
     return H(need, e.code || 'failed', e.message);
   }
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
+  if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`)) return again(client, need, save);
   if (env.status !== 'fulfilled') return H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env);
   if (sup && !sup.any && String(env.supplier || '').toLowerCase() !== sup.host) return H(need, 'supplier_mismatch', 'the envelope names a different supplier than the spec');
   let result;
@@ -290,9 +292,15 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
     if (read.notFound) return H(need, 'not_found', `${need.kind} from ${seller}: ${read.reason}`);
     return H(need, 'parse_failure', `the answer of ${need.kind} from ${seller} could not be read: ${read.reason}`, env || undefined);
   }
-  return { ok: true, status: 'fulfilled', cost, ingest: { need: need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
+  return { ok: true, status: 'fulfilled', cost, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
 }
 
+// The provider's own "too many requests" answer: the call is sent one more time, with a fresh spec and offer (an offer pays once).
+const is429 = (text) => /\b429\b|too many requests/i.test(String(text || ''));
+async function again(client, need, save) {
+  await new Promise((r) => setTimeout(r, client.timeouts.contentionRetry ?? TIMEOUTS.contentionRetry));
+  return runNeed(client, { ...need, retried: true }, { save });
+}
 const held = (need, status, reason, env) => ({ ok: false, status, reason: status === 'running' && env && env.job ? `${reason} (job ${env.job}: check it with tenjin, it is already paid)` : reason, need: need.kind, jobId: env && env.job, cost: null });
 
 async function collect(client, first) {
@@ -343,7 +351,7 @@ export function pruneResults(state = {}, now = Date.now(), { maxAgeDays = 14, di
   return { removed };
 }
 
-const SEARCH_KINDS = new Set(['job_postings', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
+const SEARCH_KINDS = new Set(['job_postings', 'job_posts_x', 'job_posts_linkedin', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
 export const isPaid404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\b404\b/.test(`${r.status} ${r.reason}`) || r.status === 'not_found'));
 
 // A whole round: serialized across sibling processes on the shared wallet channel, one process, needs one at a time, then shutdown.

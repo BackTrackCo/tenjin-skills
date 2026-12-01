@@ -135,6 +135,7 @@ export async function runYc({ fetch, profile, state = loadState(), sleep = sleep
     for (const h of plan.held) skip(h.detail.replace(/^routed:job_postings/, 'yc'));
     plan.held = [];
     plan.need = 'yc';
+    plan.foundBy = 'yc';
     plan.noClock = true;
     const r = persistIngest(plan, now);
     updateState((s) => { s.routed = prev; }); // a YC read is not a routed search round

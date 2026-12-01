@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SKILL_DIR } from './paths.mjs';
 import { canonInput } from './suppliers/index.mjs';
-import { boardTarget } from './boards.mjs';
 import { nameMatches } from './company.mjs';
 
 // The one reader of routed answers, for every seller, and the input filler for unseen services. It takes each field the loop needs by
@@ -51,6 +50,7 @@ function coerce(type, v) {
     case 'text': return typeof one === 'string' ? one : '';
     case 'url': { const s = str(one); return /^https?:\/\//i.test(s) ? s : ''; }
     case 'urls': return [...new Set(flat(v).map(str).filter((s) => /^https?:\/\//i.test(s)))];
+    case 'joined': return flat(v).map(str).filter(Boolean).join(' ');
     case 'date': return isoOf(one) || '';
     case 'bool': return one === true || one === 'true';
     case 'number': return typeof one === 'number' && Number.isFinite(one) ? one : '';
@@ -178,8 +178,9 @@ const SHAPES = {
     const links = getPath(recs[i], 'entities') !== undefined ? r.entityLinks : [...new Set([...linksIn(text), ...(/^https:\/\//.test(r.articleUrl) ? [r.articleUrl] : [])])];
     return { url: r.url, author: r.author || slugOf(r.authorUrl), postedAt: r.postedAt || null, text: text.slice(0, 1000), links, source: k.source };
   }) }),
-  // Only a job link on a board is used; code then confirms it on the board's own API, whose date decides.
-  web_search: ({ rows }, k, result) => ({ results: rows.filter((r) => boardTarget([{ url: r.url }])).map((r) => ({ url: r.url, title: r.title, postedAt: readPublished(r.publishedDate, r.retrievedAt || str(getPath(result, 'retrieved_at'))) })) }),
+  // Every result with a link is kept, with the text the search found. A job link on a board is confirmed on the board's own API, whose
+  // date decides; any other result goes to the post review as a post, with its title and text.
+  web_search: ({ rows }, k, result) => ({ results: rows.filter((r) => /^https?:\/\//i.test(r.url)).map((r) => ({ url: r.url, title: r.title, ...(r.snippet ? { snippet: r.snippet.slice(0, 1000) } : {}), postedAt: readPublished(r.publishedDate, r.retrievedAt || str(getPath(result, 'retrieved_at'))) })) }),
   event_web: ({ rows }) => ({ results: rows.filter((r) => /^https:\/\//.test(r.url)).map((r) => ({ url: r.url, title: r.title.slice(0, 200) })) }),
   // A board candidate when the board system is Greenhouse, Lever or Ashby (it still goes through the board probe and the job match for
   // `confirmed`); otherwise only the careers page, for "apply on the employer's site".
@@ -233,6 +234,11 @@ const SHAPES = {
     return { need: 'linkedin_profile', text, headline: row.headline || null, history, current, schools: schools.map(({ name: n, start, end }) => ({ name: n, start, end })), titles, thin: false };
   },
 };
+
+// A search row for posts (X, LinkedIn) is ingested as web results: each post is a result with its text, and the ingest keeps it as a post.
+const asResults = (read, k) => ({ results: SHAPES.posts(read, k).posts.map((p) => ({ url: p.url, title: '', snippet: p.text, author: p.author, postedAt: p.postedAt, links: p.links })) });
+SHAPES.job_posts_x = asResults;
+SHAPES.job_posts_linkedin = asResults;
 
 // One answer, any seller: {ok, ingest} in the shape the need takes, or {ok: false, reason} (notFound when the service found nothing).
 export function readResult(kind, result, fields = {}) {
