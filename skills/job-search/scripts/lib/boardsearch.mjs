@@ -70,14 +70,32 @@ const wordsOnly = (t) => ` ${String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,
 // state code, as CA is, can let a job of that state stay: the check then judges it). (3) It stays when the place text names no place (it is empty, or holds
 // only the words in graph.json rows.noPlaceWords). (4) Else it is out of the box.
 const countryOf = (job, indexCountry) => String(job.country || indexCountry || '').trim().toLowerCase();
-export function countryOk(job, w, indexCountry = '', text = `${job.city || ''} ${job.region || ''}`) {
+export function countryOk(job, w, indexCountry = '', text = [job.city, job.region].filter(Boolean).join(' | ')) {
   if (!w.countries.length) return true;
   const jc = countryOf(job, indexCountry);
   if (jc) return w.countries.some((c) => (c.length <= 3 ? jc === c : wordsOnly(jc).includes(wordsOnly(c))));
   const hay = wordsOnly(text);
-  if (w.countries.some((c) => hay.includes(wordsOnly(c)))) return true;
-  const none = new Set(graph().rows.noPlaceWords);
-  return hay.split(' ').every((x) => !x || none.has(x));
+  const aliases = w.countries.flatMap((c) => graph().rows.countryAliases[c] || []);
+  // a code of two letters is read by its place in the text (below); a name, a region word, a longer code and an alias as a whole word
+  if ([...w.countries.filter((c) => c.length !== 2), ...aliases].some((c) => hay.includes(wordsOnly(c)))) return true;
+  if (codeInText(w.countries.filter((c) => c.length === 2), text)) return true;
+  return hay.split(' ').every((x) => !x || noPlace().has(x));
+}
+const noPlace = () => new Set(graph().rows.noPlaceWords);
+// A two-letter code in the place text. The text is cut at " - " and at brackets into pieces, and a piece at `,` and `|` into parts. In
+// a piece of the form "A, CC" (exactly two parts, A not a no-place word) CC is a state or a region ("San Francisco, CA"), so it is not a
+// match. In each other position (alone, "Remote, CC", "CC - Remote", "A, B, CC") the code is a match.
+function codeInText(codes, text) {
+  if (!codes.length) return false;
+  for (const piece of String(text).split(/\s+-\s+|[()[\]]/)) {
+    const parts = piece.split(/[,|]/).map((x) => x.trim()).filter(Boolean);
+    const stateForm = parts.length === 2 && !wordsOnly(parts[0]).split(' ').every((x) => !x || noPlace().has(x));
+    for (const [i, part] of parts.entries()) {
+      if (stateForm && i === 1) continue;
+      if (codes.some((c) => wordsOnly(part).includes(wordsOnly(c)))) return true;
+    }
+  }
+  return false;
 }
 const placeHay = (job) => `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase();
 

@@ -693,3 +693,57 @@ test('a remote job with no country field is judged by its place text: the person
   assert.equal(bs.rowMatches(row('Remote - US', 'CA'), box), true);
   assert.equal(bs.rowMatches(row('Remote', 'US'), box), false);
 });
+
+test('a two-letter country code in the place text: "A, CC" is a state or a region, every other position is a match; USA and CAN are forms of US and CA', () => {
+  const at = (countries, place) => bs.jobMatches({ title: 'Engineer', city: place, region: '', country: '', remote: true }, bs.parseWords({ title: ['engineer'], remote: true, countries }));
+  const stored = (countries, city, region) => bs.jobMatches({ title: 'Engineer', city, region, country: '', remote: true }, bs.parseWords({ title: ['engineer'], remote: true, countries }));
+  const ca = ['CA', 'Canada'];
+  assert.equal(at(ca, 'San Francisco, CA'), false, 'a state');
+  assert.equal(stored(ca, 'San Francisco', 'CA'), false, 'the stored city and region');
+  assert.equal(at(ca, 'Remote, CA'), true);
+  assert.equal(at(ca, 'CA - Remote'), true);
+  assert.equal(at(ca, 'Toronto, ON, CA'), true, 'three parts');
+  assert.equal(at(ca, 'Toronto, ON, Canada'), true);
+  assert.equal(at(ca, 'Remote - USA | CAN'), true, 'CAN is a form of CA');
+  const de = ['DE', 'Germany'];
+  assert.equal(at(de, 'Wilmington, DE'), false);
+  assert.equal(at(de, 'Remote - DE'), true);
+  const us = ['US', 'United States'];
+  assert.deepEqual(['Remote - US', 'US - Remote', 'Remote | USA', 'Remote (US)', 'Remote, US'].map((p) => at(us, p)), [true, true, true, true, true]);
+  assert.equal(at(us, 'Austin, TX'), false);
+  assert.equal(at(us, 'London | UK (Remote)'), false);
+  assert.equal(at(['GB', 'United Kingdom'], 'London | UK (Remote)'), true, 'UK is a form of GB');
+  // a code in the country field is compared whole, as before
+  assert.equal(bs.jobMatches({ title: 'Engineer', city: 'San Francisco', region: 'CA', country: 'CA', remote: true }, bs.parseWords({ title: ['engineer'], remote: true, countries: ca })), true);
+});
+
+test('a new box is sized at the hand-in from the copies on disk: the known branch, with the rows, the boards and the estimate', async () => {
+  const h = tmpHome();
+  const f = world({ boards: BOARDS });
+  await bs.loadLists({ fetch: f, now: Date.now() });
+  await bs.loadIndexes({ fetch: f, now: Date.now(), zstd: true });
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'designer', place: 'Berlin' } })]);
+  const file = path.join(h, 'rows-box-known.json');
+  fs.writeFileSync(file, JSON.stringify({ why: 'a box', words: BOX }));
+  const r = runJobs(h, ['search', 'rows', '--file', file]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(r.json.box.known, true);
+  assert.equal(r.json.box.boards, 3);
+  assert.ok(r.json.box.indexRows >= 3, `index rows ${r.json.box.indexRows}`);
+  assert.deepEqual(r.json.box.estimate, { boards: 3, minutes: [1, 1] });
+  assert.equal(r.json.box.over, null);
+});
+
+test('J boards sweep prints leftOutByCountry: the jobs that the country rule left out of the box', async () => {
+  reset();
+  const f = world({ boards: BOARDS });
+  await bs.loadLists({ fetch: f, now: Date.now() });
+  await bs.loadIndexes({ fetch: f, now: Date.now(), zstd: true });
+  const wordsFile = writeJson('w-country.json', { title: ['designer'], place: ['nowhere'], remote: true, countries: ['US', 'United States'] });
+  const r = await cli(['sweep'], { words: wordsFile }, f);
+  assert.equal(r.code, 0);
+  assert.equal(typeof r.json.leftOutByCountry, 'number');
+  assert.ok(r.json.leftOutByCountry >= 1, JSON.stringify(r.json));
+  const none = await cli(['sweep'], { words: writeJson('w-nocountry.json', { title: ['designer'], place: ['nowhere'], remote: true }) }, f);
+  assert.equal(none.json.leftOutByCountry, 0, 'no countries in the box: nothing is left out');
+});
