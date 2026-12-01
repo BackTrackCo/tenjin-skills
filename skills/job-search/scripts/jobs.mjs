@@ -248,8 +248,16 @@ const commands = {
     return out(notice ? { rules: liveRules(o), oldRules: o.rules.filter(isOldRule), notice } : o.rules);
   },
   // What the check reads: each job's own text and facts, the person's facts and their note. Nothing is judged in code.
-  async review([sub, ...keys]) {
-    if (sub !== 'show') return out({ error: 'review show <key...>: up to 20 job keys' }, 2);
+  async review([sub, ...args], flags = {}) {
+    if (sub !== 'show') return out({ error: 'review show <key...> | <JSON list of keys> | --file <file with a JSON list>: up to 20 job keys' }, 2);
+    // the keys as separate arguments, as one JSON list, or in a file as a JSON list
+    let keys;
+    try {
+      const raw = flags.file && flags.file !== true ? [fs.readFileSync(flags.file, 'utf8'), ...args] : args;
+      keys = raw.flatMap((a) => (/^\s*\[/.test(a) ? JSON.parse(a) : [a])).map(String);
+    } catch (e) {
+      return out({ error: `the keys could not be read (${e.message}): give them as separate arguments, a JSON list, or --file with a JSON list` }, 2);
+    }
     if (!keys.length) return out({ error: 'review show needs at least one job key' }, 2);
     if (keys.length > REVIEW_MAX) return out({ error: `review show takes at most ${REVIEW_MAX} jobs at a time` }, 2);
     const st = loadState();
@@ -273,7 +281,8 @@ const commands = {
       if (!flags.file || flags.file === true) return out({ error: 'prefs set --file <file>: the whole note, as plain text (use - for stdin)' }, 2);
       return out(setNote(fs.readFileSync(flags.file === '-' ? 0 : flags.file, 'utf8')));
     }
-    return out({ error: 'prefs show | set --file <file> | history' }, 2);
+    const usage = 'prefs show | set --file <file> | history';
+    return sub === undefined ? out({ usage, next: 'J prefs show prints the note; J prefs set --file <file> replaces it (at most 200 words, old versions kept)' }) : out({ error: usage }, 2);
   },
   async lessons([sub, ...rest], flags) {
     if (sub === 'derive') return out(deriveLessons(loadState()));
@@ -1044,7 +1053,7 @@ const commands = {
       updateState((st) => releaseClaims(st, (key, reason) => key === 'search' && reason === 'search_due'));
       // the size of a new box, before code runs it (from the copies on disk; the hand-in never fails for want of them)
       let box;
-      if (r.words) { try { box = previewBox(loadState(), v.plan.words); } catch (e) { box = { known: false, line: `the size of the box could not be read (${e.message})` }; } }
+      if (r.words) { try { box = await previewBox(loadState(), v.plan.words, { fetch: globalThis.fetch }); } catch (e) { box = { known: false, line: `the size of the box could not be read (${e.message})` }; } }
       return out({ ...r, ...(box ? { box } : {}), next: r.stopped ? (r.nothingNew ? 'the file adds nothing new, so it is a stop; the saved rows run again when each is due (a later day), and the writer comes back only when the note changes or a day ends short of the number' : 'stop recorded; the saved rows run again when each is due (a later day)') : 'code runs the new rows, companies and words (the watcher, or J route; a first J route can run for minutes, so run it in the background); the writer comes back after the check, with the counts' });
     }
     if (sub === 'plan') {

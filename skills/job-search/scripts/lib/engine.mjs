@@ -52,13 +52,15 @@ export function personalOf(profile) {
   if (digits.length >= 7) out.push({ label: 'phone', digits: digits.slice(-10) });
   for (const e of resume.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || []) out.push({ label: 'email', value: e.toLowerCase() });
   for (const m of resume.match(/\+?\d[\d\s().-]{5,}\d/g) || []) { const d = m.replace(/\D/g, ''); if (d.length >= 10 && d.length <= 15 && !/^(?:\d{4}[\s.-]+)+\d{4}$/.test(m.trim())) out.push({ label: 'phone', digits: d.slice(-10) }); }
-  for (const m of resume.matchAll(/(?:linkedin\.com\/in|github\.com)\/([A-Za-z0-9_-]{5,})/gi)) out.push({ label: 'profile link', value: m[1].toLowerCase() });
+  // a handle only from a profile link: linkedin.com/in/<h>, or github.com/<h> with nothing after the handle (a project link such as
+  // github.com/kubernetes/kubernetes is not the person's)
+  for (const m of resume.matchAll(/(?:linkedin\.com\/in|github\.com)\/([A-Za-z0-9_-]{5,})(?=\/?(?:[\s)\],;|?#]|$))/gi)) out.push({ label: 'profile link', value: m[1].toLowerCase(), word: true });
   return out;
 }
 const personalIn = (text, personal) => {
   const t = String(text).toLowerCase();
   const d = t.replace(/\D/g, '');
-  const hit = personal.find((x) => (x.value ? t.includes(x.value) : d.includes(x.digits)));
+  const hit = personal.find((x) => (x.word ? new RegExp(`(^|[^a-z0-9])${x.value.replace(/[^a-z0-9]/g, '\\$&')}($|[^a-z0-9])`).test(t) : x.value ? t.includes(x.value) : d.includes(x.digits)));
   return hit ? hit.label : null;
 };
 
@@ -173,11 +175,12 @@ export function applyRowsFile(state, plan, { now, noteHash, frequency }) {
 
 // ---- counts --------------------------------------------------------------------------------------------------------------------
 const live = (j) => !['skipped', 'closed'].includes(j.status);
-export const countsBy = (state, by) => {
-  const n = { found: 0, fit: 0, possible: 0 };
+export const countsBy = (state, by, match = (j) => j.foundBy === by) => {
+  const n = { found: 0, fromPosts: 0, fit: 0, possible: 0 };
   for (const j of Object.values(state.jobs)) {
-    if (j.foundBy !== by) continue;
+    if (!match(j)) continue;
     n.found++;
+    if (j.via === 'hn') n.fromPosts++; // made by the post review from a post
     if (live(j) && j.mark === 'fit') n.fit++;
     else if (live(j) && j.mark === 'possible') n.possible++;
   }
@@ -288,7 +291,7 @@ export function searchFacts(state, profile, overlay, now) {
   const s = profile.search || {};
   const num = (t) => { const v = ctx.number(t); return v === undefined ? null : v; };
   const w = writerDue(state, ctx);
-  const sources = (by, extra = {}) => ({ ...extra, ...countsBy(state, by) });
+  const sources = (by, extra = {}, match) => ({ ...extra, ...countsBy(state, by, match) });
   return {
     note: noteOf(),
     number: { thisPeriod: num(now), daily: periodLimit(overlay, { profile, now, ignoreCatchUp: true }) },
@@ -297,11 +300,13 @@ export function searchFacts(state, profile, overlay, now) {
     counts: { fit: jobs.filter((j) => live(j) && j.mark === 'fit').length, possible: jobs.filter((j) => live(j) && j.mark === 'possible').length, awaitingCheck: awaitingCheck(state), fitThisPeriod: fitCount(state, period) },
     writer: { due: w.due, why: w.why, batches: plan ? plan.batches : 0, stopped: plan ? plan.stopped : false, planned: plan ? plan.at : null, history: plan ? plan.history : [] },
     rows: se.rows.map((r) => ({ id: r.id, tool: r.tool, query: r.query, ...(r.hosts.length ? { host: r.hosts } : {}), remote: r.remote, ...(r.country ? { country: r.country } : {}), why: r.why, runs: r.runs, lastRun: r.lastRun, ...(r.held ? { held: r.held } : {}), ...(r.retry ? { notRun: { status: r.retry.status, reason: r.retry.reason, tries: r.retry.tries } } : {}), ...countsBy(state, r.id) })),
+    // rows that code holds (a payment was sent and the run failed): the writer drops them or writes them again in a new form
+    heldRows: se.rows.filter((r) => r.held).map((r) => ({ id: r.id, status: r.held.status, reason: r.held.reason || null, at: r.held.at })),
     dropped: (se.dropped || []).slice(-20),
     perPeriod: { rows: se.rows.filter((r) => !r.held).length, cents: rowsCostCents(se.rows.filter((r) => !r.held)) },
     sweep: sources('sweep', { words: plan ? plan.words : null, stopped: se.engine.sweepStopped || null, lastSeconds: se.engine.sweepSeconds ?? null, lastBoardsRead: se.engine.sweepRead ?? null, leftOutByCountry: se.engine.sweepCountryOut ?? null, last: se.lastBox ? { at: se.lastBox.at, boardsRead: se.lastBox.boardsRead, kept: se.lastBox.kept, added: se.lastBox.added } : null, boards: (se.boards || []).length }),
     // `found` counts the jobs made from Hacker News comments after the post review; `waiting` is the comments that the review has not read yet.
-    hn: sources('hn', { off: profile.hn === false ? 'Hacker News is off for this person: write no hnWords' : undefined, words: plan ? plan.hnWords : null, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }),
+    hn: sources('hn', { off: profile.hn === false ? 'Hacker News is off for this person: write no hnWords' : undefined, words: plan ? plan.hnWords : null, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }, (j) => j.foundBy === 'hn' || String(j.fromPost || '').startsWith('hn:')),
     yc: sources('yc', { lastAt: (state.yc || {}).lastAt || null }),
     companies: plan ? plan.companies.map((c) => (typeof c === 'string' ? c : c.name)) : [],
   };

@@ -74,6 +74,9 @@ export const strip = (h, full = false) => {
 };
 // With `entry.keepFull` a read also returns each posting's whole stripped text as `fullText`, for a word filter that runs before the cut.
 // The caller deletes it after the filter: it never goes into the state.
+// With `entry.keepLocation` a job also carries the whole place text of the board as `rawLocation`, for the box's country rule. It is
+// dropped after the filter and never stored.
+const withLoc = (entry, loc) => (entry.keepLocation ? { rawLocation: String(loc || '') } : {});
 const withFull = (entry, raw) => (entry.keepFull ? { fullText: strip(raw, true) } : {});
 function splitPlace(loc) {
   const first = String(loc || '').split(/[•|;]/)[0].trim();
@@ -89,7 +92,7 @@ export function normalizeGreenhouse(json, entry) {
     return {
       url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
       city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
-      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content),
+      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content), ...withLoc(entry, j.location && j.location.name),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -109,7 +112,7 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(entry, c.location),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -132,7 +135,7 @@ export function normalizeAshby(json, entry) {
       url, ats: 'ashby', board: `ashby:${entry.token}`, title: j.title, company: entry.name || entry.token,
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
       remote: j.isRemote === true || j.workplaceType === 'Remote', posted: j.publishedAt || null, type: j.employmentType || '',
-      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml),
+      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(entry, j.location),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });

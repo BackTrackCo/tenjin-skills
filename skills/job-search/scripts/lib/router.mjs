@@ -276,7 +276,7 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
   } catch (e) {
     // A timed-out run is never sent again in this round: the payment may have settled. A provider's 429 is the one exception.
     if (need.tool && !need.retried && is429(e.message)) return again(client, need, save);
-    return H(need, e.code || 'failed', e.message);
+    return { ...H(need, e.code || 'failed', e.message), unpaid: is429(e.message) };
   }
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
@@ -301,7 +301,7 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
     const text = JSON.stringify(env);
     if (/\b404\b/.test(text) && /provider_rejected_request/.test(text) && /not found/i.test(text)) return emptyAnswer();
   }
-  if (env.status !== 'fulfilled') return H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env);
+  if (env.status !== 'fulfilled') return { ...H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env), unpaid: isUnpaid(env), ...(env.status === 'needs_approval' ? { needsApproval: true } : {}) };
   if (sup && !sup.any && String(env.supplier || '').toLowerCase() !== sup.host) return H(need, 'supplier_mismatch', 'the envelope names a different supplier than the spec');
   let result;
   try {
@@ -324,6 +324,9 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
 }
 
 // The provider's own "too many requests" answer: the call is sent one more time, with a fresh spec and offer (an offer pays once).
+// An answer that shows that nothing was paid: the router asks for the person's approval, a 429 (no charge), or it says so.
+const UNPAID_STATUS = ['needs_approval', 'needs_input', 'unpaid', 'blocked', 'native'];
+const isUnpaid = (env) => UNPAID_STATUS.includes(env.status) || is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`) || /\bno charge\b|nothing was paid|not charged|no payment was/i.test(JSON.stringify(env));
 const is429 = (text) => /\b429\b|too many requests/i.test(String(text || ''));
 async function again(client, need, save) {
   await new Promise((r) => setTimeout(r, client.timeouts.contentionRetry ?? TIMEOUTS.contentionRetry));

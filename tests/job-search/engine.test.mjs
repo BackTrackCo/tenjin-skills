@@ -590,7 +590,9 @@ test('N2: only the exact LinkedIn "no match" answer is empty; a 400 with the sam
   const f = fake({ answers: [spec('00000000-0000-4000-8000-0000000007a1', 'api.getanyapi.com'), bad400, spec('00000000-0000-4000-8000-0000000007a2', 'api.getanyapi.com'), withItems] });
   await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
   const st = store.loadState();
-  assert.deepEqual(st.search.rows.map((r) => [r.lastRun.status, r.held && r.held.status]), [['failed', 'failed'], ['unverified', 'unverified']], 'both are paid failures: held, not empty');
+  // the 400 says "no charge": nothing was paid, so that row did not run (it is not held); the X answer was paid, so that row is held
+  assert.deepEqual([st.search.rows[0].lastRun, st.search.rows[0].held, st.search.rows[0].retry.status], [null, undefined, 'failed']);
+  assert.deepEqual([st.search.rows[1].lastRun.status, st.search.rows[1].held.status], ['unverified', 'unverified']);
   assert.equal(st.search.rows.some((r) => r.lastOkAt), false, 'lastOkAt did not move');
 });
 
@@ -694,8 +696,13 @@ test('T2, T3: a new box is sized at the hand-in from the copy on disk (or says i
   runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
   const f = path.join(home, 'rows-box.json');
   fs.writeFileSync(f, JSON.stringify({ why: 'a box', words: { title: ['backend engineer'], place: ['toronto'] } }));
-  const r = runJobs(home, ['search', 'rows', '--file', f]);
-  assert.equal(r.code, 0, r.stdout);
+  // in this process, with a fetch that finds nothing: no copy on disk and no index to read, and the hand-in does not fail
+  const jobsCli = await import('../../skills/job-search/scripts/jobs.mjs');
+  const realFetch = globalThis.fetch; const realWrite = process.stdout.write.bind(process.stdout);
+  let text = '';
+  globalThis.fetch = fakeFetch({}); process.stdout.write = (c) => { text += c; return true; };
+  try { await jobsCli.commands.search(['rows'], { file: f }); } finally { globalThis.fetch = realFetch; process.stdout.write = realWrite; process.exitCode = 0; }
+  const r = { code: 0, json: JSON.parse(text), stdout: text };
   assert.equal(r.json.box.known, false, 'no copy of the index: the hand-in does not fail');
   assert.match(r.json.box.line, /not known/);
   const eng2 = store.loadState().search.engine;
@@ -736,7 +743,7 @@ test('T4: a refused post review file names each fault in one answer, and an empt
   const file = (postings, outcomes) => ({ need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, batch: ['https://x.com/a/status/1'], outcomes, postings });
   const bad = await ing.ingest({ obj: file([{ ...good, employer: '', postedAt: 'tomorrow-ish' }, { ...good, remote: 'no' }], [{ url: 'https://x.com/a/status/1', outcome: 'job' }]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
   assert.equal(bad.held.length, 1);
-  assert.match(bad.held[0], /posting 0: title and employer are required; posting 1: remote must be true or false/);
+  assert.match(bad.held[0], /posting 0: title and employer are required; posting 0: postedAt must be a date or null; posting 1: remote must be true or false/);
   const noPosting = await ing.ingest({ obj: file([good], [{ url: 'https://x.com/a/status/1', outcome: 'job' }, { url: 'https://x.com/zzz/status/9', outcome: 'job' }]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
   assert.match(noPosting.held[0], /outcome for a post that is not in the queue: https:\/\/x\.com\/zzz\/status\/9; post https:\/\/x\.com\/zzz\/status\/9 is marked job but has no posting/);
   const ok = await ing.ingest({ obj: file([good], [{ url: 'https://x.com/a/status/1', outcome: 'job' }]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
@@ -750,4 +757,90 @@ test('T7: J review show leaves minPay out when there is none', () => {
   const r = runJobs(home, ['review', 'show', 'https://boards.greenhouse.io/acme/jobs/1']);
   assert.equal(r.code, 0, r.stdout);
   assert.equal('minPay' in r.json.person, false);
+});
+
+// ---- the third round --------------------------------------------------------------------------------------------------------------
+test('P1: a row is held only when a payment was sent; needs_approval and a 429 after the retry did not pay, so those rows did not run', async () => {
+  reset();
+  await plan([ROW(), ROW({ query: 'second jobs' }), ROW({ query: 'third jobs' })]);
+  const f = fake({ answers: [
+    jsearchSpec('00000000-0000-4000-8000-000000000ba1'), { status: 'needs_approval', reason: 'the daily limit of the person is reached; nothing was paid' },
+    jsearchSpec('00000000-0000-4000-8000-000000000ba2'), { status: 'failed', reason: 'the seller answered 429' },
+    jsearchSpec('00000000-0000-4000-8000-000000000ba3'), { status: 'failed', reason: 'the seller answered 429 again' },
+    jsearchSpec('00000000-0000-4000-8000-000000000ba4'), { status: 'failed', reason: 'upstream answered http 500 after the payment' },
+  ] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  const st = store.loadState();
+  const [a, b, c] = st.search.rows;
+  assert.deepEqual([a.held, a.lastRun, a.retry.status, a.retry.tries], [undefined, null, 'needs_approval', eng.MAX_TRIES], 'needs_approval: not held, no more tries in this period');
+  assert.deepEqual([b.held, b.lastRun, b.retry.status, b.retry.tries], [undefined, null, 'failed', 1], 'a 429 after the retry: not held');
+  assert.equal(c.held.status, 'failed', 'the third row got a paid failure: it is held');
+  assert.ok(st.held.some((h) => /needs the person's approval/.test(h.detail) && /spending limit/.test(h.detail)), 'one report line names the limit');
+  assert.equal(eng.dueNow(st, ctx(NOW + 11 * MIN)).rows.map((r) => r.id).join(), 'r2', 'the 429 row tries again; the row that needs approval waits; the held row does not run');
+  assert.equal(eng.dueNow(st, ctx(LATER_DAY)).rows.map((r) => r.id).join(), 'r1,r2', 'in the next period the rows that did not run try again, the held row does not');
+  assert.deepEqual(eng.searchFacts(st, profile, empty, NOW).heldRows.map((h) => h.id), ['r3']);
+});
+
+test('P1: a paid failure is still held, and the facts list it with its reason in heldRows', async () => {
+  reset();
+  await plan([ROW()]);
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000bb1'), { status: 'failed', reason: 'upstream answered http 500 after the payment' }] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  const facts = eng.searchFacts(store.loadState(), profile, empty, NOW);
+  assert.deepEqual(facts.heldRows.map((h) => [h.id, h.status]), [['r1', 'failed']]);
+  assert.match(facts.heldRows[0].reason, /http 500/);
+});
+
+test('P6: a project link in the resume is not the person\'s handle; a profile link is, as a whole word', () => {
+  const me = eng.personalOf({ resumeText: 'Built github.com/kubernetes/kubernetes tooling. Profile: github.com/janedoe and https://www.linkedin.com/in/janedoe99/' });
+  const refuse = (q, re) => { const v = eng.validateRowsFile({ why: 'x', rows: [ROW({ query: q })] }, me); assert.ok(v.faults, q); assert.match(v.faults.join(), re); };
+  refuse('janedoe backend', /profile link/);
+  refuse('backend janedoe99', /profile link/);
+  assert.equal(eng.validateRowsFile({ why: 'x', rows: [ROW({ query: 'backend engineer kubernetes' })] }, me).faults, undefined);
+  assert.equal(eng.validateRowsFile({ why: 'x', rows: [ROW({ query: 'janedoes backend' })] }, me).faults, undefined, 'a handle is a whole word, not a part of one');
+});
+
+test('U3 to U5: review show takes keys as arguments, a JSON list or a file; J prefs alone prints its usage; the facts count jobs from posts; a lookup that the router could not fill is not sent again', async () => {
+  reset();
+  runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
+  add(gj(1, { status: 'new', mark: undefined, fit: undefined }), gj(2, { status: 'new', mark: undefined, fit: undefined }));
+  const k1 = 'https://boards.greenhouse.io/acme/jobs/1'; const k2 = 'https://boards.greenhouse.io/acme/jobs/2';
+  assert.equal(runJobs(home, ['review', 'show', k1, k2]).json.jobs.length, 2);
+  assert.equal(runJobs(home, ['review', 'show', JSON.stringify([k1, k2])]).json.jobs.length, 2);
+  const kf = path.join(home, 'keys.json'); fs.writeFileSync(kf, JSON.stringify([k1, k2]));
+  assert.equal(runJobs(home, ['review', 'show', '--file', kf]).json.jobs.length, 2);
+  assert.match(runJobs(home, ['review', 'show', '--file', path.join(home, 'none.json')]).json.error, /keys could not be read/);
+  const pr = runJobs(home, ['prefs']);
+  assert.equal(pr.code, 0);
+  assert.match(pr.json.usage, /prefs show \| set --file/);
+  assert.equal(runJobs(home, ['prefs', 'nope']).code, 2);
+  // the facts: jobs that the post review made from a row's posts, and the Hacker News jobs by their post
+  await plan([ROW()]);
+  add(gj(3, { foundBy: 'r1', via: 'hn', fromPost: 'https://x.com/a/status/1' }), gj(4, { foundBy: 'r1', via: 'routed' }), gj(5, { foundBy: 'r9', via: 'hn', fromPost: 'hn:777' }));
+  const f = eng.searchFacts(store.loadState(), profile, empty, NOW);
+  assert.deepEqual([f.rows[0].found, f.rows[0].fromPosts], [4, 1], 'a row is judged by its found count, its posts and its fit jobs, not by new alone');
+  assert.deepEqual([f.hn.found, f.hn.fromPosts], [1, 1], 'a job made from a Hacker News post is counted');
+});
+
+test('U6: a careers lookup that the router answered but code could not fill is marked tried: it is not sent again in each run', async () => {
+  reset();
+  await plan([ROW()]);
+  const nj = mkJob({ key: 'https://www.example-jobs.test/view/6', status: 'reviewed', employerPosting: null, openConfirmed: false, unresolved: 'no_board', company: 'Co6', employerWebsite: 'co6.test', fit: 80, mark: 'fit' });
+  add(nj);
+  const unknown = { ...FX['job-postings'].step1.json, __text: 'Request: GET https://unknown-seller.example/search\n' };
+  const f = fake({ answers: [unknown, jsearchSpec('00000000-0000-4000-8000-000000000bc1'), jsearchRun()] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.equal(store.loadState().jobs[nj.key].routedTried.careers_page, true);
+  assert.equal(routed.jobNeeds(store.loadState(), profile, empty, { kinds: ['careers_page'], now: NOW }).length, 0, 'not asked again');
+});
+
+test('U4: the full example of the post review hand-in in search.md is accepted as written, with the query left out', async () => {
+  reset();
+  const ref = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'search.md'), 'utf8');
+  const block = [...ref.matchAll(/```json\n(\{"need":"hn_hiring_posts"[\s\S]*?)\n```/g)].find((m) => !m[1].includes('"query"'))[1];
+  const url = 'https://x.com/a/status/1';
+  store.updateState((s) => { s.posts = [{ url, source: 'x', status: 'new', text: 't' }, { url: 'https://x.com/b/status/2', source: 'x', status: 'new', text: 't2' }]; });
+  const file = JSON.parse(block.replaceAll('<every post link of the batch>', url).replaceAll('<post link>', url).replaceAll('<other link>', 'https://x.com/b/status/2').replaceAll('<apply link or the post link>', url).replace('"batch":["' + url + '"]', `"batch":["${url}","https://x.com/b/status/2"]`));
+  const out = await ing.ingest({ obj: file, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  assert.deepEqual([out.held, out.added], [[], 1], JSON.stringify(out));
 });

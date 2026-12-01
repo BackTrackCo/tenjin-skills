@@ -230,7 +230,7 @@
   "staleListingDays": 60,
   "rows": {
     "firstSinceDays": 30,
-    "noPlaceWords": ["remote", "anywhere", "worldwide", "global", "distributed", "flexible"],
+    "noPlaceWords": ["remote", "anywhere", "worldwide", "global", "distributed", "flexible", "position", "role", "job", "work", "working", "based", "friendly", "first", "only", "fully", "eligible", "hybrid", "home", "from", "wfh", "100", "or"],
     "countryAliases": {"us": ["usa"], "ca": ["can"], "gb": ["uk"], "uk": ["gb"]},
     "boardHosts": ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co"],
     "tools": {

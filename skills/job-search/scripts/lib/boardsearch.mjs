@@ -25,8 +25,8 @@ export const RETRY_AFTER_MS = 10 * 60 * 1000;
 // A sweep stores after each batch of boards, so a stopped command keeps what it already read.
 export const STORE_BATCH = 50;
 // The limit on one box sweep: the count of boards that the words select. It reads no content and is no usage budget: it stops a sweep
-// whose words are too wide before it reads, and a flag goes past it. At the measured rate of 215 to 280 boards a minute, 13,000 boards
-// are about 60 minutes of reads.
+// whose words are too wide before it reads, and a flag goes past it. At the measured rate of 215 to 650 boards a minute, 13,000 boards
+// are 20 to 60 minutes of reads (the slow end is the first measure).
 export const SWEEP_BOARD_LIMIT = 13000;
 // The limit is the one constant. The variable JOB_SEARCH_SWEEP_LIMIT can only lower it (a test does); it never raises it.
 export const sweepLimit = () => Math.min(SWEEP_BOARD_LIMIT, Number(process.env.JOB_SEARCH_SWEEP_LIMIT) || SWEEP_BOARD_LIMIT);
@@ -64,35 +64,50 @@ export function parseWords(raw) {
 }
 // A 2-letter or 3-letter code is compared whole. A name is compared as whole words ("united states" is in "United States of America").
 const wordsOnly = (t) => ` ${String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
-// The country rule of a box with `countries`, for a remote job. In this order: (1) the country of the job, or of the index row with the
-// same link (`country_iso`): a code is compared whole, a name as whole words. (2) With no country, the place text: it stays when it holds
-// one of the person's country words as a whole word (a name, a region word such as "North America", or a code; a code that is also a
-// state code, as CA is, can let a job of that state stay: the check then judges it). (3) It stays when the place text names no place (it is empty, or holds
-// only the words in graph.json rows.noPlaceWords). (4) Else it is out of the box.
+// The country rule of a box with `countries`, for a remote job. The job is in the box when its country field (or the `country_iso` of the
+// index row with the same link) matches a country word of the person, OR its full place text holds one. It is out only when neither
+// matches and the field or the text names a different place. A job with no field and a text that names no place stays.
+// A country word has its forms (graph.json rows.countryAliases, in each direction: USA for US, UK for GB). A name, a region word and a
+// code of three letters match as whole words in any case. A code of two letters matches in the text only in capital letters ("IN" is
+// not the word "in"), and by its position (below).
 const countryOf = (job, indexCountry) => String(job.country || indexCountry || '').trim().toLowerCase();
-export function countryOk(job, w, indexCountry = '', text = [job.city, job.region].filter(Boolean).join(' | ')) {
+const formsOf = (countries) => {
+  const al = graph().rows.countryAliases;
+  const out = new Set();
+  for (const c of countries) {
+    out.add(c);
+    for (const a of al[c] || []) out.add(a);
+    for (const [k, v] of Object.entries(al)) if (v.includes(c)) out.add(k);
+  }
+  return [...out];
+};
+export function countryOk(job, w, indexCountry = '', text = job.rawLocation ?? [job.city, job.region].filter(Boolean).join(' | ')) {
   if (!w.countries.length) return true;
-  const jc = countryOf(job, indexCountry);
-  if (jc) return w.countries.some((c) => (c.length <= 3 ? jc === c : wordsOnly(jc).includes(wordsOnly(c))));
+  const forms = formsOf(w.countries);
+  const field = countryOf(job, indexCountry);
+  if (field && forms.some((f) => (f.length <= 3 ? field === f : wordsOnly(field).includes(wordsOnly(f))))) return true;
   const hay = wordsOnly(text);
-  const aliases = w.countries.flatMap((c) => graph().rows.countryAliases[c] || []);
-  // a code of two letters is read by its place in the text (below); a name, a region word, a longer code and an alias as a whole word
-  if ([...w.countries.filter((c) => c.length !== 2), ...aliases].some((c) => hay.includes(wordsOnly(c)))) return true;
-  if (codeInText(w.countries.filter((c) => c.length === 2), text)) return true;
+  if (forms.filter((f) => f.length !== 2).some((f) => hay.includes(wordsOnly(f)))) return true;
+  const own = w.countries.filter((c) => c.length === 2);
+  if (codeInText(own, text)) return true; // the person's own code: by its position
+  // a two-letter form that is not the person's own word (GB for UK) matches in capital letters, anywhere
+  if (forms.filter((f) => f.length === 2 && !own.includes(f)).some((f) => new RegExp(`(^|[^A-Za-z0-9])${f.toUpperCase()}(?![A-Za-z0-9])`).test(String(text)))) return true;
+  if (field) return false;
   return hay.split(' ').every((x) => !x || noPlace().has(x));
 }
 const noPlace = () => new Set(graph().rows.noPlaceWords);
-// A two-letter code in the place text. The text is cut at " - " and at brackets into pieces, and a piece at `,` and `|` into parts. In
-// a piece of the form "A, CC" (exactly two parts, A not a no-place word) CC is a state or a region ("San Francisco, CA"), so it is not a
-// match. In each other position (alone, "Remote, CC", "CC - Remote", "A, B, CC") the code is a match.
+// A two-letter code in the place text. The text is cut at " - " and at brackets into pieces, and a piece at `,` `|` `;` and `•` into
+// parts. In a piece of the form "A, CC" (exactly two parts, A not made of no-place words) CC is a state or a region
+// ("San Francisco, CA"), so it is not a match. In each other position (alone, "Remote, CC", "CC - Remote", "A, B, CC") the code is a
+// match, when the text has it in capital letters.
 function codeInText(codes, text) {
   if (!codes.length) return false;
   for (const piece of String(text).split(/\s+-\s+|[()[\]]/)) {
-    const parts = piece.split(/[,|]/).map((x) => x.trim()).filter(Boolean);
+    const parts = piece.split(/[,|;•]/).map((x) => x.trim()).filter(Boolean);
     const stateForm = parts.length === 2 && !wordsOnly(parts[0]).split(' ').every((x) => !x || noPlace().has(x));
     for (const [i, part] of parts.entries()) {
       if (stateForm && i === 1) continue;
-      if (codes.some((c) => wordsOnly(part).includes(wordsOnly(c)))) return true;
+      if (codes.some((c) => new RegExp(`(^|[^A-Za-z0-9])${c.toUpperCase()}(?![A-Za-z0-9])`).test(part))) return true;
     }
   }
   return false;
@@ -253,25 +268,31 @@ export async function loadIndexes({ fetch, now = Date.now(), read = readJobIndex
 // ---- which boards have a match -------------------------------------------------------------------------------------------------
 export function selectBoards(indexRows, lists, w) {
   const found = new Map();
-  const countries = new Map(); // link -> country_iso of the matched index rows, for the live filter
+  const countries = new Map(); // link -> country_iso of each index row of a selected board, for the live filter
   let matched = 0;
   let unmapped = 0;
+  const boardOf = (host, row, byName) => {
+    const p = parseBoardUrl(row.url);
+    if (p && p.ats === host && p.token && SLUG.test(p.token)) return { ats: host, token: p.token, region: apiRegion(host, p.region) };
+    const hit = byName.get(employerName(row.company));
+    return hit ? { ats: host, token: hit.slug, region: apiRegion(host, hit.region) } : null;
+  };
   for (const host of INDEX_HOSTS) {
     const byName = new Map();
     for (const [name, slug, region] of lists[host] || []) if (!byName.has(employerName(name))) byName.set(employerName(name), { slug, region });
     for (const row of indexRows[host] || []) {
       if (!rowMatches(row, w)) continue;
       matched++;
-      if (row.country) countries.set(normalizeUrl(row.url), row.country);
-      const p = parseBoardUrl(row.url);
-      let b = p && p.ats === host && p.token && SLUG.test(p.token) ? { ats: host, token: p.token, region: apiRegion(host, p.region) } : null;
-      if (!b) {
-        const hit = byName.get(employerName(row.company));
-        b = hit ? { ats: host, token: hit.slug, region: apiRegion(host, hit.region) } : null;
-      }
+      const b = boardOf(host, row, byName);
       if (!b) { unmapped++; continue; }
       const id = boardId(b);
       if (!found.has(id)) found.set(id, { ...b, name: row.company || b.token, from: 'data' });
+    }
+    // the country of every index row of a selected board, not only of the rows that matched: its other jobs are read live too
+    for (const row of indexRows[host] || []) {
+      if (!row.country) continue;
+      const b = boardOf(host, row, byName);
+      if (b && found.has(boardId(b))) countries.set(normalizeUrl(row.url), row.country);
     }
   }
   return { boards: found, matched, unmapped, countries };
@@ -279,18 +300,26 @@ export function selectBoards(indexRows, lists, w) {
 
 // The size of a box, from the copies on disk only: no request is made, and with no copy it says the count is not known. At the hand-in
 // of a rows file the writer sees it before code runs the box.
-export function previewBox(state, words) {
+export async function previewBox(state, words, { fetch = null } = {}) {
   const w = parseWords(words);
-  const rows = {};
+  let rows = {};
   let have = 0;
   for (const host of INDEX_HOSTS) { const c = readIndexCopy(host); rows[host] = c ? c.rows : []; if (c) have++; }
+  // On a first run no copy is on disk: read the index now. It is the read that the sweep makes a minute later, and its copy is used again.
+  if (!have && fetch) {
+    try {
+      await loadLists({ fetch });
+      rows = (await loadIndexes({ fetch })).rows;
+      have = INDEX_HOSTS.filter((h) => (rows[h] || []).length).length;
+    } catch {}
+  }
   if (!have) return { known: false, line: 'the index of boards is not on this computer yet, so the size of the box is not known; the first run reads it' };
   const saved = readJson(listsFile(), {});
   const lists = Object.fromEntries(graph().hosts.map((h) => [h, (saved[h] || {}).rows || []]));
   const sel = selectBoards(rows, lists, w);
   const boards = new Map(sel.boards);
   for (const b of boardsOf(state)) if ((b.from === 'model' || b.from === 'found') && b.token && SLUG.test(b.token)) boards.set(boardId(b), b);
-  return { known: true, indexRows: sel.matched, boards: boards.size, estimate: sweepEstimate(boards.size), over: boards.size > sweepLimit() ? overLimitLine(sweepEstimate(boards.size), sweepLimit()) : null };
+  return { known: true, note: 'the count is before the text filter and before the live read of the boards', indexRows: sel.matched, boards: boards.size, estimate: sweepEstimate(boards.size), over: boards.size > sweepLimit() ? overLimitLine(sweepEstimate(boards.size), sweepLimit()) : null };
 }
 
 // ---- the sweep -----------------------------------------------------------------------------------------------------------------
@@ -309,13 +338,13 @@ export const DROPPED_KEEP = 50;
 // Reads one board and filters it at once, so memory holds only the matching jobs and never the whole list of the board. The whole
 // posting text (`fullText`) is used by the text filter and dropped here.
 async function readOneBoard(b, { w, eff, overlay, fetch, now, countries = new Map() }) {
-  const res = await fetchBoard({ ...b, keepFull: w.text.length > 0 }, fetch);
+  const res = await fetchBoard({ ...b, keepFull: w.text.length > 0, keepLocation: true }, fetch);
   if (!res.ok) return { b, ok: false, reason: res.reason, take: [], dropped: [] };
   const ic = (j) => countries.get(normalizeUrl(j.url)) || '';
   const hits = res.jobs.filter((j) => jobMatches(j, w, ic(j)));
   // how many jobs the country rule left out (they would match with no countries in the box)
   const countryOut = w.countries.length ? res.jobs.filter((j) => jobMatches(j, { ...w, countries: [] }, ic(j)) && !jobMatches(j, w, ic(j))).length : 0;
-  for (const j of res.jobs) delete j.fullText;
+  for (const j of res.jobs) { delete j.fullText; delete j.rawLocation; }
   const recruiter = isRecruiter(b.token, b.name);
   const mine = [];
   const dropped = [];

@@ -108,17 +108,19 @@ export function validateIngest(o) {
   for (const [i, p] of list.entries()) { const why = (() => {
     const at = `${POSTING_NEEDS.includes(o.need) ? 'posting' : 'post'} ${i}`;
     if (POSTING_NEEDS.includes(o.need)) {
-      if (p.employerWebsite !== undefined && p.employerWebsite !== null && typeof p.employerWebsite !== 'string') return `${at}: employerWebsite must be text`;
-      if (!isStr(p.title) || !isStr(p.employer)) return `${at}: title and employer are required`;
-      for (const k of ['city', 'region', 'country', 'employmentType']) if (typeof p[k] !== 'string') return `${at}: ${k} must be a string`;
-      if (typeof p.remote !== 'boolean') return `${at}: remote must be true or false`;
-      if (!(p.postedAt === null || isStr(p.postedAt)) || (p.postedAt && Number.isNaN(Date.parse(p.postedAt)))) return `${at}: postedAt must be a date or null`;
+      const f = []; // each missing or wrong field of the posting is named in one answer
+      if (p.employerWebsite !== undefined && p.employerWebsite !== null && typeof p.employerWebsite !== 'string') f.push(`${at}: employerWebsite must be text`);
+      if (!isStr(p.title) || !isStr(p.employer)) f.push(`${at}: title and employer are required`);
+      for (const k of ['city', 'region', 'country', 'employmentType']) if (typeof p[k] !== 'string') f.push(`${at}: ${k} must be a string`);
+      if (typeof p.remote !== 'boolean') f.push(`${at}: remote must be true or false`);
+      if (!(p.postedAt === null || isStr(p.postedAt)) || (p.postedAt && Number.isNaN(Date.parse(p.postedAt)))) f.push(`${at}: postedAt must be a date or null`);
       const s = p.salary;
-      if (s !== null && !(s && typeof s === 'object' && ['min', 'max'].every((k) => s[k] === null || typeof s[k] === 'number') && typeof s.currency === 'string' && typeof s.period === 'string')) return `${at}: salary must be null or {min, max, currency, period}`;
-      if (Array.isArray(p.applyLinks) && p.applyLinks.some((l) => l && isStr(l.url) && !/^https?:\/\//i.test(l.url))) return `${at}: every apply link must start with http:// or https://`;
-      if (!Array.isArray(p.applyLinks) || p.applyLinks.some((l) => !l || !isStr(l.url) || typeof l.publisher !== 'string')) return `${at}: applyLinks must be a list of {url, publisher}`;
-      if (typeof p.description !== 'string' || p.description.length > 2000) return `${at}: description must be text of at most 2,000 characters`;
-      if (!isStr(p.sourceUrl)) return `${at}: sourceUrl is required`;
+      if (s !== null && !(s && typeof s === 'object' && ['min', 'max'].every((k) => s[k] === null || typeof s[k] === 'number') && typeof s.currency === 'string' && typeof s.period === 'string')) f.push(`${at}: salary must be null or {min, max, currency, period}`);
+      if (Array.isArray(p.applyLinks) && p.applyLinks.some((l) => l && isStr(l.url) && !/^https?:\/\//i.test(l.url))) f.push(`${at}: every apply link must start with http:// or https://`);
+      if (!Array.isArray(p.applyLinks) || p.applyLinks.some((l) => !l || !isStr(l.url) || typeof l.publisher !== 'string')) f.push(`${at}: applyLinks must be a list of {url, publisher}`);
+      if (typeof p.description !== 'string' || p.description.length > 2000) f.push(`${at}: description must be text of at most 2,000 characters`);
+      if (!isStr(p.sourceUrl)) f.push(`${at}: sourceUrl is required`);
+      if (f.length) return f.join('; ');
     } else {
       if (!isStr(p.url) || typeof p.author !== 'string' || typeof p.text !== 'string' || !(p.postedAt === null || isStr(p.postedAt))) return `${at}: url, author, postedAt and text are required`;
       if (p.links !== undefined && !(Array.isArray(p.links) && p.links.every(isStr))) return `${at}: links must be a list of links`;
@@ -161,6 +163,8 @@ const salaryText = (s) => (s ? `${s.min ?? ''}-${s.max ?? ''} ${s.currency}/${s.
 // `foundBy` names the row or source that found each job (the job record keeps it), `windowDays` is the row's own look-back.
 export async function planIngest({ obj: given, state, profile, overlay, fetch, now = Date.now(), foundBy = null, windowDays = null, noClock = false }) {
   const obj = normalizeWeb(given);
+  // the query of a file is what code knows: a field that the writer left out is filled (the role, no place, not remote, no date)
+  if (obj && typeof obj === 'object' && ['hn_hiring_posts', 'job_postings', 'web_search'].includes(obj.need)) obj.query = { role: ((profile.search || {}).role) || 'jobs', place: '', remote: false, since: null, ...(obj.query && typeof obj.query === 'object' ? obj.query : {}) };
   // a model may write "" for a date that it does not know: that is null
   if (obj && Array.isArray(obj.postings)) for (const p of obj.postings) if (p && p.postedAt === '') p.postedAt = null;
   const reason = validateIngest(obj);

@@ -217,7 +217,7 @@ test('an ingest file written as the references describe passes as it is: the exa
   const fs = await import('node:fs');
   const path = await import('node:path');
   const ref = fs.readFileSync(path.join(path.resolve(import.meta.dirname, '..', '..'), 'skills', 'job-search', 'references', 'search.md'), 'utf8');
-  const shape = JSON.parse(/```json\n(\{"need":"hn_hiring_posts"[\s\S]*?)\n```/.exec(ref)[1].replace('<every post link in the batch>', 'hn:100').replace('"url":".."', '"url":"hn:100"').replace('"job|lead|not_hiring|no_fit"', '"not_hiring"'));
+  const shape = JSON.parse([...ref.matchAll(/```json\n(\{"need":"hn_hiring_posts"[\s\S]*?)\n```/g)].find((m) => m[1].includes('"query"'))[1].replace('<every post link in the batch>', 'hn:100').replace('"url":".."', '"url":"hn:100"').replace('"job|lead|not_hiring|no_fit"', '"not_hiring"'));
   assert.equal(shape.status, 'fulfilled', 'the reference names the one word');
   shape.query = { role: 'software engineer', place: 'Berlin', remote: false, since: null };
   assert.equal(ing.validateIngest(shape), null, 'the file as written passes, with no edit');

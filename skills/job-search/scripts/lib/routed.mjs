@@ -11,7 +11,7 @@ import { bigEmployerMatch, isSmall } from './warmpath.mjs';
 import { dedupeEvents, filterEvents, matchTargets, planTargets, readPage, saveEvents, windowDays } from './events.mjs';
 import { assertEventRead } from './net.mjs';
 import { addAndStore, persistBox, runBoxSweep } from './boardsearch.mjs';
-import { contextOf, engineWork, hnKey, rowNeed, searchOf, sweepKey } from './engine.mjs';
+import { MAX_TRIES, contextOf, engineWork, hnKey, rowNeed, searchOf, sweepKey } from './engine.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hnDue, runHn } from './hn.mjs';
 import { ycDue, runYc } from './yc.mjs';
@@ -105,11 +105,11 @@ const rowDone = (rowId, now, patch) => updateState((s) => {
   if (patch.held) row.held = { status: patch.status, at, ...(patch.reason ? { reason: String(patch.reason).slice(0, 200) } : {}) };
 });
 // A row that did not run (no payment was made): it stays due, after a few minutes, with its reason for the facts.
-const rowNotRun = (rowId, now, status, reason, frequency) => updateState((s) => {
+const rowNotRun = (rowId, now, status, reason, frequency, final = false) => updateState((s) => {
   const row = searchOf(s).rows.find((x) => x.id === rowId);
   if (!row) return;
   const period = periodStart(now, frequency);
-  const tries = row.retry && row.retry.period === period ? row.retry.tries + 1 : 1;
+  const tries = final ? MAX_TRIES : row.retry && row.retry.period === period ? row.retry.tries + 1 : 1;
   row.retry = { at: new Date(now).toISOString(), status, reason: String(reason || '').slice(0, 200), period, tries };
 });
 const NOT_RUN = ['wallet_unavailable', 'tenjin_missing', 'router_busy'];
@@ -255,11 +255,14 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
         });
         if (need.rowId) rowDone(need.rowId, now, { status: 'ok', found: foundOf(r.ingest), new: out.added, posts: out.posts });
         log.push({ need: need.kind, row: need.rowId, ok: true, status: 'fulfilled', added: out.added });
-      } else if (need.rowId && (r.prePay || NOT_RUN.includes(r.status))) {
-        // Nothing was paid (the router was busy, the wallet or Tenjin was not there, the free spec step failed): the row did not run.
-        // It stays due and retries after a few minutes, and the report names the reason.
+      } else if (need.rowId && (r.prePay || r.unpaid || NOT_RUN.includes(r.status))) {
+        // Nothing was paid (the router was busy, the wallet or Tenjin was not there, the free spec step failed, the router asked for the
+        // person's approval, a 429 after its retry): the row did not run. It stays due and retries after a few minutes, three times in a
+        // period, and the report names the reason. After a needs_approval it waits for the next period: the person must act. Code never
+        // approves and never adds funds.
         hold(r, now);
-        rowNotRun(need.rowId, now, r.status, r.reason, frequencyOf(profile));
+        rowNotRun(need.rowId, now, r.status, r.reason, frequencyOf(profile), r.needsApproval);
+        if (r.needsApproval) sourceNote('approval', `the router needs the person's approval for ${need.kind} (${String(r.reason || '').slice(0, 160)}): a spending limit is reached. Rows that it stops run again in the next period; approve the call or change the limit in Tenjin`);
         log.push({ need: need.kind, row: need.rowId, ok: false, status: r.status });
       } else if (r.status === 'router_busy') {
         hold(r, now);
@@ -276,6 +279,8 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           // An unseen service the loop could not fill or read: hold the detail and leave the fallback model step.
           hold(r, now);
           leaveForModel(need, 0, now, true);
+          // the router answered this need and may have charged its routing fee: it is not sent again in every run
+          if (need.jobKey) updateState((s) => { if (s.jobs[need.jobKey]) (s.jobs[need.jobKey].routedTried ||= {})[need.kind] = true; });
           log.push({ need: need.kind, ok: false, status: 'model', fallbackReason: r.status });
         } else if (isPaid404(r) && !need.jobKey) {
           hold(r, now, { paid404: true });
