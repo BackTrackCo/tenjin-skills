@@ -401,6 +401,16 @@ test('on the ZSTD files the sweep uses the file where Node has ZSTD, and falls b
 const LVEU = 'https://api.eu.lever.co/v0/postings/';
 const leverJob = (id, text, over = {}) => ({ id, text, categories: { location: over.loc || 'Zurich' }, descriptionPlain: over.desc || 'text', createdAt: Date.parse('2026-11-20'), country: over.country, workplaceType: over.remote ? 'remote' : undefined });
 // Runs one `J boards` command in this process with a fetch of our own, and returns what it printed.
+async function cliSearch(args, flags, f) {
+  const realFetch = globalThis.fetch;
+  const realWrite = process.stdout.write.bind(process.stdout);
+  let text = '';
+  globalThis.fetch = f;
+  process.stdout.write = (c) => { text += c; return true; };
+  try { await jobsCli.commands.search(args, flags); } finally { globalThis.fetch = realFetch; process.stdout.write = realWrite; }
+  process.exitCode = 0;
+  return { json: JSON.parse(text) };
+}
 async function cli(args, flags, f) {
   const realFetch = globalThis.fetch;
   const realWrite = process.stdout.write.bind(process.stdout);
@@ -804,6 +814,17 @@ test('U2: with no copy of the index on disk, the hand-in reads it, and says what
   assert.equal(box.known, true);
   assert.equal(box.boards, 3);
   assert.match(box.note, /before the text filter and before the live read/);
-  const dead = await bs.previewBox(store.loadState(), BOX, { fetch: world({ files: false, lists: false }) }).catch((e) => ({ err: e.message }));
-  assert.ok(dead.known === true || dead.known === false);
+  // a read that fails: the answer is "not known", and the hand-in still stores the file
+  reset();
+  const dead = await bs.previewBox(store.loadState(), BOX, { fetch: async () => { throw new Error('offline'); } });
+  assert.equal(dead.known, false);
+  assert.match(dead.line, /not known/);
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'designer', place: 'Berlin' } })]);
+  const file = path.join(h, 'rows-box-dead.json');
+  fs.writeFileSync(file, JSON.stringify({ why: 'a box', words: BOX }));
+  const r = await cliSearch(['rows'], { file }, async () => { throw new Error('offline'); });
+  assert.equal(r.json.box.known, false);
+  assert.ok(r.json.added === 0 && r.json.words === true, JSON.stringify(r.json));
+  assert.deepEqual(store.loadState().search.plan.words.title, ['designer'], 'the file was stored');
 });

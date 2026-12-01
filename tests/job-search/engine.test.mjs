@@ -16,6 +16,8 @@ const routed = await import(`${S}routed.mjs`);
 const ing = await import(`${S}ingest.mjs`);
 const report = await import(`${S}report.mjs`);
 const prefs = await import(`${S}prefs.mjs`);
+const bs = await import(`${S}boardsearch.mjs`);
+const boardsLib = await import(`${S}boards.mjs`);
 
 const NOW = Date.parse('2026-12-01T10:00:00Z');
 const MIN = 60000;
@@ -590,8 +592,9 @@ test('N2: only the exact LinkedIn "no match" answer is empty; a 400 with the sam
   const f = fake({ answers: [spec('00000000-0000-4000-8000-0000000007a1', 'api.getanyapi.com'), bad400, spec('00000000-0000-4000-8000-0000000007a2', 'api.getanyapi.com'), withItems] });
   await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
   const st = store.loadState();
-  // the 400 says "no charge": nothing was paid, so that row did not run (it is not held); the X answer was paid, so that row is held
-  assert.deepEqual([st.search.rows[0].lastRun, st.search.rows[0].held, st.search.rows[0].retry.status], [null, undefined, 'failed']);
+  // the 400 has no router field that says nothing was paid (the words "no charge" in its text decide nothing): the fields do not decide,
+  // so the row counts as paid and is held; the X answer was paid, so that row is held too
+  assert.deepEqual([st.search.rows[0].lastRun.status, st.search.rows[0].held.status], ['failed', 'failed']);
   assert.deepEqual([st.search.rows[1].lastRun.status, st.search.rows[1].held.status], ['unverified', 'unverified']);
   assert.equal(st.search.rows.some((r) => r.lastOkAt), false, 'lastOkAt did not move');
 });
@@ -843,4 +846,65 @@ test('U4: the full example of the post review hand-in in search.md is accepted a
   const file = JSON.parse(block.replaceAll('<every post link of the batch>', url).replaceAll('<post link>', url).replaceAll('<other link>', 'https://x.com/b/status/2').replaceAll('<apply link or the post link>', url).replace('"batch":["' + url + '"]', `"batch":["${url}","https://x.com/b/status/2"]`));
   const out = await ing.ingest({ obj: file, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
   assert.deepEqual([out.held, out.added], [[], 1], JSON.stringify(out));
+});
+
+// ---- the fourth round --------------------------------------------------------------------------------------------------------------
+test('Q1: whether a payment was sent is decided from the router\'s own fields, never from the provider\'s result', async () => {
+  const careers = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'router', 'careers-page.json'), 'utf8'));
+  const one = async (envelope, result) => {
+    reset();
+    await plan([ROW()]);
+    const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000ca1'), envelope] });
+    await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+    const row = store.loadState().search.rows[0];
+    return { held: Boolean(row.held), notRun: Boolean(row.retry), lastRun: row.lastRun };
+  };
+  // paid and settled: an unverified answer with a settlementTxHash, whose result body says "no charge": held, never sent again
+  const settled = { status: 'unverified', supplier: 'x402.openwebninja.com', cost: ['provider price 0.00146 USD'], settlementTxHash: '0x14e3abc', result: JSON.stringify({ jobs: [{ description: 'relocation at no charge' }], note: 'nothing was paid twice, not charged' }), resultCaveat: 'The result does not satisfy its success schema: x' };
+  const sr = await one(settled);
+  assert.deepEqual([sr.held, sr.notRun], [true, false]);
+  // payment sent, settlement not known: counts as paid, whatever the text says
+  const unknown = { status: 'failed', reason: 'The endpoint answered 404 on the paid request; whether it settled is unknown. The signed payment already left the wallet.', cost: ['provider price 0.0022 USD'], settlement: 'unknown', providerStatus: 404, providerError: JSON.stringify({ error: 'the requested resource was not found (no charge)', code: 'provider_rejected_request' }) };
+  assert.equal((await one(unknown)).held, true);
+  // not paid: the recorded refusal of the careers fixture (charged false, payment not accepted, before any payment, a cost of 0)
+  const rejected = careers.step2_rejected.envelope;
+  assert.deepEqual(await one(rejected), { held: false, notRun: true, lastRun: null });
+  // the fields do not decide (no settlement field, a cost above 0, no words that say it): the row is held
+  assert.equal((await one({ status: 'failed', reason: 'upstream answered http 502', cost: ['provider price 0.003 USD'] })).held, true);
+  // a status that says no payment: not held
+  assert.equal((await one({ status: 'needs_approval', reason: 'the limit of the person is reached' })).notRun, true);
+});
+
+test('Q2: the place words read the whole place text of the board, as the index check reads the whole location', () => {
+  const box = bs.parseWords({ title: ['engineer'], place: ['toronto'] });
+  const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: 'San Francisco, CA; Toronto, ON' } }] }, { token: 'x', region: 'us', name: 'Co', keepLocation: true });
+  assert.equal(j.city, 'San Francisco', 'the stored fields are cut at the first place');
+  assert.equal(bs.jobMatches(j, box), true, 'the second place is read');
+  assert.equal(bs.jobMatches({ ...j, rawLocation: undefined }, box), false, 'a stored job has only the cut text');
+  assert.equal(bs.rowMatches({ title: 'Engineer', company: 'C', location: 'San Francisco, CA; Toronto, ON', country: '', remote: false, stale: false }, box), true);
+});
+
+test('Q3: a three-letter country form (USA, CAN) matches in capital letters only', () => {
+  const box = (countries) => bs.parseWords({ title: ['engineer'], remote: true, countries });
+  const job = (loc) => ({ title: 'Engineer', city: loc, region: '', country: '', remote: true, rawLocation: loc });
+  assert.equal(bs.jobMatches(job('Remote, we can hire anywhere in Europe'), box(['CA', 'Canada'])), false);
+  assert.equal(bs.jobMatches(job('Remote - CAN'), box(['CA', 'Canada'])), true);
+  assert.equal(bs.jobMatches(job('Remote - USA'), box(['US', 'United States'])), true);
+  assert.equal(bs.jobMatches(job('Remote - usa'), box(['US', 'United States'])), false);
+});
+
+test('Q4: the approval line leaves the report when a paid row runs with no approval refusal', async () => {
+  reset();
+  await plan([ROW(), ROW({ query: 'second jobs' })]);
+  const f1 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000da1'), { status: 'needs_approval', reason: 'the limit is reached' }, jsearchSpec('00000000-0000-4000-8000-000000000da2'), { status: 'needs_approval', reason: 'the limit is reached' }] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f1), now: NOW });
+  assert.ok(store.loadState().held.some((h) => /engine:approval/.test(h.detail)));
+  const f2 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000db1'), jsearchRun(), jsearchSpec('00000000-0000-4000-8000-000000000db2'), jsearchRun()] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f2), now: LATER_DAY });
+  assert.equal(store.loadState().held.some((h) => /engine:approval/.test(h.detail)), false);
+});
+
+test('Q6: a profile link followed by a full stop is a handle; a project link is not', () => {
+  const me = eng.personalOf({ resumeText: 'More at github.com/janedoe. And github.com/kubernetes/kubernetes.' });
+  assert.deepEqual(me.map((x) => x.value), ['janedoe']);
 });

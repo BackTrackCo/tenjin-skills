@@ -293,6 +293,8 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
       }
     };
     const results = await runRound(needs, { client, onResult, lock });
+    // the approval line is cleared when a paid row ran with no approval refusal in this run
+    if (!log.some((l) => l.status === 'needs_approval') && log.some((l) => l.row && l.ok && (l.status === 'fulfilled' || l.status === 'empty'))) sourceNote('approval', '');
     if (results.length > 0 && results.every((r) => r.status === 'router_busy')) return log;
     // The run is over: one stamp for the search clock and the engine's own.
     updateState((s) => { const at = new Date(now).toISOString(); searchOf(s).engine.lastRunAt = at; s.routed.lastSearchAt = at; });

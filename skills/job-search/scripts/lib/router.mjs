@@ -326,7 +326,24 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
 // The provider's own "too many requests" answer: the call is sent one more time, with a fresh spec and offer (an offer pays once).
 // An answer that shows that nothing was paid: the router asks for the person's approval, a 429 (no charge), or it says so.
 const UNPAID_STATUS = ['needs_approval', 'needs_input', 'unpaid', 'blocked', 'native'];
-const isUnpaid = (env) => UNPAID_STATUS.includes(env.status) || is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`) || /\bno charge\b|nothing was paid|not charged|no payment was/i.test(JSON.stringify(env));
+// Whether a payment was sent for an answer, from the router's own fields only (never the provider's `result`, which is data). A payment was
+// sent when the answer has a settlementTxHash, or its settlement is "unknown", or its reason says that the signed payment left. It was
+// not sent when the status is a no-payment status, or the providerError says charged:false or payment_accepted:false, or the reason says
+// "before any payment", or a 429 came with no settlement, or the cost is 0 USD with no settlement field. When the fields do not decide,
+// the row counts as paid and is held: the safe side for money.
+const paymentSent = (env) => Boolean(env.settlementTxHash) || env.settlement === 'unknown' || /signed payment (already )?left|payment (already )?left/i.test(String(env.reason || ''));
+const isUnpaid = (env) => {
+  if (paymentSent(env)) return false;
+  if (UNPAID_STATUS.includes(env.status)) return true;
+  const pe = String(env.providerError || '');
+  let flags = {};
+  try { flags = JSON.parse(pe); } catch {}
+  if (flags.charged === false || flags.payment_accepted === false || /"charged"\s*:\s*false|"payment_accepted"\s*:\s*false/.test(pe)) return true;
+  if (/before any payment/i.test(String(env.reason || ''))) return true;
+  if (is429(`${env.status} ${env.reason || ''} ${pe}`) || env.providerStatus === 429) return true;
+  const cost = Array.isArray(env.cost) ? env.cost : env.cost === undefined ? [] : [env.cost];
+  return cost.length > 0 && env.settlement === undefined && cost.every((c) => /^provider price 0(\.0+)? USD$/i.test(String(c).trim()));
+};
 const is429 = (text) => /\b429\b|too many requests/i.test(String(text || ''));
 async function again(client, need, save) {
   await new Promise((r) => setTimeout(r, client.timeouts.contentionRetry ?? TIMEOUTS.contentionRetry));

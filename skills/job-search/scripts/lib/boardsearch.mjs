@@ -87,11 +87,14 @@ export function countryOk(job, w, indexCountry = '', text = job.rawLocation ?? [
   const field = countryOf(job, indexCountry);
   if (field && forms.some((f) => (f.length <= 3 ? field === f : wordsOnly(field).includes(wordsOnly(f))))) return true;
   const hay = wordsOnly(text);
-  if (forms.filter((f) => f.length !== 2).some((f) => hay.includes(wordsOnly(f)))) return true;
+  // a name or a region word matches as a whole word in any case; a form of three letters (USA, CAN) only in capital letters
+  const capital = (f) => new RegExp(`(^|[^A-Za-z0-9])${f.toUpperCase()}(?![A-Za-z0-9])`).test(String(text));
+  if (forms.filter((f) => f.length > 3).some((f) => hay.includes(wordsOnly(f)))) return true;
+  if (forms.filter((f) => f.length === 3).some(capital)) return true;
   const own = w.countries.filter((c) => c.length === 2);
   if (codeInText(own, text)) return true; // the person's own code: by its position
   // a two-letter form that is not the person's own word (GB for UK) matches in capital letters, anywhere
-  if (forms.filter((f) => f.length === 2 && !own.includes(f)).some((f) => new RegExp(`(^|[^A-Za-z0-9])${f.toUpperCase()}(?![A-Za-z0-9])`).test(String(text)))) return true;
+  if (forms.filter((f) => f.length === 2 && !own.includes(f)).some(capital)) return true;
   if (field) return false;
   return hay.split(' ').every((x) => !x || noPlace().has(x));
 }
@@ -112,7 +115,8 @@ function codeInText(codes, text) {
   }
   return false;
 }
-const placeHay = (job) => `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase();
+// The place words read the whole place text of the board when the read gave it (`rawLocation`), as the index check reads `row.location`.
+const placeHay = (job) => `${job.rawLocation ?? `${job.city || ''} ${job.region || ''}`} ${job.country || ''}`.toLowerCase();
 
 // A normalized board job against the box. The text filter reads the whole posting text when the read gave it (`fullText`, dropped
 // after the filter), else the text that the state keeps. Place rule: with place words, a job needs a place word or it is remote and
