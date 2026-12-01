@@ -1,5 +1,5 @@
 import { graph } from './graph.mjs';
-import { boardTarget, fetchBoard } from './boards.mjs';
+import { boardTarget, cutEnds, fetchBoard } from './boards.mjs';
 import { employerName } from './employer.mjs';
 import { companyNames, nameMatches } from './company.mjs';
 import { applyOp, bump, normLabel } from './store.mjs';
@@ -13,7 +13,7 @@ import { catchUpDays } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
 import { loadState, updateState } from './store.mjs';
 import { flattenRaw } from './websearch.mjs';
-import { boardLinksOf, emailsIn, handleOf } from './postinfo.mjs';
+import { boardLinksOf, emailsIn, handleOf, isOwnServices } from './postinfo.mjs';
 
 // The request tool's envelope status, copied exactly. Only a fulfilled result is clean. Every other word
 // (unverified, running, needs_approval, needs_input, unpaid, failed, native) holds the source for this run.
@@ -241,7 +241,11 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     const key = p.applyLinks.length ? p.applyLinks[0].url : p.sourceUrl;
     const yc = p.applyLinks.map((l) => l.url).find((u) => /workatastartup\.com/.test(u)) || p.applyLinks.map((l) => l.url).find(isYc) || null;
     const unconfirmedWarn = tooOld && p.postedAt ? `posted ${String(p.postedAt).slice(0, 10)}, not confirmed open` : 'not confirmed open';
-    plan.jobs.push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
+    // A job made from a post carries the post's own text (the start and the end, as a board job does), not the model's line.
+    // only when the posting belongs to the outcome of that same post: a posting never gets the text of another post
+    const src = (obj.outcomes || []).some((o) => o.url === p.sourceUrl && o.outcome === 'job') ? (state.posts || []).find((x) => x.url === p.sourceUrl) : null;
+    const sourceText = src ? String(src.body || src.text || '').replace(/\s+/g, ' ').trim() : '';
+    plan.jobs.push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? cutEnds(sourceText) : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
     plan.unresolved++;
   }
   return plan;
@@ -320,15 +324,22 @@ export function leadKey(url) {
 // A web search result becomes a posting, a post for review, or nothing. A board link is read from the board's own API
 // (the result's title and place are not trusted over it). A platform result is used only from the result itself.
 async function webPostings(results, getBoard, state) {
-  const out = { postings: [], posts: [], closed: 0, held: [] };
+  const out = { postings: [], posts: [], closed: 0, held: [], ownServices: 0 };
   const known = new Set((state.posts || []).map((p) => p.url));
+  // A post goes to the post review. The review reads the first 1,000 characters (`text`). The whole text (`body`, up to 6,000) stays on
+  // the post, and code puts it on the job record that the review makes from the post: the model never copies it.
+  const queue = (r, source) => {
+    const full = String(r.snippet || r.title || '');
+    const text = full.slice(0, 1000);
+    if (isOwnServices(full)) { out.ownServices++; return; } // a person who offers their own services: no job offer
+    if (known.has(r.url) || postSeen(state, { url: r.url, text })) return;
+    known.add(r.url);
+    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(full.length > text.length ? { body: full.slice(0, 6000) } : {}), status: 'new', source });
+  };
   for (const r of results) {
     const k = resultKind(r.url);
     if (k.x || k.reddit) {
-      if (!known.has(r.url) && !postSeen(state, { url: r.url, text: String(r.snippet || r.title || '').slice(0, 1000) })) {
-        known.add(r.url);
-        out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text: String(r.snippet || r.title || '').slice(0, 1000), status: 'new', source: k.x ? 'x' : 'reddit' });
-      }
+      queue(r, k.x ? 'x' : 'reddit');
       continue;
     }
     if (k.board) {
