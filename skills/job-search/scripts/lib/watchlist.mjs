@@ -7,6 +7,22 @@ const idOf = (w) => {
   return p && p.token ? `${p.ats}:${p.region || 'us'}:${p.token}` : null;
 };
 
+// A company name to a board: the employer's own board when its name matches (Greenhouse names its boards), or the one board that
+// answers alone. Up to nine free requests. Returns {pick: {ats, token, name}} or {reason: 'none' | 'ambiguous'}.
+export async function findBoardByName(text, fetch) {
+  const words = employerWords(text);
+  const answered = [];
+  for (const token of candidates(text, null)) {
+    for (const ats of SYSTEMS) {
+      const r = await fetchBoard({ ats, token, region: 'us', name: '' }, fetch);
+      if (r.ok) answered.push({ ats, token, owned: ats === 'greenhouse' && employerName(r.jobs[0].company) === words.join(' '), name: ats === 'greenhouse' ? r.jobs[0].company : text });
+    }
+  }
+  const owned = answered.filter((a) => a.owned);
+  const pick = owned.length ? owned[0] : answered.length === 1 ? answered[0] : null;
+  return pick ? { pick } : { reason: answered.length ? 'ambiguous' : 'none' };
+}
+
 // The watch list is profile.watch, and a board joins it only from the person's own message: a pasted careers link, or a
 // company name whose board the employer resolution finds. Returns {watch} with the new list, or {line} with one plain line.
 export async function addWatch(arg, watch, { fetch } = {}) {
@@ -21,21 +37,12 @@ export async function addWatch(arg, watch, { fetch } = {}) {
     if (list.some((w) => idOf(w) === idOf(entry))) return { watch: list, already: p.token };
     return { watch: [...list, entry], added: p.token };
   }
-  // A name: the existing employer resolution. A board counts as the company's own when its name matches (Greenhouse
-  // names its boards); one board that answers alone is taken too. Otherwise one plain line says so.
-  const words = employerWords(text);
-  const answered = [];
-  for (const token of candidates(text, null)) {
-    for (const ats of SYSTEMS) {
-      const r = await fetchBoard({ ats, token, region: 'us', name: '' }, fetch);
-      if (r.ok) answered.push({ ats, token, owned: ats === 'greenhouse' && employerName(r.jobs[0].company) === words.join(' '), name: ats === 'greenhouse' ? r.jobs[0].company : text });
-    }
+  // A name: the shared employer resolution (`findBoardByName`), told in one plain line.
+  const found = await findBoardByName(text, fetch);
+  if (!found.pick) {
+    return { line: found.reason === 'ambiguous' ? `I found more than one board that could be ${text} and cannot tell which is theirs. Paste the company's careers link.` : `I found no Greenhouse, Lever or Ashby board for ${text}. Paste the company's careers link if it has one.` };
   }
-  const owned = answered.filter((a) => a.owned);
-  const pick = owned.length ? owned[0] : answered.length === 1 ? answered[0] : null;
-  if (!pick) {
-    return { line: answered.length ? `I found more than one board that could be ${text} and cannot tell which is theirs. Paste the company's careers link.` : `I found no Greenhouse, Lever or Ashby board for ${text}. Paste the company's careers link if it has one.` };
-  }
+  const pick = found.pick;
   const entry = { ats: pick.ats, token: pick.token, region: 'us', name: pick.name };
   if (list.some((w) => idOf(w) === idOf(entry))) return { watch: list, already: pick.name };
   return { watch: [...list, entry], added: pick.name, board: `${pick.ats}:${pick.token}` };

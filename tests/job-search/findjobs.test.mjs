@@ -251,7 +251,7 @@ test('without Tenjin the reply ends with one line about what it adds; the report
   reset();
   const r = runJobs(home, ['report']);
   const lines = r.stdout.trimEnd().split('\n');
-  assert.match(lines.at(-1), /^Tenjin is not installed\. With it I can also search X live, add more job-board listings and find people to write to\. Ask me to set it up\.$/);
+  assert.match(lines.at(-1), /^Tenjin is not installed\. With it I can also add more job-board listings and find people to write to\. Ask me to set it up\.$/);
   assert.doesNotMatch(lines.at(-1), /\$|price|cost/i);
   const file = fs.readFileSync(path.join(home, '.tenjin-skills', 'job-search', 'reports', `${new Date().toISOString().slice(0, 10)}.md`), 'utf8');
   assert.doesNotMatch(file, /Tenjin is not installed/);

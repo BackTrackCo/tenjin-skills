@@ -7,19 +7,20 @@ import { careersFromLinks, classifyLinks, probeBoards, resolveFromCareersPage } 
 import { HN_SITE, isNeverAutomated, isYc, linkedinOf, siteLinksOf } from './platforms.mjs';
 import { parseBoardUrl } from './boards.mjs';
 import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
+import { noteFoundBoards } from './boardsearch.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { catchUpDays } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
 import { loadState, updateState } from './store.mjs';
 import { flattenRaw } from './websearch.mjs';
-import { postLinks, boardLinksOf, emailsIn, handleOf } from './postinfo.mjs';
+import { boardLinksOf, emailsIn, handleOf } from './postinfo.mjs';
 
 // The request tool's envelope status, copied exactly. Only a fulfilled result is clean. Every other word
 // (unverified, running, needs_approval, needs_input, unpaid, failed, native) holds the source for this run.
 // One status word for every need, model-written files included: the router envelope's word, `fulfilled`. Any other word
 // holds the source, and the refusal names the word to write.
 export const DELIVERED = ['fulfilled'];
-const NEEDS = ['job_postings', 'x_hiring_posts', 'hn_hiring_posts', 'careers_page', 'web_search', 'people_search', 'company_lookup'];
+const NEEDS = ['job_postings', 'hn_hiring_posts', 'careers_page', 'web_search', 'people_search', 'company_lookup'];
 const POSTING_NEEDS = ['job_postings', 'hn_hiring_posts'];
 export const OUTCOMES = ['job', 'lead', 'not_hiring', 'no_fit'];
 const isStr = (v) => typeof v === 'string' && v.trim() !== '';
@@ -159,30 +160,6 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
   if (need === 'careers_page') return planCareers({ obj, state, fetch, now, plan });
   if (need === 'people_search') return planPeople({ obj, state, plan, now });
   if (need === 'company_lookup') return planCompany({ obj, state, plan });
-  if (need === 'x_hiring_posts') {
-    const known = new Set((state.posts || []).map((p) => p.url));
-    const existingTexts = [...(state.posts || []).map((p) => p.text), ...(state.leads || []).map((l) => l.excerpt)].filter(Boolean);
-    const seenAlready = (p) => known.has(p.url) || postSeen(state, p) || existingTexts.some((t) => isCrossPostText(t, p.text));
-    // A post with a Greenhouse, Lever or Ashby link goes to the board check (the board API is the source of the job);
-    // the others are kept for review, where a post with no posting can become a lead.
-    const withBoard = obj.posts.filter((p) => postLinks(p).some((u) => resultKind(u).board));
-    for (const p of obj.posts) {
-      if (!withBoard.includes(p) && !seenAlready(p)) {
-        plan.posts.push({ url: p.url, author: p.author, postedAt: p.postedAt, text: p.text.slice(0, 1000), status: 'new', source: 'x' });
-        existingTexts.push(p.text);
-      }
-    }
-    if (withBoard.length) {
-      const sub = await planIngest({ obj: { ...obj, need: 'web_search', status: 'fulfilled', results: withBoard.flatMap((p) => postLinks(p).filter((u) => resultKind(u).board).map((url) => ({ url }))) }, state, profile, overlay, fetch, now });
-      plan.jobs.push(...sub.jobs);
-      plan.closed += sub.closed;
-      plan.unresolved += sub.unresolved;
-      plan.dropped += sub.dropped;
-      plan.droppedItems.push(...(sub.droppedItems || []));
-      plan.held.push(...sub.held.map((h) => ({ ...h, detail: h.detail.replace('routed:web_search', 'routed:x_hiring_posts') })));
-    }
-    return plan;
-  }
   const eff = effectiveProfile(profile, overlay);
   // The routed window runs from the last routed search, never from the board sweep's clock; a window the person set holds.
   eff.windowDays = profile.windowDays || catchUpDays({ sweep: { lastAt: (state.routed || {}).lastSearchAt || null } }, now, 14);
@@ -441,6 +418,7 @@ export function persistIngest(plan, now = Date.now()) {
   const at = new Date(now).toISOString();
   return updateState((state) => {
     const added = mergeJobs(state, plan.jobs, at);
+    noteFoundBoards(state, plan.jobs);
     if (plan.company) {
       const cj = state.jobs[plan.company.key];
       if (plan.company.website) {

@@ -147,11 +147,11 @@ test('B2: an item shown in the report leaves the notify set until its version ch
 // ---- B3: a rule asked as a question -------------------------------------------------------------------
 test('B3: J rules add --from-choice keeps the option label as the person\'s words', () => {
   reset();
-  const r = runJobs(home, ['rules', 'add', '--from-choice', 'Skip clearance-restricted jobs', '--effect', 'exclude_term', '--value', 'clearance']);
+  const r = runJobs(home, ['rules', 'add', '--from-choice', 'Skip Initech', '--effect', 'exclude_company', '--value', 'Initech']);
   assert.equal(r.code, 0, r.stdout);
-  assert.equal(r.json.words, 'Skip clearance-restricted jobs');
+  assert.equal(r.json.words, 'Skip Initech');
   assert.match(r.json.date, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(runJobs(home, ['rules', 'add', '--from-choice', '--effect', 'exclude_term', '--value', 'x']).code, 2, 'a label is needed');
+  assert.equal(runJobs(home, ['rules', 'add', '--from-choice', '--effect', 'exclude_company', '--value', 'x']).code, 2, 'a label is needed');
 });
 
 // ---- where the person prefers to apply ---------------------------------------------------------

@@ -209,7 +209,7 @@ const SHAPES = {
     };
     const contacts = rows.filter((r) => sameCompany(r) !== false).map((r) => {
       const weak = !fields.website && sameCompany(r) !== true;
-      return { name: `${r.firstname} ${r.lastname}`.trim(), title: r.title, sourceUrl: r.profileUrl, how: 'LinkedIn profile (write from your own account; the skill never opens LinkedIn)', cares: r.headline || r.title || `engineering at ${r.company || 'the company'}`, channel: 'linkedin', basis: 'likely', notConfirmed: true, ...(r.address ? { place: r.address } : {}), ...(weak ? { weak: true } : {}) };
+      return { name: `${r.firstname} ${r.lastname}`.trim(), title: r.title, sourceUrl: r.profileUrl, how: 'LinkedIn profile (write from your own account; the skill never opens LinkedIn)', cares: r.headline || r.title || `works at ${r.company || 'the company'}`, channel: 'linkedin', basis: 'likely', notConfirmed: true, ...(r.address ? { place: r.address } : {}), ...(weak ? { weak: true } : {}) };
     });
     const total = getPath(result, 'total');
     return { jobKey: fields.jobKey, contacts, total: typeof total === 'number' ? total : contacts.length, found: listed, city: str(fields.city) };

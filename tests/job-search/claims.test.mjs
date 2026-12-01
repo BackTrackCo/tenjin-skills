@@ -26,7 +26,7 @@ const run = async (opts = {}) => {
   const r = await watcher.runWatcher({ write: (l) => lines.push(l), sleep: async () => {}, runner: async () => ({ code: 0 }), ...opts });
   return { ...r, out: lines };
 };
-const rank = (jobs) => jobs.flatMap((j) => [{ op: 'rank', key: j.key, fit: 70, line: 'ok' }, { op: 'transition', key: j.key, to: 'reviewed' }]);
+const rank = (jobs) => jobs.flatMap((j) => [{ op: 'rank', key: j.key, fit: 70, mark: 'fit', line: 'ok' }, { op: 'transition', key: j.key, to: 'reviewed' }]);
 
 test('the live-run sequence: ops makes three employer_page items, they are claimed by J work --commit, and the watcher does not exit for them', async () => {
   const jobs = [fresh(1), fresh(2), fresh(3)];
@@ -83,7 +83,7 @@ test('without the claim the same three items woke the watcher: that was the nois
 test('a claim that times out on a still-open item wakes once, with a version change', async () => {
   const j = fresh(4);
   reset([j]);
-  store.updateState((s) => { Object.assign(s.jobs[j.key], { status: 'reviewed', reviewedHash: s.jobs[j.key].hash, fit: 70 }); });
+  store.updateState((s) => { Object.assign(s.jobs[j.key], { status: 'reviewed', reviewedHash: s.jobs[j.key].hash, fit: 70, mark: 'fit' }); });
   const T0 = Date.parse('2026-11-25T10:00:00Z');
   work.workList({ now: T0, commit: true });
   assert.ok(store.loadState().claims[`${j.key}|employer_page`]);
@@ -102,7 +102,7 @@ test('a claim that times out on a still-open item wakes once, with a version cha
 test('a claim ends when its result is ingested, when the item is left, and when the item is no longer due', () => {
   const [a, b, c] = [fresh(5), fresh(6), fresh(7)];
   reset([a, b, c]);
-  store.updateState((s) => { for (const j of [a, b, c]) Object.assign(s.jobs[j.key], { status: 'reviewed', reviewedHash: s.jobs[j.key].hash, fit: 70 }); });
+  store.updateState((s) => { for (const j of [a, b, c]) Object.assign(s.jobs[j.key], { status: 'reviewed', reviewedHash: s.jobs[j.key].hash, fit: 70, mark: 'fit' }); });
   J('work', '--commit');
   const claims = () => Object.keys(store.loadState().claims || {}).map((k) => k.split('|')[0]).sort();
   assert.deepEqual(claims(), [a.key, b.key, c.key].sort());

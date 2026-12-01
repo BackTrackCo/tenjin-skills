@@ -5,10 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib/paths.mjs';
-import { applyOp, applyOps, bump, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
+import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
 
-import { addRule, deriveLessons, loadOverlay, removeRule } from './lib/overlay.mjs';
-import { markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
+import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
+import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
+import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -34,14 +35,16 @@ import { copyToUploads, removeStage, stageUpload, workingFolder } from './lib/up
 import * as qs from './lib/questions.mjs';
 import { FREQUENCIES, frequencyOf, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
+import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
+import { addBoards, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
 import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
 import { resumeHeld } from './lib/held.mjs';
-import { DEFAULT_BUDGET_MS, runHn } from './lib/hn.mjs';
+import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
 import { fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
 
@@ -54,7 +57,25 @@ function loopStatus(st, missing = [], now = Date.now()) {
 
 // The sheets waiting for the person's yes, best fit first: the report lists them one line each.
 export function readySheets(st) {
-  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !st.approvals[j.key]).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1)).map((j) => ({ key: j.key, company: j.company, title: j.title, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
+  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !st.approvals[j.key]).sort(byMarkThenScore).map((j) => ({ key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
+}
+// One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
+const REVIEW_MAX = 20;
+const RESUME_EXCERPT = 1500;
+export function reviewView(j) {
+  return {
+    key: j.key,
+    title: j.title,
+    company: j.company,
+    place: [j.city, j.region, j.country].filter(Boolean).join(', ') || null,
+    remote: j.remote === true,
+    pay: j.salary || null,
+    posted: j.posted || null,
+    open: j.status === 'closed' ? 'no' : j.openConfirmed === true ? 'yes' : 'unknown',
+    warnings: j.warnings || [],
+    text: j.desc || '',
+    url: j.url,
+  };
 }
 const out = (o, code = 0) => {
   // After a start, every J command says when the watcher is not running: it must be started again (SKILL.md).
@@ -221,7 +242,37 @@ const commands = {
       return out(addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words }));
     }
     if (sub === 'remove') return out({ removed: removeRule(rest[0]) });
-    return out(loadOverlay().rules);
+    const o = loadOverlay();
+    const notice = oldRulesNotice(o);
+    return out(notice ? { rules: liveRules(o), oldRules: o.rules.filter(isOldRule), notice } : o.rules);
+  },
+  // What the check reads: each job's own text and facts, the person's facts and their note. Nothing is judged in code.
+  async review([sub, ...keys]) {
+    if (sub !== 'show') return out({ error: 'review show <key...>: up to 20 job keys' }, 2);
+    if (!keys.length) return out({ error: 'review show needs at least one job key' }, 2);
+    if (keys.length > REVIEW_MAX) return out({ error: `review show takes at most ${REVIEW_MAX} jobs at a time` }, 2);
+    const st = loadState();
+    const profile = readProfile();
+    const unknown = keys.filter((k) => !st.jobs[k]);
+    if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
+    const s = profile.search || {};
+    const resume = String(profile.resumeText || '').trim();
+    return out({
+      note: loadPrefs().note,
+      ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
+      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, places: verdictPlaces(profile), minPay: (profile.unattended || {}).minPay ?? null, resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+      jobs: keys.map((k) => reviewView(st.jobs[k])),
+    });
+  },
+  // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
+  async prefs([sub], flags) {
+    if (sub === 'show') { const p = loadPrefs(); return out({ note: p.note, updatedAt: p.updatedAt, words: p.note ? p.note.trim().split(/\s+/).length : 0, cap: NOTE_WORD_CAP, versions: p.history.length + (p.note ? 1 : 0) }); }
+    if (sub === 'history') return out({ versions: noteHistory() });
+    if (sub === 'set') {
+      if (!flags.file || flags.file === true) return out({ error: 'prefs set --file <file>: the whole note, as plain text (use - for stdin)' }, 2);
+      return out(setNote(fs.readFileSync(flags.file === '-' ? 0 : flags.file, 'utf8')));
+    }
+    return out({ error: 'prefs show | set --file <file> | history' }, 2);
   },
   async lessons([sub, ...rest], flags) {
     if (sub === 'derive') return out(deriveLessons(loadState()));
@@ -324,7 +375,7 @@ const commands = {
     const res = applyNext({ state, profile: readProfile(), overlay: loadOverlay(), mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() });
     let batchClosed = false;
     updateState((s) => {
-      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
+      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
         (s.handouts ||= []).push({ key: h.key, at: new Date().toISOString(), counted: Boolean(h.submit || h.fillOnly) });
@@ -549,7 +600,7 @@ const commands = {
       if (!rule) addRule({ effect: 'contact_count', value: flags.count === 'default' ? 5 : Number(flags.count), words: String(flags.words || 'contacts for 5 jobs (no answer, the default)') });
       const cur = loadOverlay().rules.filter((r) => r.effect === 'contact_count').pop();
       const n = cur.value === 'all' ? Infinity : Number(cur.value) || 5;
-      keys = Object.values(loadState().jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1)).slice(0, n).map((j) => j.key);
+      keys = Object.values(loadState().jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)).sort(byMarkThenScore).slice(0, n).map((j) => j.key);
     }
     return out(updateState((s) => {
       s.contactsRequested = [...new Set([...(s.contactsRequested || []), ...keys])];
@@ -657,7 +708,7 @@ const commands = {
     });
     process.stdout.write(text + '\n');
     // The reply ends with one line on what Tenjin adds. It is not part of the report file. No price.
-    if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also search X live, add more job-board listings and find people to write to. Ask me to set it up.\n');
+    if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also add more job-board listings and find people to write to. Ask me to set it up.\n');
   },
 
   async ingest([file]) {
@@ -717,9 +768,13 @@ const commands = {
     const budgetMs = flags.budget ? Number(flags.budget) * 1000 : DEFAULT_YC_BUDGET_MS;
     return out(await runYc({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs }));
   },
-  async hn(_, flags) {
+  // The Hacker News hiring thread, searched by the words the caller gives (`J hn --words go "machine learning" platform`): only a
+  // comment that matches a word goes to review. With no words, the person's role words. The words stay for the watcher's reads.
+  async hn(pos, flags) {
     const budgetMs = flags.budget ? Number(flags.budget) * 1000 : DEFAULT_BUDGET_MS;
-    return out(await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs }));
+    const words = flags.words === undefined ? [] : [...(typeof flags.words === 'string' ? [flags.words] : []), ...pos];
+    if (flags.words !== undefined && !cleanWords(words).length) return out({ error: 'hn --words <word...>: one or more search words, for example --words go "machine learning" platform' }, 2);
+    return out(await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, words }));
   },
   // Fill-only: per job, or with a fill_only rule. Fill, read back, never submit, leave the tab open.
   // The person applies on a job site (LinkedIn, Indeed, YC or another). In an attended turn the skill opens the job's page there
@@ -1410,6 +1465,48 @@ const commands = {
       return out({ removed: r.removed, watching: r.watch.length });
     }
     return out({ error: 'watch list | add <company or careers link> | remove <company or board>' }, 2);
+  },
+  // The board list and the search box (state.search.boards, never profile.watch): `add` takes company names, `sweep` reads the boards that
+  // match the model's words, `read` takes one job by its link, live from its board. Free reads only; nothing here calls Tenjin.
+  async boards([sub, arg], flags) {
+    const fetch = globalThis.fetch;
+    if (sub === 'list') {
+      const list = boardsOf(loadState());
+      const by = {};
+      for (const b of list) by[b.from] = (by[b.from] || 0) + 1;
+      return out({ boards: list.length, by, picks: list.filter((b) => b.from !== 'data').map((b) => `${b.ats}:${b.token}`) });
+    }
+    if (sub === 'add') {
+      if (!flags.file || flags.file === true) return out({ error: 'boards add --file <file>: a JSON list of company names, or {"name", "board"} with a guess ("ashby:token" or a careers link)' }, 2);
+      const entries = readJsonArg(flags.file);
+      if (!Array.isArray(entries) || !entries.length) return out({ error: 'the file is a non-empty JSON list of company names or {"name", "board"}' }, 2);
+      const r = await addBoards(entries, loadState(), { fetch });
+      const saved = updateState((st) => { const keep = boardsOf(st); for (const b of r.added) if (!keep.some((x) => x.ats === b.ats && x.token === b.token && x.region === b.region)) keep.push({ name: b.name, ats: b.ats, token: b.token, region: b.region, from: 'model', lastRead: null }); return keep.length; });
+      return out({ added: r.added.map((b) => ({ name: b.name, board: b.board })), already: r.already, noBoard: r.noBoard, boards: saved });
+    }
+    if (sub === 'sweep') {
+      if (!flags.words || flags.words === true) return out({ error: 'boards sweep --words <file>: {"title": [...], "place": [...], "remote": true, "countries": [...], "text": [...], "perCompany": 3}; add --show for one short line per job' }, 2);
+      const t0 = Date.now();
+      let added = 0;
+      // each batch of boards is stored when it is read, so a stopped command keeps the jobs that it already read
+      const p = await runBoxSweep({ state: loadState(), profile: readProfile(), overlay: loadOverlay(), words: readJsonArg(flags.words), fetch, onBatch: (part) => { added += updateState((st) => persistBox(st, part)).length; } });
+      const keys = p.jobs.map((j) => normalizeUrl(j.url));
+      const SHOW_UNREAD = 5;
+      return out({
+        read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, unmappedRows: p.unmappedRows, kept: p.jobs.length, added, seconds: Math.round((Date.now() - t0) / 100) / 10,
+        ...(p.line ? { line: p.line } : {}), boards: p.counts, boardsWithNoMatch: p.noMatch,
+        unread: { count: p.unread.length, first: p.unread.slice(0, SHOW_UNREAD) }, dropped: p.droppedTotal,
+        ...(flags.show ? { jobs: p.jobs.map((j, i) => showLine({ ...j, key: keys[i] })) } : {}),
+      });
+    }
+    if (sub === 'read') {
+      if (!arg) return out({ error: 'boards read <job link>' }, 2);
+      const r = await readOne(arg, { fetch, boards: boardsOf(loadState()) });
+      if (!r.job) return out({ line: r.line, ...(r.closed ? { open: 'no' } : {}) });
+      const stored = updateState((st) => storeOne(st, r.job, { profile: readProfile(), overlay: loadOverlay() }));
+      return out({ open: 'yes', ...stored, job: reviewView({ ...r.job, key: normalizeUrl(r.job.url), openConfirmed: true }), line: showLine({ ...r.job, key: normalizeUrl(r.job.url) }) });
+    }
+    return out({ error: 'boards list | add --file <file> | sweep --words <file> [--show] | read <job link>' }, 2);
   },
   // Example intros: one writer call per job, for the contacts with a channel. Never sent.
   async intros([sub, key], flags) {

@@ -79,7 +79,7 @@ test('the earlier-answer store keeps question, answer, how, date and source appl
 });
 
 // ---- apply next -------------------------------------------------------
-const readyJob = (sh, over = {}) => mkJob({ status: 'apply_ready', fit: 80, placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { ...sh, passed: true }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
+const readyJob = (sh, over = {}) => mkJob({ status: 'apply_ready', fit: 92, placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { ...sh, passed: true }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
 const consentedState = (job, optionalWriting = 'skip') => {
   const s = store.emptyState();
   s.jobs[job.key] = job;

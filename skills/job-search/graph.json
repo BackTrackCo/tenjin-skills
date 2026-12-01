@@ -6,6 +6,10 @@
     "lever",
     "ashby"
   ],
+  "recruiterBoards": [
+    "clera",
+    "jobgether"
+  ],
   "applyHostNames": {
     "greenhouse": [
       "boards.greenhouse.io",
@@ -179,17 +183,12 @@
   ],
   "ruleEffects": [
     "exclude_company",
-    "exclude_term",
-    "require_term",
-    "min_pay",
     "place",
     "remote",
-    "employment_type",
     "period_max",
     "contact_count",
     "notify_quiet_hours",
     "notify_off",
-    "note",
     "fill_only",
     "referral_delay_days",
     "events_window_days"
@@ -231,22 +230,15 @@
   "staleListingDays": 60,
   "needTemplates": {
     "job_postings": "job postings for {role} roles in {place}, posted in the last {days} days",
-    "x_hiring_posts": "hiring posts on X for {role} roles in {place} from the last {days} days",
     "careers_page": "find the careers page of {company} from its website {url} and the job board it uses",
     "linkedin_profile": "read the public LinkedIn profile at {url}: return the profile as JSON",
-    "people_search": "people search: engineering leaders at {company} ({url}){where}",
+    "people_search": "people search: {role} at {company} ({url}){where}",
+    "people_search_warm": "people search: people at {company} ({url}) who worked at {past} before",
     "event_web": "coming events by {company} near {place}: meetups, talks, hackathons, office hours, demo days and recruiting events",
     "event_posts_x": "posts on X that mention a meetup, talk or hackathon by {company} in the coming days",
     "event_posts_linkedin": "public LinkedIn posts that mention an event by {company}",
     "event_posts_people": "public LinkedIn posts of one key person at {company}, by their profile link"
   },
-  "peopleTitles": [
-    "Engineering Manager",
-    "Head of Engineering",
-    "Director of Engineering",
-    "VP Engineering",
-    "CTO"
-  ],
   "prices": {
     "checkedAt": "2026-11-25",
     "routingFeeShare": 0.15,
@@ -261,11 +253,6 @@
         "via": "routed_query",
         "providerUsd": 0.003,
         "estimateCents": 0.4
-      },
-      "x_hiring_posts": {
-        "via": "routed_query",
-        "providerUsd": 0.005,
-        "estimateCents": 0.6
       },
       "careers_page": {
         "via": "routed_query",
@@ -286,6 +273,11 @@
         "via": "routed_query",
         "providerUsd": 0.02,
         "estimateCents": 2.3
+      },
+      "event_posts_x": {
+        "via": "routed_query",
+        "providerUsd": 0.005,
+        "estimateCents": 0.6
       },
       "event_posts_linkedin": {
         "via": "tool_id",

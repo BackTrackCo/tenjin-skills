@@ -103,7 +103,7 @@ test('unattended email needs its own consent: refused inside a batch, bound to t
   assert.equal(h.via, 'send');
   assert.match(h.instruction, /connector's send tool/);
   // a rule that changes the hash makes the consent stale
-  J('rules', 'add', '--effect', 'exclude_term', '--value', 'sales', '--words', 'no sales');
+  J('rules', 'add', '--effect', 'exclude_company', '--value', 'Salesco', '--words', 'no Salesco');
   assert.equal(J('email', 'next', '--unattended').json.queue[0].reason, 'no_email_consent');
   assert.equal(J('consent', 'record', 'email').code, 0);
   J('consent', 'revoke', 'email');

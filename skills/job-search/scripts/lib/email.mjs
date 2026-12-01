@@ -1,6 +1,6 @@
 import { sha } from './dedupe.mjs';
 import { canonical, rulesHash, ruleValue } from './overlay.mjs';
-import { employerName } from './employer.mjs';
+import { companyExcludedBy } from './employer.mjs';
 
 // Email goes out through the person's Gmail connector, which only the model can call; code decides what may go. An email
 // goes only to an address the poster published in the post itself, kept only when it appeared word for word in that post
@@ -65,8 +65,7 @@ export function recipientProblem(state, c, overlay, profile, { unattended = fals
   const e = emailState(state);
   const last = e.sent[lower(c.to)];
   if (last && now - Date.parse(last) < REPEAT_DAYS * DAY) return 'repeat_within_90_days';
-  const excluded = (overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => employerName(String(r.value)));
-  if (c.employer && excluded.includes(employerName(c.employer))) return 'excluded_company';
+  if (c.employer && (overlay.rules || []).some((r) => r.effect === 'exclude_company' && companyExcludedBy(c.employer, r.value))) return 'excluded_company';
   if (unattended && c.job) {
     const floor = (profile.unattended || {}).minScore;
     const job = state.jobs[c.job];

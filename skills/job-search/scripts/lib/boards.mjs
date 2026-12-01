@@ -36,10 +36,10 @@ export function hostedUrl({ ats, region = 'us', token, jobId }) {
 
 export function boardApiUrl({ ats, region = 'us', token }) {
   if (!/^[A-Za-z0-9._-]+$/.test(token || '')) throw new Error('bad board token');
-  // The EU API hosts (boards-api.eu.greenhouse.io, api.eu.lever.co) are not verified.
+  // An EU Lever board answers only on api.eu.lever.co (checked 2026-12-01). boards-api.eu.greenhouse.io does not resolve: Greenhouse is always read on the US API host, which answers for EU boards (see `apiRegion` in boardsearch.mjs).
   if (ats === 'greenhouse') return `https://${region === 'eu' ? 'boards-api.eu.greenhouse.io' : 'boards-api.greenhouse.io'}/v1/boards/${token}/jobs?content=true`;
   if (ats === 'lever') return `https://${region === 'eu' ? 'api.eu.lever.co' : 'api.lever.co'}/v0/postings/${token}?mode=json`;
-  if (ats === 'ashby') return `https://api.ashbyhq.com/posting-api/job-board/${token}`;
+  if (ats === 'ashby') return `https://api.ashbyhq.com/posting-api/job-board/${token}?includeCompensation=true`;
   throw new Error(`unsupported ats: ${ats}`);
 }
 
@@ -62,7 +62,17 @@ export function parseCareersUrl(raw) {
 }
 
 // Normalizers -----------------------------------------------------------
-const strip = (h) => String(h || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&amp;|&#39;|&quot;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
+// The board text the state keeps: the start and the end of the posting, about 2,000 characters. The start names the work and the end
+// holds the pay range and the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, so it is decoded once first.
+export const TEXT_KEEP = 2000;
+const decode = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&amp;/g, '&');
+export const strip = (h, full = false) => {
+  const t = decode(String(h || '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return full || t.length <= TEXT_KEEP ? t : `${t.slice(0, TEXT_KEEP / 2).trimEnd()} ... ${t.slice(-(TEXT_KEEP / 2)).trimStart()}`;
+};
+// With `entry.keepFull` a read also returns each posting's whole stripped text as `fullText`, for a word filter that runs before the cut.
+// The caller deletes it after the filter: it never goes into the state.
+const withFull = (entry, raw) => (entry.keepFull ? { fullText: strip(raw, true) } : {});
 function splitPlace(loc) {
   const first = String(loc || '').split(/[•|;]/)[0].trim();
   const [city = '', region = ''] = first.split(',').map((s) => s.trim());
@@ -77,11 +87,15 @@ export function normalizeGreenhouse(json, entry) {
     return {
       url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
       city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
-      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content),
+      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
 }
+
+// A Lever posting is in parts: the intro, then lists (each with a heading `text` and an HTML `content`: the requirements), then the
+// closing text (pay, place and work terms). Joined in that order, so the kept start and end are the real start and end.
+const leverText = (j) => [j.descriptionPlain || j.openingPlain || j.description, ...(Array.isArray(j.lists) ? j.lists.flatMap((l) => [l && l.text, l && l.content]) : []), j.additionalPlain || j.additional].filter(Boolean).join(' ');
 
 export function normalizeLever(json, entry) {
   return (Array.isArray(json) ? json : []).map((j) => {
@@ -93,10 +107,19 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(j.descriptionPlain || j.openingPlain || j.description),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
+}
+
+// Ashby gives the pay only when asked (`includeCompensation=true`): its own summary text, else the salary component.
+function ashbyPay(c) {
+  if (!c || typeof c !== 'object') return null;
+  const text = c.scrapeableCompensationSalarySummary || c.compensationTierSummary;
+  if (typeof text === 'string' && text.trim()) return text.trim().slice(0, 120);
+  const s = (Array.isArray(c.summaryComponents) ? c.summaryComponents : []).find((x) => x && x.compensationType === 'Salary' && (x.minValue || x.maxValue));
+  return s ? `${s.minValue ?? ''}-${s.maxValue ?? ''} ${s.currencyCode || ''}${s.interval ? `/${String(s.interval).toLowerCase()}` : ''}`.trim() : null;
 }
 
 export function normalizeAshby(json, entry) {
@@ -107,7 +130,7 @@ export function normalizeAshby(json, entry) {
       url, ats: 'ashby', board: `ashby:${entry.token}`, title: j.title, company: entry.name || entry.token,
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
       remote: j.isRemote === true || j.workplaceType === 'Remote', posted: j.publishedAt || null, type: j.employmentType || '',
-      salary: null, applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml),
+      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });

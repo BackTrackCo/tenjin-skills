@@ -14,7 +14,6 @@ const hn = await import(`${S}hn.mjs`);
 const ws = await import(`${S}websearch.mjs`);
 const routed = await import(`${S}routed.mjs`);
 const jobsSup = await import(`${S}suppliers/jobs.mjs`);
-const xSup = await import(`${S}suppliers/x.mjs`);
 const ingest = await import(`${S}ingest.mjs`);
 const apply = await import(`${S}apply.mjs`);
 const report = await import(`${S}report.mjs`);
@@ -133,14 +132,15 @@ test('webPlan, routed roundNeeds, supplier mappers, Reddit ingest and report ada
   assert.equal(planOnly.queries.length, 4);
   assert.ok(planOnly.queries.every((q) => /freelance|contract|forhire/i.test(q)));
 
-  assert.equal(routed.roundNeeds(base, s, NOW, 0).length, 3);
+  assert.equal(routed.roundNeeds(base, s, NOW, 0).length, 2, 'the postings search and the board search');
   const needsAlso = routed.roundNeeds({ ...base, freelance: 'also' }, s, NOW, 0);
-  assert.equal(needsAlso.length, 5);
-  assert.equal(needsAlso.filter((n) => n.fields.freelance === true).length, 2);
+  assert.equal(needsAlso.length, 3);
+  assert.equal(needsAlso.filter((n) => n.fields.freelance === true).length, 1);
+  assert.equal(needsAlso.some((n) => n.kind === 'x_hiring_posts'), false, 'no hiring search on X');
   const needsOnly = routed.roundNeeds({ ...base, freelance: 'only' }, s, NOW, 0);
-  assert.equal(needsOnly.length, 3);
+  assert.equal(needsOnly.length, 2);
   assert.match(jobsSup.mapper(needsOnly[0].fields).query, /freelance contract software engineer jobs in berlin/);
-  assert.match(xSup.mapper(needsOnly[1].fields).query, /\(freelance OR contract\) "software engineer"/);
+  assert.equal(needsOnly[1].kind, 'web_search');
 
   // Reddit freelance post ingests cleanly as a post without requiring a company field
   const rawObj = {

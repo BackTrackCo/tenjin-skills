@@ -3,13 +3,15 @@ import { graph } from './graph.mjs';
 // The only network door for the scripts. Hosts outside this list are refused.
 export const ALLOWED_HOSTS = [
   'boards-api.greenhouse.io',
-  'boards-api.eu.greenhouse.io', // not verified
+  'boards-api.eu.greenhouse.io', // does not resolve (checked 2026-12-01); nothing calls it, Greenhouse is always read on the US host
   'api.lever.co',
-  'api.eu.lever.co', // not verified
+  'api.eu.lever.co', // verified (checked 2026-12-01): an EU Lever board answers only here
   'api.ashbyhq.com',
   'api.github.com',
   'hacker-news.firebaseio.com', // the official Hacker News API, never news.ycombinator.com
   'hn.algolia.com', // HN Search API by Algolia, the official search for the hiring thread
+  'raw.githubusercontent.com', // the board lists of kalil0321/ats-scrapers (public CSV files)
+  'storage.stapply.ai', // the public daily job files of Stapply: read by range, only the index columns
 ];
 
 // The never-automated hosts (job platforms, Y Combinator sites, X) are refused by name before the allow list is read: the

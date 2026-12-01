@@ -30,12 +30,9 @@ function cases() {
     const r = res(n, step);
     for (const [fname, fields] of Object.entries({ bare: { jobKey: 'k' }, names: { jobKey: 'k', names: ['Vercel'] }, site: { jobKey: 'k', website: 'vercel.com' }, siteStripe: { jobKey: 'k', website: 'https://stripe.com/about' }, city: { jobKey: 'k', names: ['Vercel'], city: 'New York' }, li: { jobKey: 'k', names: ['Somebody'], linkedinUrl: 'https://www.linkedin.com/company/vercel' } })) add(`people-${n}-${step}-${fname}`, 'people_search', 'people', r, fields);
   }
-  add('x', 'x_hiring_posts', 'x', res('x-posts.json'), { role: 'software engineer' });
   add('x-events', 'event_posts_x', 'eventsX', res('x-posts.json'), { company: 'Acme' });
-  add('x-search', 'x_hiring_posts', 'xHiringSearch', load('x-search.json'), { role: 'software engineer' });
   add('x-search-events', 'event_posts_x', 'eventsXSearch', load('x-search.json'), { company: 'Acme' });
   // the shapes the tests build by hand
-  add('x-found-false', 'x_hiring_posts', 'xHiringSearch', { output: { found: false } }, {});
   add('li-search-found-false', 'event_posts_linkedin', 'eventsLinkedin', { output: { found: false } }, {});
   add('people-empty', 'people_search', 'people', { success: true, total: 0, leads: [] }, { jobKey: 'k' });
   add('careers-not-found', 'careers_page', 'careers', { result: { found: false } }, { jobKey: 'k', website: 'https://acme.test' });
@@ -53,13 +50,13 @@ test('every recorded answer reads to what the per-seller readers gave, for every
 });
 
 test('an unseen seller: fields by their usual names wherever they sit, and a post with unfamiliar text names keeps a raw excerpt', () => {
-  const r = read('x_hiring_posts', { page: { items: [{ permalink: 'https://x.com/a/status/1', body: 'Hiring a platform engineer https://jobs.lever.co/acme/1', screenName: 'a', timestamp: 1795567571 }] } });
+  const r = read('event_posts_x', { page: { items: [{ permalink: 'https://x.com/a/status/1', body: 'Hiring a platform engineer https://jobs.lever.co/acme/1', screenName: 'a', timestamp: 1795567571 }] } });
   assert.deepEqual(r.posts, [{ url: 'https://x.com/a/status/1', author: 'a', postedAt: '2026-11-25T00:46:11.000Z', text: 'Hiring a platform engineer https://jobs.lever.co/acme/1', links: ['https://jobs.lever.co/acme/1'], source: 'x' }]);
-  const odd = read('x_hiring_posts', { results: [{ url: 'https://x.com/b/status/2', message: { words: 'hiring now' } }] }).posts[0];
+  const odd = read('event_posts_x', { results: [{ url: 'https://x.com/b/status/2', message: { words: 'hiring now' } }] }).posts[0];
   assert.match(odd.text, /hiring now/, 'review can still read it');
-  assert.deepEqual(read('x_hiring_posts', { output: { found: false } }).posts, [], 'found nothing is an empty answer');
+  assert.deepEqual(read('event_posts_x', { output: { found: false } }).posts, [], 'found nothing is an empty answer');
   assert.deepEqual(read('people_search', { leads: [] }).contacts, []);
-  assert.equal(readResult('x_hiring_posts', { results: [{ url: 'https://x.com/b/status/2' }, { title: 'no link' }, { title: 'no link either' }] }).ok, false, 'too few items hold the required fields');
+  assert.equal(readResult('event_posts_x', { results: [{ url: 'https://x.com/b/status/2' }, { title: 'no link' }, { title: 'no link either' }] }).ok, false, 'too few items hold the required fields');
   assert.equal(readResult('linkedin_profile', { output: { found: false } }).notFound, true);
   assert.equal(readResult('nope_need', {}).ok, false);
 });

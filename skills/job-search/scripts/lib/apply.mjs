@@ -7,6 +7,7 @@ import { hostOf, isNeverAutomated } from './platforms.mjs';
 import { stagedPathFor } from './uploads.mjs';
 import { NEEDS_HISTORY } from './sheet.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
+import { companyExcludedBy } from './employer.mjs';
 import { activeLessons, canonical, maxPay, rulesHash, ruleValue } from './overlay.mjs';
 
 export const WRITING_SCOPE = 'application_free_text';
@@ -113,10 +114,15 @@ export const dryRunDone = (state, profile, overlay) => Boolean(state.consent.dry
 // A company the person excluded, by an unattended rule or an exclude_company rule: no application, whatever the yes on file.
 export function companyExcluded(job, profile, overlay) {
   const excluded = [...(((profile.unattended || {}).excludeCompanies) || []), ...((overlay && overlay.rules) || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
-  return excluded.some((c) => c && String(job.company).toLowerCase().includes(String(c).toLowerCase()));
+  return excluded.some((c) => c && companyExcludedBy(job.company, c));
 }
 
 // ---- the unattended rules against one job ---------------------------------
+// The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
+export const UNATTENDED_FIT_BAR = 90;
+// A job the unattended gate will never take (not a fit job, or a score under the bar): in an auto mode it waits for the person's yes,
+// and that yes sends it through the attended path.
+export const unattendedNeedsYes = (job) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR;
 const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
 export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
@@ -134,8 +140,13 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
     if (top !== null && top < floor) return 'below_pay_floor';
   }
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
-  if (excluded.some((c) => c && String(job.company).toLowerCase().includes(String(c).toLowerCase()))) return 'company_excluded';
+  if (excluded.some((c) => c && companyExcludedBy(job.company, c))) return 'company_excluded';
   if (typeof job.fit !== 'number' || job.fit < u.minScore) return 'score_below_rule';
+  // A possible job has a doubt the person decides. A fit job goes with no person only at a high score: measured, a pass of the check
+  // is a fitting job 6.5 and 7.4 times in 10, and a score of 90 or more 8 of 8 and 59 of 63. Below the bar it waits for the person's yes.
+  if (job.mark === 'possible') return 'possible_job';
+  if (job.mark !== 'fit') return 'no_fit_mark';
+  if (job.fit < UNATTENDED_FIT_BAR) return 'score_below_unattended_bar';
   // A warning the review marked hold (a layoff, a stealth company, a recruiter post: its judgment), or a suspected injection the browser
   // reported, keeps the job for the person.
   if ((job.holdWarnings || []).length || (job.warnings || []).includes('injection_suspected')) return 'warning_blocks_unattended';

@@ -1,12 +1,13 @@
 import { graph } from './graph.mjs';
-import { updateState, loadState } from './store.mjs';
+import { updateState, loadState, byMarkThenScore } from './store.mjs';
 import { loadOverlay, activeLessons, ruleValue } from './overlay.mjs';
 import { readJson, stateDir } from './paths.mjs';
 import { frequencyOf, periodStart, searchIsDue } from './schedule.mjs';
-import { applyPathOf, consentStatus, periodLimit } from './apply.mjs';
+import { applyPathOf, consentStatus, periodLimit, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { hintLines, offerItems, outdatedLine, pricesCheckedAt, paceText, searchRoundNote } from './prices.mjs';
 import { employerName } from './employer.mjs';
+import { noteOf } from './prefs.mjs';
 import { resolveWatchList } from './sweep.mjs';
 import { sha } from './dedupe.mjs';
 import { canonical } from './overlay.mjs';
@@ -33,8 +34,8 @@ const GATES = {
   employer_page: 'Passed review, no employer posting yet (or a re-verify: the item says so). Haiku: find and read the employer\'s own careers page; write {need:"careers_page", jobKey, careersUrl, status:"fulfilled", boardLinks, otherLinks, listings:[{title, url, city, remote}], signIn}; `J ingest <file>`. Code fetches nothing from the page.',
   search_due: 'Run this search round (references/search.md): free web searches first, then the router needs if Tenjin is there; one ingest file per need with query.round; then `J search next`.',
   post_review: 'A batch of up to 100 X or Hacker News hiring posts, one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A file with a post that has no outcome is refused.',
-  new_job: 'Review: judge role, work and place against the profile. Score 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Warn, never drop except on a mismatch.',
-  review_due: 'The posting changed. Review again.',
+  new_job: 'Review: `J review show <keys>` prints each job\'s text, place, pay, open state and warnings, the person\'s facts and their note. Mark each job fit, possible (one real doubt, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
+  review_due: 'Review again: the posting changed, or the job was ranked before marks existed (it has a score and no mark). Same steps as new_job. A job that is already reviewed or further gets only a rank op, never a transition. If it does not fit now, mark it possible and name the reason in line: the person decides.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
   prepare_due: 'The sheet needs field mapping or new writing, or its questions need the browser first (Lever, Ashby). Round writer call: `J write-prompt --round`, then `J write-result --round`. Facts only from the profile.',
   site_ready: 'The person applies on a job site: in an attended turn `J site show <key>` opens the job\'s page there in their Chrome (`J open`), with no question, and prints the link, the prepared answers and the job\'s other job-site links; show them in the reply. In a turn the watcher woke it opens nothing and holds the job as `open_ready`. Never read, fetch, fill or click anything on the site.',
@@ -103,7 +104,7 @@ export const LEAVE_REASONS = ['low_score', 'no_match', 'no_careers_page', 'sign_
 // run) comes back at the next period; a contacts item comes back on news about its job. A post batch is never left.
 export const ITEM_LEAVE_REASONS = { search: ['no_web_search'], contacts: ['none_found'], email: ['not_sending'] };
 export const itemKind = (key) => (key === 'search' || key === 'web' || String(key).startsWith('need:') ? 'search' : String(key).startsWith('contacts:') ? 'contacts' : key === 'email' ? 'email' : String(key).startsWith('posts:') ? 'posts' : 'job');
-const RULE_EFFECTS = ['exclude_company', 'exclude_term', 'require_term', 'min_pay', 'place', 'remote', 'employment_type'];
+const RULE_EFFECTS = ['exclude_company', 'place', 'remote'];
 export const rulesVersion = (overlay) => (overlay.rules || []).filter((r) => RULE_EFFECTS.includes(r.effect)).map((r) => `${r.effect}=${r.value}`).sort().join('|');
 const hostOf = (u) => { try { return new URL(/^https?:/i.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
 // The host a sign-in wall sits on: the other system's page, else the employer's site, else the posting.
@@ -124,7 +125,7 @@ export function inputsHash(state, job, overlay, profile = {}, reason = null) {
   const search = profile.search || {};
   let parts;
   if (reason === 'low_score') {
-    parts = { ...base, role: search.role || '', variants: search.variants || [], place: search.place || '', remote: search.remote === true, rules: rulesVersion(overlay), levels: (profile.unattended || {}).excludeLevels || [], floor: (profile.unattended || {}).minScore ?? null, resume: sha(String(profile.resumeText || '')).slice(0, 12) };
+    parts = { ...base, role: search.role || '', variants: search.variants || [], place: search.place || '', remote: search.remote === true, rules: rulesVersion(overlay), note: sha(noteOf()).slice(0, 12), levels: (profile.unattended || {}).excludeLevels || [], floor: (profile.unattended || {}).minScore ?? null, resume: sha(String(profile.resumeText || '')).slice(0, 12) };
   } else if (reason === 'other_system') {
     parts = { ...base, host: signInHost(job), denied: sha(JSON.stringify([...graph().neverHosts].sort())).slice(0, 8) };
   } else if (reason === 'sign_in') {
@@ -220,7 +221,7 @@ export function waitsForPerson(state, profile, item, overlay = { rules: [] }) {
     if (job.noChromeTools) return true; // held on its own reason: nothing for the model to do until Chrome is back
     const auto = String(profile.applyMode || '').startsWith('auto');
     if (auto && !consentStatus(state, profile, overlay).ok) return true; // an auto mode with no current consent waits for the person
-    return !(auto || profile.applyMode === 'fill_only' || job.fillOnly || state.approvals[item.key]);
+    return !((auto && !unattendedNeedsYes(job)) || profile.applyMode === 'fill_only' || job.fillOnly || state.approvals[item.key]);
   }
   return false;
 }
@@ -232,7 +233,7 @@ export function inPeriodSet(state, job, profile, overlay, now = Date.now()) {
   if (typeof floor === 'number' && !(typeof job.fit === 'number' && job.fit >= floor)) return false;
   const limit = periodLimit(overlay, { profile, now });
   if (limit === null) return true;
-  const ranked = Object.values(state.jobs).filter((x) => x.status === 'reviewed' && !x.employerPosting && (typeof floor !== 'number' || (typeof x.fit === 'number' && x.fit >= floor))).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1)).slice(0, limit);
+  const ranked = Object.values(state.jobs).filter((x) => x.status === 'reviewed' && !x.employerPosting && (typeof floor !== 'number' || (typeof x.fit === 'number' && x.fit >= floor))).sort(byMarkThenScore).slice(0, limit);
   return ranked.some((x) => x.key === job.key);
 }
 
@@ -244,7 +245,7 @@ export function plannedJobs(state, profile, overlay, now = Date.now()) {
   const floor = (profile.unattended || {}).minScore;
   // A job the person applies to on a job site is planned too: its page is opened with the prepared answers.
   const ok = (j) => ((j.employerPosting && ['exact', 'confirmed'].includes(j.employerPosting.confidence) && j.openConfirmed === true) || ((j.siteLinks || []).length && applyPathOf(j, profile) === 'site')) && !j.left && !(typeof floor === 'number' && !(typeof j.fit === 'number' && j.fit >= floor));
-  const all = Object.values(state.jobs).filter((j) => PLAN_STATES.includes(j.status) && ok(j)).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1));
+  const all = Object.values(state.jobs).filter((j) => PLAN_STATES.includes(j.status) && ok(j)).sort(byMarkThenScore);
   const limit = periodLimit(overlay, { profile, now });
   if (limit === null) return all;
   const began = (j) => j.status !== 'reviewed' || Boolean(j.siteShownAt);
@@ -330,6 +331,9 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       inventory.push({ key: j.key, title: j.title, company: j.company, left: j.left.reason });
       continue;
     }
+    // A job ranked before marks existed has a score and no mark: the check reads it once more, so the unattended gate and the lists can
+    // use its mark. The rank op is accepted at any status.
+    if (['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && typeof j.fit === 'number' && !j.mark) { add(j, 'review_due'); items[items.length - 1].places = verdictPlaces(profile); }
     // A page the skill opens for the person: "Just open the pages", and the fallback in every stronger mode for a job it must not
     // or cannot fill (a deny-listed host, a login, a bot check). Pages open only in an attended turn.
     const openUrl = openUrlOf(j, profile);
@@ -409,7 +413,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     const start = periodStart(now, frequencyOf(profile));
     const brought = Object.values(state.jobs).filter((j) => j.broughtAt && Date.parse(j.broughtAt) >= start).length;
     let room = Math.max(0, limit - brought);
-    const fresh = items.filter((i) => (i.reason === 'apply_ready' || i.reason === 'site_ready' || i.reason === 'open_ready') && !state.jobs[i.key].broughtAt).sort((a, b) => (state.jobs[b.key].fit ?? -1) - (state.jobs[a.key].fit ?? -1));
+    const fresh = items.filter((i) => (i.reason === 'apply_ready' || i.reason === 'site_ready' || i.reason === 'open_ready') && !state.jobs[i.key].broughtAt).sort((a, b) => byMarkThenScore(state.jobs[a.key], state.jobs[b.key]));
     const allowed = new Set(fresh.slice(0, room).map((i) => i.key));
     for (const i of fresh) if (!allowed.has(i.key)) heldForPeriod++;
     for (let k = items.length - 1; k >= 0; k--) if ((items[k].reason === 'apply_ready' || items[k].reason === 'site_ready' || items[k].reason === 'open_ready') && !state.jobs[items[k].key].broughtAt && !allowed.has(items[k].key)) items.splice(k, 1);

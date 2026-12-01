@@ -19,7 +19,7 @@ import { assertEventRead } from './net.mjs';
 const fill = (kind, f) => graph().needTemplates[kind].replace(/\{(\w+)\}/g, (_, k) => (f[k] === undefined ? '' : String(f[k])));
 export const needText = (kind, q) => fill(kind, { ...q, role: q.variant || q.role, place: q.place || 'any place' });
 
-const SEARCH_KINDS = ['job_postings', 'x_hiring_posts'];
+const SEARCH_KINDS = ['job_postings'];
 export function roundNeeds(profile, state, now, round) {
   const since = state.routed && state.routed.lastSearchAt ? new Date(Math.max(Date.parse(state.routed.lastSearchAt) - 86400000, now - 14 * 86400000)) : new Date(now - 14 * 86400000);
   const days = Math.max(1, Math.ceil((now - since.getTime()) / 86400000));
@@ -59,10 +59,10 @@ export function jobNeeds(state, profile, overlay, { kinds = ['careers_page', 'pe
   // not search is named in `skips` with the reason, never skipped in silence.
   for (const key of kinds.includes('people_search') ? keys || state.contactsRequested || [] : []) {
     const j = state.jobs[key];
-    const why = !j ? 'unknown job' : (state.contacts[key] || []).length ? 'a contact is already recorded' : j.contactsSearched ? 'already searched' : (j.routedTried || {}).people_search ? 'tried once and held' : !j.company ? 'no company name' : null;
+    const why = !j ? 'unknown job' : (state.contacts[key] || []).length ? 'a contact is already recorded' : j.contactsSearched ? 'already searched' : (j.routedTried || {}).people_search ? 'tried once and held' : !j.company ? 'no company name' : !(j.contactTitles || []).length ? 'the review gave no titles for this job\'s team (rank it again with contactTitles)' : null;
     if (why) { if (skips) skips.push({ key, reason: why }); continue; }
     const site = websiteOf(j);
-    out.push({ kind: 'people_search', text: fill('people_search', { company: j.company, url: site ? site.url : j.url || '', where: j.city ? ` in ${j.city}` : '' }), fields: { jobKey: key, website: site ? site.url : null, company: j.company, names: companyNames(j), linkedinUrl: j.companyLinkedinUrl || null, titles: graph().peopleTitles, city: j.city || '', count }, query: null, jobKey: key });
+    out.push({ kind: 'people_search', text: fill('people_search', { role: j.contactTitles.join(' or '), company: j.company, url: site ? site.url : j.url || '', where: j.city ? ` in ${j.city}` : '' }), fields: { jobKey: key, website: site ? site.url : null, company: j.company, names: companyNames(j), linkedinUrl: j.companyLinkedinUrl || null, titles: j.contactTitles, city: j.city || '', count }, query: null, jobKey: key });
   }
   return out;
 }
@@ -320,7 +320,7 @@ export async function routeWarmPaths({ profile, client = new RouterClient(), now
     const found = [];
     for (const past of pasts(target)) {
       const small = await pastIsSmall(past, target.key);
-      const [ps] = await runRound([{ kind: 'people_search', text: fill('people_search', { company: target.company, url: target.employerWebsite || '', where: '' }), fields: { jobKey: target.key, website: target.employerWebsite || null, company: target.company, names: companyNames(target), pastCompany: past, city: '', count: 25 }, query: null, jobKey: target.key }], { client });
+      const [ps] = await runRound([{ kind: 'people_search', text: fill('people_search_warm', { company: target.company, url: target.employerWebsite || '', past }), fields: { jobKey: target.key, website: target.employerWebsite || null, company: target.company, names: companyNames(target), pastCompany: past, city: '', count: 25 }, query: null, jobKey: target.key }], { client });
       if (!ps.ok) { log.push({ company: target.company, past, ok: false, status: ps.status }); continue; }
       for (const c of ps.ingest.contacts || []) {
         if (small) { found.push({ name: c.name, title: c.title, url: c.sourceUrl, pastCompany: past, basis: 'small employer' }); continue; }

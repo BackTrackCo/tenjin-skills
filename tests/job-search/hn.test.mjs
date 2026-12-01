@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, fakeFetch, fixture, tmpHome } from './helpers/env.mjs';
+import { ROOT, fakeFetch, fixture, runJobs, tmpHome } from './helpers/env.mjs';
 
 tmpHome();
 const hn = await import('../../skills/job-search/scripts/lib/hn.mjs');
@@ -26,7 +26,9 @@ const hnFetch = ({ threadTitle } = {}) => {
       const nf = q.get('numericFilters');
       const all = [...fixture('algolia-comments-software.json').hits, ...fixture('algolia-comments-engineer.json').hits];
       const min = nf ? Number(/created_at_i>(\d+)/.exec(nf)[1]) : 0;
-      return respond({ hits: all.filter((h) => h.created_at_i > min) });
+      // Algolia matches a comment that holds every word of the query; the fake does the same.
+      const words = String(q.get('query') || '').toLowerCase().split(/\s+/).filter(Boolean);
+      return respond({ hits: all.filter((h) => h.created_at_i > min && words.every((w) => h.comment_text.toLowerCase().includes(w))) });
     }
     if (url === `${FB}/jobstories.json`) return respond(fixture('hn-jobstories.json'));
     const m = /\/item\/(\d+)\.json$/.exec(url);
@@ -45,32 +47,65 @@ test('the thread is the newest "Who is hiring?" story of whoishiring, found thro
   assert.equal(await hn.latestHiringThread(hnFetch({ threadTitle: 'Ask HN: Who wants to be hired?' })), null);
 });
 
-test('one Algolia search fetches all top-level comments, deduped, without role or place drops; nothing fetched per comment', async () => {
+test('the thread is searched by the caller\'s words: one request for each word, only matching top-level comments, deduped', async () => {
   const f = hnFetch();
-  const r = await hn.readThread({ fetch: f, profile });
-  assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9101', 'hn:9105', 'hn:9107', 'hn:9108'], 'replies are skipped, 9105 deduped, role and place are left for review');
+  const r = await hn.readThread({ fetch: f, words: ['software', 'platform'] });
+  assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9101', 'hn:9105', 'hn:9107', 'hn:9108'], 'replies are skipped, 9105 is deduped, role and place are left for review');
   assert.equal(r.kept[0].text.includes('<p>'), false);
   const searches = f.calls.filter((u) => u.startsWith(`${AL}/search?`));
-  assert.equal(searches.length, 1, 'one request fetches the whole thread');
+  assert.equal(searches.length, 2, 'one request for each word');
+  assert.deepEqual(searches.map((u) => new URL(u).searchParams.get('query')), ['software', 'platform']);
   for (const u of searches) {
     assert.match(u, /tags=comment,story_9002/);
-    assert.match(u, /hitsPerPage=1000/);
-    assert.doesNotMatch(u, /query=/, 'no narrow role-word query drops valid engineering posts');
     assert.doesNotMatch(u, /numericFilters/, 'the first read has no cursor');
   }
   assert.equal(f.calls.some((u) => /\/item\//.test(u)), false, 'no per-comment request');
   assert.equal(r.lastRead, 1795000400);
 });
 
-test('the cursor is the last read time: the next read asks only for newer comments', async () => {
+test('only a comment that matches a word reaches review: the full thread is never read', async () => {
   const f = hnFetch();
-  const r = await hn.readThread({ fetch: f, profile, lastRead: 1795000200, threadSeen: '9002' });
+  const r = await hn.readThread({ fetch: f, words: ['tokyo'] });
+  assert.deepEqual(r.kept.map((p) => p.url), ['hn:9107'], 'the other posts of the thread are not kept');
+  assert.deepEqual((await hn.readThread({ fetch: hnFetch(), words: ['nothing-matches-this'] })).kept, []);
+  const none = hnFetch();
+  assert.deepEqual((await hn.readThread({ fetch: none, words: [] })).kept, [], 'no words, no search');
+  assert.equal(none.calls.filter((u) => u.startsWith(`${AL}/search?`)).length, 0);
+});
+
+test('words are cleaned: split on commas, de-duplicated, at most ten, and the person\'s role words when the caller gives none', () => {
+  assert.deepEqual(hn.cleanWords(['Go, kubernetes', 'go', ' machine   learning ', '', null]), ['Go', 'kubernetes', 'machine learning']);
+  assert.equal(hn.cleanWords(Array.from({ length: 30 }, (_, i) => `w${i}`)).length, 10);
+  assert.deepEqual(hn.wordsOf(null, { search: { role: 'backend engineer', variants: ['platform engineer'] } }), { words: ['backend engineer', 'platform engineer'], from: 'role' });
+  assert.deepEqual(hn.wordsOf(null, profile, ['go']), { words: ['go'], from: 'caller' });
+  const given = { hn: { words: ['rust'], wordsFrom: 'caller', roleKey: hn.roleKeyOf(profile) } };
+  assert.deepEqual(hn.wordsOf(given, profile), { words: ['rust'], from: 'caller' }, 'the watcher keeps the words a caller gave');
+  assert.deepEqual(hn.wordsOf(given, { search: { ...profile.search, role: 'designer' } }), { words: ['designer'], from: 'role' }, 'a new role makes the caller words stale');
+  assert.equal(hn.wordsOf(given, { search: { ...profile.search, roleWords: ['go'] } }).from, 'role', 'so do new role words');
+  assert.deepEqual(hn.wordsOf(null, { search: { role: 'backend engineer', roleWords: ['golang'], variants: ['platform engineer'] } }).words, ['backend engineer', 'golang', 'platform engineer'], 'the role words are searched too');
+});
+
+test('the cursor is the last read time: the next read asks only for newer comments, and new words start from the beginning', async () => {
+  const f = hnFetch();
+  const r = await hn.readThread({ fetch: f, words: ['engineer'], lastRead: 1795000200, threadSeen: '9002' });
   assert.deepEqual(r.kept.map((p) => p.url).sort(), ['hn:9107', 'hn:9108']);
   for (const u of f.calls.filter((x) => x.includes('/search?'))) assert.match(decodeURIComponent(u), /numericFilters=created_at_i>1795000200/);
   // a new thread starts from the beginning
   const g = hnFetch();
-  await hn.readThread({ fetch: g, profile, lastRead: 1795000200, threadSeen: '1111' });
+  await hn.readThread({ fetch: g, words: ['engineer'], lastRead: 1795000200, threadSeen: '1111' });
   assert.ok(g.calls.filter((x) => x.includes('/search?')).every((u) => !/numericFilters/.test(u)));
+  // a run with other words than the last run reads the thread again from its start
+  reset();
+  const base = { profile, state: null, sleep: async () => {}, now: Date.parse('2026-11-23T10:00:00Z') };
+  await hn.runHn({ ...base, fetch: hnFetch(), state: store.loadState(), words: ['tokyo'] });
+  assert.deepEqual(store.loadState().posts.map((p) => p.url).filter((u) => !/hn:92/.test(u)), ['hn:9107']);
+  const h = hnFetch();
+  await hn.runHn({ ...base, fetch: h, state: store.loadState(), words: ['berlin'] });
+  assert.ok(h.calls.filter((u) => u.includes('/search?')).every((u) => !/numericFilters/.test(u)), 'new words: no cursor');
+  assert.deepEqual(store.loadState().posts.map((p) => p.url).filter((u) => !/hn:92/.test(u)).sort(), ['hn:9101', 'hn:9107', 'hn:9108']);
+  const same = hnFetch();
+  await hn.runHn({ ...base, fetch: same, state: store.loadState(), words: ['berlin'] });
+  assert.ok(same.calls.filter((u) => u.includes('/search?')).every((u) => /numericFilters/.test(decodeURIComponent(u))), 'the same words: the cursor holds');
 });
 
 test('job stories: new ids only, dead items skipped, one request at a time with a gap, saved as it goes', async () => {
@@ -97,7 +132,8 @@ test('a cut-off job-story read keeps its seen ids and the next run continues', a
   let s = store.loadState();
   assert.deepEqual(s.hn.seen, [9201, 9202], 'saved although the read did not finish');
   assert.equal(s.hn.lastAt, null, 'not complete');
-  assert.equal(s.hn.lastRead, 1795000400, 'the thread cursor is saved at once');
+  assert.equal(s.hn.lastRead, 1795000300, 'the thread cursor is saved at once');
+  assert.deepEqual(s.hn.words, ['software engineer'], 'with no caller words, the person\'s role words search the thread');
   assert.equal(hn.hnDue(s, profile, Date.parse('2026-11-23T10:01:00Z')), true);
   const f2 = hnFetch();
   t = 0;
@@ -131,12 +167,12 @@ test('the network check: no script fetches news.ycombinator.com or workatastartu
 test('kept posts are stored once, as one post_review batch', async () => {
   reset();
   const r = await hn.runHn({ fetch: hnFetch(), profile, state: store.loadState(), sleep: async () => {}, now: Date.parse('2026-11-23T10:00:00Z') });
-  assert.equal(r.kept, 6);
+  assert.equal(r.kept, 5, '3 comments that match the role words and 2 job stories');
   const again = await hn.runHn({ fetch: hnFetch(), profile, state: store.loadState(), sleep: async () => {}, now: Date.parse('2026-11-23T10:00:00Z') });
-  assert.equal(store.loadState().posts.length, 6, 'posts are stored once');
+  assert.equal(store.loadState().posts.length, 5, 'posts are stored once');
   const items = work.buildWorkList(store.loadState(), { rules: [], lessons: [] }, Date.parse('2026-11-23T11:00:00Z'), {}).items.filter((i) => i.reason === 'post_review');
   assert.equal(items.length, 1);
-  assert.equal(items[0].posts.length, 6);
+  assert.equal(items[0].posts.length, 5);
   assert.ok(again.done);
 });
 
@@ -148,4 +184,13 @@ test('an hn_hiring_posts ingest uses the posting shape and the same employer ste
   const r = await ing.ingest({ obj, state: store.loadState(), profile: { places: ['Berlin'], includeOld: true }, overlay: { rules: [], lessons: [] }, fetch: fakeFetch({ 'https://api.lever.co/v0/postings/acme': lever }), now: Date.parse('2026-11-23T10:00:00Z') });
   assert.equal(r.added, 1);
   assert.equal(Object.values(store.loadState().jobs)[0].via, 'hn');
+});
+
+test('J hn --words needs at least one word, and gives a plain error when it has none', () => {
+  const home = tmpHome();
+  runJobs(home, ['profile', 'set', JSON.stringify({ search: { role: 'software engineer' } })]);
+  const none = runJobs(home, ['hn', '--words']);
+  assert.equal(none.code, 2);
+  assert.match(none.json.error, /hn --words <word\.\.\.>/);
+  assert.equal(runJobs(home, ['hn', '--words', ' , ,']).code, 2, 'only separators: no word');
 });

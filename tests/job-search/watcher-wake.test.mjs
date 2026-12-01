@@ -82,7 +82,7 @@ test('a left item comes back only on its triggers: news about the job, the perso
   // a rule that does not affect it does nothing; one that does brings it back
   runJobs(home, ['rules', 'add', '--effect', 'notify_off', '--value', 'true', '--words', 'quiet']);
   assert.deepEqual(due(), [k.key]);
-  runJobs(home, ['rules', 'add', '--effect', 'exclude_term', '--value', 'sales', '--words', 'no sales']);
+  runJobs(home, ['rules', 'add', '--effect', 'exclude_company', '--value', 'Salesco', '--words', 'no Salesco']);
   assert.deepEqual(due().sort(), [j.key, k.key].sort(), 'a rule change comes back');
   assert.equal(store.loadState().jobs[j.key].left, null);
   // news about the job: a changed posting (new data) bumps its version
