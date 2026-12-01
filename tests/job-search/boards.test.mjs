@@ -106,3 +106,28 @@ test('the EU API hosts are allowed and still marked not verified in code', () =>
   const src = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', 'scripts', 'lib', 'net.mjs'), 'utf8');
   assert.match(src, /boards-api\.eu\.greenhouse\.io', \/\/ not verified/);
 });
+
+test('board text keeps the start and the end of the posting, about 2,000 characters, in place of the first 600', () => {
+  const body = `START-OF-POSTING ${'middle words '.repeat(400)} Pay range $190K - $240K. Remote in Canada. END-OF-POSTING`;
+  const [j] = normalizeLever([{ id: 'a-1', text: 'Backend Engineer', categories: { location: 'Toronto, ON', commitment: 'Full-time' }, descriptionPlain: body, workplaceType: 'onsite' }], { token: 'acme', name: 'Acme', region: 'us' });
+  assert.ok(j.desc.length <= 2010, `kept ${j.desc.length}`);
+  assert.ok(j.desc.length > 1900);
+  assert.ok(j.desc.startsWith('START-OF-POSTING'));
+  assert.ok(j.desc.endsWith('END-OF-POSTING'));
+  assert.match(j.desc, /Pay range \$190K - \$240K\. Remote in Canada\./, 'the end holds the pay and the place terms');
+  assert.equal(normalizeLever([{ id: 'b', text: 'Short', categories: {}, descriptionPlain: 'a short posting' }], { token: 'acme', name: 'Acme', region: 'us' })[0].desc, 'a short posting', 'a short text is kept whole');
+});
+
+test('a Greenhouse answer carries its HTML entity-escaped: the text is decoded once and the tags are removed', () => {
+  const [j] = normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content: '&lt;p&gt;Build &amp; ship things.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pay: 120k&lt;/li&gt;&lt;/ul&gt;' }] }, { token: 'acme', name: 'Acme', region: 'us' });
+  assert.equal(j.desc, 'Build & ship things. Pay: 120k');
+});
+
+test('Ashby is asked for the pay, and a posting gives it as salary', () => {
+  assert.match(boardApiUrl({ ats: 'ashby', token: 'Linear' }), /posting-api\/job-board\/Linear\?includeCompensation=true$/);
+  const mk = (compensation) => normalizeAshby({ jobs: [{ id: 'u1', title: 'Engineer', location: 'Remote', isListed: true, descriptionPlain: 'x', compensation }] }, { token: 'acme', name: 'Acme' })[0];
+  assert.equal(mk({ scrapeableCompensationSalarySummary: '$200K - $280K', compensationTierSummary: '$200K to $280K plus equity' }).salary, '$200K - $280K');
+  assert.equal(mk({ compensationTierSummary: '$150K to $190K plus equity' }).salary, '$150K to $190K plus equity');
+  assert.equal(mk({ summaryComponents: [{ compensationType: 'Salary', minValue: 150000, maxValue: 190000, currencyCode: 'USD', interval: '1 YEAR' }] }).salary, '150000-190000 USD/1 year');
+  assert.equal(mk(undefined).salary, null, 'no compensation: no pay, never a guess');
+});
