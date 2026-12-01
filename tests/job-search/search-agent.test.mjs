@@ -32,7 +32,7 @@ function fake(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
   const sf = path.join(dir, 'script.json');
   const lf = path.join(dir, 'log.jsonl');
-  fs.writeFileSync(sf, JSON.stringify(script));
+  fs.writeFileSync(sf, JSON.stringify({ continueAcross: true, ...script }));
   const bin = path.join(dir, 'tenjin');
   fs.writeFileSync(bin, `#!/bin/sh\nFAKE_SCRIPT="${sf}" FAKE_LOG="${lf}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
   const log = () => (fs.existsSync(lf) ? fs.readFileSync(lf, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -250,22 +250,23 @@ test('the finder\'s number never opens an unattended submit: only the mark and t
 test('J work lists the new jobs in the order of the finder\'s number and hands out the numbered ones only up to a count: --check, or the need', () => {
   reset();
   const mk = (n, extra = {}) => job({ key: `https://example-jobs.test/${n}`, title: `Job ${n}`, ...extra });
-  const num = (fit) => ({ finder: { fit, why: 'x', at: 'x' }, foundBy: 's1' });
-  const jobs = [mk(1, num(40)), mk(2, num(90)), mk(3, { foundBy: 's1' }), mk(4, num(70)), mk(5), mk(6, { foundBy: 'hn' })];
+  const num = (fit) => ({ finder: { fit, why: 'x', at: 'x' }, foundBy: 's1', slice: true });
+  // job 3: a slice saw it as a line and did not mark it; job 7: made by the post review; job 8: stored by J boards read; both of those carry a search id
+  const jobs = [mk(1, num(40)), mk(2, num(90)), mk(3, { foundBy: 's1', slice: true }), mk(4, num(70)), mk(5), mk(6, { foundBy: 'hn' }), mk(7, { foundBy: 's1', fromPost: 'hn:1' }), mk(8, { foundBy: 's9' })];
   store.updateState((s) => { for (const j of jobs) s.jobs[j.key] = j; });
   const titles = (st, ov, check) => work.buildWorkList(st, ov, NOW, profile, check === undefined ? {} : { check }).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
-  assert.deepEqual(titles(store.loadState(), rule(2)), ['Job 5', 'Job 6', 'Job 2', 'Job 4'], 'the jobs of no slice first, then the top of the numbers, as many as the need; a slice job with no number is read last');
-  assert.deepEqual(titles(store.loadState(), rule(2), 4), ['Job 5', 'Job 6', 'Job 2', 'Job 4', 'Job 1', 'Job 3'], 'a count of the parent');
-  assert.deepEqual(titles(store.loadState(), rule(2), 0), ['Job 5', 'Job 6']);
+  assert.deepEqual(titles(store.loadState(), rule(2)), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2', 'Job 4'], 'the jobs of no slice first (the post review, J boards read), then the top of the numbers, as many as the need; a slice job with no number is read last');
+  assert.deepEqual(titles(store.loadState(), rule(2), 4), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2', 'Job 4', 'Job 1', 'Job 3'], 'a count of the parent');
+  assert.deepEqual(titles(store.loadState(), rule(2), 0), ['Job 5', 'Job 6', 'Job 7', 'Job 8']);
   assert.equal(work.buildWorkList(store.loadState(), rule(2), NOW, profile).checkWaits, 2);
   // the fit jobs that wait meet the number: no numbered job is handed out, and the jobs of no slice still are
   store.updateState((s) => { for (let i = 0; i < 5; i++) { const j = job({ mark: 'fit', fit: 85, status: 'reviewed' }); s.jobs[j.key] = j; } });
-  assert.deepEqual(titles(store.loadState(), rule(5)), ['Job 5', 'Job 6']);
+  assert.deepEqual(titles(store.loadState(), rule(5)), ['Job 5', 'Job 6', 'Job 7', 'Job 8']);
   assert.equal(work.buildWorkList(store.loadState(), rule(5), NOW, profile).checkWaits, 4);
   assert.equal(store.loadState().jobs['https://example-jobs.test/2'].status, 'new', 'a job that waits stays new');
   // the need opens again when a fit job leaves the waiting set
   store.updateState((s) => { const w = Object.values(s.jobs).find((j) => j.mark === 'fit'); w.status = 'submitted'; });
-  assert.deepEqual(titles(store.loadState(), rule(5)), ['Job 5', 'Job 6', 'Job 2']);
+  assert.deepEqual(titles(store.loadState(), rule(5)), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2']);
   const h = tmpHome();
   assert.equal(runJobs(h, ['work', '--check', 'x']).code, 2, '--check is a whole number');
 });
@@ -344,4 +345,16 @@ test('the slice prompt names only J commands, forbids own scripts and direct rea
   assert.match(row, /Each uses only `J` commands/);
   assert.doesNotMatch(ref, /J search next|J search rows|search writer/i, 'the parts of the fixed rounds and the writer are gone');
   assert.ok(md.length <= 10000, `SKILL.md is ${md.length} characters`);
+});
+
+test('30 numbered jobs, one post-review job and one job from J boards read: all of the last two are handed out at need 5 and at need 0', () => {
+  reset();
+  const jobs = Array.from({ length: 30 }, (_, i) => job({ key: `https://example-jobs.test/n${i}`, title: `N ${i}`, foundBy: 's1', slice: true, finder: { fit: 60 + i, why: 'x', at: 'x' } }));
+  jobs.push(job({ key: 'https://example-jobs.test/post', title: 'Post job', foundBy: 's1', fromPost: 'hn:5' }), job({ key: 'https://example-jobs.test/read', title: 'Read job', foundBy: 's2' }));
+  store.updateState((s) => { for (const j of jobs) s.jobs[j.key] = j; });
+  const titles = (ov) => work.buildWorkList(store.loadState(), ov, NOW, profile).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
+  const five = titles(rule(5));
+  assert.deepEqual([five.length, five.slice(0, 2).sort()], [7, ['Post job', 'Read job']]);
+  store.updateState((s) => { for (let i = 0; i < 5; i++) { const j = job({ mark: 'fit', fit: 85, status: 'reviewed' }); s.jobs[j.key] = j; } });
+  assert.deepEqual(titles(rule(5)).sort(), ['Post job', 'Read job'], 'at need 0 the numbered jobs wait and these two do not');
 });

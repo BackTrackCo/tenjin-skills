@@ -51,7 +51,9 @@ export function mergeJobs(state, swept, nowIso) {
       if (!j.employerPosting && existing.employerPosting) for (const f of RESOLVED) if (existing[f] !== undefined) kept[f] = existing[f];
       // A job two searches found is one job: it keeps the search that found it first, and names the others.
       const other = j.foundBy && existing.foundBy && j.foundBy !== existing.foundBy ? [...new Set([...(existing.alsoFoundBy || []), j.foundBy])] : existing.alsoFoundBy;
+      const prevSlice = existing.slice; // how the job was first stored stays
       Object.assign(existing, { ...j, key, hash: h, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
+      if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
       if (changed) {
         delete existing.placeFit;
         delete existing.placeFitFor;

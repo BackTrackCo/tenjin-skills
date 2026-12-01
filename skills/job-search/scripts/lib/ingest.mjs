@@ -460,8 +460,20 @@ export function persistIngest(plan, now = Date.now()) {
   const at = new Date(now).toISOString();
   return updateState((state) => {
     // Each new job records the search that found it (a job from a post: the one that found the post).
+    // A job that a slice saw as a line (a paid listing or a web hand-in of a search) is marked: it is read last when it has no number. A job that the post review made is not.
+    for (const j of plan.jobs) if (plan.foundBy && !j.fromPost && j.slice === undefined) j.slice = true;
     for (const j of plan.jobs) if (!j.foundBy) { const from = j.fromPost && (state.posts || []).find((p) => p.url === j.fromPost); j.foundBy = (from && from.foundBy) || plan.foundBy || undefined; }
     const added = mergeJobs(state, plan.jobs, at);
+    // The jobs of the answer that were known already keep their keys apart from the new ones (a slice can give them a number); a posting that
+    // merged into a known job under another link is named.
+    const knownKeys = [];
+    plan.refused = plan.refused || [];
+    for (const j of plan.jobs) {
+      const k = normalizeUrl(j.url);
+      if (added.includes(k)) continue;
+      if (state.jobs[k]) knownKeys.push(k);
+      else plan.refused.push({ title: j.title || '', company: j.company || '', url: j.url || '', why: 'it is the same job as one already known (same company, title and place): merged, no new job' });
+    }
     noteFoundBoards(state, plan.jobs);
     if (plan.company) {
       const cj = state.jobs[plan.company.key];
@@ -550,7 +562,7 @@ export function persistIngest(plan, now = Date.now()) {
     }
     state.held = [...state.held.filter((h) => !String(h.detail).startsWith(`routed:${plan.need}`)), ...plan.held];
     state.routed = { ...(state.routed || {}), skipReason: null, lastSearchAt: plan.noClock || plan.need === 'people_search' ? (state.routed || {}).lastSearchAt || null : at, lastCost: plan.cost || (state.routed || {}).lastCost || null };
-    return { added: added.length, keys: added, contacts: plan.people ? plan.people.contacts.length : undefined, applyYourself: plan.unresolved, careers: plan.careers ? (plan.careers.result.reason || 'resolved') : undefined, posts: plan.posts.length, closedOnBoard: plan.closed, dropped: plan.dropped, ...((plan.refused || []).length ? { refused: plan.refused.slice(0, 50) } : {}), held: plan.held.map((h) => h.detail) };
+    return { added: added.length, keys: added, ...(knownKeys.length ? { knownKeys } : {}), contacts: plan.people ? plan.people.contacts.length : undefined, applyYourself: plan.unresolved, careers: plan.careers ? (plan.careers.result.reason || 'resolved') : undefined, posts: plan.posts.length, closedOnBoard: plan.closed, dropped: plan.dropped, ...((plan.refused || []).length ? { refused: plan.refused.slice(0, 50) } : {}), held: plan.held.map((h) => h.detail) };
   });
 }
 

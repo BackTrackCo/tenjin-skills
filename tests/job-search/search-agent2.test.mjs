@@ -31,7 +31,7 @@ function fake(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
   const sf = path.join(dir, 'script.json');
   const lf = path.join(dir, 'log.jsonl');
-  fs.writeFileSync(sf, JSON.stringify(script));
+  fs.writeFileSync(sf, JSON.stringify({ continueAcross: true, ...script }));
   const bin = path.join(dir, 'tenjin');
   fs.writeFileSync(bin, `#!/bin/sh\nFAKE_SCRIPT="${sf}" FAKE_LOG="${lf}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
   const log = () => (fs.existsSync(lf) ? fs.readFileSync(lf, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -76,15 +76,15 @@ test('the facts count the jobs that wait by the finder\'s number, show one short
   reset();
   const h = tmpHome();
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
-  const mk = (n, over) => job({ key: `https://example-jobs.test/${n}`, title: `Job ${n}`, foundBy: 's1', ...over });
-  const jobs = [mk(1, { finder: { fit: 90, why: 'x', at: 'x' } }), mk(2, { finder: { fit: 85, why: 'x', at: 'x' } }), mk(3, { finder: { fit: 50, why: 'x', at: 'x' } }), mk(4, { finder: { fit: 10, why: 'x', at: 'x' } }), mk(5), mk(6, { foundBy: undefined })];
+  const mk = (n, over) => job({ key: `https://example-jobs.test/${n}`, title: `Job ${n}`, foundBy: 's1', slice: true, ...over });
+  const jobs = [mk(1, { finder: { fit: 90, why: 'x', at: 'x' } }), mk(2, { finder: { fit: 85, why: 'x', at: 'x' } }), mk(3, { finder: { fit: 50, why: 'x', at: 'x' } }), mk(4, { finder: { fit: 10, why: 'x', at: 'x' } }), mk(5), mk(6, { foundBy: undefined, slice: undefined })];
   const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
   const st = JSON.parse(fs.readFileSync(file, 'utf8'));
   for (const j of jobs) st.jobs[j.key] = j;
   st.search.history = [{ id: 's1', kind: 'sweep', input: { words: { title: ['engineer'], place: ['toronto'] } }, at: new Date().toISOString(), found: 5, new: 5 }, { id: 's2', kind: 'sweep', input: { words: { title: ['engineer'], place: ['toronto'] } }, at: new Date().toISOString(), found: 0, new: 0 }];
   fs.writeFileSync(file, JSON.stringify(st));
   const f = runJobs(h, ['search', 'facts']).json;
-  assert.deepEqual(f.counts.awaitingCheck, { atLeast80: 2, from40to79: 1, under40: 1, noNumberSlice: 1, noNumberOther: 1 });
+  assert.deepEqual(f.counts.awaitingCheck, { atLeast80: 2, from70to79: 0, from40to69: 1, under40: 1, noNumberSlice: 1, noNumberOther: 1 });
   assert.equal(f.history.length, 1, 'the same search in one period is one line');
   assert.deepEqual([f.history[0].runs, f.history[0].found, f.history[0].marked], [2, 5, 4]);
   assert.equal(typeof f.history[0].input, 'string');
@@ -156,8 +156,8 @@ test('a repeated paid search reads only what is new: its look-back starts at its
   assert.equal(store.loadState().search.history[0].input.days, 30, 'the first run looks back a month');
   const f2 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000f2'), jsearchRun()] });
   await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'Backend Engineer jobs in Toronto')]), profile, fetch: fakeFetch({}), client: client(f2), now: NOW });
-  assert.equal(store.loadState().search.history[1].input.days, 3);
-  assert.equal(f2.calls().filter((c) => c.id)[0].input.date_posted, '3days');
+  assert.equal(store.loadState().search.history[1].input.days, 4, 'from one day before the last good run');
+  assert.equal(f2.calls().filter((c) => c.id)[0].input.date_posted, 'week');
   const f3 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000f3'), jsearchRun()] });
   await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'backend engineer jobs in toronto', { days: 20 })]), profile, fetch: fakeFetch({}), client: client(f3), now: NOW + 1000 });
   assert.equal(store.loadState().search.history[2].input.days, 20);
@@ -188,7 +188,7 @@ test('the router lock is released before the ingest: the payments are done when 
   assert.equal(lockedDuringFetch === true, false, 'no lock file while the ingest reads boards');
 });
 
-test('a state write that fails after a payment keeps the paid answer beside the state, and the next run ingests it without paying again', async () => {
+test('a state write that fails after a payment: the answer is ingested one time, the side file is cleared, and the next run ingests nothing and keeps `new`', async () => {
   reset();
   const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000121'), jsearchRun()] });
   const side = path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'paid-kept.json');
@@ -196,15 +196,31 @@ test('a state write that fails after a payment keeps the paid answer beside the 
   const failing = () => { throw new Error('state lock timeout'); };
   const res = await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'a jobs')]), profile, fetch: fakeFetch({}), client: client(f), now: NOW, update: failing });
   assert.equal(res[0].status, 'ok', 'the run itself went on');
-  // the answer was kept in the side file before the ingest, and the ingest took the jobs: remove them to show the recovery path
-  assert.equal(fs.existsSync(side), true, 'the mark is beside the state');
-  store.updateState((s) => { s.jobs = {}; });
-  const g = fake({ answers: [] });
+  assert.ok(res[0].new > 0);
+  const jobs = Object.keys(store.loadState().jobs).length;
+  assert.equal(fs.existsSync(side), false, 'its own ingest cleared the mark beside the state');
   const done = await paid.recoverPaid({ profile, fetch: fakeFetch({}), now: NOW });
-  assert.deepEqual(done.map((d) => d.status), ['recovered']);
-  assert.ok(Object.keys(store.loadState().jobs).length > 0, 'the kept answer became jobs');
+  assert.deepEqual(done, [], 'nothing is ingested a second time');
+  assert.equal(store.loadState().search.history[0].new, res[0].new, 'the history keeps its new count');
+  assert.equal(Object.keys(store.loadState().jobs).length, jobs);
+});
+
+test('a mark that a crashed run left beside the state is ingested one time at the next start, and a second start finds nothing', async () => {
+  reset();
+  const read = (await import(`${S}reader.mjs`)).readResult('job_postings', JS.step2.envelope.result, {});
+  const id = store.updateState((st) => ss.startSearch(st, { kind: 'paid', input: { tool: 'openwebninja-jsearch', query: 'a' }, now: NOW }));
+  const kept = path.join(home, 'raw.json');
+  fs.writeFileSync(kept, '{}');
+  const side = path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'paid-kept.json');
+  fs.mkdirSync(path.dirname(side), { recursive: true });
+  fs.writeFileSync(side, JSON.stringify([{ at: new Date(NOW).toISOString(), kind: 'job_postings', searchId: id, windowDays: 30, ingest: { need: 'job_postings', query: { role: 'b', place: '', remote: false, since: null }, status: 'fulfilled', fullResultPath: kept, cost: null, ...read.ingest } }]));
+  const first = await paid.recoverPaid({ profile, fetch: fakeFetch({}), now: NOW });
+  assert.deepEqual(first.map((d) => d.status), ['recovered']);
+  const n = Object.keys(store.loadState().jobs).length;
+  assert.ok(n > 0);
+  assert.deepEqual(await paid.recoverPaid({ profile, fetch: fakeFetch({}), now: NOW }), []);
+  assert.equal(Object.keys(store.loadState().jobs).length, n);
   assert.equal(fs.existsSync(side), false);
-  assert.equal(g.calls().length, 0);
 });
 
 // ---- A6, A8, B5, B6: the hand-in -----------------------------------------------------------------------------------------------
@@ -285,4 +301,105 @@ test('a Hacker News run of a slice does not replace the words or the cursor of t
   await hn.runHn({ fetch: f, profile, state: store.loadState(), now: NOW, words: ['contract designer'], foundBy: 's4' });
   const st = store.loadState().hn;
   assert.deepEqual([st.words, st.wordsFrom, st.lastRead], [['go'], 'caller', 123]);
+});
+
+// ---- fix round 2 ------------------------------------------------------------------------------------------------------------------
+test('the watched-board sweep leaves the held line of a paid search; a round that ends in a later period clears it', async () => {
+  reset();
+  store.updateState((s) => { s.held.push({ reason: 'source_empty', detail: 'paid search s1: failed: 502', search: 's1', sig: 'x', at: new Date(NOW).toISOString() }, { reason: 'source_empty', detail: 'watch: a board failed' }); });
+  const sweep = await import(`${S}sweep.mjs`);
+  sweep.persist({ at: new Date(NOW).toISOString(), jobs: [], sources: {}, queries: {}, held: [] });
+  assert.ok(store.loadState().held.some((h) => h.search === 's1'), 'the sweep leaves the line of a paid search');
+  assert.equal(store.loadState().held.some((h) => h.detail === 'watch: a board failed'), false, 'and clears its own');
+  store.updateState((s) => ss.endRound(s, { now: NOW, frequency: 'daily' }));
+  assert.ok(store.loadState().held.some((h) => h.search === 's1'), 'a round of the same period leaves it');
+  store.updateState((s) => ss.endRound(s, { now: NOW + 2 * DAY, frequency: 'daily' }));
+  assert.equal(store.loadState().held.some((h) => h.search === 's1'), false, 'a round of a later period clears it');
+});
+
+test('a paid search with another country or remote flag is not a repeat of an earlier one', async () => {
+  reset();
+  const f1 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000201'), jsearchRun()] });
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'backend engineer', { country: 'ca' })]), profile, fetch: fakeFetch({}), client: client(f1), now: NOW - 2 * DAY });
+  const f2 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000202'), jsearchRun()] });
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'backend engineer', { country: 'us', remote: true })]), profile, fetch: fakeFetch({}), client: client(f2), now: NOW });
+  assert.equal(store.loadState().search.history[1].input.days, 30, 'a first search of its own kind looks back a month');
+});
+
+test('two sweeps with the same titles for different places are two lines, and each line keeps its ids; an --only sweep has its names in the key', () => {
+  reset();
+  const w = (place, only) => ({ words: { title: ['engineer'], place: [place] }, ...(only ? { only } : {}) });
+  store.updateState((s) => {
+    for (const [id, input] of [['s1', w('toronto')], ['s2', w('ottawa')], ['s3', w('toronto', ['Figma'])], ['s4', w('toronto', ['Ramp'])], ['s5', w('toronto')]]) s.search.history.push({ id, kind: 'sweep', input, at: new Date(NOW).toISOString(), found: 1, new: 1, posts: id === 's2' ? 3 : 0 });
+  });
+  const h = ss.searchFacts(store.loadState(), profile, empty, NOW).history;
+  assert.equal(h.length, 4);
+  const toronto = h.find((x) => x.runs === 2);
+  assert.deepEqual(toronto.ids, ['s1', 's5']);
+  assert.equal(h.find((x) => x.ids[0] === 's2').posts, 3);
+});
+
+test('a sweep with only does not skip a board that an earlier sweep with the same words read in this period', async () => {
+  reset();
+  const gh = fixture('greenhouse-figma.json');
+  const f = fakeFetch({ 'https://boards-api.greenhouse.io/v1/boards/figma/jobs': gh });
+  const words = { title: ['account executive'], place: [], remote: false };
+  const only = [{ ats: 'greenhouse', token: 'figma', region: 'us', name: 'Figma', from: 'model' }];
+  const parts = [];
+  await bs.runBoxSweep({ state: store.loadState(), profile, overlay: empty, words, fetch: f, only, now: NOW, onBatch: (x) => { parts.push(x); store.updateState((st) => bs.persistBox(st, { ...x, foundBy: 's1' })); } });
+  const again = await bs.runBoxSweep({ state: store.loadState(), profile, overlay: empty, words, fetch: f, only, now: NOW, skipReadSince: null });
+  assert.equal(again.boardsRead, 1);
+  assert.ok(again.jobs.length > 0, 'the jobs that are stored already are in the answer, so a slice can mark them');
+  const jobs = Object.values(store.loadState().jobs);
+  assert.ok(jobs.length > 0 && jobs.every((j) => j.slice === true), 'a box sweep stores its jobs as lines of a slice');
+});
+
+test('the first period of the recommended size is the period of the start; a round that ends after midnight keeps the period of its first search', () => {
+  reset();
+  const st = store.loadState();
+  st.start = { positionsAt: new Date(NOW - 5 * DAY).toISOString() };
+  assert.equal(ss.needOf(st, profile, empty, NOW).number, 10, 'five days after the start, with no round record at all');
+  st.start = { positionsAt: new Date(NOW - 3600000).toISOString() };
+  assert.equal(ss.needOf(st, profile, empty, NOW).number, 50);
+  const day = Date.parse('2026-12-01T22:00:00');
+  st.search.history.push({ id: 's1', kind: 'sweep', input: {}, at: new Date(day).toISOString(), found: 0, new: 0 });
+  const r = ss.endRound(st, { now: day + 3 * 3600000, frequency: 'daily' });
+  assert.equal(Date.parse(r.period), new Date('2026-12-01T00:00:00').getTime(), 'the period of its first search, not of its end');
+  const items = (now) => work.buildWorkList(st, empty, now, profile).items.filter((i) => i.reason === 'search_due');
+  assert.ok(ss.roundOfPeriod(st, new Date('2026-12-01T00:00:00').getTime()), 'the record belongs to 1 December');
+  assert.equal(ss.roundOfPeriod(st, new Date('2026-12-02T00:00:00').getTime()), null, 'and not to 2 December');
+  assert.equal(items(Date.parse('2026-12-02T08:00:00')).length, 1, 'the next period has its own plan item at once, not 20 hours after the end');
+});
+
+test('--slice refuses the post review batch; a file that only has known jobs keeps its history entry; the known keys and the merged postings are named; post_review is accepted by J ingest', async () => {
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const batch = path.join(h, 'batch.json');
+  fs.writeFileSync(batch, JSON.stringify({ need: 'hn_hiring_posts', status: 'fulfilled', batch: ['hn:1'], outcomes: [{ url: 'hn:1', outcome: 'not_hiring' }], postings: [] }));
+  const r0 = runJobs(h, ['ingest', batch, '--slice', 'x'], { offline: true });
+  assert.equal(r0.code, 2);
+  assert.match(r0.json.error, /not with the post review/);
+  const f = path.join(h, 'd.json');
+  fs.writeFileSync(f, JSON.stringify(doc([posting(1), posting(2)])));
+  assert.equal(runJobs(h, ['ingest', f, '--slice', 'first'], { offline: true }).json.added, 2);
+  const again = runJobs(h, ['ingest', f, '--slice', 'again'], { offline: true });
+  assert.deepEqual([again.json.added, again.json.knownKeys.length], [0, 2], 'the keys of the known jobs are printed apart from the new ones');
+  assert.equal(runJobs(h, ['search', 'facts']).json.history.length, 2, 'the second hand-in ran: its entry stays');
+  const twin = path.join(h, 'twin.json');
+  fs.writeFileSync(twin, JSON.stringify(doc([posting(9, { title: 'Backend Engineer 1', employer: 'Co 1' })])));
+  const t = runJobs(h, ['ingest', twin], { offline: true });
+  assert.match(JSON.stringify(t.json.refused || []), /same job as one already known/);
+  const pr = path.join(h, 'pr.json');
+  fs.writeFileSync(pr, JSON.stringify({ need: 'post_review', status: 'fulfilled', batch: [], outcomes: [], postings: [], leads: [] }));
+  assert.equal(runJobs(h, ['ingest', pr], { offline: true }).code, 0);
+});
+
+test('J search paid prints the keys of the jobs it stored, and the posts that went to the post review', async () => {
+  reset();
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000301'), jsearchRun()] });
+  const [r] = await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'a jobs')]), profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.ok(r.keys.length > 0 && r.keys.length === r.new);
+  assert.ok(Array.isArray(r.knownKeys));
+  const e = store.loadState().search.history[0];
+  assert.equal(typeof e.posts === 'number' || e.posts === undefined, true);
 });

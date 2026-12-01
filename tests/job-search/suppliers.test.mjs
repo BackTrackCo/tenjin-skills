@@ -27,7 +27,7 @@ function fake(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
   const sf = path.join(dir, 'script.json');
   const lf = path.join(dir, 'log.jsonl');
-  fs.writeFileSync(sf, JSON.stringify(script));
+  fs.writeFileSync(sf, JSON.stringify({ continueAcross: true, ...script }));
   const bin = path.join(dir, 'tenjin');
   fs.writeFileSync(bin, `#!/bin/sh\nFAKE_SCRIPT="${sf}" FAKE_LOG="${lf}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
   return { bin, log: () => (fs.existsSync(lf) ? fs.readFileSync(lf, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []) };

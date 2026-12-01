@@ -280,7 +280,7 @@ const FX = Object.fromEntries(['job-postings', 'x-posts', 'exa-search'].map((n) 
 function fake(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
   const sf = path.join(dir, 'script.json');
-  fs.writeFileSync(sf, JSON.stringify(script));
+  fs.writeFileSync(sf, JSON.stringify({ continueAcross: true, ...script }));
   const bin = path.join(dir, 'tenjin');
   fs.writeFileSync(bin, `#!/bin/sh\nFAKE_SCRIPT="${sf}" FAKE_LOG="${path.join(dir, 'log.jsonl')}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
   return { bin };

@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { graph } from './graph.mjs';
 import { ensureDir, stateDir } from './paths.mjs';
-import { RouterClient, runRound } from './router.mjs';
+import { RouterClient, isPaid404, runRound } from './router.mjs';
 import { ingest } from './ingest.mjs';
-import { loadState, updateState } from './store.mjs';
+import { loadState, updateState, withLock } from './store.mjs';
 import { loadOverlay } from './overlay.mjs';
 import { personalIn } from './personal.mjs';
 import { hostsOf } from './suppliers/rows.mjs';
@@ -68,33 +68,38 @@ const needOf = (e, now, searchId) => {
   return { kind, tool: e.tool, text: null, searchId, windowDays: e.days, fields: { query: e.query, hosts: e.hosts, remote: e.remote, country: e.country, days: e.days, since }, query: { role: e.query, place: '', remote: e.remote, since } };
 };
 // The same search again (the same tool, query and hosts) reads only what is new: its look-back starts at its last good run, one day at least.
-const sigOf = (tool, query, hosts = []) => JSON.stringify([tool, String(query).toLowerCase(), [...hosts].sort()]);
+const sigOf = (tool, query, hosts = [], remote = false, country = null) => JSON.stringify([tool, String(query).toLowerCase(), [...hosts].sort(), remote === true, country || null]);
 function lookBack(state, e, now) {
   if (e.daysGiven) return e.days;
-  const want = sigOf(e.tool, e.query, e.hosts);
-  const last = searchOf(state).history.filter((h) => h.kind === 'paid' && ['ok', 'empty'].includes(h.status) && sigOf(h.input.tool, h.input.query, [].concat(h.input.host || [])) === want).map((h) => Date.parse(h.at)).sort().pop();
-  return last ? Math.max(1, Math.ceil((now - last) / DAY)) : e.days;
+  const want = sigOf(e.tool, e.query, e.hosts, e.remote, e.country);
+  const last = searchOf(state).history.filter((h) => h.kind === 'paid' && ['ok', 'empty'].includes(h.status) && sigOf(h.input.tool, h.input.query, [].concat(h.input.host || []), h.input.remote, h.input.country) === want).map((h) => Date.parse(h.at)).sort().pop();
+  return last ? Math.max(1, Math.ceil((now - last) / DAY) + 1) : e.days; // from one day before the last good run, so a daily repeat does not send "today"
 }
 // A held paid search names its search id and its own signature: only a later good run of the same search removes the line.
-const heldLine = (id, sig, status, reason) => updateState((s) => { s.held = [...s.held.filter((h) => h.sig !== sig), { reason: 'source_empty', detail: `paid search ${id}: ${status}: ${reason}`, search: id, sig }]; });
+const heldLine = (id, sig, status, reason) => updateState((s) => { s.held = [...s.held.filter((h) => h.sig !== sig), { reason: 'source_empty', detail: `paid search ${id}: ${status}: ${reason}`, search: id, sig, at: new Date().toISOString() }]; });
 const clearHeld = (sig) => updateState((s) => { s.held = s.held.filter((h) => h.sig !== sig); });
 
 // A paid answer is kept the moment it arrives. If the state cannot be written (a lock timeout), the mark goes to a file beside it, and
 // the next run ingests it: the raw answer is never lost and never paid for twice.
 const sideFile = () => path.join(stateDir(), 'paid-kept.json');
 const readSide = () => { try { return JSON.parse(fs.readFileSync(sideFile(), 'utf8')); } catch { return []; } };
+const writeSide = (list) => { ensureDir(stateDir()); if (list.length) fs.writeFileSync(sideFile(), JSON.stringify(list), { mode: 0o600 }); else fs.rmSync(sideFile(), { force: true }); };
+// Each change of the side file is under the state lock, so two processes never lose a mark of each other.
+const sideChange = (fn) => { try { withLock(() => writeSide(fn(readSide()))); } catch { writeSide(fn(readSide())); } };
 function keepMark(mark, update) {
-  try { update((s) => { (s.routed.pendingIngest ||= []).push(mark); }); } catch {
-    ensureDir(stateDir());
-    fs.writeFileSync(sideFile(), JSON.stringify([...readSide(), mark]), { mode: 0o600 });
-  }
+  try { update((s) => { (s.routed.pendingIngest ||= []).push(mark); }); } catch { sideChange((l) => [...l, mark]); }
 }
+const dropMark = (mark) => {
+  try { updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== mark.at); }); } catch {}
+  sideChange((l) => l.filter((x) => x.at !== mark.at));
+};
 
 // Finishes the ingest of a paid result that an earlier run kept and never ingested, so it is never paid for twice.
 export async function recoverPaid({ profile, fetch, now = Date.now() }) {
   const done = [];
-  const side = readSide();
-  if (side.length) { updateState((s) => { (s.routed.pendingIngest ||= []).push(...side); }); fs.rmSync(sideFile(), { force: true }); }
+  let side = [];
+  sideChange((l) => { side = l; return []; }); // taken out of the side file in one locked step
+  if (side.length) updateState((s) => { (s.routed.pendingIngest ||= []).push(...side); });
   for (const p of (loadState().routed.pendingIngest || []).filter((x) => x.searchId)) {
     try {
       const out = await ingest({ obj: p.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now, noClock: true, foundBy: p.searchId, windowDays: p.windowDays });
@@ -118,7 +123,7 @@ export async function runPaid({ entries: given, profile, fetch, client = new Rou
   const results = entries.map((e, i) => ({ index: i, tool: e.tool }));
   const sigs = [];
   const needs = entries.map((e, i) => {
-    sigs[i] = sigOf(e.tool, e.query, e.hosts);
+    sigs[i] = sigOf(e.tool, e.query, e.hosts, e.remote, e.country);
     const id = updateState((s) => startSearch(s, { kind: 'paid', input: { tool: e.tool, query: e.query, ...(e.hosts.length ? { host: e.hosts } : {}), ...(e.remote ? { remote: true } : {}), ...(e.country ? { country: e.country } : {}), days: e.days }, tool: e.tool, now }));
     results[i].search = id;
     return { ...needOf(e, now, id), index: i };
@@ -127,43 +132,43 @@ export async function runPaid({ entries: given, profile, fetch, client = new Rou
     Object.assign(results[i], patch);
     updateState((s) => finishSearch(s, results[i].search, { status: patch.status, found: patch.found || 0, new: patch.new || 0, ...(patch.posts ? { posts: patch.posts } : {}), paid: patch.paid === true, ...(patch.reason ? { reason: String(patch.reason).slice(0, 200) } : {}) }));
   };
-  const toIngest = [];
-  const onResult = async (need, r) => {
+  // One payment at a time. Each answer is ingested right after its own payment and before the next payment of the file, with the router
+  // lock released (the lock covers the payment only), so an answer that is not saved to disk (the seller's terms) never waits in memory.
+  const paid404 = new Set();
+  let stopped = false;
+  const ingestOne = async (need, r) => {
     const i = need.index;
-    if (r.ok) {
-      const mark = { at: new Date().toISOString(), kind: need.kind, searchId: need.searchId, windowDays: need.windowDays, ingest: r.ingest };
-      const keep = r.ingest.fullResultPath !== null; // a supplier whose terms allow immediate use only is never saved
-      if (keep) keepMark(mark, update);
-      toIngest.push({ need, r, mark, keep, paid: !r.empty });
-    } else if (r.needsApproval) {
-      settle(i, { status: 'needs_approval', reason: r.reason });
-    } else if (r.prePay || r.unpaid || ['wallet_unavailable', 'tenjin_missing', 'router_busy'].includes(r.status)) {
-      settle(i, { status: 'not_run', reason: `${r.status}: ${r.reason}` });
-    } else {
-      heldLine(need.searchId, sigs[i], r.status, r.reason);
-      settle(i, { status: 'held', paid: true, reason: `${r.status}: ${r.reason}` });
-    }
-  };
-  await runRound(needs, { client, onResult, lock, stopAfter: (r) => r.needsApproval === true });
-  // the lock is released: the ingest of each paid answer
-  for (const { need, r, mark, keep, paid } of toIngest) {
-    const i = need.index;
-    const unkeep = () => { if (keep) updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== mark.at); }); };
-    if (foundOf(r.ingest) === 0) { unkeep(); clearHeld(sigs[i]); settle(i, { status: 'empty', found: 0, new: 0, paid, cost: r.cost || null, keys: [] }); continue; }
+    const mark = { at: new Date().toISOString(), kind: need.kind, searchId: need.searchId, windowDays: need.windowDays, ingest: r.ingest };
+    const keep = r.ingest.fullResultPath !== null; // a supplier whose terms allow immediate use only is never saved
+    if (keep) keepMark(mark, update);
+    const paidNow = !r.empty;
+    if (foundOf(r.ingest) === 0) { if (keep) dropMark(mark); clearHeld(sigs[i]); settle(i, { status: 'empty', found: 0, new: 0, paid: paidNow, cost: r.cost || null, keys: [] }); return; }
     let out;
     try {
       out = await ingest({ obj: r.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now, noClock: true, foundBy: need.searchId, windowDays: need.windowDays });
     } catch (e) {
       // A paid result is never paid for twice: a result that cannot be ingested is held with its reason.
       heldLine(need.searchId, sigs[i], 'ingest_failed', e.message);
-      unkeep();
+      if (keep) dropMark(mark);
       settle(i, { status: 'held', paid: true, reason: `the result could not be ingested: ${e.message}`, cost: r.cost || null });
-      continue;
+      return;
     }
     updateState((s) => { s.routed.lastCost = r.cost || s.routed.lastCost; });
-    unkeep();
+    if (keep) dropMark(mark);
     clearHeld(sigs[i]);
-    settle(i, { status: 'ok', found: foundOf(r.ingest), new: out.added, keys: out.keys || [], posts: out.posts, paid: true, cost: r.cost || null, ...(out.held && out.held.length ? { held: out.held } : {}), ...(out.refused && out.refused.length ? { refused: out.refused } : {}) });
+    settle(i, { status: 'ok', found: foundOf(r.ingest), new: out.added, keys: out.keys || [], knownKeys: out.knownKeys || [], posts: out.posts, paid: true, cost: r.cost || null, ...(out.held && out.held.length ? { held: out.held } : {}), ...(out.refused && out.refused.length ? { refused: out.refused } : {}) });
+  };
+  for (const need of needs) {
+    const i = need.index;
+    if (stopped) { settle(i, { status: 'not_run', reason: 'an earlier search of this file needs the person\'s approval; not sent' }); continue; }
+    if (paid404.has(need.kind)) { settle(i, { status: 'not_run', reason: `${need.kind} already answered 404 in this file; not sent` }); continue; }
+    const [r] = await runRound([need], { client, lock });
+    if (r.ok) { await ingestOne(need, r); continue; }
+    if (r.needsApproval) { stopped = true; settle(i, { status: 'needs_approval', reason: r.reason }); continue; }
+    if (r.prePay || r.unpaid || ['wallet_unavailable', 'tenjin_missing', 'router_busy'].includes(r.status)) { settle(i, { status: 'not_run', reason: `${r.status}: ${r.reason}` }); continue; }
+    if (isPaid404(r)) paid404.add(need.kind);
+    heldLine(need.searchId, sigs[i], r.status, r.reason);
+    settle(i, { status: 'held', paid: true, reason: `${r.status}: ${r.reason}` });
   }
   // an entry that no answer reached (it cannot happen unless the round ended early) is not run
   for (const r of results) if (!r.status) settle(r.index, { status: 'not_run', reason: 'the round ended before this search' });

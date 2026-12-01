@@ -32,16 +32,24 @@ export function startSearch(state, { kind, input, now = Date.now(), ...extra }) 
 }
 // The end of a round is a record that the parent writes when its waves are done. The plan item and the first-period rule read it, and
 // never a single history entry.
-export function endRound(state, { waves = null, now = Date.now() } = {}) {
-  const r = { at: new Date(now).toISOString(), ...(Number.isInteger(waves) && waves >= 0 ? { waves } : {}), searches: searchOf(state).history.length };
-  searchOf(state).rounds.push(r);
+export function endRound(state, { waves = null, now = Date.now(), frequency = 'daily' } = {}) {
+  const se = searchOf(state);
+  const prevEnd = lastRoundAt(state) || 0;
+  // The period of a round is the one in which its first search ran (or the one of its end when no search ran since the last round).
+  const first = se.history.find((h) => Date.parse(h.at) > prevEnd);
+  const period = periodStart(first ? Date.parse(first.at) : now, frequency);
+  const r = { at: new Date(now).toISOString(), period: new Date(period).toISOString(), ...(Number.isInteger(waves) && waves >= 0 ? { waves } : {}), searches: se.history.length };
+  se.rounds.push(r);
+  // a held line of a paid search ends with a later round: it is named in the report of its own period only
+  state.held = (state.held || []).filter((h) => !(h.search && h.at && Date.parse(h.at) < period));
   return r;
 }
+export const roundOfPeriod = (state, start) => searchOf(state).rounds.find((r) => Date.parse(r.period || r.at) === start) || null;
 // Takes back the entry of a search that was refused before it stored anything.
 export function dropSearch(state, id) {
   const se = searchOf(state);
   se.history = se.history.filter((h) => h.id !== id);
-  if (se.seq === Number(id.slice(1))) se.seq--;
+  // the id is never used again: seq stays
 }
 export const lastRoundAt = (state) => searchOf(state).rounds.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0) || null;
 export function finishSearch(state, id, patch) {
@@ -53,27 +61,28 @@ export function finishSearch(state, id, patch) {
 // What a search found, counted from the jobs that carry its id. Counts only: the check decides fit and possible.
 const unchecked = (j) => j.status === 'new' && !j.parked && !j.left && !(j.reviewedHash && j.reviewedHash === j.hash);
 export const countsBy = (state, by, match = (j) => j.foundBy === by) => {
-  const n = { fit: 0, possible: 0, waiting: 0, marked: 0 };
+  const n = { fit: 0, possible: 0, waiting: 0, marked: 0, fromPosts: 0 };
   for (const j of Object.values(state.jobs)) {
     if (!match(j) || !live(j)) continue;
     if (j.mark === 'fit') n.fit++;
     else if (j.mark === 'possible') n.possible++;
     if (unchecked(j)) n.waiting++;
     if (j.finder) n.marked++;
+    if (j.fromPost) n.fromPosts++;
   }
   return n;
 };
 // A job with no finder's number from the search of a slice (a sweep, a boards command, a paid search or a web hand-in) counts as "no
 // match" and is read last. A job with no number from another source (a watched board, a link from the person, the watcher's own reads,
 // the post review) is read first.
-export const isSliceFound = (j) => /^s\d+$/.test(String(j.foundBy || ''));
+export const isSliceFound = (j) => j.slice === true;
 export const checkRank = (j) => (j.finder ? j.finder.fit : isSliceFound(j) ? -1 : Infinity);
 // The jobs that wait for the check, by the finder's number.
 export function checkBacklog(state) {
-  const n = { atLeast80: 0, from40to79: 0, under40: 0, noNumberSlice: 0, noNumberOther: 0 };
+  const n = { atLeast80: 0, from70to79: 0, from40to69: 0, under40: 0, noNumberSlice: 0, noNumberOther: 0 };
   for (const j of Object.values(state.jobs)) {
     if (!unchecked(j) || !live(j)) continue;
-    if (j.finder) { if (j.finder.fit >= 80) n.atLeast80++; else if (j.finder.fit >= 40) n.from40to79++; else n.under40++; } else if (isSliceFound(j)) n.noNumberSlice++; else n.noNumberOther++;
+    if (j.finder) { if (j.finder.fit >= 80) n.atLeast80++; else if (j.finder.fit >= 70) n.from70to79++; else if (j.finder.fit >= 40) n.from40to69++; else n.under40++; } else if (isSliceFound(j)) n.noNumberSlice++; else n.noNumberOther++;
   }
   return n;
 }
@@ -88,7 +97,11 @@ export const awaitingCheck = (state) => Object.values(state.jobs).filter(uncheck
 export function recommendedNumber(state, profile, now) {
   const rec = graph().search.recommended;
   const start = periodStart(now, frequencyOf(profile));
-  const first = !searchOf(state).rounds.some((r) => Date.parse(r.at) < start);
+  // The first period is the one in which the person's start was recorded (the catch-up rule of the person's own number), else the one of the
+  // first search or round, else this one. It does not wait for a record that a parent may never write.
+  const se = searchOf(state);
+  const startAt = Date.parse((state.start || {}).positionsAt) || Math.min(...[...se.history.map((h) => Date.parse(h.at)), ...se.rounds.map((r) => Date.parse(r.at)), now]);
+  const first = periodStart(startAt, frequencyOf(profile)) >= start;
   if (first) return rec.first;
   const freq = frequencyOf(profile);
   if (freq === 'weekly') return rec.perDay * 7;
@@ -108,7 +121,7 @@ export function needOf(state, profile, overlay, now) {
 const short = (v, n = 110) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
 const inputText = (h) => {
   const i = h.input || {};
-  if (h.kind === 'sweep') return short({ title: (i.words || {}).title, place: (i.words || {}).place, remote: (i.words || {}).remote, countries: (i.words || {}).countries, perCompany: (i.words || {}).perCompany });
+  if (h.kind === 'sweep') return short({ ...(i.only ? { only: i.only } : {}), title: (i.words || {}).title, place: (i.words || {}).place, remote: (i.words || {}).remote, countries: (i.words || {}).countries, perCompany: (i.words || {}).perCompany });
   if (h.kind === 'paid') return short(`${i.tool}: ${i.query}${i.host ? ` @ ${[].concat(i.host).join(',')}` : ''}${i.country ? ` (${i.country})` : ''}`);
   if (h.kind === 'web') return short(i.slice || '');
   if (h.kind === 'hn') return short(i.words || []);
@@ -119,11 +132,11 @@ function compactHistory(state, entries, freq) {
   const out = new Map();
   for (const h of entries) {
     const per = periodStart(Date.parse(h.at), freq);
-    const key = `${h.kind}|${inputText(h)}|${per}`;
+    const key = `${h.kind}|${JSON.stringify(h.input)}|${per}`; // the full input: two searches with the same short text stay two lines
     const c = countsBy(state, h.id);
-    const line = out.get(key) || { id: h.id, kind: h.kind, input: inputText(h), at: h.at, runs: 0, found: 0, new: 0, fit: 0, possible: 0, marked: 0, waiting: 0 };
-    line.id = h.id; line.at = h.at; line.runs++; line.found += h.found || 0; line.new += h.new || 0;
-    for (const k of ['fit', 'possible', 'marked', 'waiting']) line[k] += c[k];
+    const line = out.get(key) || { id: h.id, kind: h.kind, input: inputText(h), at: h.at, ids: [], runs: 0, found: 0, new: 0, posts: 0, fromPosts: 0, fit: 0, possible: 0, marked: 0, waiting: 0 };
+    line.id = h.id; line.ids.push(h.id); line.at = h.at; line.runs++; line.found += h.found || 0; line.new += h.new || 0; line.posts += h.posts || 0;
+    for (const k of ['fit', 'possible', 'marked', 'waiting', 'fromPosts']) line[k] += c[k];
     if (h.status) line.status = h.status;
     if (h.reason && h.status !== 'ok') line.reason = short(h.reason, 80);
     out.set(key, line);

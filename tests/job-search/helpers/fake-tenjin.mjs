@@ -13,7 +13,8 @@ rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.method === 'initialize') return process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '0' } } })}\n`);
   if (msg.method === 'tools/call') {
-    const i = n++;
+    // with `continueAcross` the answers go on across processes (a client that starts one process for each search)
+    const i = script.continueAcross ? fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\n').filter((l) => l.startsWith('{"call"')).length : n++;
     log({ call: msg.params.arguments });
     if (script.hangOn === i) return;
     const answer = script.answers[i];

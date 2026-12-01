@@ -737,11 +737,11 @@ const commands = {
     try {
       // A hand-in of a search slice is one search of its own: it gets an id, and each job it adds records that id.
       const slice = flags.slice === undefined ? null : String(flags.slice).trim().slice(0, 200);
-      if (slice && !(obj && ['job_postings', 'web_search', 'hn_hiring_posts', 'post_review'].includes(obj.need))) return out({ error: '--slice goes with a hand-in of postings (need job_postings), of web results (need web_search) or of posts: not with another need' }, 2);
+      if (slice && !(obj && ['job_postings', 'web_search'].includes(obj.need) && !Array.isArray(obj.batch))) return out({ error: '--slice goes with a hand-in of postings (need job_postings) or of web results (need web_search): not with the post review or another need' }, 2);
       const sid = slice ? updateState((s) => startSearch(s, { kind: 'web', input: { slice } })) : null;
       r = await ingest({ obj, state, profile: readProfile(), overlay: loadOverlay(), fetch: globalThis.fetch, ...(sid ? { foundBy: sid, noClock: true } : {}) });
       // a refused hand-in leaves no entry in the history
-      if (sid && r.held.length && !r.added && !r.posts && !r.applyYourself) { updateState((s) => dropSearch(s, sid)); r = { ...r }; } else if (sid) { const o = obj || {}; updateState((s) => finishSearch(s, sid, { found: (o.postings || o.results || o.posts || []).length, new: r.added, ...(r.posts ? { posts: r.posts } : {}) })); r = { ...r, search: sid }; }
+      if (sid && r.held.length && !r.added && !r.posts && !r.applyYourself && !r.closedOnBoard && !r.dropped && !(r.refused || []).length && r.held.every((d) => !/ unavailable \(/.test(d))) { updateState((s) => dropSearch(s, sid)); r = { ...r }; } else if (sid) { const o = obj || {}; updateState((s) => finishSearch(s, sid, { found: (o.postings || o.results || o.posts || []).length, new: r.added, ...(r.posts ? { posts: r.posts } : {}) })); r = { ...r, search: sid }; }
     } catch (e) {
       // The file could not be read as the shape the need takes: say what to rewrite, and let the item come back for it.
       if (obj) updateState((s) => releaseClaims(s, ingestClaims(obj)));
@@ -1092,7 +1092,7 @@ const commands = {
     if (sub === 'round') {
       if (flags.done !== true) return out({ error: 'search round --done [--waves <n>]: record that the waves of this round are done (the count is information only)' }, 2);
       if (flags.waves !== undefined && !/^\d+$/.test(String(flags.waves))) return out({ error: '--waves is a whole number' }, 2);
-      const r = updateState((st) => endRound(st, { waves: flags.waves === undefined ? null : Number(flags.waves) }));
+      const r = updateState((st) => endRound(st, { waves: flags.waves === undefined ? null : Number(flags.waves), frequency: frequencyOf(profile) }));
       return out({ round: r, next: 'the plan item for this period is closed; the history keeps what ran' });
     }
     if (sub === 'jobs') {
@@ -1565,10 +1565,12 @@ const commands = {
       const prof = readProfile();
       // `--only <file>`: the boards of the named companies, and no others (the same file shape as `boards add`).
       let only = null;
+      let onlyNames = null;
       let noBoard = [];
       if (flags.only !== undefined) {
         if (flags.only === true) return out({ error: 'boards sweep --only <file>: a JSON list of company names, or {"name", "board"}' }, 2);
         const names = readJsonArg(flags.only);
+        onlyNames = Array.isArray(names) ? names.map((n) => String(typeof n === 'string' ? n : (n && n.name) || '')).filter(Boolean) : null;
         if (!Array.isArray(names) || !names.length) return out({ error: 'the --only file is a non-empty JSON list of company names or {"name", "board"}' }, 2);
         const r = await addAndStore(names, { fetch, load: loadState, update: updateState });
         noBoard = r.noBoard;
@@ -1578,11 +1580,11 @@ const commands = {
       }
       // The search gets its id when the first batch is stored, so a sweep that stops over the limit leaves no entry.
       let sid = null;
-      const idOf = () => (sid ||= updateState((st) => startSearch(st, { kind: 'sweep', input: { words: wordsObj } })));
+      const idOf = () => (sid ||= updateState((st) => startSearch(st, { kind: 'sweep', input: { words: wordsObj, ...(onlyNames ? { only: onlyNames } : {}) } })));
       // each batch of boards is stored when it is read, so a stopped command keeps the jobs that it already read
       // Before the reads: how many boards the words select and about how long the reads take (a line on stderr, then the same in the JSON).
       // A board read for the same words in this period is not read again: a repeated sweep reads only the boards that failed before.
-      const p = await runBoxSweep({ state: loadState(), profile: prof, overlay: loadOverlay(), words: wordsObj, fetch, only, pastLimit: flags['past-limit'] === true, skipReadSince: periodStart(Date.now(), frequencyOf(prof)), onSelected: (e) => process.stderr.write(`boards sweep: ${e.boards} boards selected, about ${e.minutes[0]} to ${e.minutes[1]} minutes of reads\n`), onBatch: (part) => { const id = idOf(); added += updateState((st) => persistBox(st, { ...part, foundBy: id })).length; } });
+      const p = await runBoxSweep({ state: loadState(), profile: prof, overlay: loadOverlay(), words: wordsObj, fetch, only, pastLimit: flags['past-limit'] === true, skipReadSince: only ? null : periodStart(Date.now(), frequencyOf(prof)), onSelected: (e) => process.stderr.write(`boards sweep: ${e.boards} boards selected, about ${e.minutes[0]} to ${e.minutes[1]} minutes of reads\n`), onBatch: (part) => { const id = idOf(); added += updateState((st) => persistBox(st, { ...part, foundBy: id })).length; } });
       if (p.stopped) return out({ stopped: p.stopped, selected: p.estimate.boards, estimateMinutes: p.estimate.minutes, read: 0, ...(p.line ? { line: p.line } : {}) }, 4);
       if (sid) updateState((st) => finishSearch(st, sid, { found: p.jobs.length, new: added, boardsRead: p.boardsRead, selected: p.estimate.boards, unread: p.unread.length, skipped: p.skipped || 0 }));
       const keys = p.jobs.map((j) => normalizeUrl(j.url));
