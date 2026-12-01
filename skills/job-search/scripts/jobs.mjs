@@ -7,7 +7,7 @@ import { graph } from './lib/graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib/paths.mjs';
 import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
 
-import { addRule, deriveLessons, loadOverlay, removeRule } from './lib/overlay.mjs';
+import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
@@ -242,7 +242,9 @@ const commands = {
       return out(addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words }));
     }
     if (sub === 'remove') return out({ removed: removeRule(rest[0]) });
-    return out(loadOverlay().rules);
+    const o = loadOverlay();
+    const notice = oldRulesNotice(o);
+    return out(notice ? { rules: liveRules(o), oldRules: o.rules.filter(isOldRule), notice } : o.rules);
   },
   // What the check reads: each job's own text and facts, the person's facts and their note. Nothing is judged in code.
   async review([sub, ...keys]) {
@@ -257,6 +259,7 @@ const commands = {
     const resume = String(profile.resumeText || '').trim();
     return out({
       note: loadPrefs().note,
+      ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, places: verdictPlaces(profile), minPay: (profile.unattended || {}).minPay ?? null, resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
       jobs: keys.map((k) => reviewView(st.jobs[k])),
     });

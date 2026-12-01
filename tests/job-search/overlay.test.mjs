@@ -68,7 +68,9 @@ test('the only rule that drops a job is a company the person named, on the whole
 test('words in a posting, pay and job type never drop a job: those old rules are gone and point to the note', () => {
   const overlay = { rules: [{ id: '2', effect: 'exclude_term', value: 'clearance' }, { id: '3', effect: 'require_term', value: 'python' }, { id: '4', effect: 'min_pay', value: 150000 }, { id: '5', effect: 'employment_type', value: 'fulltime' }] };
   const job = mkJob({ company: 'Globex', title: 'Fintech designer', desc: 'needs clearance, java', salary: '100000-120000 USD', type: 'Contract' });
-  assert.deepEqual(ov.applyRulesToJob(job, overlay).drops, [], 'a rule left in a rules file from an older version does nothing');
+  assert.deepEqual(ov.applyRulesToJob(job, overlay).drops, [], 'a rule left in a rules file from an older version drops nothing');
+  assert.deepEqual(ov.liveRules(overlay), [], 'and it is never a live rule');
+  assert.match(ov.oldRulesNotice(overlay), /J prefs set --file <file>.*J rules remove <id>/);
   for (const effect of ['exclude_term', 'require_term', 'min_pay', 'employment_type', 'note']) assert.throws(() => ov.addRule({ effect, value: 'x', words: 'the person said so' }), /J prefs set/, effect);
   const graph = JSON.parse(fs.readFileSync(path.join(SKILL, 'graph.json'), 'utf8'));
   for (const effect of ['exclude_term', 'require_term', 'min_pay', 'employment_type', 'note']) assert.ok(!graph.ruleEffects.includes(effect), `${effect} left the vocabulary`);
@@ -101,4 +103,28 @@ test('rules consolidate per decision with history instead of appending stale dup
   const acme = ex.find((r) => r.value.toLowerCase() === 'acme');
   assert.equal(acme.words, 'never apply to Acme');
   assert.equal(acme.history[0].words, 'skip Acme');
+});
+
+test('an old rule is told once in plain words in J rules, the report and review show, and J rules remove still works', async () => {
+  const home = tmpHome();
+  const store = await import('../../skills/job-search/scripts/lib/store.mjs');
+  const report = await import('../../skills/job-search/scripts/lib/report.mjs');
+  fs.mkdirSync(path.dirname(ov.rulesFile()), { recursive: true });
+  fs.writeFileSync(ov.rulesFile(), JSON.stringify({ rules: [{ id: 'r1', effect: 'exclude_term', value: 'clearance', words: 'no clearance jobs', date: '2026-11-20' }, { id: 'r2', effect: 'exclude_company', value: 'Acme', words: 'never Acme', date: '2026-11-20' }], lessons: [] }));
+  const r = runJobs(home, ['rules']);
+  assert.deepEqual(r.json.rules.map((x) => x.id), ['r2'], 'only the live rule is listed as a rule');
+  assert.equal(r.json.oldRules[0].id, 'r1');
+  assert.match(r.json.notice, /no clearance jobs/);
+  const job = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/1' });
+  store.updateState((st) => { st.jobs[job.key] = job; });
+  assert.match(runJobs(home, ['review', 'show', job.key]).json.oldRules, /no clearance jobs/);
+  const overlay = ov.loadOverlay();
+  for (const short of [true, false]) {
+    const text = report.renderReport(store.loadState(), overlay, { now: Date.parse('2026-12-01T00:00:00Z'), profile: {}, short });
+    assert.match(text, /Old rules the skill no longer applies/, `short=${short}`);
+    assert.doesNotMatch(text, /exclude_term|\(no clearance jobs\) id r1/);
+  }
+  assert.equal(runJobs(home, ['rules', 'remove', 'r1']).json.removed, 1);
+  assert.ok(Array.isArray(runJobs(home, ['rules']).json), 'no old rule left: the list is a plain list again');
+  assert.doesNotMatch(report.renderReport(store.loadState(), ov.loadOverlay(), { now: Date.parse('2026-12-01T00:00:00Z'), profile: {}, short: true }), /Old rules/);
 });

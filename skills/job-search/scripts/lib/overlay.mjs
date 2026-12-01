@@ -34,6 +34,15 @@ function sameRuleSlot(a, b) {
 // replaces the active rule and keeps prior wording in `history`, so preferences stay consolidated rather than append-only.
 // The word rules that were code drops. They are gone: the person's words go into the note, and the check judges each job against it.
 const MOVED_TO_NOTE = ['exclude_term', 'require_term', 'min_pay', 'employment_type', 'note'];
+// A rule of an older version with one of those effects does nothing now. It is never shown as a live rule: one notice line tells
+// what to do with it (its words go into the note, then the rule is removed). It still changes the consent hash, which fails closed.
+export const isOldRule = (r) => Boolean(r) && MOVED_TO_NOTE.includes(r.effect);
+export const liveRules = (overlay) => ((overlay && overlay.rules) || []).filter((r) => !isOldRule(r));
+export function oldRulesNotice(overlay) {
+  const old = ((overlay && overlay.rules) || []).filter(isOldRule);
+  if (!old.length) return null;
+  return `Old rules the skill no longer applies (it drops no job for them): ${old.map((r) => `"${r.words}" (${r.id})`).join('; ')}. Put their words into the note with J prefs set --file <file>, then remove each with J rules remove <id>. Until then a job can be marked fit against those words.`;
+}
 export function addRule({ effect, value = null, words, date }) {
   if (MOVED_TO_NOTE.includes(effect)) throw new Error(`${effect} is no longer a rule: code does not match words in a posting. Say it in the person's note (J prefs set --file <file>); the check reads the note with each job`);
   if (!graph().ruleEffects.includes(effect)) throw new Error(`rule effect not in the vocabulary: ${effect}`);

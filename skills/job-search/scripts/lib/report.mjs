@@ -5,6 +5,7 @@ import { confirmedEvents } from './events.mjs';
 import { REFERRAL_LIST_LINE, referralListWaiting, referralNote } from './referral.mjs';
 import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
+import { liveRules, oldRulesNotice } from './overlay.mjs';
 
 // The score a list line shows: a possible job says so, because the line above it is a fit job with the same kind of number.
 const scoreOf = (j) => (j.mark === 'possible' ? `${j.fit ?? '?'} possible` : j.fit ?? '?');
@@ -109,6 +110,7 @@ function renderShort(state, overlay, { since, now, profile }) {
     }
   }
   if (referralListWaiting(profile)) L.push('', REFERRAL_LIST_LINE);
+  { const oldNotice = oldRulesNotice(overlay); if (oldNotice) L.push('', oldNotice); }
   const held = state.held.filter((h) => PERSON_HELD.includes(h.reason));
   if (held.length) { L.push('', '## Needs you'); for (const h of held) L.push(`- ${h.reason.replace(/_/g, ' ')}${h.detail ? `: ${h.detail}` : ''}`); }
   const mail = pendingEmails(state);
@@ -240,7 +242,9 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   const w = state.watched;
   if ((profile && profile.watch || []).length) L.push('', `## Watched boards checked: ${w ? `${w.ok} of ${w.checked} answered` : 'none yet'}`);
   L.push('', `Cost the router reported: ${(state.routed && state.routed.lastCost) || 'none reported'}`);
-  const newRules = (overlay.rules || []).filter((r) => !since || r.date >= since.slice(0, 10));
+  const oldNotice = oldRulesNotice(overlay);
+  if (oldNotice) L.push('', '## Old rules', `- ${oldNotice}`);
+  const newRules = liveRules(overlay).filter((r) => !since || r.date >= since.slice(0, 10));
   if (newRules.length) {
     L.push('', '## Rules (your words)');
     for (const r of newRules) L.push(`- ${r.date}: "${r.words}" (${ruleText(r)}) id ${r.id}`);
