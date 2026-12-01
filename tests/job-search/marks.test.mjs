@@ -165,3 +165,35 @@ test('a reviewed job with a score and no mark gets one more check, and the rank 
   assert.deepEqual([store.loadState().jobs[k].status, store.loadState().jobs[k].mark, store.loadState().jobs[k].contactTitles], ['apply_ready', 'fit', ['Head of Design']]);
   assert.deepEqual(due(), ['80'], 'one rank closes it');
 });
+
+test('a review_due job at apply_ready that no longer fits is marked possible with a rank op alone: it stays, asks for the yes, and unattended apply refuses it', async () => {
+  const apply = await import('../../skills/job-search/scripts/lib/apply.mjs');
+  const batch = await import('../../skills/job-search/scripts/lib/batch.mjs');
+  const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
+  const profile = { applyMode: 'auto_write', eeoText: 'Decline every voluntary demographic question (test placeholder).', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' }, unattended: { roles: ['engineer'], places: ['Berlin'], minScore: 50, hosts: ['*'] } };
+  runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
+  const old = job(90, { status: 'apply_ready', fit: 88, fitLine: 'old line', mark: undefined, contactTitles: undefined, placeFit: 'yes', placeFitFor: ['Berlin'], openConfirmed: true, verifiedAt: new Date().toISOString(), sheet: { hash: 'sh90', passed: true, eeoMissing: false, fields: [] } });
+  reset(old);
+  store.updateState((s) => { apply.recordConsent(s, profile, ov.loadOverlay(), Date.now(), 'skip'); s.consent.dryRun = { records: [{ key: 'd' }], confirmedAt: new Date().toISOString(), rulesHash: ov.rulesHash(profile, ov.loadOverlay()) }; });
+  const due = work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.filter((i) => i.reason === 'review_due');
+  assert.deepEqual(due.map((i) => i.key), [old.key]);
+  assert.match(due[0].gate, /never a transition/);
+  // a transition to skipped is illegal at apply_ready, and the refusal names the job and what to send
+  const bad = ops([{ op: 'transition', key: old.key, to: 'skipped', reason: 'level: x' }]);
+  assert.equal(bad.code, 2);
+  assert.match(bad.json.error, /illegal transition apply_ready -> skipped for .*jobs\/90: a job that is already reviewed or further gets only a rank op/);
+  // the rank op alone is accepted
+  assert.equal(ops([{ op: 'rank', key: old.key, mark: 'possible', fit: 55, line: 'level is one step above the person', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
+  const j = store.loadState().jobs[old.key];
+  assert.deepEqual([j.status, j.mark, j.fitLine], ['apply_ready', 'possible', 'level is one step above the person']);
+  assert.equal(work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.some((i) => i.reason === 'review_due'), false);
+  const text = report.renderReport(store.loadState(), ov.loadOverlay(), { now: Date.now(), profile, short: true });
+  const need = text.split('## Need your yes')[1] || '';
+  assert.match(need, /Co90/);
+  assert.match(need, /level is one step above the person/, 'the report shows the doubt');
+  batch.openBatch({ mode: 'unattended', uploadPath: null });
+  const un = runJobs(home, ['apply', 'next', '--unattended']);
+  assert.deepEqual(un.json.queue.map((q) => q.reason), ['possible_job']);
+  assert.equal(un.json.handout, null);
+  batch.closeBatch();
+});
