@@ -2,7 +2,7 @@ import { graph } from './graph.mjs';
 import { noteOf } from './prefs.mjs';
 import { periodLimit } from './apply.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
-import { searchCostCents } from './prices.mjs';
+import { searchCostCents, toolCents } from './prices.mjs';
 import { sweepLimit } from './boardsearch.mjs';
 
 // The search state and its plain counts. The parent session plans each search round and sizes it from what the round needs; nothing
@@ -14,6 +14,7 @@ export const searchOf = (state) => {
   const se = (state.search ||= {});
   se.boards ||= [];
   se.history ||= [];
+  se.rounds ||= [];
   se.seq ||= 0;
   return se;
 };
@@ -29,6 +30,20 @@ export function startSearch(state, { kind, input, now = Date.now(), ...extra }) 
   se.history.push({ id, kind, input, at: new Date(now).toISOString(), found: 0, new: 0, ...extra });
   return id;
 }
+// The end of a round is a record that the parent writes when its waves are done. The plan item and the first-period rule read it, and
+// never a single history entry.
+export function endRound(state, { waves = null, now = Date.now() } = {}) {
+  const r = { at: new Date(now).toISOString(), ...(Number.isInteger(waves) && waves >= 0 ? { waves } : {}), searches: searchOf(state).history.length };
+  searchOf(state).rounds.push(r);
+  return r;
+}
+// Takes back the entry of a search that was refused before it stored anything.
+export function dropSearch(state, id) {
+  const se = searchOf(state);
+  se.history = se.history.filter((h) => h.id !== id);
+  if (se.seq === Number(id.slice(1))) se.seq--;
+}
+export const lastRoundAt = (state) => searchOf(state).rounds.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0) || null;
 export function finishSearch(state, id, patch) {
   const e = searchOf(state).history.find((x) => x.id === id);
   if (e) Object.assign(e, patch);
@@ -36,21 +51,36 @@ export function finishSearch(state, id, patch) {
 }
 
 // What a search found, counted from the jobs that carry its id. Counts only: the check decides fit and possible.
+const unchecked = (j) => j.status === 'new' && !j.parked && !j.left && !(j.reviewedHash && j.reviewedHash === j.hash);
 export const countsBy = (state, by, match = (j) => j.foundBy === by) => {
-  const n = { fit: 0, possible: 0, waiting: 0 };
+  const n = { fit: 0, possible: 0, waiting: 0, marked: 0 };
   for (const j of Object.values(state.jobs)) {
     if (!match(j) || !live(j)) continue;
     if (j.mark === 'fit') n.fit++;
     else if (j.mark === 'possible') n.possible++;
-    if (j.status === 'new' && !(j.reviewedHash && j.reviewedHash === j.hash)) n.waiting++;
+    if (unchecked(j)) n.waiting++;
+    if (j.finder) n.marked++;
   }
   return n;
 };
-
+// A job with no finder's number from the search of a slice (a sweep, a boards command, a paid search or a web hand-in) counts as "no
+// match" and is read last. A job with no number from another source (a watched board, a link from the person, the watcher's own reads,
+// the post review) is read first.
+export const isSliceFound = (j) => /^s\d+$/.test(String(j.foundBy || ''));
+export const checkRank = (j) => (j.finder ? j.finder.fit : isSliceFound(j) ? -1 : Infinity);
+// The jobs that wait for the check, by the finder's number.
+export function checkBacklog(state) {
+  const n = { atLeast80: 0, from40to79: 0, under40: 0, noNumberSlice: 0, noNumberOther: 0 };
+  for (const j of Object.values(state.jobs)) {
+    if (!unchecked(j) || !live(j)) continue;
+    if (j.finder) { if (j.finder.fit >= 80) n.atLeast80++; else if (j.finder.fit >= 40) n.from40to79++; else n.under40++; } else if (isSliceFound(j)) n.noNumberSlice++; else n.noNumberOther++;
+  }
+  return n;
+}
 // The fit jobs that wait for the person (checked, and not yet applied to).
 export const fitWaiting = (state) => Object.values(state.jobs).filter((j) => live(j) && j.mark === 'fit' && WAITING.includes(j.status)).length;
 // What waits for the check: new jobs that were not checked at their last text, and the posts of the post review.
-export const awaitingCheck = (state) => Object.values(state.jobs).filter((j) => j.status === 'new' && !j.parked && !j.left && !(j.reviewedHash && j.reviewedHash === j.hash)).length + (state.posts || []).filter((p) => p.status === 'new').length;
+export const awaitingCheck = (state) => Object.values(state.jobs).filter(unchecked).length + (state.posts || []).filter((p) => p.status === 'new').length;
 
 // The size of the search when the person set no number: the size of the setup question's recommended answer, 50 in the first
 // period and then 10 a day (graph.json `search.recommended`), scaled to the search frequency as the person's own number is.
@@ -58,7 +88,7 @@ export const awaitingCheck = (state) => Object.values(state.jobs).filter((j) => 
 export function recommendedNumber(state, profile, now) {
   const rec = graph().search.recommended;
   const start = periodStart(now, frequencyOf(profile));
-  const first = !searchOf(state).history.some((h) => Date.parse(h.at) < start);
+  const first = !searchOf(state).rounds.some((r) => Date.parse(r.at) < start);
   if (first) return rec.first;
   const freq = frequencyOf(profile);
   if (freq === 'weekly') return rec.perDay * 7;
@@ -75,6 +105,31 @@ export function needOf(state, profile, overlay, now) {
 }
 
 // What the parent reads to plan one round.
+const short = (v, n = 110) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
+const inputText = (h) => {
+  const i = h.input || {};
+  if (h.kind === 'sweep') return short({ title: (i.words || {}).title, place: (i.words || {}).place, remote: (i.words || {}).remote, countries: (i.words || {}).countries, perCompany: (i.words || {}).perCompany });
+  if (h.kind === 'paid') return short(`${i.tool}: ${i.query}${i.host ? ` @ ${[].concat(i.host).join(',')}` : ''}${i.country ? ` (${i.country})` : ''}`);
+  if (h.kind === 'web') return short(i.slice || '');
+  if (h.kind === 'hn') return short(i.words || []);
+  return short(i);
+};
+// One short line for each search; searches of the same kind and input in one period are one line with a count. The state keeps the full entries.
+function compactHistory(state, entries, freq) {
+  const out = new Map();
+  for (const h of entries) {
+    const per = periodStart(Date.parse(h.at), freq);
+    const key = `${h.kind}|${inputText(h)}|${per}`;
+    const c = countsBy(state, h.id);
+    const line = out.get(key) || { id: h.id, kind: h.kind, input: inputText(h), at: h.at, runs: 0, found: 0, new: 0, fit: 0, possible: 0, marked: 0, waiting: 0 };
+    line.id = h.id; line.at = h.at; line.runs++; line.found += h.found || 0; line.new += h.new || 0;
+    for (const k of ['fit', 'possible', 'marked', 'waiting']) line[k] += c[k];
+    if (h.status) line.status = h.status;
+    if (h.reason && h.status !== 'ok') line.reason = short(h.reason, 80);
+    out.set(key, line);
+  }
+  return [...out.values()];
+}
 export function searchFacts(state, profile, overlay, now) {
   const se = searchOf(state);
   const freq = frequencyOf(profile);
@@ -82,16 +137,16 @@ export function searchFacts(state, profile, overlay, now) {
   const jobs = Object.values(state.jobs);
   const s = profile.search || {};
   const need = needOf(state, profile, overlay, now);
-  const entries = se.history.map((h) => ({ ...h, ...countsBy(state, h.id) }));
+  const entries = se.history;
   const tools = graph().rows.tools;
-  const recent = entries.filter((h) => now - Date.parse(h.at) <= 30 * 86400000);
+  const recent = compactHistory(state, entries.filter((h) => now - Date.parse(h.at) <= 30 * 86400000), freq);
   const sources = (by) => ({ ...countsBy(state, by), found: jobs.filter((j) => j.foundBy === by).length });
   return {
     note: noteOf(),
     person: { role: s.role || null, roleWords: s.roleWords || [], places: profile.places || (s.place ? [s.place] : []), remote: s.remote === true, freelance: profile.freelance || 'off' },
     need: { ...need, period: { start: new Date(start).toISOString(), frequency: freq }, rule: 'the number for the period (or the recommended size when the person set none), less the fit jobs that wait' },
-    counts: { jobsSeen: jobs.length, fit: jobs.filter((j) => live(j) && j.mark === 'fit').length, possible: jobs.filter((j) => live(j) && j.mark === 'possible').length, awaitingCheck: awaitingCheck(state), withFinderNumber: jobs.filter((j) => live(j) && j.status === 'new' && j.finder).length },
-    paid: { tools: Object.entries(tools).map(([id, t]) => ({ id, kind: t.kind, ...(id === 'exa-search' ? { host: `a host name, a list, or "boards" for the Greenhouse, Lever and Ashby hosts` } : {}) })), spentThisPeriod: { searches: entries.filter((h) => h.paid && Date.parse(h.at) >= start).length, cents: searchCostCents(entries.filter((h) => Date.parse(h.at) >= start)) } },
+    counts: { jobsSeen: jobs.length, fit: jobs.filter((j) => live(j) && j.mark === 'fit').length, possible: jobs.filter((j) => live(j) && j.mark === 'possible').length, awaitingCheck: checkBacklog(state), withFinderNumber: jobs.filter((j) => live(j) && j.status === 'new' && j.finder).length },
+    paid: { tools: Object.entries(tools).map(([id, t]) => ({ id, kind: t.kind, ...(id === 'exa-search' ? { host: `a host name, a list, or "boards" for the Greenhouse, Lever and Ashby hosts` } : {}) })), spentThisPeriod: { searches: entries.filter((h) => h.paid && Date.parse(h.at) >= start).length, cents: searchCostCents(entries.filter((h) => Date.parse(h.at) >= start)) }, price: Object.fromEntries(Object.keys(tools).map((id) => [id, `${toolCents(id)}¢`])) },
     free: { boards: se.boards.length, sweepLimit: sweepLimit(), hn: { off: profile.hn === false ? 'Hacker News is off for this person' : undefined, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }, yc: { lastAt: (state.yc || {}).lastAt || null } },
     sources: { hn: sources('hn'), yc: sources('yc') },
     harness: graph().search.harness,

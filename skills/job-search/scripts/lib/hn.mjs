@@ -143,13 +143,16 @@ export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now
   const prev = state.hn || {};
   const fl = profile.freelance || 'off';
   const { words, from } = wordsOf(state, profile, given);
-  const same = prev.words !== undefined && wordsKey(prev.words) === wordsKey(words);
+  // The words of a slice search (a caller with its own search id) read the thread from its start and change nothing that the watcher's
+  // later reads use: not their words, not their cursor.
+  const slice = foundBy !== 'hn';
+  const same = !slice && prev.words !== undefined && wordsKey(prev.words) === wordsKey(words);
   const t = await readThread({ foundBy, fetch, words, lastRead: same ? prev.lastRead || 0 : 0, threadSeen: prev.thread || null });
   // Every matching hiring comment goes to review, in the freelance-only mode too: whether a post is contract work is the review's call.
   const threadKept = t.kept;
   let fetched = 0;
   let kept = threadKept.length;
-  persistHn({ thread: t.thread, lastRead: t.lastRead, words, wordsFrom: from, roleKey: roleKeyOf(profile), kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
+  persistHn(slice ? { thread: t.thread, kept: threadKept, newIds: [], remaining: prev.remaining || 0 } : { thread: t.thread, lastRead: t.lastRead, words, wordsFrom: from, roleKey: roleKeyOf(profile), kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
   if (fl === 'only') {
     persistHn({ newIds: [], kept: [], remaining: 0, complete: true }, now);
     return { thread: t.thread, words, fetched, kept, remaining: 0, done: true };

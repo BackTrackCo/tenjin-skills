@@ -19,8 +19,9 @@ export function tmpHome() {
   return dir;
 }
 
-export function runJobs(home, args, { input, cwd } = {}) {
-  const r = spawnSync(process.execPath, [JOBS, ...args], { encoding: 'utf8', input, cwd, env: { ...process.env, HOME: home, TENJIN_SKILLS_DIR: path.join(home, '.tenjin-skills'), PATH: '/usr/bin:/bin' } });
+export const OFFLINE = `--import=${new URL('./offline.mjs', import.meta.url).href}`;
+export function runJobs(home, args, { input, cwd, offline = false } = {}) {
+  const r = spawnSync(process.execPath, [JOBS, ...args], { encoding: 'utf8', input, cwd, env: { ...process.env, HOME: home, TENJIN_SKILLS_DIR: path.join(home, '.tenjin-skills'), PATH: '/usr/bin:/bin', ...(offline ? { NODE_OPTIONS: OFFLINE } : {}) } });
   let json = null;
   try { json = JSON.parse(r.stdout); } catch {}
   return { code: r.status, json, stdout: r.stdout, stderr: r.stderr };

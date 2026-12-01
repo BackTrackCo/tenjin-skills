@@ -67,7 +67,7 @@ test('J search plan prints the ask in place of the free queries until the ask is
   assert.equal(stReady.tenjin, 'ready');
   assert.equal(stReady.loop.running, false);
   assert.equal(stReady.loop.state, 'stopped');
-  assert.match(stReady.next, /routed search \(J route/);
+  assert.match(stReady.next, /plan the search round \(J search facts\)/);
   assert.match(stReady.next, /do not offer a free-only search first/);
   assert.match(report.renderReport(store.loadState(), empty, { now: NOW, profile: { applyMode: 'attended' }, short: true }), /Loop: not running \(no background watcher active/);
   store.updateState((s) => { s.lease = { holder: 't', pid: process.pid, heartbeat: new Date(NOW).toISOString(), alive: new Date(NOW).toISOString() }; });

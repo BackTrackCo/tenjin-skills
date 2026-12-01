@@ -1,0 +1,288 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fakeFetch, fixture, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+
+// The agent path, fix round 1: the end of a round, the other sources, the paid searches in detail, the hand-in refusals and the facts.
+const home = tmpHome();
+const S = '../../skills/job-search/scripts/lib/';
+const store = await import(`${S}store.mjs`);
+const work = await import(`${S}work.mjs`);
+const ss = await import(`${S}searchstate.mjs`);
+const paid = await import(`${S}paid.mjs`);
+const router = await import(`${S}router.mjs`);
+const ing = await import(`${S}ingest.mjs`);
+const bs = await import(`${S}boardsearch.mjs`);
+const report = await import(`${S}report.mjs`);
+
+const NOW = Date.parse('2026-12-01T10:00:00Z');
+const DAY = 86400000;
+const empty = { rules: [], lessons: [] };
+const profile = { places: ['Toronto'], includeOld: true, hn: false, yc: false, sweepHour: 0, search: { role: 'backend engineer', place: 'Toronto' } };
+const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
+const JS = fixture('router/job-postings.json');
+const reset = (jobs = []) => {
+  fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search'), { recursive: true, force: true });
+  store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
+};
+function fake(script) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
+  const sf = path.join(dir, 'script.json');
+  const lf = path.join(dir, 'log.jsonl');
+  fs.writeFileSync(sf, JSON.stringify(script));
+  const bin = path.join(dir, 'tenjin');
+  fs.writeFileSync(bin, `#!/bin/sh\nFAKE_SCRIPT="${sf}" FAKE_LOG="${lf}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
+  const log = () => (fs.existsSync(lf) ? fs.readFileSync(lf, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { bin, calls: () => log().filter((l) => l.call).map((l) => l.call) };
+}
+const client = (f) => new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300, contentionRetry: 5 } });
+const spec = (id, host) => ({ status: 'spec', id, nextStep: `Call request({id: "${id}"})`, cost: ['provider price 0 USD'], __text: `Tool\nRequest: POST https://${host}/x\nInputs:\n- query (string, required); the query\n` });
+const jsearchRun = () => ({ ...JS.step2.envelope, result: JSON.stringify(JS.step2.envelope.result) });
+const jsearchSpec = (id) => ({ ...JS.step1.json, id, __text: JS.step1.text });
+const entry = (tool, query, extra = {}) => ({ tool, input: { query, ...extra } });
+const E = (list) => paid.validatePaidFile(list).entries;
+const job = (over = {}) => mkJob({ status: 'new', hash: 'h', ...over });
+const rule = (value) => ({ rules: [{ id: 'r1', effect: 'period_max', value }], lessons: [] });
+const posting = (n, over = {}) => ({ title: `Backend Engineer ${n}`, employer: `Co ${n}`, city: 'Toronto', region: '', country: 'CA', employmentType: '', remote: false, postedAt: null, salary: null, applyLinks: [{ url: `https://example-jobs.test/${n}`, publisher: 'x' }], description: 'Go services.', sourceUrl: `https://example-jobs.test/${n}`, ...over });
+const doc = (postings, over = {}) => ({ need: 'job_postings', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, postings, ...over });
+
+// ---- A1: the end of a round is a record the parent writes ---------------------------------------------------------------
+test('J yc, J boards read and J hn --words do not close the plan item; J search round --done does, and the first period reads that record', () => {
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' }, yc: false })]);
+  const item = () => runJobs(h, ['work'], { offline: true }).json.items.find((i) => i.reason === 'search_due');
+  assert.equal(item().title, 'Plan the search round');
+  runJobs(h, ['yc', '--budget', '1'], { offline: true });
+  runJobs(h, ['hn', '--words', 'go'], { offline: true });
+  assert.equal(item().need, 50, 'single searches leave the item due and the need as it was');
+  assert.equal(runJobs(h, ['search', 'round']).code, 2, 'the end of a round needs --done');
+  const r = runJobs(h, ['search', 'round', '--done', '--waves', '3']);
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(r.json.round.waves, 3);
+  assert.equal(item(), undefined, 'the round ended in this period');
+  assert.equal(runJobs(h, ['search', 'round', '--done', '--waves', 'x']).code, 2);
+});
+
+test('the lines of J start status and J tenjin no longer send the parent to J route as a search', () => {
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'jobs.mjs'), 'utf8');
+  assert.doesNotMatch(src, /routed search \(J route|Run routed searches \(J route/);
+  assert.match(src, /plan the search round \(J search facts\)/);
+});
+
+// ---- A3 and B2: the facts, the backlog, J search jobs -------------------------------------------------------------------------
+test('the facts count the jobs that wait by the finder\'s number, show one short line for the same search in a period, and J search jobs lists a part of one search', () => {
+  reset();
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const mk = (n, over) => job({ key: `https://example-jobs.test/${n}`, title: `Job ${n}`, foundBy: 's1', ...over });
+  const jobs = [mk(1, { finder: { fit: 90, why: 'x', at: 'x' } }), mk(2, { finder: { fit: 85, why: 'x', at: 'x' } }), mk(3, { finder: { fit: 50, why: 'x', at: 'x' } }), mk(4, { finder: { fit: 10, why: 'x', at: 'x' } }), mk(5), mk(6, { foundBy: undefined })];
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const j of jobs) st.jobs[j.key] = j;
+  st.search.history = [{ id: 's1', kind: 'sweep', input: { words: { title: ['engineer'], place: ['toronto'] } }, at: new Date().toISOString(), found: 5, new: 5 }, { id: 's2', kind: 'sweep', input: { words: { title: ['engineer'], place: ['toronto'] } }, at: new Date().toISOString(), found: 0, new: 0 }];
+  fs.writeFileSync(file, JSON.stringify(st));
+  const f = runJobs(h, ['search', 'facts']).json;
+  assert.deepEqual(f.counts.awaitingCheck, { atLeast80: 2, from40to79: 1, under40: 1, noNumberSlice: 1, noNumberOther: 1 });
+  assert.equal(f.history.length, 1, 'the same search in one period is one line');
+  assert.deepEqual([f.history[0].runs, f.history[0].found, f.history[0].marked], [2, 5, 4]);
+  assert.equal(typeof f.history[0].input, 'string');
+  assert.match(f.paid.price['exa-search'], /¢$/);
+  const all = runJobs(h, ['search', 'jobs', '--search', 's1']).json;
+  assert.deepEqual([all.total, all.marked, all.lines.length], [5, 4, 5]);
+  assert.match(all.lines[0], / \| https:\/\/example-jobs\.test\/\d$/, 'the key is the last field of a line');
+  const part = runJobs(h, ['search', 'jobs', '--search', 's1', '--unmarked']).json;
+  assert.deepEqual([part.listed, part.lines.length], [1, 1]);
+  const page = runJobs(h, ['search', 'jobs', '--search', 's1', '--offset', '1', '--limit', '2']).json;
+  assert.equal(page.lines.length, 2);
+  assert.equal(runJobs(h, ['search', 'jobs', '--search', 's9']).code, 2);
+  assert.equal(runJobs(h, ['search', 'jobs']).code, 2);
+});
+
+test('the report names the jobs that wait for the check and the paid searches of the period with their cost', () => {
+  reset([job({ key: 'https://example-jobs.test/1', finder: { fit: 90, why: 'x', at: 'x' }, foundBy: 's1' })]);
+  store.updateState((s) => { s.search.history.push({ id: 's1', kind: 'paid', input: { tool: 'exa-search', query: 'a' }, tool: 'exa-search', at: new Date(NOW).toISOString(), found: 1, new: 1, paid: true, status: 'ok' }); });
+  const text = report.renderReport(store.loadState(), empty, { now: NOW, profile, short: true });
+  assert.match(text, /1 job waits for the check \(1 with a finder's number of 80 or more\)/);
+  assert.match(text, /1 paid search in this period, about 0\.4¢/);
+});
+
+// ---- B4: a sweep of named companies reads those boards only --------------------------------------------------------------------
+test('a sweep with only: the boards of the named companies, no index read, no other board', async () => {
+  reset();
+  const gh = fixture('greenhouse-figma.json');
+  const f = fakeFetch({ 'https://boards-api.greenhouse.io/v1/boards/figma/jobs': gh });
+  const words = { title: ['account executive'], place: [], remote: false };
+  const part = [];
+  const p = await bs.runBoxSweep({ state: store.loadState(), profile, overlay: empty, words, fetch: f, only: [{ ats: 'greenhouse', token: 'figma', region: 'us', name: 'Figma', from: 'model' }], onBatch: (x) => { part.push(x); } });
+  assert.equal(p.boardsAsked, 1);
+  assert.equal(p.boardsRead, 1);
+  assert.ok(p.jobs.length > 0);
+  assert.ok(f.calls.every((u) => u.includes('/boards/figma/')), `only the named board was read: ${f.calls.join(' ')}`);
+});
+
+// ---- A4, A5, A7, A11: the paid searches --------------------------------------------------------------------------------------
+test('a paid 404 holds the rest of that kind as not run, with nothing paid, and spentThisPeriod counts only what was sent', async () => {
+  reset();
+  const no404 = { status: 'failed', reason: 'the seller answered 404 on a search', cost: ['provider price 0.004 USD'] };
+  const f = fake({ answers: [spec('00000000-0000-4000-8000-0000000000d1', 'api.exa.ai'), no404] });
+  const res = await paid.runPaid({ entries: E([entry('exa-search', 'a'), entry('exa-search', 'b'), entry('exa-search', 'c')]), profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.deepEqual(res.map((r) => r.status), ['held', 'not_run', 'not_run']);
+  assert.equal(f.calls().filter((c) => c.id).length, 1, 'one run was sent');
+  const h = store.loadState().search.history;
+  assert.deepEqual(h.map((e) => e.paid), [true, false, false]);
+  assert.equal(ss.searchFacts(store.loadState(), profile, empty, NOW).paid.spentThisPeriod.searches, 1);
+});
+
+test('a held paid search stays in the report after a good run of another search of the same kind, and a good run of the same search clears it', async () => {
+  reset();
+  const bad = { status: 'failed', reason: 'upstream answered http 502', cost: ['provider price 0.003 USD'] };
+  const q1 = [entry('openwebninja-jsearch', 'backend engineer jobs in toronto')];
+  const f1 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000e1'), bad] });
+  await paid.runPaid({ entries: E(q1), profile, fetch: fakeFetch({}), client: client(f1), now: NOW });
+  const f2 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000e2'), jsearchRun()] });
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'backend engineer jobs in ottawa')]), profile, fetch: fakeFetch({}), client: client(f2), now: NOW });
+  assert.equal(store.loadState().held.filter((h) => h.search === 's1').length, 1, 'another search does not clear it');
+  const f3 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000e3'), jsearchRun()] });
+  await paid.runPaid({ entries: E(q1), profile, fetch: fakeFetch({}), client: client(f3), now: NOW + 1000 });
+  assert.equal(store.loadState().held.filter((h) => h.search === 's1').length, 0, 'the same search, run well, clears it');
+});
+
+test('a repeated paid search reads only what is new: its look-back starts at its last good run, one day at least; a given days is kept', async () => {
+  reset();
+  const f1 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000f1'), jsearchRun()] });
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'backend engineer jobs in toronto')]), profile, fetch: fakeFetch({}), client: client(f1), now: NOW - 3 * DAY });
+  assert.equal(store.loadState().search.history[0].input.days, 30, 'the first run looks back a month');
+  const f2 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000f2'), jsearchRun()] });
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'Backend Engineer jobs in Toronto')]), profile, fetch: fakeFetch({}), client: client(f2), now: NOW });
+  assert.equal(store.loadState().search.history[1].input.days, 3);
+  assert.equal(f2.calls().filter((c) => c.id)[0].input.date_posted, '3days');
+  const f3 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000000f3'), jsearchRun()] });
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'backend engineer jobs in toronto', { days: 20 })]), profile, fetch: fakeFetch({}), client: client(f3), now: NOW + 1000 });
+  assert.equal(store.loadState().search.history[2].input.days, 20);
+});
+
+test('after a needs_approval the rest of the file is not sent; a 429 after a payment is not sent again', async () => {
+  reset();
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000101'), { status: 'needs_approval', reason: 'the limit of the person is reached' }] });
+  const res = await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'a jobs'), entry('openwebninja-jsearch', 'b jobs'), entry('exa-search', 'c')]), profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.deepEqual(res.map((r) => r.status), ['needs_approval', 'not_run', 'not_run']);
+  assert.equal(f.calls().length, 2, 'one spec and one run, nothing more');
+  reset();
+  const paid429 = { status: 'failed', reason: 'the provider answered 429: too many requests; the signed payment already left the wallet', settlement: 'unknown' };
+  const g = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000102'), paid429, jsearchSpec('00000000-0000-4000-8000-000000000103'), jsearchRun()] });
+  const [r] = await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'a jobs')]), profile, fetch: fakeFetch({}), client: client(g), now: NOW });
+  assert.equal(r.status, 'held');
+  assert.equal(g.calls().filter((c) => c.id).length, 1, 'no second payment');
+});
+
+test('the router lock is released before the ingest: the payments are done when the ingest starts', async () => {
+  reset();
+  const lockFile = path.join(home, 'order.lock');
+  fs.rmSync(lockFile, { force: true });
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000111'), jsearchRun()] });
+  let lockedDuringFetch = null;
+  const spyFetch = async (u) => { if (lockedDuringFetch === null) lockedDuringFetch = fs.existsSync(lockFile); return { ok: false, status: 404, url: u, text: async () => '', json: async () => ({}) }; };
+  await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'a jobs')]), profile, fetch: spyFetch, client: client(f), now: NOW, lock: { lockFile, timeoutMs: 500, pollMs: 10, staleMs: 600000 } });
+  assert.equal(lockedDuringFetch === true, false, 'no lock file while the ingest reads boards');
+});
+
+test('a state write that fails after a payment keeps the paid answer beside the state, and the next run ingests it without paying again', async () => {
+  reset();
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-000000000121'), jsearchRun()] });
+  const side = path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'paid-kept.json');
+  fs.rmSync(side, { force: true });
+  const failing = () => { throw new Error('state lock timeout'); };
+  const res = await paid.runPaid({ entries: E([entry('openwebninja-jsearch', 'a jobs')]), profile, fetch: fakeFetch({}), client: client(f), now: NOW, update: failing });
+  assert.equal(res[0].status, 'ok', 'the run itself went on');
+  // the answer was kept in the side file before the ingest, and the ingest took the jobs: remove them to show the recovery path
+  assert.equal(fs.existsSync(side), true, 'the mark is beside the state');
+  store.updateState((s) => { s.jobs = {}; });
+  const g = fake({ answers: [] });
+  const done = await paid.recoverPaid({ profile, fetch: fakeFetch({}), now: NOW });
+  assert.deepEqual(done.map((d) => d.status), ['recovered']);
+  assert.ok(Object.keys(store.loadState().jobs).length > 0, 'the kept answer became jobs');
+  assert.equal(fs.existsSync(side), false);
+  assert.equal(g.calls().length, 0);
+});
+
+// ---- A6, A8, B5, B6: the hand-in -----------------------------------------------------------------------------------------------
+test('the expanded links of an X post are kept on the post', async () => {
+  reset();
+  const out = await ing.ingest({ obj: { need: 'web_search', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, results: [{ url: 'https://x.com/acme/status/1', title: '', snippet: 'We are hiring, apply: https://t.co/abc', author: 'acme', links: ['https://jobs.lever.co/acme/abc-1'] }] }, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  assert.equal(out.posts, 1);
+  assert.deepEqual(store.loadState().posts[0].links, ['https://jobs.lever.co/acme/abc-1']);
+});
+
+test('a refused hand-in names each fault; post_review and a missing query are accepted; remote null is false; a refused slice leaves no history entry', async () => {
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const bad = path.join(h, 'bad.json');
+  fs.writeFileSync(bad, JSON.stringify(doc([posting(1, { title: '', remote: 'x' }), posting(2, { city: 5 })])));
+  const r = runJobs(h, ['ingest', bad, '--slice', 'x'], { offline: true });
+  const text = JSON.stringify(r.json);
+  assert.match(text, /posting 0: title and employer are required/);
+  assert.match(text, /posting 0: remote must be true or false/);
+  assert.match(text, /posting 1: city must be a string/, 'the second posting is named too');
+  assert.equal(runJobs(h, ['search', 'facts']).json.history.length, 0, 'a refused slice adds no entry');
+  const ok = path.join(h, 'ok.json');
+  fs.writeFileSync(ok, JSON.stringify({ need: 'job_postings', status: 'fulfilled', postings: [posting(3, { remote: null })] }));
+  const r2 = runJobs(h, ['ingest', ok, '--slice', 'null remote and no query'], { offline: true });
+  assert.equal(r2.code, 0, r2.stdout);
+  assert.equal(r2.json.added, 1);
+  const other = path.join(h, 'other.json');
+  fs.writeFileSync(other, JSON.stringify({ need: 'careers_page', jobKey: 'k', careersUrl: 'https://x.test', status: 'fulfilled', boardLinks: [], otherLinks: [], listings: [], signIn: false }));
+  const r3 = runJobs(h, ['ingest', other, '--slice', 'x'], { offline: true });
+  assert.equal(r3.code, 2);
+  assert.match(r3.json.error, /--slice goes with a hand-in of postings/);
+});
+
+test('a posting that is not added gets its reason in the output', async () => {
+  reset();
+  const out = await ing.ingest({ obj: doc([posting(4, { applyLinks: [{ url: 'https://boards.greenhouse.io/acme/jobs/999', publisher: 'greenhouse' }], sourceUrl: 'https://boards.greenhouse.io/acme/jobs/999' })]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/v1/boards/acme/jobs': fixture('greenhouse-figma.json') }), now: NOW });
+  assert.equal(out.added, 0);
+  assert.equal(out.refused.length, 1);
+  assert.match(out.refused[0].why, /not on its board greenhouse:acme any more/);
+});
+
+test('a job from a post keeps the search id of its post', async () => {
+  reset();
+  const url = 'hn:900';
+  store.updateState((s) => { s.posts = [{ url, source: 'hn', status: 'new', text: 'Acme is hiring a backend engineer in Toronto', author: 'a', postedAt: null, foundBy: 's7' }]; });
+  await ing.ingest({ obj: { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, batch: [url], outcomes: [{ url, outcome: 'job' }], postings: [posting(5, { sourceUrl: url, applyLinks: [{ url: 'https://example-jobs.test/5', publisher: '' }] })] }, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  const j = Object.values(store.loadState().jobs).find((x) => x.company === 'Co 5');
+  assert.equal(j.foundBy, 's7');
+});
+
+test('J review show takes the keys as arguments, a JSON list or a file, and leaves minPay out when there is none', () => {
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const a = job({ key: 'https://example-jobs.test/a' });
+  st.jobs[a.key] = a;
+  fs.writeFileSync(file, JSON.stringify(st));
+  const kf = path.join(h, 'keys.json');
+  fs.writeFileSync(kf, JSON.stringify([a.key]));
+  for (const args of [[a.key], [JSON.stringify([a.key])], ['--file', kf]]) {
+    const r = runJobs(h, ['review', 'show', ...args]);
+    assert.equal(r.code, 0, r.stdout);
+    assert.equal(r.json.jobs[0].key, a.key);
+    assert.equal('minPay' in r.json.person, false);
+  }
+  const text = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
+  assert.match(text, /`J ops <file>`|J ops/);
+  assert.match(text, /A warning never changes the mark/);
+});
+
+test('a Hacker News run of a slice does not replace the words or the cursor of the watcher\'s later reads', async () => {
+  reset();
+  const hn = await import(`${S}hn.mjs`);
+  store.updateState((s) => { s.hn = { ...s.hn, words: ['go'], wordsFrom: 'caller', roleKey: hn.roleKeyOf(profile), lastRead: 123, thread: '100' }; });
+  const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  const f = async (url) => (url.includes('query=%22who%20is%20hiring%22') ? ok({ hits: [{ objectID: '100', title: 'Ask HN: Who is hiring? (December 2026)', created_at_i: 1795000000 }] }) : url.includes('jobstories') ? ok([]) : ok({ hits: [] }));
+  await hn.runHn({ fetch: f, profile, state: store.loadState(), now: NOW, words: ['contract designer'], foundBy: 's4' });
+  const st = store.loadState().hn;
+  assert.deepEqual([st.words, st.wordsFrom, st.lastRead], [['go'], 'caller', 123]);
+});

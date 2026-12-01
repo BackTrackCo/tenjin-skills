@@ -103,26 +103,31 @@ export function validateIngest(o) {
     if (missing.length) return `no outcome for ${missing.length} post${missing.length > 1 ? 's' : ''} (${missing[0]}${missing.length > 1 ? ', ...' : ''}); the posts stay in the queue`;
     if (o.leads !== undefined && !Array.isArray(o.leads)) return 'leads must be a list';
   }
-  for (const [i, p] of list.entries()) {
+  // each fault of the file is named in one answer
+  const bad = [];
+  for (const [i, p] of list.entries()) { const why = (() => {
     const at = `${POSTING_NEEDS.includes(o.need) ? 'posting' : 'post'} ${i}`;
     if (POSTING_NEEDS.includes(o.need)) {
-      if (p.employerWebsite !== undefined && p.employerWebsite !== null && typeof p.employerWebsite !== 'string') return `${at}: employerWebsite must be text`;
-      if (!isStr(p.title) || !isStr(p.employer)) return `${at}: title and employer are required`;
-      for (const k of ['city', 'region', 'country', 'employmentType']) if (typeof p[k] !== 'string') return `${at}: ${k} must be a string`;
-      if (typeof p.remote !== 'boolean') return `${at}: remote must be true or false`;
-      if (!(p.postedAt === null || isStr(p.postedAt)) || (p.postedAt && Number.isNaN(Date.parse(p.postedAt)))) return `${at}: postedAt must be a date or null`;
+      const f = []; // each missing or wrong field of the posting is named in one answer
+      if (p.employerWebsite !== undefined && p.employerWebsite !== null && typeof p.employerWebsite !== 'string') f.push(`${at}: employerWebsite must be text`);
+      if (!isStr(p.title) || !isStr(p.employer)) f.push(`${at}: title and employer are required`);
+      for (const k of ['city', 'region', 'country', 'employmentType']) if (typeof p[k] !== 'string') f.push(`${at}: ${k} must be a string`);
+      if (typeof p.remote !== 'boolean') f.push(`${at}: remote must be true or false`);
+      if (!(p.postedAt === null || isStr(p.postedAt)) || (p.postedAt && Number.isNaN(Date.parse(p.postedAt)))) f.push(`${at}: postedAt must be a date or null`);
       const s = p.salary;
-      if (s !== null && !(s && typeof s === 'object' && ['min', 'max'].every((k) => s[k] === null || typeof s[k] === 'number') && typeof s.currency === 'string' && typeof s.period === 'string')) return `${at}: salary must be null or {min, max, currency, period}`;
-      if (Array.isArray(p.applyLinks) && p.applyLinks.some((l) => l && isStr(l.url) && !/^https?:\/\//i.test(l.url))) return `${at}: every apply link must start with http:// or https://`;
-      if (!Array.isArray(p.applyLinks) || p.applyLinks.some((l) => !l || !isStr(l.url) || typeof l.publisher !== 'string')) return `${at}: applyLinks must be a list of {url, publisher}`;
-      if (typeof p.description !== 'string' || p.description.length > 2000) return `${at}: description must be text of at most 2,000 characters`;
-      if (!isStr(p.sourceUrl)) return `${at}: sourceUrl is required`;
+      if (s !== null && !(s && typeof s === 'object' && ['min', 'max'].every((k) => s[k] === null || typeof s[k] === 'number') && typeof s.currency === 'string' && typeof s.period === 'string')) f.push(`${at}: salary must be null or {min, max, currency, period}`);
+      if (Array.isArray(p.applyLinks) && p.applyLinks.some((l) => l && isStr(l.url) && !/^https?:\/\//i.test(l.url))) f.push(`${at}: every apply link must start with http:// or https://`);
+      if (!Array.isArray(p.applyLinks) || p.applyLinks.some((l) => !l || !isStr(l.url) || typeof l.publisher !== 'string')) f.push(`${at}: applyLinks must be a list of {url, publisher}`);
+      if (typeof p.description !== 'string' || p.description.length > 2000) f.push(`${at}: description must be text of at most 2,000 characters`);
+      if (!isStr(p.sourceUrl)) f.push(`${at}: sourceUrl is required`);
+      if (f.length) return f.join('; ');
     } else {
       if (!isStr(p.url) || typeof p.author !== 'string' || typeof p.text !== 'string' || !(p.postedAt === null || isStr(p.postedAt))) return `${at}: url, author, postedAt and text are required`;
       if (p.links !== undefined && !(Array.isArray(p.links) && p.links.every(isStr))) return `${at}: links must be a list of links`;
     }
-  }
-  return null;
+    return null;
+  })(); if (why) bad.push(why); }
+  return bad.length ? bad.join('; ') : null;
 }
 
 // Raw results from the free web searches: code reads the URLs, drops repeats, keeps board links first, then X posts, then
@@ -158,9 +163,16 @@ const salaryText = (s) => (s ? `${s.min ?? ''}-${s.max ?? ''} ${s.currency}/${s.
 // `foundBy` names the search that found each job (the job record keeps it), `windowDays` is the search's own look-back.
 export async function planIngest({ obj: given, state, profile, overlay, fetch, now = Date.now(), foundBy = null, windowDays = null, noClock = false }) {
   const obj = normalizeWeb(given);
+  if (obj && obj.need === 'post_review') obj.need = 'hn_hiring_posts'; // the name of the step is read as the need of its file
+  // the query of a file is what code knows: a field that the writer left out is filled (the role, no place, not remote, no date)
+  if (obj && typeof obj === 'object' && ['hn_hiring_posts', 'job_postings', 'web_search'].includes(obj.need)) obj.query = { role: ((profile.search || {}).role) || 'jobs', place: '', remote: false, since: null, ...(obj.query && typeof obj.query === 'object' ? obj.query : {}) };
+  // a model may write null for a remote flag that it does not know: that is false (the check reads the place text)
+  if (obj && Array.isArray(obj.postings)) for (const p of obj.postings) if (p && p.remote === null) p.remote = false;
+  // a model may write "" for a date that it does not know: that is null
+  if (obj && Array.isArray(obj.postings)) for (const p of obj.postings) if (p && p.postedAt === '') p.postedAt = null;
   const reason = validateIngest(obj);
   const need = obj && NEEDS.includes(obj.need) ? obj.need : 'unknown';
-  const plan = { need, foundBy, noClock, held: [], jobs: [], unresolved: 0, careers: null, posts: [], dropped: (obj && obj.droppedRaw) || 0, droppedItems: [], closed: 0, cost: obj && obj.cost !== undefined ? String(typeof obj.cost === 'object' ? JSON.stringify(obj.cost) : obj.cost).slice(0, 80) : null };
+  const plan = { need, foundBy, noClock, held: [], jobs: [], unresolved: 0, careers: null, posts: [], dropped: (obj && obj.droppedRaw) || 0, droppedItems: [], refused: [], closed: 0, cost: obj && obj.cost !== undefined ? String(typeof obj.cost === 'object' ? JSON.stringify(obj.cost) : obj.cost).slice(0, 80) : null };
   if (reason) {
     plan.held.push({ reason: 'source_empty', detail: `routed:${need}: ${reason}` });
     return plan;
@@ -205,6 +217,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     if (ruleDrops.length) {
       plan.dropped++;
       plan.droppedItems.push({ title: p.title || '', company: p.employer || '', url: (p.applyLinks && p.applyLinks[0] && p.applyLinks[0].url) || p.sourceUrl || '', reasons: ruleDrops });
+      plan.refused.push({ title: p.title || '', company: p.employer || '', url: p.sourceUrl || '', why: `dropped by the rules: ${ruleDrops.join(', ')}` });
       continue;
     }
     // Step 1: an apply link on Greenhouse, Lever or Ashby is exact. A platform link is never used or opened.
@@ -218,11 +231,13 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
       if (!b.ok) {
         const d = `routed:${need}: board ${t.ats}:${t.token} unavailable (${b.reason})`;
         if (!plan.held.some((h) => h.detail === d)) plan.held.push({ reason: 'source_empty', detail: d });
+        plan.refused.push({ title: p.title || '', company: p.employer || '', url: p.sourceUrl || '', why: `its board ${t.ats}:${t.token} was not readable (${b.reason})` });
         continue;
       }
       boardJob = b.jobs.find((j) => j.sourceId === String(t.jobId));
       if (!boardJob) {
         plan.closed++; // absent from the board list means closed
+        plan.refused.push({ title: p.title || '', company: p.employer || '', url: p.sourceUrl || '', why: `the job is not on its board ${t.ats}:${t.token} any more (closed)` });
         continue;
       }
       ep = { url: t.url, system: t.ats, token: t.token, jobId: String(t.jobId), source: 'apply_link', confidence: 'exact', checkedAt: new Date(now).toISOString() };
@@ -266,9 +281,12 @@ function planPosts({ obj, state, plan }) {
   const leads = new Map((obj.leads || []).map((l) => [l.url, l]));
   plan.outcomes = [];
   plan.leads = [];
-  for (const o of obj.outcomes) {
-    if (!posts.has(o.url)) return `outcome for a post that is not in the queue: ${o.url}`;
-    if (o.outcome === 'job' && !(obj.postings || []).some((p) => p.sourceUrl === o.url)) return `post ${o.url} is marked job but has no posting with that sourceUrl`;
+  const bad = [];
+  for (const o of obj.outcomes) { const why = (() => {
+    const first = [];
+    if (!posts.has(o.url)) first.push(`outcome for a post that is not in the queue: ${o.url}`);
+    if (o.outcome === 'job' && !(obj.postings || []).some((p) => p.sourceUrl === o.url)) first.push(`post ${o.url} is marked job but has no posting with that sourceUrl: the sourceUrl of a job is the link of its post`);
+    if (first.length) return first.join('; ');
     if (o.outcome === 'lead') {
       const post = posts.get(o.url);
       // The handle and the email are read by code from the post's own record and text; the model's record is optional.
@@ -294,8 +312,9 @@ function planPosts({ obj, state, plan }) {
       plan.leads.push({ url: o.url, key: leadKey(o.url), source: isX ? 'x' : 'hn', channel, author: post.author || '', handle: isX ? String(post.author).replace(/^@/, '') : handle, email: l.email || null, emailFromPost: Boolean(l.email) && emailsIn(text).includes(l.email), employer: o.employer || l.employer || '', role: o.role || l.role || '', place: o.place || l.place || '', excerpt: text.slice(0, 280), status: 'new', foundAt: new Date().toISOString(), intro: null, joinedJob: null });
     }
     plan.outcomes.push({ url: o.url, outcome: o.outcome, reason: o.reason || null });
-  }
-  return null;
+    return null;
+  })(); if (why) bad.push(why); }
+  return bad.length ? bad.join('; ') : null;
 }
 
 // A post that left the queue is remembered by its text: it comes back only when its text changes.
@@ -341,7 +360,7 @@ async function webPostings(results, getBoard, state, foundBy = null) {
     if (isOwnServices(full)) { out.ownServices++; return; } // a person who offers their own services: no job offer
     if (known.has(r.url) || postSeen(state, { url: r.url, text })) return;
     known.add(r.url);
-    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(full.length > text.length ? { body: full.slice(0, 6000) } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });
+    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(full.length > text.length ? { body: full.slice(0, 6000) } : {}), ...(Array.isArray(r.links) && r.links.length ? { links: r.links } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });
   };
   for (const r of results) {
     const k = resultKind(r.url);
@@ -531,7 +550,7 @@ export function persistIngest(plan, now = Date.now()) {
     }
     state.held = [...state.held.filter((h) => !String(h.detail).startsWith(`routed:${plan.need}`)), ...plan.held];
     state.routed = { ...(state.routed || {}), skipReason: null, lastSearchAt: plan.noClock || plan.need === 'people_search' ? (state.routed || {}).lastSearchAt || null : at, lastCost: plan.cost || (state.routed || {}).lastCost || null };
-    return { added: added.length, keys: added, contacts: plan.people ? plan.people.contacts.length : undefined, applyYourself: plan.unresolved, careers: plan.careers ? (plan.careers.result.reason || 'resolved') : undefined, posts: plan.posts.length, closedOnBoard: plan.closed, dropped: plan.dropped, held: plan.held.map((h) => h.detail) };
+    return { added: added.length, keys: added, contacts: plan.people ? plan.people.contacts.length : undefined, applyYourself: plan.unresolved, careers: plan.careers ? (plan.careers.result.reason || 'resolved') : undefined, posts: plan.posts.length, closedOnBoard: plan.closed, dropped: plan.dropped, ...((plan.refused || []).length ? { refused: plan.refused.slice(0, 50) } : {}), held: plan.held.map((h) => h.detail) };
   });
 }
 

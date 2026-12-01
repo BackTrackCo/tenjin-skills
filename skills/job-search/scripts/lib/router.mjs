@@ -275,12 +275,12 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
     env = await client.request({ id: offer, input }, client.timeouts.run);
   } catch (e) {
     // A timed-out run is never sent again in this round: the payment may have settled. A provider's 429 is the one exception.
-    if (need.tool && !need.retried && is429(e.message)) return again(client, need, save);
+    if (need.tool && !need.retried && is429(e.message) && !/settle|signed payment|payment (already )?left/i.test(e.message)) return again(client, need, save);
     return { ...H(need, e.code || 'failed', e.message), unpaid: is429(e.message) };
   }
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
-  if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`)) return again(client, need, save);
+  if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`) && !paymentSent(env)) return again(client, need, save);
   // A search that matched nothing is a run that found nothing, not a fault. Only for the search tools of graph.json (`rows.tools`): an answer
   // of "unverified" whose list is present and empty (X), and the one answer that the live test saw for LinkedIn posts: provider status 404,
   // the code provider_rejected_request and the "not found" text (a 404 with no charge). Any other answer is a fault.
@@ -404,7 +404,8 @@ export const isPaid404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' |
 
 // A whole round: serialized across sibling processes on the shared wallet channel, one process, needs one at a time, then shutdown.
 // Once a paid search kind answers 404, later needs of that same kind in the same round are held without paying again.
-export async function runRound(needs, { client = new RouterClient(), save, onResult = null, lock } = {}) {
+// `stopAfter(result)` true: the needs after it are not sent (they come back as not sent, with nothing paid).
+export async function runRound(needs, { client = new RouterClient(), save, onResult = null, lock, stopAfter = null } = {}) {
   if (!needs.length) return [];
   try {
     return await withRouterLock(async () => {
@@ -422,13 +423,21 @@ export async function runRound(needs, { client = new RouterClient(), save, onRes
         for (const need of needs) {
           let r;
           if (SEARCH_KINDS.has(need.kind) && paid404Kinds.has(need.kind)) {
-            r = held(need, 'paid_404', `${need.kind} already answered 404 in this round; held without paying again`);
+            r = { ...held(need, 'paid_404', `${need.kind} already answered 404 in this round; not sent`), unpaid: true, prePay: true };
           } else {
             r = await runNeed(client, need, { save });
             if (SEARCH_KINDS.has(need.kind) && isPaid404(r)) paid404Kinds.add(need.kind);
           }
           out.push(r);
           if (onResult) await onResult(need, r); // the caller keeps a paid result at once, before the next need is started
+          if (stopAfter && stopAfter(r)) {
+            for (const rest of needs.slice(out.length)) {
+              const u = { ...held(rest, 'not_sent', 'an earlier search of this file needs the person\'s approval; not sent'), unpaid: true, prePay: true };
+              out.push(u);
+              if (onResult) await onResult(rest, u);
+            }
+            break;
+          }
         }
       } finally {
         await client.close();

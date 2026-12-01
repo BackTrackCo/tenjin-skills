@@ -216,7 +216,7 @@ test('R3 #3: J tenjin omits J events route, and J events route refuses without s
     assert.equal(tj.code, 0, tj.stdout);
     assert.equal(tj.json.status, 'ready');
     assert.doesNotMatch(tj.json.next, /events route/);
-    assert.match(tj.json.next, /J route, J contacts route/);
+    assert.match(tj.json.next, /J search facts.*J contacts route/);
 
     // Events off/unset: exit 4, zero MCP calls.
     const off = J('events', 'route');

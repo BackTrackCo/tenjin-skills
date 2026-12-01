@@ -346,12 +346,14 @@ async function readOneBoard(b, { w, eff, overlay, fetch, now, countries = new Ma
 
 // `onBatch(part)` is called after each STORE_BATCH boards with {at, jobs, entries, ...}: the caller stores it, so a stopped command
 // keeps what it already read. The return value has the sums, and only the boards that have a match in `counts`.
-export async function runBoxSweep({ state, profile, overlay, words, fetch, now = Date.now(), readIndex = readJobIndex, zstd = hasZstd(), onBatch = null, batchSize = STORE_BATCH, limit = sweepLimit(), pastLimit = false, onSelected = null, skipReadSince = null }) {
+export async function runBoxSweep({ state, profile, overlay, words, fetch, now = Date.now(), readIndex = readJobIndex, zstd = hasZstd(), onBatch = null, batchSize = STORE_BATCH, limit = sweepLimit(), pastLimit = false, onSelected = null, skipReadSince = null, only = null }) {
   const w = parseWords(words);
-  const [{ lists, notes: listNotes }, idx] = await Promise.all([loadLists({ fetch, now }), loadIndexes({ fetch, now, read: readIndex, zstd })]);
-  const sel = selectBoards(idx.rows, lists, w);
+  // `only` is a list of boards (the boards of named companies): the sweep reads those boards and no others, with no index read.
+  const [{ lists, notes: listNotes }, idx] = only ? [{ lists: {}, notes: [] }, { rows: {}, notes: [], bytes: 0 }] : await Promise.all([loadLists({ fetch, now }), loadIndexes({ fetch, now, read: readIndex, zstd })]);
+  const sel = only ? { boards: new Map(), matched: 0, unmapped: 0, countries: new Map() } : selectBoards(idx.rows, lists, w);
   const boards = new Map(sel.boards);
-  for (const b of boardsOf(state)) if ((b.from === 'model' || b.from === 'found') && b.token && SLUG.test(b.token)) boards.set(boardId(b), { ...b, region: apiRegion(b.ats, b.region) });
+  if (only) for (const b of only) boards.set(boardId(b), { ...b, region: apiRegion(b.ats, b.region) });
+  else for (const b of boardsOf(state)) if ((b.from === 'model' || b.from === 'found') && b.token && SLUG.test(b.token)) boards.set(boardId(b), { ...b, region: apiRegion(b.ats, b.region) });
   const eff = effectiveProfile(profile, overlay);
   eff.windowDays = catchUpDays(state, now, profile.windowDays || 14);
   const at = new Date(now).toISOString();

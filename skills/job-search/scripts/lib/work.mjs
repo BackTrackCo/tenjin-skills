@@ -10,7 +10,7 @@ import { employerName } from './employer.mjs';
 import { noteOf } from './prefs.mjs';
 import { resolveWatchList } from './sweep.mjs';
 import { sha } from './dedupe.mjs';
-import { needOf, searchOf } from './searchstate.mjs';
+import { checkRank, lastRoundAt, needOf } from './searchstate.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
 import { postFacts } from './postinfo.mjs';
@@ -33,9 +33,9 @@ const GATES = {
   email_due: 'Intro emails to addresses the poster published. Attended: `J email batch`, `J ask email`, `J email approve <ids> --skip-rest`. Then `J email next` (add --unattended under the email consent) and send only what it hands out; `J email sent <id>` after each.',
   fill_ready: 'Filled and waiting. Do not submit. The person checks the open tab, presses submit and says so; then `J submitted <key>`.',
   employer_page: 'Passed review, no employer posting yet (or a re-verify: the item says so). Haiku: find and read the employer\'s own careers page; write {need:"careers_page", jobKey, careersUrl, status:"fulfilled", boardLinks, otherLinks, listings:[{title, url, city, remote}], signIn}; `J ingest <file>`. Code fetches nothing from the page.',
-  search_due: 'Run the free web searches (references/search.md, section 1): `J search plan`, one ingest file, `J ingest`. No funded Tenjin is here to run paid searches.',
-  search_plan: 'You plan this round (references/search.md): read `J search facts`, split the search into slices by the round\'s need and by what the last wave found, and start Agent `model: "haiku"` subagents in waves, one slice each. Each uses only `J` commands. Then check the new jobs in the order of the finder\'s number.',
-  post_review: 'A batch of up to 100 hiring posts (X, LinkedIn, Hacker News, or a page a paid search found), one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A post or page where a person or an agency offers their own services, and a list page with no single offer, is no_fit. A file with a post that has no outcome is refused.',
+  search_due: 'Run the free web searches (references/search.md, section 3): `J search plan`, one ingest file, `J ingest`. No funded Tenjin is here to run paid searches.',
+  search_plan: 'You plan this round (references/search.md): read `J search facts`; check first the jobs that already wait with a finder\'s number of 80 or more (`J work --check <n>`), then plan new searches for the need that is left: split the search into slices by the round\'s need and by what the last wave found, and start Agent `model: "haiku"` subagents in waves, one slice each. Each uses only `J` commands. When the waves are done, run `J search round --done`.',
+  post_review: 'A batch of up to 100 hiring posts (X, LinkedIn, Hacker News, or a page a paid search found), one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A post or page where a person or an agency offers their own services, and a list page with no single offer, is no_fit. In a posting, remote is true or false (null is read as false). A file with a post that has no outcome is refused.',
   new_job: 'Review: `J review show <keys>` prints each job\'s text, place, pay, open state and warnings, the person\'s facts and their note. Mark each job fit, possible (one real doubt, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
   review_due: 'Review again: the posting changed, or the job was ranked before marks existed (it has a score and no mark). Same steps as new_job. A job that is already reviewed or further gets only a rank op, never a transition. If it does not fit now, mark it possible and name the reason in line: the person decides.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
@@ -293,7 +293,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       // With Tenjin you plan the round (`J search facts`). It is due when the person's number (or the recommended size) is not met by the
       // fit jobs that wait, and no search ran yet in this period of the search frequency.
       const need = needOf(state, profile, overlay, now);
-      const last = searchOf(state).history.reduce((m, h) => Math.max(m, Date.parse(h.at)), 0) || null;
+      const last = lastRoundAt(state);
       if (profile.search && profile.search.role && !opts.unattendedOpen && need.need > 0 && searchIsDue({ lastAt: last, now, frequency: frequencyOf(profile), hour: profile.sweepHour ?? graph().sweep.defaultHour })) {
         items.push({ ...base, title: 'Plan the search round', gate: GATES.search_plan, need: need.need, sizeFrom: need.sizeFrom, rv: `s:${last || 'new'}:${need.need}` });
       }
@@ -378,15 +378,20 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     if (!cj || (state.contacts[key] || []).length || itemStillLeft(state, `contacts:${key}`, profile, now)) continue;
     items.push({ key, leaveKey: `contacts:${key}`, reason: 'contacts_requested', title: cj.title, company: cj.company, gate: GATES.contacts_requested });
   }
-  // The check reads the new jobs in the order of the finder's number (a job with no number first: a watched board or a source that gives
-  // none), and stops when the fit jobs meet the round's need. A job with a number that is not handed out waits as it is, still new.
+  // The check reads the new jobs in the order of the finder's number. A job with no number from a source that gives none (a watched
+  // board, a link from the person, the watcher's own reads, the post review) comes first, and is always handed out. The jobs from the
+  // search of a slice are handed out from the top of the order, and only as many as a count: the parent's (`J work --check <n>`), or the
+  // need of the round. The rest stay new and are counted in `checkWaits`. Code counts, the parent decides how many.
   { const at = items.map((i, k) => (i.reason === 'new_job' ? k : -1)).filter((k) => k >= 0);
     if (at.length) {
       const need = needOf(state, profile, overlay, now);
-      const finder = (i) => (state.jobs[i.key].finder || {}).fit;
-      const sorted = at.map((k) => items[k]).sort((a, b) => (finder(b) ?? Infinity) - (finder(a) ?? Infinity));
-      const keep = sorted.filter((i) => finder(i) === undefined || need.need > 0);
-      withheldNew = sorted.length - keep.length;
+      const count = Number.isInteger(opts.check) && opts.check >= 0 ? opts.check : need.need;
+      const rank = (i) => checkRank(state.jobs[i.key]);
+      const sorted = at.map((k) => items[k]).sort((a, b) => rank(b) - rank(a));
+      const free = sorted.filter((i) => rank(i) === Infinity);
+      const ranked = sorted.filter((i) => rank(i) !== Infinity);
+      const keep = [...free, ...ranked.slice(0, count)];
+      withheldNew = ranked.length - Math.min(count, ranked.length);
       const rest = items.filter((i) => i.reason !== 'new_job');
       items.splice(0, items.length, ...rest.slice(0, at[0]), ...keep, ...rest.slice(at[0]));
     } }
@@ -524,12 +529,12 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
 }
 
 // The work-list command. With commit, the notify line is marked as sent (at most once).
-export function workList({ now = Date.now(), commit = false, unattended = false } = {}) {
+export function workList({ now = Date.now(), commit = false, unattended = false, check = null } = {}) {
   const staleBatchClosed = cleanupStale(now);
   const overlay = loadOverlay();
   let res;
   const compute = (state) => {
-    const wl = buildWorkList(state, overlay, now, readJson(path.join(stateDir(), 'profile.json'), {}), { unattendedOpen: unattendedBatchOpen(), unattended });
+    const wl = buildWorkList(state, overlay, now, readJson(path.join(stateDir(), 'profile.json'), {}), { unattendedOpen: unattendedBatchOpen(), unattended, check });
     const n = notifyLine(state, overlay, now, { unattended });
     wl.notify = n.line;
     wl.notifyQuiet = Boolean(n.quiet);

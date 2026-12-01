@@ -37,7 +37,7 @@ On wake or user request, run `J work --commit` (add `--unattended` on wake), han
 
 | Reason | Action | Reference |
 | --- | --- | --- |
-| `search_due`, `need_due` | With Tenjin ready you plan the round from `J search facts`. Start Agent `model: "haiku"` subagents in waves, one slice each. Each uses only `J` commands. Without Tenjin or for `need_due`: `J search plan`. | `references/search.md` |
+| `search_due`, `need_due` | With Tenjin ready you plan the round from `J search facts`. Start Agent `model: "haiku"` subagents in waves, one slice each. Each uses only `J` commands. End: `J search round --done`. Free: `J search plan`. | `references/search.md` |
 | `post_review` | Up to 100 hiring posts, Agent `model: "haiku"`, one ingest file; `J leads mark <url> done\|not_interested`. Never leave a post batch. | `references/search.md` |
 | `employer_page` (or `reverify: true`) | Agent `model: "haiku"` reads employer's careers page and ingests listings. | `references/search.md` |
 | `new_job`, `review_due` | Agent `model: "haiku"` runs `J review show <keys>` and marks each job fit, possible or no, from its text and the note. | `references/review.md` |
