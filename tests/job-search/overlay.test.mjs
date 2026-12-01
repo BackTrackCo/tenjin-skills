@@ -65,7 +65,7 @@ test('the only rule that drops a job is a company the person named: whole words 
   assert.deepEqual(drops('Acmetron'), [], 'a name that only contains the value is another company');
   assert.deepEqual(drops('Pacme Labs'), []);
   // Meta, Meta Platforms and Metabase: the screen and apply give the same answer
-  const meta = { rules: [{ id: '2', effect: 'exclude_company', value: 'Meta' }] };
+  const meta = { rules: [{ id: '2', effect: 'exclude_company', value: 'Meta' }], lessons: [] };
   const rules = { unattended: { roles: ['engineer'], places: ['Berlin'], minScore: 50, hosts: ['*'] } };
   for (const [company, excluded] of [['Meta', true], ['Meta Platforms', true], ['Metabase', false]]) {
     const job = mkJob({ company, fit: 95, placeFit: 'yes', placeFitFor: ['Berlin'] });
