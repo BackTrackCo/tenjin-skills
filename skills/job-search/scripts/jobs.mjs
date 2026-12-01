@@ -5,11 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib/paths.mjs';
-import { applyOp, applyOps, bump, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
+import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, loadOverlay, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
+import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -55,7 +55,25 @@ function loopStatus(st, missing = [], now = Date.now()) {
 
 // The sheets waiting for the person's yes, best fit first: the report lists them one line each.
 export function readySheets(st) {
-  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !st.approvals[j.key]).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1)).map((j) => ({ key: j.key, company: j.company, title: j.title, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
+  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !st.approvals[j.key]).sort(byMarkThenScore).map((j) => ({ key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
+}
+// One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
+const REVIEW_MAX = 20;
+const RESUME_EXCERPT = 1500;
+export function reviewView(j) {
+  return {
+    key: j.key,
+    title: j.title,
+    company: j.company,
+    place: [j.city, j.region, j.country].filter(Boolean).join(', ') || null,
+    remote: j.remote === true,
+    pay: j.salary || null,
+    posted: j.posted || null,
+    open: j.status === 'closed' ? 'no' : j.openConfirmed === true ? 'yes' : 'unknown',
+    warnings: j.warnings || [],
+    text: j.desc || '',
+    url: j.url,
+  };
 }
 const out = (o, code = 0) => {
   // After a start, every J command says when the watcher is not running: it must be started again (SKILL.md).
@@ -223,6 +241,23 @@ const commands = {
     }
     if (sub === 'remove') return out({ removed: removeRule(rest[0]) });
     return out(loadOverlay().rules);
+  },
+  // What the check reads: each job's own text and facts, the person's facts and their note. Nothing is judged in code.
+  async review([sub, ...keys]) {
+    if (sub !== 'show') return out({ error: 'review show <key...>: up to 20 job keys' }, 2);
+    if (!keys.length) return out({ error: 'review show needs at least one job key' }, 2);
+    if (keys.length > REVIEW_MAX) return out({ error: `review show takes at most ${REVIEW_MAX} jobs at a time` }, 2);
+    const st = loadState();
+    const profile = readProfile();
+    const unknown = keys.filter((k) => !st.jobs[k]);
+    if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
+    const s = profile.search || {};
+    const resume = String(profile.resumeText || '').trim();
+    return out({
+      note: loadPrefs().note,
+      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, places: verdictPlaces(profile), minPay: (profile.unattended || {}).minPay ?? null, resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+      jobs: keys.map((k) => reviewView(st.jobs[k])),
+    });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
   async prefs([sub], flags) {
@@ -560,7 +595,7 @@ const commands = {
       if (!rule) addRule({ effect: 'contact_count', value: flags.count === 'default' ? 5 : Number(flags.count), words: String(flags.words || 'contacts for 5 jobs (no answer, the default)') });
       const cur = loadOverlay().rules.filter((r) => r.effect === 'contact_count').pop();
       const n = cur.value === 'all' ? Infinity : Number(cur.value) || 5;
-      keys = Object.values(loadState().jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)).sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1)).slice(0, n).map((j) => j.key);
+      keys = Object.values(loadState().jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)).sort(byMarkThenScore).slice(0, n).map((j) => j.key);
     }
     return out(updateState((s) => {
       s.contactsRequested = [...new Set([...(s.contactsRequested || []), ...keys])];

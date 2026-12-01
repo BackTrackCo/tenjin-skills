@@ -13,7 +13,7 @@ const DS_OFF = { enabled: false };
 const empty = () => ({ rules: [], lessons: [] });
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minPay: 100000, excludeCompanies: ['Evilcorp'], excludeLevels: ['intern', 'junior'], minScore: 70, hosts: ['greenhouse', 'lever'] };
 const profile = () => ({ eeoText: 'Decline every voluntary demographic question (test placeholder).', unattended: { ...U }, referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
-const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 80, placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
+const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 92, mark: 'fit', placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
 const stateWith = (...jobs) => { const s = store.emptyState(); for (const j of jobs) s.jobs[j.key] = j; return s; };
 const run = (state, o = {}) => ap.applyNext({ state, profile: profile(), overlay: empty(), mode: 'attended', now: NOW, batchOpen: true, ...o });
 
@@ -112,8 +112,12 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['pay floor, pay shown', { salary: '60000-80000 EUR' }, 'below_pay_floor'],
     ['pay floor, no pay shown', { salary: null }, null],
     ['excluded company', { company: 'Evilcorp' }, 'company_excluded'],
-    ['score', { fit: 69 }, 'score_below_rule'],
+    ['score below the person\'s own floor', { fit: 69 }, 'score_below_rule'],
     ['no score', { fit: undefined }, 'score_below_rule'],
+    ['a fit job above the floor and under the bar waits for the person', { fit: 89 }, 'score_below_unattended_bar'],
+    ['a fit job at the bar goes', { fit: ap.UNATTENDED_FIT_BAR }, null],
+    ['a possible job never goes, whatever its score', { mark: 'possible', fit: 99 }, 'possible_job'],
+    ['no mark fails closed', { mark: undefined }, 'no_fit_mark'],
     ['a warning review held', { warnings: ['layoffs announced'], holdWarnings: ['layoffs announced'] }, 'warning_blocks_unattended'],
     ['a warning review did not hold', { warnings: ['layoffs announced'] }, null],
     ['a suspected injection', { warnings: ['injection_suspected'] }, 'warning_blocks_unattended'],
@@ -225,4 +229,17 @@ test('a changed posting clears its placeFit verdict so unattended apply fails cl
   assert.equal(s.jobs[j.key].placeFitFor, undefined);
   assert.equal(ap.unattendedRuleFailure(s.jobs[j.key], profile(), empty(), NOW), 'place_not_in_rules');
   assert.match(webPlan({ search: { role: 'Software Engineer', place: 'Berlin', remote: false } }, 0, null, NOW).returns, /"status":"fulfilled"/);
+});
+
+test('the unattended bar is one named constant, 90, and a fit job under it waits for the person\'s yes', () => {
+  assert.equal(ap.UNATTENDED_FIT_BAR, 90);
+  const under = ready({ fit: 85 });
+  const s = stateWith(under);
+  const q = run({ ...s, consent: consented().consent }, { mode: 'unattended' });
+  assert.equal(q.handout, null, 'not handed out with no person');
+  assert.deepEqual(q.queue.map((x) => x.reason), ['score_below_unattended_bar']);
+  // the same job is handed out in an attended batch once the person has said yes
+  const att = stateWith(ready({ fit: 85 }));
+  att.approvals[Object.keys(att.jobs)[0]] = { sheetHash: 'sh1', at: new Date(NOW).toISOString() };
+  assert.ok(run(att).handout, 'attended: the yes decides, not the score');
 });

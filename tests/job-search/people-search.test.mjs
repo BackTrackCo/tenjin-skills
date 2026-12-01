@@ -35,7 +35,7 @@ const client = (f) => new router.RouterClient({ bin: f.bin, timeouts: { ...route
 const spec = (x) => ({ ...x.step1.json, __text: x.step1.text });
 const run = (env, result) => ({ ...env, result: JSON.stringify(result || env.result) });
 const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState()); });
-const job = (n, over = {}) => ({ key: `https://job-boards.greenhouse.io/acme/jobs/${n}`, url: `https://job-boards.greenhouse.io/acme/jobs/${n}`, title: 'Engineer', company: 'Acme Robotics', city: 'New York', status: 'reviewed', hash: `h${n}`, warnings: [], v: 1, ...over });
+const job = (n, over = {}) => ({ key: `https://job-boards.greenhouse.io/acme/jobs/${n}`, url: `https://job-boards.greenhouse.io/acme/jobs/${n}`, title: 'Engineer', company: 'Acme Robotics', city: 'New York', status: 'reviewed', hash: `h${n}`, warnings: [], v: 1, contactTitles: ['Engineering Manager', 'Head of Engineering'], ...over });
 const add = (...jobs) => store.updateState((s) => { for (const j of jobs) s.jobs[j.key] = j; s.contactsRequested = jobs.map((j) => j.key); });
 const ppl = (extra) => ({ ...FX.people.step2.envelope, result: JSON.stringify({ success: true, total: 3, leads: extra }) });
 const lead = (n, c, over = {}) => ({ firstname: `P${n}`, lastname: 'X', headline: 'Eng lead', profileUrl: `https://www.linkedin.com/in/p${n}`, lastJobTitle: 'Engineering Manager', lastCompanyName: c, address: 'New York, NY', ...over });
@@ -242,4 +242,28 @@ test('names match only when their normalized word lists are equal: no containmen
   const res = { success: true, total: 3, leads: [lead(1, 'Meow Wolf'), lead(2, 'Meow'), lead(3, 'Meow Inc.')] };
   assert.deepEqual(read('people_search', res, { jobKey: 'k', names: ['Meow'] }).contacts.map((c) => c.name), ['P2 X', 'P3 X']);
   assert.deepEqual(read('people_search', res, { jobKey: 'k', names: ['Meow Wolf'] }).contacts.map((c) => c.name), ['P1 X']);
+});
+
+test('the people search sends the titles the review gave for this job\'s own team, and a job with none is named, not searched', () => {
+  reset();
+  const designer = job(10, { title: 'Product Designer', contactTitles: ['Head of Design', 'Design Manager'] });
+  const bare = job(11, { contactTitles: undefined });
+  const empty2 = job(12, { contactTitles: [] });
+  add(designer, bare, empty2);
+  const skips = [];
+  const needs = routed.jobNeeds(store.loadState(), {}, empty, { kinds: ['people_search'], skips });
+  assert.deepEqual(needs.map((n) => n.jobKey), [designer.key]);
+  assert.deepEqual(needs[0].fields.titles, ['Head of Design', 'Design Manager']);
+  assert.match(needs[0].text, /^people search: Head of Design or Design Manager at Acme Robotics \(/);
+  assert.doesNotMatch(needs[0].text, /engineering leaders/i);
+  assert.deepEqual(people.mapper(needs[0].fields).query.currentJobTitle, { include: ['Head of Design', 'Design Manager'] });
+  assert.deepEqual(skips.map((x) => x.key), [bare.key, empty2.key]);
+  assert.match(skips[0].reason, /no titles for this job's team/);
+  assert.equal(require_graph().includes('peopleTitles'), false, 'the fixed list of engineering titles is gone');
+  function require_graph() { return fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8'); }
+});
+
+test('a contact with no headline or title says where the person works, never "engineering at"', () => {
+  const r = read('people_search', { total: 1, leads: [{ firstname: 'Pat', lastname: 'Q', profileUrl: 'https://www.linkedin.com/in/pq', lastCompanyName: 'Acme Robotics' }] }, { jobKey: 'k', names: ['Acme Robotics'] });
+  assert.equal(r.contacts[0].cares, 'works at Acme Robotics');
 });

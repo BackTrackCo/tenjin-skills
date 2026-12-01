@@ -59,10 +59,10 @@ export function jobNeeds(state, profile, overlay, { kinds = ['careers_page', 'pe
   // not search is named in `skips` with the reason, never skipped in silence.
   for (const key of kinds.includes('people_search') ? keys || state.contactsRequested || [] : []) {
     const j = state.jobs[key];
-    const why = !j ? 'unknown job' : (state.contacts[key] || []).length ? 'a contact is already recorded' : j.contactsSearched ? 'already searched' : (j.routedTried || {}).people_search ? 'tried once and held' : !j.company ? 'no company name' : null;
+    const why = !j ? 'unknown job' : (state.contacts[key] || []).length ? 'a contact is already recorded' : j.contactsSearched ? 'already searched' : (j.routedTried || {}).people_search ? 'tried once and held' : !j.company ? 'no company name' : !(j.contactTitles || []).length ? 'the review gave no titles for this job\'s team (rank it again with contactTitles)' : null;
     if (why) { if (skips) skips.push({ key, reason: why }); continue; }
     const site = websiteOf(j);
-    out.push({ kind: 'people_search', text: fill('people_search', { company: j.company, url: site ? site.url : j.url || '', where: j.city ? ` in ${j.city}` : '' }), fields: { jobKey: key, website: site ? site.url : null, company: j.company, names: companyNames(j), linkedinUrl: j.companyLinkedinUrl || null, titles: graph().peopleTitles, city: j.city || '', count }, query: null, jobKey: key });
+    out.push({ kind: 'people_search', text: fill('people_search', { role: j.contactTitles.join(' or '), company: j.company, url: site ? site.url : j.url || '', where: j.city ? ` in ${j.city}` : '' }), fields: { jobKey: key, website: site ? site.url : null, company: j.company, names: companyNames(j), linkedinUrl: j.companyLinkedinUrl || null, titles: j.contactTitles, city: j.city || '', count }, query: null, jobKey: key });
   }
   return out;
 }

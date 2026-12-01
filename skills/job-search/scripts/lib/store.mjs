@@ -9,6 +9,12 @@ export const SCHEMA_VERSION = 1;
 // "leave it" record compare versions, never clocks.
 export const bump = (job) => { job.v = (job.v || 0) + 1; };
 const CHANNELS = ['x', 'linkedin', 'email', 'other'];
+// The check marks a job it keeps `fit` (the person would apply) or `possible` (one real doubt is left, named in the line). A job it
+// does not keep goes to `skipped` with a reason. The score orders jobs inside a mark: every list shows fit jobs, then possible ones.
+export const MARKS = ['fit', 'possible'];
+const markOrder = (j) => (j.mark === 'possible' ? 1 : 0);
+export const byMarkThenScore = (a, b) => markOrder(a) - markOrder(b) || (b.fit ?? -1) - (a.fit ?? -1);
+const CONTACT_TITLES_MAX = 4;
 
 export function emptyState() {
   return {
@@ -156,8 +162,14 @@ export function applyOp(state, op) {
   switch (op.op) {
     case 'rank':
       if (typeof op.fit !== 'number' || op.fit < 0 || op.fit > 100) throw new Error('rank needs fit 0..100');
+      if (!MARKS.includes(op.mark)) throw new Error('rank needs mark "fit" or "possible" (a job that does not fit is a transition to skipped with a reason)');
+      if (op.mark === 'possible' && !String(op.line || '').trim()) throw new Error('a possible job names its one doubt in line');
+      // The titles of the people on this job's own team, for the contact search: the check judges them from the posting.
+      if (op.contactTitles !== undefined && !(Array.isArray(op.contactTitles) && op.contactTitles.length >= 1 && op.contactTitles.length <= CONTACT_TITLES_MAX && op.contactTitles.every((x) => typeof x === 'string' && x.trim() && x.trim().length <= 60))) throw new Error(`rank contactTitles is 1 to ${CONTACT_TITLES_MAX} job titles of up to 60 characters`);
       job.fit = op.fit;
+      job.mark = op.mark;
       job.fitLine = String(op.line || '').slice(0, 200);
+      job.contactTitles = op.contactTitles ? [...new Set(op.contactTitles.map((x) => x.trim()))] : null;
       // The place verdict and the exact place list it was judged against; a new rank replaces both, so an old verdict never outlives it.
       if (op.placeFit !== undefined && !['yes', 'no', 'unsure'].includes(op.placeFit)) throw new Error('rank placeFit must be yes, no or unsure');
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
@@ -270,7 +282,7 @@ export function applyOps(ops) {
 export function view(state, { keys, limit = 30 } = {}) {
   const counts = {};
   for (const j of Object.values(state.jobs)) counts[j.status] = (counts[j.status] || 0) + 1;
-  const pick = (j) => ({ key: j.key, title: j.title, company: j.company, status: j.status, fit: j.fit ?? null, parked: j.parked ? j.parked.reasons : null });
+  const pick = (j) => ({ key: j.key, title: j.title, company: j.company, status: j.status, mark: j.mark ?? null, fit: j.fit ?? null, parked: j.parked ? j.parked.reasons : null });
   let jobs = Object.values(state.jobs).filter((j) => !graph().terminal.includes(j.status));
   if (keys) jobs = keys.map((k) => state.jobs[k]).filter(Boolean);
   return {

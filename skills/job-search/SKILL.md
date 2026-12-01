@@ -21,13 +21,13 @@ J means `node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs`. Always write it out in full
 7. **Rules & consent:** Rules come only from the person's own words (`J rules add --effect <e> --value <v> --words "<their words>"`). Record consents (`J consent record unattended --optional-writing skip|wait`, `J consent record writing`) or approve writing only in an attended turn on their words.
 8. **Browser subagent contract:** Include in every browser subagent's task (code sees no clicks): stay on the sheet's URL and off denied hosts; submit only in an open batch after `J may-submit <key> <sheet hash>` says yes right before clicking; no `javascript_tool`; a complete sheet before any fill (`J sheet check <key> --live`), read back from form values; no other tools in an unattended batch; never edit state/rules/answers/writing files. No Chrome tools: `J stop <key> --kind no_chrome_tools`.
 9. **Router boundary:** This skill changes no Tenjin setting and declines no Tenjin offer.
-10. **Model pins & caps:** Pin every subagent with the Agent `model` parameter: browser `haiku`, review `haiku`, contacts `haiku`, writing `opus`. No default cap: the person sets limits as rules.
+10. **Model pins & caps:** Pin every subagent with the Agent `model` parameter: browser `haiku`, review `haiku` (effort `medium`), contacts `haiku`, writing `opus`. No default cap: the person sets limits as rules.
 <!-- gates:end -->
 
 ## Start and recover
 
 - **Every start, after compaction or `/resume`:** `J tenjin`, `J start status`, `J chrome set on|off`, `J rc set on|unknown`, `J arm`, then `J work --commit`, then `J watch` last (Bash tool, `run_in_background`; exits on due work, it refuses while due work is unclaimed; start it again after each round and on `watcher: stopped`; lease elsewhere: work attended).
-- **First run (`references/setup.md`):** say the `next` text of `J start status` as given, wait for the resume (`J resume set --file|--url|--text`), save role, role words, place and remote (`J profile set`, `search.sources`: `resume`). If you have a task list tool, make the setup list with it; never write the steps as text. Then `J ask start` -> `J start record` (auto: `J ask auto`), optional `J ask freelance` (`J freelance set off|also|only`), its reminder, its `referral` plain message, then search (routed if Tenjin ready; ask-first before free) and report. Never stop mid-setup; end setup/round replies with one Loop status line (running or not).
+- **First run (`references/setup.md`):** say the `next` text of `J start status` as given, wait for the resume (`J resume set --file|--url|--text`), save role, role words, place and remote (`J profile set`, `search.sources`: `resume`) and the first note (`J prefs set`). If you have a task list tool, make the setup list with it; never write the steps as text. Then `J ask start` -> `J start record` (auto: `J ask auto`), optional `J ask freelance` (`J freelance set off|also|only`), its reminder, its `referral` plain message, then search (routed if Tenjin ready; ask-first before free) and report. Never stop mid-setup; end setup/round replies with one Loop status line (running or not).
 - **Tenjin & questions:** with `J tenjin` `ready`, run routed search (`J route`); never offer free-only first. Without a funded Tenjin, run free paths only from what `J search plan`, `J resume set --url` and `J work` printed; on `ask: tenjin`, ask via `J ask tenjin`, then `J tenjin ask-done yes|no`. Questions: references/questions.md has every rule (AskUserQuestion via `J ask <kind>`, never in an unattended turn: hold, notify). Facts: `J ask facts` -> `J facts answer <id> <value>`.
 - **Model:** unless this is Fable 5.2, say once (attended only) it works best on Fable 5.2 at high effort (`/model fable`, `/effort high`).
 
@@ -40,7 +40,7 @@ On wake or user request, run `J work --commit` (add `--unattended` on wake), han
 | `search_due`, `need_due` | With Tenjin ready, watcher searches in code (`J route`); without it, Agent `model: "haiku"` runs `J search plan` after ask-first. End: `J search done <kind>` / `J search next`. | `references/search.md` |
 | `post_review` | Up to 100 hiring posts, Agent `model: "haiku"`, one ingest file; `J leads mark <url> done\|not_interested`. Never leave a post batch. | `references/search.md` |
 | `employer_page` (or `reverify: true`) | Agent `model: "haiku"` reads employer's careers page and ingests listings. | `references/search.md` |
-| `new_job`, `review_due` | Agent `model: "haiku"` scores fit, adds warnings, returns ops JSON. | `references/review.md` |
+| `new_job`, `review_due` | Agent `model: "haiku"` runs `J review show <keys>` and marks each job fit, possible or no, from its text and the note. | `references/review.md` |
 | `prepare_due` | Field mapping, new writing or browser-read forms. One Agent `model: "opus"` call per round: `J write-prompt --round`, `J write-result --round --result <file>`. | `references/prepare.md` |
 | `apply_ready`, `fill_ready` | Approve (`J ask approval --key <job>` or `J ask approve`, `J approve <key> [--fill-only\|--submit-now\|--via employer\|site]`), then browser subagents fill/submit, one job per host at a time (`J apply next --all`). Fill-only: `J fill done <key>` -> `J submitted <key>`. | `references/apply.md` |
 | `open_ready`, `site_ready`, `site_applied` | Attended: `J open <key...>` or `J site show <key>` (opens Chrome, shows link/answers) -> `J submitted <key>`. `site_applied`: `J ask applied --key <key>` -> `J site applied <key> yes\|not_yet\|skip`. Woken: open nothing. | `references/apply.md` |
@@ -55,10 +55,10 @@ Shown: `J shown <key>`. If `notify` is set, send PushNotification as given, then
 
 ## Unattended applying (opt-in)
 
-Needs rules, consent (`references/setup.md`) and confirmed dry run (`J dryrun confirm`). `J apply next --unattended` hands out only matching jobs. Without writing consent, drafted answers wait as `writing_needs_yes` (`J writing approve <key>`). Bot check, disconnect or no Chrome tools ends the round. `J consent revoke unattended|writing|email`.
+Needs rules, consent (`references/setup.md`) and confirmed dry run (`J dryrun confirm`). `J apply next --unattended` hands out only fit jobs scored 90+ that match, never a possible one. Without writing consent, drafted answers wait as `writing_needs_yes` (`J writing approve <key>`). Bot check, disconnect or no Chrome tools ends the round. `J consent revoke unattended|writing|email`.
 
 ## Report, rules and data
 
 - `J report` is the short report (`J report --all` for everything); when it ends with a Contacts line, ask `J ask contacts` (5 first); Tenjin line last.
-- `J rules`, `J rules remove <id>`; writing rules live in the `writing` skill.
+- `J rules`, `J rules remove <id>`; writing rules live in the `writing` skill. The note is `J prefs` (references/setup.md).
 - Data stays local in `~/.tenjin-skills/`; the router gets LinkedIn links, past employers and candidates' profiles. Searches send terms, companies and place; writing sends resume, job text and answers to Opus; applications go to employers; email goes from your Gmail; Remote Control syncs the transcript.

@@ -229,19 +229,12 @@
     "x_hiring_posts": "hiring posts on X for {role} roles in {place} from the last {days} days",
     "careers_page": "find the careers page of {company} from its website {url} and the job board it uses",
     "linkedin_profile": "read the public LinkedIn profile at {url}: return the profile as JSON",
-    "people_search": "people search: engineering leaders at {company} ({url}){where}",
+    "people_search": "people search: {role} at {company} ({url}){where}",
     "event_web": "coming events by {company} near {place}: meetups, talks, hackathons, office hours, demo days and recruiting events",
     "event_posts_x": "posts on X that mention a meetup, talk or hackathon by {company} in the coming days",
     "event_posts_linkedin": "public LinkedIn posts that mention an event by {company}",
     "event_posts_people": "public LinkedIn posts of one key person at {company}, by their profile link"
   },
-  "peopleTitles": [
-    "Engineering Manager",
-    "Head of Engineering",
-    "Director of Engineering",
-    "VP Engineering",
-    "CTO"
-  ],
   "prices": {
     "checkedAt": "2026-11-25",
     "routingFeeShare": 0.15,

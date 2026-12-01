@@ -117,6 +117,8 @@ export function companyExcluded(job, profile, overlay) {
 }
 
 // ---- the unattended rules against one job ---------------------------------
+// The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
+export const UNATTENDED_FIT_BAR = 90;
 const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
 export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
@@ -136,6 +138,11 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
   if (excluded.some((c) => c && String(job.company).toLowerCase().includes(String(c).toLowerCase()))) return 'company_excluded';
   if (typeof job.fit !== 'number' || job.fit < u.minScore) return 'score_below_rule';
+  // A possible job has a doubt the person decides. A fit job goes with no person only at a high score: measured, a pass of the check
+  // is a fitting job 6.5 and 7.4 times in 10, and a score of 90 or more 8 of 8 and 59 of 63. Below the bar it waits for the person's yes.
+  if (job.mark === 'possible') return 'possible_job';
+  if (job.mark !== 'fit') return 'no_fit_mark';
+  if (job.fit < UNATTENDED_FIT_BAR) return 'score_below_unattended_bar';
   // A warning the review marked hold (a layoff, a stealth company, a recruiter post: its judgment), or a suspected injection the browser
   // reported, keeps the job for the person.
   if ((job.holdWarnings || []).length || (job.warnings || []).includes('injection_suspected')) return 'warning_blocks_unattended';
