@@ -42,7 +42,7 @@ import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } fro
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
 import { resumeHeld } from './lib/held.mjs';
-import { DEFAULT_BUDGET_MS, runHn } from './lib/hn.mjs';
+import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
 import { fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
 
@@ -763,9 +763,13 @@ const commands = {
     const budgetMs = flags.budget ? Number(flags.budget) * 1000 : DEFAULT_YC_BUDGET_MS;
     return out(await runYc({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs }));
   },
-  async hn(_, flags) {
+  // The Hacker News hiring thread, searched by the words the caller gives (`J hn --words go "machine learning" platform`): only a
+  // comment that matches a word goes to review. With no words, the person's role words. The words stay for the watcher's reads.
+  async hn(pos, flags) {
     const budgetMs = flags.budget ? Number(flags.budget) * 1000 : DEFAULT_BUDGET_MS;
-    return out(await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs }));
+    const words = flags.words === undefined ? [] : [...(typeof flags.words === 'string' ? [flags.words] : []), ...pos];
+    if (flags.words !== undefined && !cleanWords(words).length) return out({ error: 'hn --words <word...>: one or more search words, for example --words go "machine learning" platform' }, 2);
+    return out(await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, words }));
   },
   // Fill-only: per job, or with a fill_only rule. Fill, read back, never submit, leave the tab open.
   // The person applies on a job site (LinkedIn, Indeed, YC or another). In an attended turn the skill opens the job's page there
