@@ -802,9 +802,10 @@ const commands = {
     if (readProfile().yc === false) return out(await runYc({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs }));
     const sid = updateState((st) => startSearch(st, { kind: 'yc', input: {} }));
     const r = await runYc({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, foundBy: sid });
-    const mine = Object.values(loadState().jobs).filter((j) => j.foundBy === sid).length;
+    const mineJobs = Object.values(loadState().jobs).filter((j) => j.foundBy === sid);
+    const mine = mineJobs.length;
     updateState((st) => finishSearch(st, sid, { found: mine, new: mine }));
-    return out({ ...r, search: sid });
+    return out({ ...r, search: sid, keys: mineJobs.map((j) => j.key) });
   },
   // The Hacker News hiring thread, searched by the words the caller gives (`J hn --words go "machine learning" platform`): only a
   // comment that matches a word goes to review. With no words, the person's role words. The words stay for the watcher's reads.
@@ -1174,7 +1175,7 @@ const commands = {
     const askReferral = !referralListAnswered(nextProfile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
     const askFreelance = nextProfile.freelance === undefined;
     updateState((s) => {
-      s.start = { ...(s.start || {}), firstAt: (s.start || {}).firstAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
+      s.start = { ...(s.start || {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);

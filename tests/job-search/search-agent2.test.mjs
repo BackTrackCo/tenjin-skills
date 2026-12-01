@@ -482,3 +482,47 @@ test('the board probes of one hand-in run at the same time, and the jobs keep th
   assert.ok(most > 1, `requests ran at the same time (most ${most})`);
   assert.deepEqual(out.keys.map((k) => k.slice(-3)), list.map((p) => p.sourceUrl.slice(-3)), 'the order of the file');
 });
+
+// ---- the last look ----------------------------------------------------------------------------------------------------------------
+test('the watcher\'s own reads (labels yc and hn) are read first; only the id of a slice search makes a line of a slice; J yc prints its keys', async () => {
+  reset();
+  const run = (n, foundBy) => ing.ingest({ obj: doc([posting(n)]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW, foundBy, noClock: true });
+  await run(201, 'yc');
+  await run(202, 'hn');
+  await run(203, 's8');
+  const flag = (n) => Object.values(store.loadState().jobs).find((j) => j.company === `Co ${n}`).slice;
+  assert.deepEqual([flag(201), flag(202), flag(203)], [undefined, undefined, true]);
+  const titles = work.buildWorkList(store.loadState(), rule(0), NOW, profile).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
+  assert.deepEqual(titles.sort(), ['Backend Engineer 201', 'Backend Engineer 202'], 'at need 0 the watcher\'s jobs are still handed out, the slice line is not');
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto', ycRole: 'none' } })]);
+  const y = runJobs(h, ['yc'], { offline: true });
+  assert.equal(y.code, 0, y.stdout);
+  assert.ok(Array.isArray(y.json.keys) && y.json.search === 's1');
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'slice.md'), 'utf8'), /`J ingest`, `J search paid` and `J yc` print/);
+});
+
+test('a state with positionsAt and no firstAt keeps positionsAt as the first start at the next J start record', () => {
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const old = new Date(NOW - 12 * DAY).toISOString();
+  st.start = { positionsAt: old };
+  fs.writeFileSync(file, JSON.stringify(st));
+  runJobs(h, ['start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer']);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).start.firstAt, old);
+});
+
+test('the claim of the plan item that starts a round stays until the round ends: a second claim after midnight does not move the period', () => {
+  reset();
+  const item = [{ key: 'search', reason: 'search_due', title: 'Plan the search round' }];
+  const before = Date.parse('2026-12-01T22:00:00');
+  const after = Date.parse('2026-12-02T01:00:00');
+  store.updateState((s) => { work.claimItems(s, item, before); work.claimItems(s, item, after); });
+  assert.equal(store.loadState().search.planClaimAt, new Date(before).toISOString(), 'the first claim stays');
+  const r = store.updateState((s) => ss.endRound(s, { now: after + 3600000, frequency: 'daily' }));
+  assert.equal(Date.parse(r.period), new Date('2026-12-01T00:00:00').getTime());
+  store.updateState((s) => work.claimItems(s, item, after + 7200000));
+  assert.equal(store.loadState().search.planClaimAt, new Date(after + 7200000).toISOString(), 'a claim after the round ended starts the next one');
+});

@@ -153,7 +153,7 @@ export const claimActive = (state, item, now = Date.now()) => {
 export function claimItems(state, items, now = Date.now()) {
   for (const i of items) if (!i.waitsForPerson) (state.claims ||= {})[ckey(i)] = { at: new Date(now).toISOString() };
   // the claim of the plan item gives the period of the round that follows
-  if (items.some((i) => i.reason === 'search_due' && i.title === 'Plan the search round')) (state.search ||= {}).planClaimAt = new Date(now).toISOString();
+  if (items.some((i) => i.reason === 'search_due' && i.title === 'Plan the search round')) { const se = (state.search ||= {}); const lastEnd = Math.max(0, ...((se.rounds || []).map((r) => Date.parse(r.at)))); if (!se.planClaimAt || Date.parse(se.planClaimAt) <= lastEnd) se.planClaimAt = new Date(now).toISOString(); } // the first claim after the last round stays until the round ends
 }
 // Drop claims for items that are no longer due, and end claims past the limit: an item still due then wakes once.
 export function settleClaims(state, items, now = Date.now()) {

@@ -465,7 +465,7 @@ export function persistIngest(plan, now = Date.now()) {
     // Each new job records the search that found it (a job from a post: the one that found the post).
     // A job that a slice saw as a line (a paid listing or a web hand-in of a search) is marked: it is read last when it has no number. A job that the post review made is not.
     // The post review (its file is the batch of posts) makes jobs that are read first; a listing or a posting that a search found is a line of a slice.
-    for (const j of plan.jobs) if (j.slice === undefined) j.slice = plan.need === 'hn_hiring_posts' ? false : plan.foundBy ? true : undefined;
+    for (const j of plan.jobs) if (j.slice === undefined) j.slice = plan.need === 'hn_hiring_posts' ? false : /^s\d+$/.test(String(plan.foundBy || '')) ? true : undefined; // only the id of a slice search, never a label such as yc or hn
     for (const j of plan.jobs) if (!j.foundBy) { const from = j.fromPost && (state.posts || []).find((p) => p.url === j.fromPost); j.foundBy = (from && from.foundBy) || plan.foundBy || undefined; }
     const added = mergeJobs(state, plan.jobs, at);
     // The jobs of the answer that were known already keep their keys apart from the new ones (a slice can give them a number); a posting that
