@@ -307,7 +307,7 @@ export function searchFacts(state, profile, overlay, now) {
     perPeriod: { rows: se.rows.filter((r) => !r.held).length, cents: rowsCostCents(se.rows.filter((r) => !r.held)) },
     sweep: sources('sweep', { words: plan ? plan.words : null, stopped: se.engine.sweepStopped || null, lastSeconds: se.engine.sweepSeconds ?? null, lastBoardsRead: se.engine.sweepRead ?? null, leftOutByCountry: se.engine.sweepCountryOut ?? null, last: se.lastBox ? { at: se.lastBox.at, boardsRead: se.lastBox.boardsRead, kept: se.lastBox.kept, added: se.lastBox.added } : null, boards: (se.boards || []).length }),
     // `found` counts the jobs made from Hacker News comments after the post review; `waiting` is the comments that the review has not read yet.
-    hn: sources('hn', { off: profile.hn === false ? 'Hacker News is off for this person: write no hnWords' : undefined, words: plan ? plan.hnWords : null, lastAt: (state.hn || {}).lastAt || null, freelancerThread: (state.hn || {}).freelancerInfo || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }, (j) => j.foundBy === 'hn' || String(j.fromPost || '').startsWith('hn:')),
+    hn: sources('hn', { off: profile.hn === false ? 'Hacker News is off for this person: write no hnWords' : undefined, words: plan ? plan.hnWords : null, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }, (j) => j.foundBy === 'hn' || String(j.fromPost || '').startsWith('hn:')),
     yc: sources('yc', { lastAt: (state.yc || {}).lastAt || null }),
     companies: plan ? plan.companies.map((c) => (typeof c === 'string' ? c : c.name)) : [],
   };

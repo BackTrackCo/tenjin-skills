@@ -908,3 +908,15 @@ test('Q6: a profile link followed by a full stop is a handle; a project link is 
   const me = eng.personalOf({ resumeText: 'More at github.com/janedoe. And github.com/kubernetes/kubernetes.' });
   assert.deepEqual(me.map((x) => x.value), ['janedoe']);
 });
+
+test('L2 and L3: the post review file may name its need post_review, and the text says applyLinks is an empty list for a post with no link', async () => {
+  reset();
+  const url = 'hn:123';
+  store.updateState((s) => { s.posts = [{ url, source: 'hn', status: 'new', text: 'Acme | Contract designer | Remote' }]; });
+  const file = { need: 'post_review', status: 'fulfilled', batch: [url], outcomes: [{ url, outcome: 'job' }], postings: [{ title: 'Contract Designer', employer: 'Acme', city: '', region: '', country: '', employmentType: 'Contract', remote: true, postedAt: null, salary: null, applyLinks: [], description: 'd', sourceUrl: url }] };
+  const out = await ing.ingest({ obj: file, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  assert.deepEqual([out.held, out.added], [[], 1], JSON.stringify(out));
+  const ref = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'search.md'), 'utf8');
+  assert.match(ref, /`applyLinks` is an empty list when the post gives no link/);
+  assert.match(ref, /the `need` is `hn_hiring_posts` for every post/);
+});

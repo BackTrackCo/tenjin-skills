@@ -163,6 +163,7 @@ const salaryText = (s) => (s ? `${s.min ?? ''}-${s.max ?? ''} ${s.currency}/${s.
 // `foundBy` names the row or source that found each job (the job record keeps it), `windowDays` is the row's own look-back.
 export async function planIngest({ obj: given, state, profile, overlay, fetch, now = Date.now(), foundBy = null, windowDays = null, noClock = false }) {
   const obj = normalizeWeb(given);
+  if (obj && obj.need === 'post_review') obj.need = 'hn_hiring_posts'; // the name of the step is read as the need of its file
   // the query of a file is what code knows: a field that the writer left out is filled (the role, no place, not remote, no date)
   if (obj && typeof obj === 'object' && ['hn_hiring_posts', 'job_postings', 'web_search'].includes(obj.need)) obj.query = { role: ((profile.search || {}).role) || 'jobs', place: '', remote: false, since: null, ...(obj.query && typeof obj.query === 'object' ? obj.query : {}) };
   // a model may write "" for a date that it does not know: that is null
