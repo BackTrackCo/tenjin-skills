@@ -13,7 +13,7 @@ import { catchUpDays } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
 import { loadState, updateState } from './store.mjs';
 import { flattenRaw } from './websearch.mjs';
-import { boardLinksOf, emailsIn, handleOf } from './postinfo.mjs';
+import { boardLinksOf, emailsIn, handleOf, isOwnServices } from './postinfo.mjs';
 
 // The request tool's envelope status, copied exactly. Only a fulfilled result is clean. Every other word
 // (unverified, running, needs_approval, needs_input, unpaid, failed, native) holds the source for this run.
@@ -344,7 +344,7 @@ export function leadKey(url) {
 // A web search result becomes a posting, a post for review, or nothing. A board link is read from the board's own API
 // (the result's title and place are not trusted over it). A platform result is used only from the result itself.
 async function webPostings(results, getBoard, state, foundBy = null) {
-  const out = { postings: [], posts: [], closed: 0, held: [] };
+  const out = { postings: [], posts: [], closed: 0, held: [], ownServices: 0 };
   const known = new Set((state.posts || []).map((p) => p.url));
   // A post, or a result with no company (a search row's page), goes to the post review: a small model step reads its text and
   // makes the job record. Never a second path.
@@ -353,6 +353,7 @@ async function webPostings(results, getBoard, state, foundBy = null) {
     // puts it on the job record that the review makes from the post: the model never copies it.
     const full = source === 'web' ? [r.title, r.snippet].filter(Boolean).join('\n') : String(r.snippet || r.title || '');
     const text = full.slice(0, 1000);
+    if (isOwnServices(full)) { out.ownServices++; return; } // a person who offers their own services: no job offer
     if (known.has(r.url) || postSeen(state, { url: r.url, text })) return;
     known.add(r.url);
     out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(full.length > text.length ? { body: full.slice(0, 6000) } : {}), ...(Array.isArray(r.links) && r.links.length ? { links: r.links } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });

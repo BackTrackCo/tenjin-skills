@@ -27,12 +27,15 @@ export async function latestHiringThread(fetchImpl) {
   return hit && /who is hiring/i.test(hit.title || '') ? { id: String(hit.objectID), title: hit.title, createdAt: hit.created_at_i } : null;
 }
 
-// The newest "Ask HN: Freelancer? Seeking freelancer?" story of the whoishiring account (optional freelance track).
+// The newest "Ask HN: Freelancer? Seeking freelancer?" story of the whoishiring account (optional freelance track). The query matches the
+// "Who is hiring?" stories too, so the newest hit whose own title passes the check is taken, never the first hit.
 export async function latestFreelancerThread(fetchImpl) {
-  const r = await getJson(`${ALGOLIA}/search_by_date?tags=story,author_whoishiring&query=%22seeking%20freelancer%22&hitsPerPage=1`, fetchImpl);
-  const hit = (r.hits || [])[0];
-  return hit && /seeking freelancer/i.test(hit.title || '') ? { id: String(hit.objectID), title: hit.title, createdAt: hit.created_at_i } : null;
+  const r = await getJson(`${ALGOLIA}/search_by_date?tags=story,author_whoishiring&query=%22seeking%20freelancer%22&hitsPerPage=20`, fetchImpl);
+  const hit = (r.hits || []).find((h) => /seeking freelancer/i.test(h.title || ''));
+  return hit ? { id: String(hit.objectID), title: hit.title, createdAt: hit.created_at_i } : null;
 }
+// A freelancer thread is read only when it is from the last 45 days: an older one is no thread of this month.
+export const FREELANCER_THREAD_MAX_DAYS = 45;
 
 // Skip freelancer self-promotion ("SEEKING WORK") unless the comment also seeks a freelancer.
 export const isFreelancerClientPost = (body) => !(/\bseeking work\b/i.test(body) && !/\bseeking freelancer\b/i.test(body));
@@ -66,7 +69,7 @@ const wordsKey = (words) => [...words].map((w) => w.toLowerCase()).sort().join('
 // fetched per comment. Whether the role and the place fit is still the check's call.
 async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind, keep = () => true }) {
   const thread = await threadOf(fetch);
-  if (!thread || !words.length) return { thread: thread ? thread.id : null, kept: [], lastRead };
+  if (!thread || !words.length) return { thread: thread ? thread.id : null, title: thread ? thread.title : null, createdAt: thread ? thread.createdAt : null, kept: [], lastRead };
   const since = threadSeen === thread.id ? lastRead : 0; // a new thread starts from the beginning
   const filter = since > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${since}`)}` : '';
   const byId = new Map();
@@ -82,12 +85,19 @@ async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind
     if (!body || !keep(body)) continue;
     kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind, foundBy: 'hn' });
   }
-  return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
+  return { thread: thread.id, title: thread.title, createdAt: thread.createdAt, kept, lastRead: Math.max(newest, since) };
 }
 export const readThread = ({ fetch, words = [], lastRead = 0, threadSeen = null }) => readThreadBy({ fetch, words, lastRead, threadSeen, threadOf: latestHiringThread, kind: 'comment' });
 
 // Freelancer thread comments by word, skipping self-promotion ("SEEKING WORK") comments.
-export const readFreelancerThread = ({ fetch, words = [], lastRead = 0, threadSeen = null }) => readThreadBy({ fetch, words, lastRead, threadSeen, threadOf: latestFreelancerThread, kind: 'freelancer', keep: isFreelancerClientPost });
+export async function readFreelancerThread({ fetch, words = [], lastRead = 0, threadSeen = null, now = Date.now() }) {
+  const newest = await latestFreelancerThread(fetch);
+  const fresh = newest && now - newest.createdAt * 1000 <= FREELANCER_THREAD_MAX_DAYS * 86400000;
+  const r = await readThreadBy({ fetch, words, lastRead, threadSeen, threadOf: async () => (fresh ? newest : null), kind: 'freelancer', keep: isFreelancerClientPost });
+  // what the facts say: the thread that was read, or that none of the last 45 days exists
+  const info = fresh ? { title: newest.title, date: new Date(newest.createdAt * 1000).toISOString().slice(0, 10) } : { line: newest ? `no Freelancer thread of the last ${FREELANCER_THREAD_MAX_DAYS} days exists (the newest is "${newest.title}", ${new Date(newest.createdAt * 1000).toISOString().slice(0, 10)})` : 'no Freelancer thread was found' };
+  return { ...r, info };
+}
 
 // Job stories: new ids only, one request at a time, saved every 20 items and at the time budget.
 export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 1000, budgetMs = DEFAULT_BUDGET_MS, clock = Date.now, save = null }) {
@@ -139,6 +149,7 @@ export function persistHn(chunk, now = Date.now()) {
       lastRead: chunk.lastRead !== undefined ? chunk.lastRead : prev.lastRead || 0, // seconds, the thread's cursor
       ...(chunk.words !== undefined || prev.words !== undefined ? { words: chunk.words !== undefined ? chunk.words : prev.words, wordsFrom: chunk.words !== undefined ? chunk.wordsFrom : prev.wordsFrom, roleKey: chunk.words !== undefined ? chunk.roleKey : prev.roleKey } : {}), // the words the cursor was read with
       ...(chunk.freelancerThread !== undefined || prev.freelancerThread !== undefined ? { freelancerThread: chunk.freelancerThread !== undefined ? chunk.freelancerThread : prev.freelancerThread || null } : {}),
+      ...(chunk.freelancerInfo !== undefined ? { freelancerInfo: chunk.freelancerInfo } : prev.freelancerInfo ? { freelancerInfo: prev.freelancerInfo } : {}),
       ...(chunk.freelancerLastRead !== undefined || prev.freelancerLastRead !== undefined ? { freelancerLastRead: chunk.freelancerLastRead !== undefined ? chunk.freelancerLastRead : prev.freelancerLastRead || 0 } : {}),
       remaining,
       lastAt: chunk.complete ? new Date(now).toISOString() : prev.lastAt || null,
@@ -163,10 +174,10 @@ export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now
   let freelancerThread = prev.freelancerThread || null;
   persistHn({ thread: t.thread, lastRead: t.lastRead, words, wordsFrom: from, roleKey: roleKeyOf(profile), kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
   if (fl === 'also' || fl === 'only') {
-    const ft = await readFreelancerThread({ fetch, words, lastRead: same ? prev.freelancerLastRead || 0 : 0, threadSeen: prev.freelancerThread || null });
+    const ft = await readFreelancerThread({ fetch, words, lastRead: same ? prev.freelancerLastRead || 0 : 0, threadSeen: prev.freelancerThread || null, now });
     freelancerThread = ft.thread;
     kept += ft.kept.length;
-    persistHn({ freelancerThread: ft.thread, freelancerLastRead: ft.lastRead, kept: ft.kept, newIds: [], remaining: prev.remaining || 0 }, now);
+    persistHn({ freelancerThread: ft.thread, freelancerInfo: ft.info, freelancerLastRead: ft.lastRead, kept: ft.kept, newIds: [], remaining: prev.remaining || 0 }, now);
   }
   if (fl === 'only') {
     persistHn({ newIds: [], kept: [], remaining: 0, complete: true }, now);

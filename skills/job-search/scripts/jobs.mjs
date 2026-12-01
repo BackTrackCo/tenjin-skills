@@ -269,7 +269,7 @@ const commands = {
     return out({
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
-      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
       jobs: keys.map((k) => reviewView(st.jobs[k])),
     });
   },

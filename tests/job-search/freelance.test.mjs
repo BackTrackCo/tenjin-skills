@@ -154,3 +154,57 @@ test('webPlan, row mappers, Reddit ingest and report adapt cleanly to freelance 
   assert.match(report.renderReport(s, { rules: [], lessons: [] }, { now: NOW, profile: { ...base, freelance: 'also' }, short: true }), /including freelance and contract work/);
   assert.match(report.renderReport(s, { rules: [], lessons: [] }, { now: NOW, profile: { ...base, freelance: 'only' }, short: true }), /freelance and contract only/);
 });
+
+// ---- fix list 5: the freelancer thread, the post review of a person's own services, the freelance setting in the check ------------
+const algolia = (hits, comments = []) => async (url) => {
+  const ok = (v) => ({ ok: true, status: 200, json: async () => v, text: async () => JSON.stringify(v) });
+  if (url.includes('query=%22seeking%20freelancer%22')) return ok({ hits });
+  if (url.includes('tags=comment,story_')) return ok({ hits: comments });
+  return ok({ hits: [] });
+};
+const DAYS = 86400;
+test('F4: the freelancer thread is the newest hit whose own title passes, and it is read only when it is from the last 45 days', async () => {
+  const nowS = Math.floor(NOW / 1000);
+  const hiring = { objectID: '1', title: 'Ask HN: Who is hiring? (November 2026)', created_at_i: nowS - 2 * DAYS };
+  const comment = { objectID: 'c1', parent_id: 200, author: 'x', created_at_i: nowS - DAYS, comment_text: 'Looking for a Go freelancer, contract, remote' };
+  // hits[0] is the "Who is hiring" story: the freelancer story behind it is taken
+  const fresh = { objectID: '200', title: 'Ask HN: Freelancer? Seeking freelancer? (November 2026)', created_at_i: nowS - 3 * DAYS };
+  assert.deepEqual(await hn.latestFreelancerThread(algolia([hiring, fresh])), { id: '200', title: fresh.title, createdAt: fresh.created_at_i });
+  const r = await hn.readFreelancerThread({ fetch: algolia([hiring, fresh], [comment]), words: ['go'], now: NOW });
+  assert.equal(r.thread, '200');
+  assert.equal(r.kept.length, 1);
+  assert.deepEqual(r.info, { title: fresh.title, date: new Date(fresh.created_at_i * 1000).toISOString().slice(0, 10) });
+  // the newest freelancer story is 13 months old: it is not read, and the facts say so
+  const old = { objectID: '45438502', title: 'Ask HN: Freelancer? Seeking freelancer? (October 2025)', created_at_i: nowS - 400 * DAYS };
+  const o = await hn.readFreelancerThread({ fetch: algolia([hiring, old], [comment]), words: ['go'], now: NOW });
+  assert.deepEqual([o.thread, o.kept.length], [null, 0]);
+  assert.match(o.info.line, /no Freelancer thread of the last 45 days exists \(the newest is "Ask HN: Freelancer\? Seeking freelancer\? \(October 2025\)"/);
+  assert.equal(hn.FREELANCER_THREAD_MAX_DAYS, 45);
+  // no freelancer story at all
+  assert.equal((await hn.readFreelancerThread({ fetch: algolia([hiring]), words: ['go'], now: NOW })).info.line, 'no Freelancer thread was found');
+});
+
+test('F2: a post or page where a person offers their own services is removed before the post review; a client post is kept', async () => {
+  const { isOwnServices } = await import(`${S}postinfo.mjs`);
+  for (const t of ['[FOR HIRE] Freelance 3D Design Generalist Hey! I am a 3D generalist', 'Hire a Golang Developer: Senior Go Engineer. I write Go for the parts of a system', '@jayesh Hi Jayesh, freelance product designer here, 15+ yrs UX/UI', 'I am a freelance software developer and I open my DMs', 'Hi everyone! I am currently looking for new opportunities as a Visual Designer', 'Available for new projects. My portfolio: example.test']) assert.equal(isOwnServices(t), true, t);
+  for (const t of ['We are hiring a freelance product designer for 3 months', 'Looking for a freelance Go developer, contract, remote. DM me', 'Our client needs a contractor. [For hire] was in the last post of this thread, and we are hiring', 'Senior backend engineer, contract role, apply at https://jobs.example.test/1']) assert.equal(isOwnServices(t), false, t);
+  const doc = (results) => ({ need: 'web_search', status: 'fulfilled', query: { role: 'x', place: '', remote: true, since: null }, results });
+  reset();
+  const out = await ingest.ingest({ obj: doc([{ url: 'https://example-portfolio.test/jane', title: 'Freelance Senior Product Designer | Jane', snippet: 'I\'m a freelance product designer. My portfolio and rates.' }, { url: 'https://example-board.test/gig/1', title: 'Looking for a freelance product designer', snippet: 'We are hiring a contract product designer for a fintech app.' }]), state: store.loadState(), profile: { search: { role: 'product designer' } }, overlay: { rules: [], lessons: [] }, fetch: fakeFetch({}), now: NOW });
+  assert.equal(out.posts, 1, 'only the client post is queued');
+  assert.equal(store.loadState().posts[0].url, 'https://example-board.test/gig/1');
+});
+
+test('F3: J review show prints the freelance setting, off by default, and the check text gives the rule for each setting', () => {
+  reset();
+  const k = 'https://boards.greenhouse.io/acme/jobs/77';
+  store.updateState((s) => { s.jobs[k] = mkJob({ key: k, status: 'new' }); });
+  for (const [set, want] of [[undefined, 'off'], ['also', 'also'], ['only', 'only'], ['off', 'off']]) {
+    J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' }, ...(set ? { freelance: set } : {}) }));
+    assert.equal(J('review', 'show', k).json.person.freelance, want, String(set));
+  }
+  const md = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
+  assert.match(md, /With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`/);
+  assert.match(md, /With `also`, contract and permanent jobs are both fine/);
+  assert.match(md, /With `off`, the contract warning below stays as it is/);
+});
