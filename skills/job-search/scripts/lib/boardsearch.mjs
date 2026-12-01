@@ -24,6 +24,13 @@ const SLUG = /^[A-Za-z0-9._-]+$/;
 export const RETRY_AFTER_MS = 10 * 60 * 1000;
 // A sweep stores after each batch of boards, so a stopped command keeps what it already read.
 export const STORE_BATCH = 50;
+// The limit on one box sweep: the count of boards that the words select. It reads no content and is no usage budget: it stops a sweep
+// whose words are too wide before it reads, and a flag goes past it. At the measured rate of 215 to 280 boards a minute, 13,000 boards
+// are about 60 minutes of reads.
+export const SWEEP_BOARD_LIMIT = 13000;
+export const SWEEP_BOARDS_PER_MINUTE = [215, 280];
+export const sweepEstimate = (n) => ({ boards: n, minutes: [Math.ceil(n / SWEEP_BOARDS_PER_MINUTE[1]), Math.ceil(n / SWEEP_BOARDS_PER_MINUTE[0])] });
+export const overLimitLine = (est, limit) => `The words select ${est.boards} boards, over the limit of ${limit} (about ${est.minutes[0]} to ${est.minutes[1]} minutes of reads). Nothing was read. Narrow the words: more title words, a place, or the text words. Then run the sweep again, or add --past-limit to read them all.`;
 // The region of the API to ask. Greenhouse has one API host: the EU API host does not resolve, and the US API answers for EU boards.
 // Lever has two, and the US API answers 404 for an EU board, so Lever keeps the region of the link or the row.
 export const apiRegion = (ats, region) => (ats === 'lever' && region === 'eu' ? 'eu' : 'us');
@@ -276,7 +283,7 @@ async function readOneBoard(b, { w, eff, overlay, fetch, now }) {
 
 // `onBatch(part)` is called after each STORE_BATCH boards with {at, jobs, entries, ...}: the caller stores it, so a stopped command
 // keeps what it already read. The return value has the sums, and only the boards that have a match in `counts`.
-export async function runBoxSweep({ state, profile, overlay, words, fetch, now = Date.now(), readIndex = readJobIndex, zstd = hasZstd(), onBatch = null, batchSize = STORE_BATCH }) {
+export async function runBoxSweep({ state, profile, overlay, words, fetch, now = Date.now(), readIndex = readJobIndex, zstd = hasZstd(), onBatch = null, batchSize = STORE_BATCH, limit = SWEEP_BOARD_LIMIT, pastLimit = false, onSelected = null }) {
   const w = parseWords(words);
   const [{ lists, notes: listNotes }, idx] = await Promise.all([loadLists({ fetch, now }), loadIndexes({ fetch, now, read: readIndex, zstd })]);
   const sel = selectBoards(idx.rows, lists, w);
@@ -286,6 +293,13 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   eff.windowDays = catchUpDays(state, now, profile.windowDays || 14);
   const at = new Date(now).toISOString();
   const all = [...boards.values()];
+  const estimate = sweepEstimate(all.length);
+  if (onSelected) onSelected(estimate);
+  const notes = [...listNotes, ...idx.notes];
+  const line = notes.length ? `Board data is not whole: ${notes.join('; ')}. The sweep went on with what it had, the model's picks and the found boards.` : null;
+  if (all.length > limit && !pastLimit) {
+    return { at, jobs: [], counts: [], noMatch: 0, unread: [], dropped: [], droppedTotal: 0, words: w, fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: 0, boardsAsked: all.length, bytes: idx.bytes, estimate, stopped: overLimitLine(estimate, limit), line };
+  }
   const counts = [];
   const unread = [];
   const dropped = [];
@@ -309,18 +323,16 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
     kept.push(...part.jobs);
     if (onBatch) await onBatch(part);
   }
-  const notes = [...listNotes, ...idx.notes];
   return {
     at, jobs: kept, counts, noMatch, unread, dropped, droppedTotal, words: w,
-    fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: read, boardsAsked: all.length, bytes: idx.bytes,
-    line: notes.length ? `Board data is not whole: ${notes.join('; ')}. The sweep went on with what it had, the model's picks and the found boards.` : null,
+    fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: read, boardsAsked: all.length, bytes: idx.bytes, estimate, line,
   };
 }
 
 // Writes one batch of a box sweep. It stores jobs and notes boards; it never closes or removes a job, and it leaves profile.watch, the
 // watched sources and the sweep clock alone.
 export function persistBox(state, part) {
-  const added = mergeJobs(state, part.jobs, part.at);
+  const added = mergeJobs(state, part.jobs.map((j) => ({ ...j, foundBy: 'sweep' })), part.at);
   const list = boardsOf(state);
   for (const { b, ok } of part.entries) {
     const have = list.find((x) => boardId(x) === boardId(b));
@@ -375,6 +387,13 @@ export async function addBoards(entries, state, { fetch }) {
     added.push({ ...row, board: `${pick.ats}:${pick.token}` });
   }
   return { added, already, noBoard };
+}
+
+// `J boards add` for the CLI and for the engine: tries each entry, stores the boards that answered (from: model), returns the lists.
+export async function addAndStore(entries, { fetch, load, update }) {
+  const r = await addBoards(entries, load(), { fetch });
+  const boards = update((st) => { const keep = boardsOf(st); for (const b of r.added) if (!keep.some((x) => x.ats === b.ats && x.token === b.token && x.region === b.region)) keep.push({ name: b.name, ats: b.ats, token: b.token, region: b.region, from: 'model', lastRead: null }); return keep.length; });
+  return { ...r, boards };
 }
 
 // One job by its link, live from its board. Returns {job} or {line}. `boards` is the board list: a board that is known there gives its name.

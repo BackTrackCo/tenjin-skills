@@ -608,3 +608,49 @@ test('a list row that holds the board link in the slug column gives the token an
   const { lists } = await bs.loadLists({ fetch: f, now: NOW });
   assert.deepEqual(lists.lever, [['Aave Labs', 'aavelabs', 'eu'], ['1inch', '1inch', 'us']]);
 });
+
+// ---- the limit on one box sweep: a count of boards, read before any read ------------------------------------------------------------
+test('the sweep limit is one named constant of 13,000 boards, about 60 minutes at the measured rate', () => {
+  assert.equal(bs.SWEEP_BOARD_LIMIT, 13000);
+  assert.deepEqual(bs.SWEEP_BOARDS_PER_MINUTE, [215, 280]);
+  assert.deepEqual(bs.sweepEstimate(13000), { boards: 13000, minutes: [47, 61] });
+  assert.deepEqual(bs.sweepEstimate(215).minutes, [1, 1]);
+  assert.match(bs.overLimitLine(bs.sweepEstimate(20000), 13000), /20000 boards, over the limit of 13000 \(about 72 to 94 minutes of reads\)\. Nothing was read\. Narrow the words.*--past-limit/);
+});
+
+test('below the limit the sweep says how many boards the words select before it reads; above the limit it stops before any read; the flag goes past it', async () => {
+  reset();
+  const f = world({ boards: BOARDS });
+  const seen = [];
+  const p = await sweep({ fetch: f, onBatch: keep, onSelected: (e) => seen.push([e.boards, f.calls.some((c) => /boards-api|api\.ashbyhq|api\.lever/.test(c.url))]) });
+  assert.deepEqual(seen, [[3, false]], 'the count comes before the first board read');
+  assert.deepEqual(p.estimate, { boards: 3, minutes: [1, 1] });
+  assert.equal(p.stopped, undefined);
+  assert.equal(p.boardsRead, 3);
+  // above a limit (a small one here): nothing is read, nothing is stored, and one line says what to do
+  reset();
+  const g = world({ boards: BOARDS });
+  const stopped = await sweep({ fetch: g, onBatch: keep, limit: 2 });
+  assert.match(stopped.stopped, /The words select 3 boards, over the limit of 2.*Nothing was read\. Narrow the words/);
+  assert.deepEqual([stopped.boardsRead, stopped.jobs.length, stopped.boardsAsked], [0, 0, 3]);
+  assert.equal(g.calls.some((c) => /boards-api|api\.ashbyhq|api\.lever/.test(c.url)), false, 'no board was read');
+  assert.equal(Object.keys(store.loadState().jobs).length, 0);
+  // the flag lets the caller go past the limit
+  const h = world({ boards: BOARDS });
+  const past = await sweep({ fetch: h, onBatch: keep, limit: 2, pastLimit: true });
+  assert.equal(past.stopped, undefined);
+  assert.equal(past.boardsRead, 3);
+  assert.equal(Object.keys(store.loadState().jobs).length, 3);
+});
+
+test('J boards sweep prints the selected count and the estimate; the usage names the flag', async () => {
+  reset();
+  const f = world({ boards: BOARDS });
+  await bs.loadLists({ fetch: f, now: Date.now() });
+  await bs.loadIndexes({ fetch: f, now: Date.now(), zstd: true });
+  const wordsFile = writeJson('w-limit.json', BOX);
+  const r = await cli(['sweep'], { words: wordsFile, 'past-limit': true }, f);
+  assert.equal(r.code, 0);
+  assert.deepEqual([r.json.selected, r.json.estimateMinutes, r.json.read], [3, [1, 1], 3]);
+  assert.match((await cli(['sweep'], {}, f)).json.error, /--past-limit/);
+});
