@@ -220,7 +220,13 @@ const sellerOf = (spec) => ((/Request:\s*[A-Z]+\s+https?:\/\/([^/\s{]+)/.exec(St
 const isUnpaidContention = (spec) => spec && spec.status === 'native' && /another routing payment was in progress|channel_busy|could not pay the routing fee in time/i.test(String(spec.reason || '')) && /nothing was routed and no provider was paid/i.test(String(spec.reason || ''));
 
 // Runs one need. Returns {ok, status, ingest, cost, reason}. Never sends a paid run twice; never retries step 2.
-export async function runNeed(client, need, { save = saveResult } = {}) {
+// `prePay` is true on a held result when the run request was never sent: nothing was paid, so the need may run again at once.
+export async function runNeed(client, need, opts = {}) {
+  const sent = { yes: false };
+  const r = await runNeedOnce(client, need, opts, sent);
+  return !r.ok && !sent.yes ? { ...r, prePay: true } : r;
+}
+async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
   let spec = null;
   let env = null;
   let sup = null;
@@ -264,14 +270,17 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
     return H(need, 'no_input', `${why}. Nothing was paid.`);
   }
   try {
+    sent.yes = true;
     env = await client.request({ id: offer, input }, client.timeouts.run);
   } catch (e) {
-    // A timed-out run is never sent again in this round: the payment may have settled.
-    return H(need, e.code || 'failed', e.message);
+    // A timed-out run is never sent again in this round: the payment may have settled. A provider's 429 is the one exception.
+    if (need.tool && !need.retried && is429(e.message)) return again(client, need, save);
+    return { ...H(need, e.code || 'failed', e.message), unpaid: is429(e.message) };
   }
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
-  if (env.status !== 'fulfilled') return H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env);
+  if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`)) return again(client, need, save);
+  if (env.status !== 'fulfilled') return { ...H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env), unpaid: isUnpaid(env), ...(env.status === 'needs_approval' ? { needsApproval: true } : {}) };
   if (sup && !sup.any && String(env.supplier || '').toLowerCase() !== sup.host) return H(need, 'supplier_mismatch', 'the envelope names a different supplier than the spec');
   let result;
   try {
@@ -293,6 +302,32 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
   return { ok: true, status: 'fulfilled', cost, ingest: { need: need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
 }
 
+// The provider's own "too many requests" answer: the call is sent one more time, with a fresh spec and offer (an offer pays once).
+// An answer that shows that nothing was paid: the router asks for the person's approval, a 429 (no charge), or it says so.
+const UNPAID_STATUS = ['needs_approval', 'needs_input', 'unpaid', 'blocked', 'native'];
+// Whether a payment was sent for an answer, from the router's own fields only (never the provider's `result`, which is data). A payment was
+// sent when the answer has a settlementTxHash, or its settlement is "unknown", or its reason says that the signed payment left. It was
+// not sent when the status is a no-payment status, or the providerError says charged:false or payment_accepted:false, or the reason says
+// "before any payment", or a 429 came with no settlement, or the cost is 0 USD with no settlement field. When the fields do not decide,
+// the row counts as paid and is held: the safe side for money.
+const paymentSent = (env) => Boolean(env.settlementTxHash) || env.settlement === 'unknown' || /signed payment (already )?left|payment (already )?left/i.test(String(env.reason || ''));
+const isUnpaid = (env) => {
+  if (paymentSent(env)) return false;
+  if (UNPAID_STATUS.includes(env.status)) return true;
+  const pe = String(env.providerError || '');
+  let flags = {};
+  try { flags = JSON.parse(pe); } catch {}
+  if (flags.charged === false || flags.payment_accepted === false || /"charged"\s*:\s*false|"payment_accepted"\s*:\s*false/.test(pe)) return true;
+  if (/before any payment/i.test(String(env.reason || ''))) return true;
+  if (is429(`${env.status} ${env.reason || ''} ${pe}`) || env.providerStatus === 429) return true;
+  const cost = Array.isArray(env.cost) ? env.cost : env.cost === undefined ? [] : [env.cost];
+  return cost.length > 0 && env.settlement === undefined && cost.every((c) => /^provider price 0(\.0+)? USD$/i.test(String(c).trim()));
+};
+const is429 = (text) => /\b429\b|too many requests/i.test(String(text || ''));
+async function again(client, need, save) {
+  await new Promise((r) => setTimeout(r, client.timeouts.contentionRetry ?? TIMEOUTS.contentionRetry));
+  return runNeed(client, { ...need, retried: true }, { save });
+}
 const held = (need, status, reason, env) => ({ ok: false, status, reason: status === 'running' && env && env.job ? `${reason} (job ${env.job}: check it with tenjin, it is already paid)` : reason, need: need.kind, jobId: env && env.job, cost: null });
 
 async function collect(client, first) {
