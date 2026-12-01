@@ -449,9 +449,10 @@ test('a paid 404 holds the later rows of that kind for the period, as their own 
   assert.equal(eng.dueNow(st, ctx(NOW + 5 * MIN)).rows.length, 0, 'nothing is left pending');
   assert.equal(eng.writerDue(st, ctx(NOW + 5 * MIN)).why, 'batch', 'the writer is not held in running');
   // the pause ends with the period: the next day each row asks again
-  const g = fake({ answers: [exaSpec(2), run('api.exa.ai', { results: [] }), exaSpec(3), run('api.exa.ai', { results: [] }), exaSpec(4), run('api.exa.ai', { results: [] })] });
+  assert.equal(st.search.rows[0].held.status, 'failed', 'the row that got the 404 was paid: it is held');
+  const g = fake({ answers: [exaSpec(2), run('api.exa.ai', { results: [] }), exaSpec(3), run('api.exa.ai', { results: [] })] });
   const log = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(g), now: LATER_DAY });
-  assert.deepEqual(log.filter((l) => l.row).map((l) => l.status), ['empty', 'empty', 'empty']);
+  assert.deepEqual(log.filter((l) => l.row).map((l) => l.status), ['empty', 'empty']);
 });
 
 test('a parked or left job is not waiting for the check, so it does not hold the writer in running', async () => {
@@ -578,4 +579,175 @@ test('the facts say what the Hacker News numbers count: the jobs made from comme
   store.updateState((s) => { s.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'a', foundBy: 'hn' }, { url: 'hn:2', source: 'hn', status: 'new', text: 'b', foundBy: 'hn' }]; });
   const f = eng.searchFacts(store.loadState(), profile, empty, NOW);
   assert.deepEqual([f.hn.found, f.hn.waiting], [0, 2]);
+});
+
+// ---- the second round of fixes ---------------------------------------------------------------------------------------------------
+test('N2: only the exact LinkedIn "no match" answer is empty; a 400 with the same code, and an X answer that is "unverified" with items, hold the row', async () => {
+  reset();
+  await plan([{ tool: 'anyapi-linkedin-search-posts', query: 'hiring qqq', why: 'a' }, { tool: 'anyapi-x-search', query: 'hiring zzz', why: 'b' }]);
+  const bad400 = { status: 'failed', reason: 'the seller answered 400: {"error":"bad input (no charge)","code":"provider_rejected_request"}' };
+  const withItems = { status: 'unverified', supplier: 'api.getanyapi.com', cost: ['provider price 0.00146 USD'], result: JSON.stringify({ output: { data: { items: [{ url: 'https://x.com/a/status/1', text: 'hiring' }] }, found: true } }), reason: 'does not satisfy its schema' };
+  const f = fake({ answers: [spec('00000000-0000-4000-8000-0000000007a1', 'api.getanyapi.com'), bad400, spec('00000000-0000-4000-8000-0000000007a2', 'api.getanyapi.com'), withItems] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  const st = store.loadState();
+  assert.deepEqual(st.search.rows.map((r) => [r.lastRun.status, r.held && r.held.status]), [['failed', 'failed'], ['unverified', 'unverified']], 'both are paid failures: held, not empty');
+  assert.equal(st.search.rows.some((r) => r.lastOkAt), false, 'lastOkAt did not move');
+});
+
+test('N4: after the run request was sent, a result that is not a good run holds the row (running with no job, an answer that cannot be read, a failure)', async () => {
+  reset();
+  await plan([ROW(), ROW({ query: 'second jobs' }), ROW({ query: 'third jobs' })]);
+  const f = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000008a1'), { ...jsearchRun(), status: 'running' }, jsearchSpec('00000000-0000-4000-8000-0000000008a2'), { ...jsearchRun(), result: JSON.stringify({ data: { nope: 1 } }) }, jsearchSpec('00000000-0000-4000-8000-0000000008a3'), { status: 'failed', reason: 'upstream timeout' }] });
+  const c = new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300, collect: 20, poll: 5 } });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: c, now: NOW });
+  const st = store.loadState();
+  assert.ok(st.search.rows.every((r) => r.held), JSON.stringify(st.search.rows.map((r) => [r.lastRun.status, r.held])));
+  assert.equal(eng.dueNow(st, ctx(LATER_DAY)).rows.length, 0, 'none is paid again by itself');
+});
+
+test('N3: with Hacker News off the words are kept and never due, the facts say so, and the writer is not held in running', async () => {
+  reset();
+  const p = { ...profile, hn: false };
+  await seedPlan({ rows: [ROW()], hnWords: ['golang'], why: 'first' }, { now: NOW, profile: p });
+  markRun();
+  assert.equal(eng.dueNow(store.loadState(), ctx(NOW + MIN, p)).hn, false);
+  assert.equal(eng.writerDue(store.loadState(), ctx(NOW + MIN, p)).why, 'batch');
+  assert.match(eng.searchFacts(store.loadState(), p, empty, NOW).hn.off, /Hacker News is off/);
+  assert.equal(eng.dueNow(store.loadState(), ctx(NOW + MIN, { ...p, hn: undefined })).hn, true, 'with it on, new words are due');
+});
+
+test('N5: a recovered paid result that fails to ingest marks its row ingest_failed and held, and the row is not paid again in the same run', async () => {
+  reset();
+  await plan([ROW()]);
+  const posting = { title: 'K', employer: 'Kco', employerWebsite: null, city: 'Toronto', region: '', country: 'CA', remote: false, employmentType: '', postedAt: null, salary: null, applyLinks: [{ url: 'https://www.example-jobs.test/k', publisher: 'X' }], description: 'x', sourceUrl: 'https://www.example-jobs.test/k' };
+  store.updateState((s) => { s.routed.pendingIngest = [{ at: 'a1', kind: 'job_postings', rowId: 'r1', windowDays: 30, ingest: { need: 'job_postings', status: 'fulfilled', query: { role: 'x', place: '', remote: false, since: null }, fullResultPath: '/x', postings: [posting] } }]; });
+  const throwing = { ...profile }; Object.defineProperty(throwing, 'places', { get() { throw new Error('ingest broke'); }, enumerable: true });
+  const f = fake({ answers: [] });
+  const log = await routed.routedRounds({ profile: throwing, fetch: fakeFetch({}), client: client(f), now: NOW });
+  const row = store.loadState().search.rows[0];
+  assert.deepEqual([row.lastRun.status, row.held.status, row.held.reason], ['ingest_failed', 'ingest_failed', 'ingest broke']);
+  assert.equal(f.calls().length, 0, 'nothing was paid again');
+  assert.ok(log.some((l) => l.status === 'ingest_failed'));
+});
+
+test('N6: a row, the sweep and the words run at most one time in a period, however early in the day they first ran', async () => {
+  reset();
+  await plan([ROW()], { words: { title: ['backend engineer'], place: ['toronto'] } });
+  const tick0 = Date.parse('2026-12-01T00:30:00');
+  store.updateState((s) => { s.search.rows[0].lastRun = { at: new Date(tick0).toISOString(), status: 'ok' }; s.search.rows[0].runs = 1; s.search.engine.sweepKey = eng.sweepKey(s.search.plan.words); s.search.engine.sweepAt = new Date(tick0).toISOString(); });
+  const late = Date.parse('2026-12-01T23:30:00'); // 23 hours later, the same local day
+  assert.equal(eng.dueNow(store.loadState(), { ...ctx(late), now: late }).rows.length, 0);
+  assert.equal(eng.dueNow(store.loadState(), { ...ctx(late), now: late }).sweep, false);
+  const next = Date.parse('2026-12-02T00:10:00'); // a few minutes after the next local midnight
+  assert.equal(eng.dueNow(store.loadState(), { ...ctx(next), now: next }).rows.length, 1);
+  assert.equal(eng.dueNow(store.loadState(), { ...ctx(next), now: next }).sweep, true);
+});
+
+test('N7: a row that did not run is tried three times in a period, then it waits for the next period, with its reason in the facts', async () => {
+  reset();
+  await plan([ROW()]);
+  let at = NOW;
+  for (let i = 0; i < 4; i++) {
+    const due = eng.dueNow(store.loadState(), ctx(at)).rows.length;
+    if (!due) break;
+    await routed.routedRounds({ profile, fetch: fakeFetch({}), client: new router.RouterClient({ bin: null }), now: at });
+    at += 11 * MIN;
+  }
+  const row = store.loadState().search.rows[0];
+  assert.equal(row.retry.tries, 3);
+  assert.equal(eng.dueNow(store.loadState(), ctx(at)).rows.length, 0, 'three tries are used');
+  assert.equal(eng.searchFacts(store.loadState(), profile, empty, at).rows[0].notRun.tries, 3);
+  assert.equal(eng.dueNow(store.loadState(), ctx(LATER_DAY)).rows.length, 1, 'the next period tries again');
+});
+
+test('N8: a row may not hold an email address, a phone number or the handle of a link that the resume holds, nor a name from the facts; a host is checked too', () => {
+  const resume = 'Jane Doe\njane.doe@mail.test | +1 416 555 0100\nhttps://www.linkedin.com/in/janedoe99 https://github.com/jdoe-codes\nBackend engineer. 2015-2019 Acme.';
+  const me = eng.personalOf({ facts: { first_name: 'Jane', last_name: 'Doe' }, resumeText: resume });
+  assert.deepEqual([...new Set(me.map((x) => x.label))].sort(), ['email', 'name', 'phone', 'profile link']);
+  const refuse = (file, re) => { const v = eng.validateRowsFile(file, me); assert.ok(v.faults, JSON.stringify(file)); assert.match(v.faults.join('; '), re); };
+  refuse({ why: 'x', rows: [ROW({ query: 'jane.doe@mail.test go' })] }, /holds the person's email/);
+  refuse({ why: 'x', rows: [ROW({ query: '416-555-0100 jobs' })] }, /holds the person's phone/);
+  refuse({ why: 'x', rows: [ROW({ query: 'janedoe99 backend' })] }, /holds the person's profile link/);
+  refuse({ why: 'x', rows: [{ tool: 'exa-search', host: ['jdoe-codes.dev'], query: 'a', why: 'w' }] }, /host holds the person's profile link/);
+  refuse({ why: 'x', rows: [ROW({ query: 'jane doe backend' })] }, /holds the person's name/);
+  assert.equal(eng.validateRowsFile({ why: 'x', rows: [ROW({ query: 'backend engineer 2015 2019' })] }, me).faults, undefined, 'years are not a phone number');
+  assert.equal(eng.validateRowsFile({ why: 'x', rows: [ROW({ query: 'jane backend engineer' })] }, me).faults, undefined, 'a first name alone is not the person');
+});
+
+test('N9: a posting gets the text of its own post only when that post has the outcome job', async () => {
+  reset();
+  const body = (n) => `Post ${n}. ${'Go and Kubernetes services. '.repeat(100)}`;
+  store.updateState((s) => { s.posts = [{ url: 'https://x.com/a/status/1', source: 'x', status: 'new', text: 'Post 1.', body: body(1), foundBy: 'r1' }, { url: 'https://x.com/b/status/2', source: 'x', status: 'new', text: 'Post 2.', body: body(2), foundBy: 'r1' }]; });
+  const posting = (url, link = url) => ({ title: 'Backend Engineer', employer: 'Acme', city: 'Toronto', region: '', country: 'CA', employmentType: '', remote: false, postedAt: null, salary: null, applyLinks: [{ url: link, publisher: 'X' }], description: 'short', sourceUrl: url });
+  // the outcome is for post 1, but the posting names post 2
+  await ing.ingest({ obj: { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, batch: ['https://x.com/a/status/1'], outcomes: [{ url: 'https://x.com/a/status/1', outcome: 'job' }], postings: [posting('https://x.com/a/status/1'), posting('https://x.com/a/status/1', 'https://example-jobs.test/other')].map((p, i) => (i ? { ...p, title: 'Platform Engineer', sourceUrl: 'https://x.com/b/status/2' } : p)) }, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  const jobs = Object.values(store.loadState().jobs);
+  const mine = jobs.find((j) => j.sourceUrl === 'https://x.com/a/status/1');
+  const other = jobs.find((j) => j.sourceUrl === 'https://x.com/b/status/2');
+  assert.ok(other, JSON.stringify(jobs.map((j) => [j.title, j.sourceUrl])));
+  assert.ok(mine && /^Post 1\./.test(mine.desc), 'the outcome post gives its text');
+  assert.ok(other && other.desc === 'short', 'a posting that names a post with no job outcome gets none');
+});
+
+test('T2, T3: a new box is sized at the hand-in from the copy on disk (or says it is not known), and the sweep says its seconds and what the country rule left out', async () => {
+  reset();
+  runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
+  const f = path.join(home, 'rows-box.json');
+  fs.writeFileSync(f, JSON.stringify({ why: 'a box', words: { title: ['backend engineer'], place: ['toronto'] } }));
+  const r = runJobs(home, ['search', 'rows', '--file', f]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(r.json.box.known, false, 'no copy of the index: the hand-in does not fail');
+  assert.match(r.json.box.line, /not known/);
+  const eng2 = store.loadState().search.engine;
+  eng2.sweepSeconds = 12.5; eng2.sweepRead = 900; eng2.sweepCountryOut = 40;
+  store.updateState((s) => { Object.assign(s.search.engine, { sweepSeconds: 12.5, sweepRead: 900, sweepCountryOut: 40 }); });
+  const facts = eng.searchFacts(store.loadState(), profile, empty, NOW);
+  assert.deepEqual([facts.sweep.lastSeconds, facts.sweep.lastBoardsRead, facts.sweep.leftOutByCountry], [12.5, 900, 40]);
+});
+
+test('A1 through routedRounds: the day after a short day the old rows are sent again, one call for each due row; then the check; then the writer', async () => {
+  reset();
+  prefs.setNote('Backend in Toronto.');
+  await seedPlan({ rows: [ROW(), ROW({ query: 'second row jobs' })], why: 'first' }, { now: NOW, profile, overlay: TWO });
+  const f1 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000009a1'), jsearchRun(), jsearchSpec('00000000-0000-4000-8000-0000000009a2'), jsearchRun()] });
+  await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f1), now: NOW });
+  await seedPlan({ why: 'enough' }, { now: NOW + 20 * MIN, profile, overlay: TWO });
+  store.updateState((s) => { for (const j of Object.values(s.jobs)) { j.status = 'reviewed'; j.reviewedHash = j.hash; j.mark = 'fit'; j.fit = 80; j.firstSeen = new Date(NOW).toISOString(); } });
+  assert.equal(wlTwo(LATER_DAY).length, 0, 'the writer waits');
+  const f2 = fake({ answers: [jsearchSpec('00000000-0000-4000-8000-0000000009b1'), jsearchRun(), jsearchSpec('00000000-0000-4000-8000-0000000009b2'), jsearchRun()] });
+  const log = await routed.routedRounds({ profile, fetch: fakeFetch({}), client: client(f2), now: LATER_DAY });
+  assert.equal(f2.calls().filter((c) => c.id).length, 2, 'one paid call for each due row');
+  assert.deepEqual(log.filter((l) => l.row).map((l) => l.row), ['r1', 'r2']);
+  // the check has not read the new jobs: still no writer
+  const waiting = work.buildWorkList(store.loadState(), TWO, LATER_DAY + MIN, profile).items;
+  add(gj(9, { status: 'new', mark: undefined, fit: undefined, firstSeen: new Date(LATER_DAY + 30000).toISOString() }));
+  const waiting2 = work.buildWorkList(store.loadState(), TWO, LATER_DAY + MIN, profile).items;
+  assert.ok(waiting2.some((i) => i.reason === 'new_job'), 'a new job waits for the check');
+  assert.equal(waiting2.some((i) => i.reason === 'search_due'), false);
+  store.updateState((s) => { for (const j of Object.values(s.jobs)) if (j.status === 'new') Object.assign(j, { status: 'reviewed', reviewedHash: j.hash, mark: 'possible', fit: 60 }); });
+  assert.equal(wlTwo(LATER_DAY + 2 * MIN)[0].why, 'short', 'after the check, the day is short of 2 fit jobs: the writer');
+  prefs.setNote('Backend in Toronto.');
+});
+
+test('T4: a refused post review file names each fault in one answer, and an empty postedAt is null', async () => {
+  reset();
+  store.updateState((s) => { s.posts = [{ url: 'https://x.com/a/status/1', source: 'x', status: 'new', text: 't' }]; });
+  const good = { title: 'Backend Engineer', employer: 'Acme', city: 'Toronto', region: '', country: 'CA', employmentType: '', remote: false, postedAt: '', salary: null, applyLinks: [{ url: 'https://x.com/a/status/1', publisher: 'X' }], description: 'd', sourceUrl: 'https://x.com/a/status/1' };
+  const file = (postings, outcomes) => ({ need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, batch: ['https://x.com/a/status/1'], outcomes, postings });
+  const bad = await ing.ingest({ obj: file([{ ...good, employer: '', postedAt: 'tomorrow-ish' }, { ...good, remote: 'no' }], [{ url: 'https://x.com/a/status/1', outcome: 'job' }]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  assert.equal(bad.held.length, 1);
+  assert.match(bad.held[0], /posting 0: title and employer are required; posting 1: remote must be true or false/);
+  const noPosting = await ing.ingest({ obj: file([good], [{ url: 'https://x.com/a/status/1', outcome: 'job' }, { url: 'https://x.com/zzz/status/9', outcome: 'job' }]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  assert.match(noPosting.held[0], /outcome for a post that is not in the queue: https:\/\/x\.com\/zzz\/status\/9; post https:\/\/x\.com\/zzz\/status\/9 is marked job but has no posting/);
+  const ok = await ing.ingest({ obj: file([good], [{ url: 'https://x.com/a/status/1', outcome: 'job' }]), state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  assert.equal(ok.held.length, 0, JSON.stringify(ok));
+});
+
+test('T7: J review show leaves minPay out when there is none', () => {
+  reset();
+  runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
+  add(gj(1, { status: 'new', mark: undefined, fit: undefined }));
+  const r = runJobs(home, ['review', 'show', 'https://boards.greenhouse.io/acme/jobs/1']);
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal('minPay' in r.json.person, false);
 });

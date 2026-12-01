@@ -11,7 +11,7 @@ import { bigEmployerMatch, isSmall } from './warmpath.mjs';
 import { dedupeEvents, filterEvents, matchTargets, planTargets, readPage, saveEvents, windowDays } from './events.mjs';
 import { assertEventRead } from './net.mjs';
 import { addAndStore, persistBox, runBoxSweep } from './boardsearch.mjs';
-import { HELD_AFTER_PAY, contextOf, engineWork, hnKey, rowNeed, searchOf, sweepKey } from './engine.mjs';
+import { contextOf, engineWork, hnKey, rowNeed, searchOf, sweepKey } from './engine.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hnDue, runHn } from './hn.mjs';
 import { ycDue, runYc } from './yc.mjs';
@@ -102,12 +102,15 @@ const rowDone = (rowId, now, patch) => updateState((s) => {
   row.runs = (row.runs || 0) + 1;
   delete row.retry;
   if (patch.status === 'ok' || patch.status === 'empty') row.lastOkAt = at;
-  if (HELD_AFTER_PAY.includes(patch.status)) row.held = { status: patch.status, at, ...(patch.reason ? { reason: String(patch.reason).slice(0, 200) } : {}) };
+  if (patch.held) row.held = { status: patch.status, at, ...(patch.reason ? { reason: String(patch.reason).slice(0, 200) } : {}) };
 });
 // A row that did not run (no payment was made): it stays due, after a few minutes, with its reason for the facts.
-const rowNotRun = (rowId, now, status, reason) => updateState((s) => {
+const rowNotRun = (rowId, now, status, reason, frequency) => updateState((s) => {
   const row = searchOf(s).rows.find((x) => x.id === rowId);
-  if (row) row.retry = { at: new Date(now).toISOString(), status, reason: String(reason || '').slice(0, 200) };
+  if (!row) return;
+  const period = periodStart(now, frequency);
+  const tries = row.retry && row.retry.period === period ? row.retry.tries + 1 : 1;
+  row.retry = { at: new Date(now).toISOString(), status, reason: String(reason || '').slice(0, 200), period, tries };
 });
 const NOT_RUN = ['wallet_unavailable', 'tenjin_missing', 'router_busy'];
 const foundOf = (ingestObj) => (ingestObj.results || ingestObj.postings || []).length;
@@ -128,12 +131,13 @@ async function freeSources({ work, plan, profile, fetch, now, log }) {
   if (work.sweep && plan.words) {
     try {
       let added = 0;
+      const t0 = Date.now();
       // a board read in this period for these words is not read again: a sweep that was stopped goes on where it stopped
       const p = await runBoxSweep({ state: loadState(), profile, overlay: loadOverlay(), words: plan.words, fetch, now, skipReadSince: periodStart(now, frequencyOf(profile)), onBatch: (part) => { added += updateState((st) => persistBox(st, part)).length; } });
       // Words that select too many boards are not read: the writer sees the line in the facts and writes narrower words.
-      updateState((s) => { const e = searchOf(s).engine; e.sweepKey = sweepKey(plan.words); e.sweepAt = new Date(now).toISOString(); e.sweepStopped = p.stopped || null; });
+      updateState((s) => { const e = searchOf(s).engine; e.sweepKey = sweepKey(plan.words); e.sweepAt = new Date(now).toISOString(); e.sweepStopped = p.stopped || null; e.sweepSeconds = Math.round((Date.now() - t0) / 100) / 10; e.sweepRead = p.boardsRead; e.sweepCountryOut = p.countryOut || 0; });
       sourceNote('sweep', p.stopped || '');
-      log.push({ source: 'sweep', ok: !p.stopped, ...(p.stopped ? { status: 'over_limit' } : { read: p.boardsRead, added }) });
+      log.push({ source: 'sweep', ok: !p.stopped, ...(p.stopped ? { status: 'over_limit' } : { read: p.boardsRead, added, seconds: Math.round((Date.now() - t0) / 100) / 10, leftOutByCountry: p.countryOut || 0 }) });
     } catch (e) {
       updateState((s) => { const e = searchOf(s).engine; e.sweepKey = sweepKey(plan.words); e.sweepAt = new Date(now).toISOString(); });
       sourceNote('sweep', e.message);
@@ -183,6 +187,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
         log.push({ round: p.round, need: p.kind, ok: true, status: 'recovered' });
       } catch (e) {
         hold({ need: p.kind, status: 'ingest_failed', reason: e.message }, now);
+        if (p.rowId) rowDone(p.rowId, now, { status: 'ingest_failed', found: 0, new: 0, held: true, reason: e.message });
         log.push({ round: p.round, need: p.kind, ok: false, status: 'ingest_failed' });
       }
       updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== p.at || x.kind !== p.kind); });
@@ -199,7 +204,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
     // A saved row whose tool id is not in graph.json any more is held with that status and one report line, and the run goes on.
     const known = work.rows.filter((r) => graph().rows.tools[r.tool]);
     for (const r of work.rows.filter((x) => !graph().rows.tools[x.tool])) {
-      rowDone(r.id, now, { status: 'unknown_tool', found: 0, new: 0, reason: `the tool ${r.tool} is not one of the row tools any more` });
+      rowDone(r.id, now, { status: 'unknown_tool', found: 0, new: 0, held: true, reason: `the tool ${r.tool} is not one of the row tools any more` });
       sourceNote(`row_${r.id}`, `row ${r.id} names the tool ${r.tool}, which is not a row tool any more: the writer drops or rewrites it`);
       log.push({ need: r.tool, row: r.id, ok: false, status: 'unknown_tool' });
     }
@@ -235,7 +240,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           // A paid result is never paid for twice: a result that cannot be ingested is held with its reason, the rest of the
           // run goes on, and every attempt on a job's careers lookup counts as tried.
           hold({ need: need.kind, status: 'ingest_failed', reason: e.message }, now);
-          if (need.rowId) rowDone(need.rowId, now, { status: 'ingest_failed', found: 0, new: 0, reason: e.message });
+          if (need.rowId) rowDone(need.rowId, now, { status: 'ingest_failed', found: 0, new: 0, held: true, reason: e.message });
           if (need.jobKey) updateState((s) => { if (s.jobs[need.jobKey]) (s.jobs[need.jobKey].routedTried ||= {})[need.kind] = true; });
           if (keep) updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== mark.at); });
           log.push({ need: need.kind, row: need.rowId, ok: false, status: 'ingest_failed' });
@@ -254,13 +259,15 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
         // Nothing was paid (the router was busy, the wallet or Tenjin was not there, the free spec step failed): the row did not run.
         // It stays due and retries after a few minutes, and the report names the reason.
         hold(r, now);
-        rowNotRun(need.rowId, now, r.status, r.reason);
+        rowNotRun(need.rowId, now, r.status, r.reason, frequencyOf(profile));
         log.push({ need: need.kind, row: need.rowId, ok: false, status: r.status });
       } else if (r.status === 'router_busy') {
         hold(r, now);
         log.push({ need: need.kind, row: need.rowId, ok: false, status: r.status });
       } else {
-        if (need.rowId) rowDone(need.rowId, now, { status: r.status, found: 0, new: 0, reason: r.reason });
+        // After the run request was sent, a result that is not a good run and not empty holds the row (a short-circuit of the 404 rule
+        // sent nothing: that row only counts as run for the period).
+        if (need.rowId) rowDone(need.rowId, now, { status: r.status, found: 0, new: 0, reason: r.reason, held: r.status !== 'paid_404' });
         if (r.status === 'no_adapter' && !need.tool) {
           // The router already answered (and charged its routing fee): the model step must not send it to the router again.
           leaveForModel(need, 0, now, true);
@@ -455,7 +462,9 @@ export async function routeEvents({ profile, overlay, client = new RouterClient(
     const r = results[k];
     const t = needs[k].company;
     if (!r.ok) { lines.push(`events: ${needs[k].kind} for ${t.company} held (${r.status})`); continue; }
-    const urls = needs[k].kind === 'event_web' ? r.ingest.results.map((x) => ({ url: x.url, title: x.title })) : r.ingest.posts.flatMap((p) => (p.links || []).map((u) => ({ url: u, quote: clean(p.text), author: p.author })));
+    // an answer with no list is no results, and one need's fault never loses the paid answers of the others
+    try {
+    const urls = needs[k].kind === 'event_web' ? (r.ingest.results || []).map((x) => ({ url: x.url, title: x.title })) : (r.ingest.posts || []).flatMap((p) => (p.links || []).map((u) => ({ url: u, quote: clean(p.text), author: p.author })));
     for (const u of urls) {
       let readable = true;
       try { assertEventRead(u.url); } catch { readable = false; }
@@ -469,6 +478,9 @@ export async function routeEvents({ profile, overlay, client = new RouterClient(
         if (!matches.length) continue;
         items.push({ event: { ...e, pageConfirmed: true, ...(u.quote ? { quote: u.quote } : {}) }, matches, status: 'candidate' });
       }
+    }
+    } catch (e) {
+      lines.push(`events: ${needs[k].kind} for ${t.company} could not be read (${e.message})`);
     }
   }
   const added = updateState((s) => {

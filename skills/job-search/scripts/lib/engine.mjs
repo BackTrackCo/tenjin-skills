@@ -5,7 +5,7 @@ import { parseWords } from './boardsearch.mjs';
 import { periodLimit } from './apply.mjs';
 import { rowsCostCents } from './prices.mjs';
 import { noteOf } from './prefs.mjs';
-import { frequencyOf, periodStart, searchIsDue } from './schedule.mjs';
+import { frequencyOf, periodStart } from './schedule.mjs';
 import { hostsOf } from './suppliers/rows.mjs';
 
 // The search engine's state and its plain checks. A writer (one model step) plans search rows, companies and words from the person's
@@ -31,13 +31,17 @@ export const TOOL_IDS = () => Object.keys(graph().rows.tools);
 const FILE_KEYS = ['rows', 'companies', 'words', 'hnWords', 'drop', 'why', 'last'];
 export const RETRY_MS = 10 * 60000;
 // A row whose last run failed after the payment is held: code never pays it again by itself.
-export const HELD_AFTER_PAY = ['parse_failure', 'supplier_mismatch', 'ingest_failed', 'unknown_tool'];
+// After the run request was sent, every result that is not a good run and not empty holds the row; so does a gone tool.
+export const MAX_TRIES = 3; // tries of a row that did not run (nothing paid) in one period
 const ROW_KEYS = ['tool', 'query', 'host', 'remote', 'country', 'why'];
 const HOST_RE = /^[a-z0-9][a-z0-9.-]*(\/[^\s]*)?$/i;
 
-// What the skill knows about the person that no search row holds: the name, the email, the phone (from the profile facts).
+// What the skill knows about the person that no search row holds: the name, the email and the phone from the profile facts, and from
+// the resume text each email address, each phone number and the handle of a LinkedIn or GitHub link (5 characters or more). A name is
+// not guessed from the resume.
 export function personalOf(profile) {
   const f = (profile && profile.facts) || {};
+  const resume = String((profile && profile.resumeText) || '');
   const first = String(f.first_name || '').trim();
   const last = String(f.last_name || '').trim();
   const name = String(f.full_name || f.name || `${first} ${last}`).trim();
@@ -46,6 +50,9 @@ export function personalOf(profile) {
   if (/@/.test(String(f.email || ''))) out.push({ label: 'email', value: String(f.email).trim().toLowerCase() });
   const digits = String(f.phone || '').replace(/\D/g, '');
   if (digits.length >= 7) out.push({ label: 'phone', digits: digits.slice(-10) });
+  for (const e of resume.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || []) out.push({ label: 'email', value: e.toLowerCase() });
+  for (const m of resume.match(/\+?\d[\d\s().-]{5,}\d/g) || []) { const d = m.replace(/\D/g, ''); if (d.length >= 10 && d.length <= 15 && !/^(?:\d{4}[\s.-]+)+\d{4}$/.test(m.trim())) out.push({ label: 'phone', digits: d.slice(-10) }); }
+  for (const m of resume.matchAll(/(?:linkedin\.com\/in|github\.com)\/([A-Za-z0-9_-]{5,})/gi)) out.push({ label: 'profile link', value: m[1].toLowerCase() });
   return out;
 }
 const personalIn = (text, personal) => {
@@ -83,6 +90,7 @@ export function validateRowsFile(raw, personal = []) {
       if (r.tool !== 'exa-search') faults.push(`${at}.host only goes with exa-search`);
       else if (!list.length || !list.every((h) => isStr(h) && (h === 'boards' || HOST_RE.test(h.trim())))) faults.push(`${at}.host is one host name, or a list of host names, or "boards" for the three board hosts`);
       else if (hostsOf(list.map((h) => h.trim().toLowerCase())).length > t.maxHosts) faults.push(`${at}.host holds more than ${t.maxHosts} hosts`);
+      else if (personalIn(list.join(' '), personal)) faults.push(`${at}.host holds the person's ${personalIn(list.join(' '), personal)}: a host is a host name`);
       else hosts = [...new Set(list.map((h) => h.trim().toLowerCase()))];
     }
     if (r.remote !== undefined && typeof r.remote !== 'boolean') faults.push(`${at}.remote must be true or false`);
@@ -183,16 +191,27 @@ const key = (v) => sha(JSON.stringify(v || null)).slice(0, 12);
 
 // The person's number for the period that holds `t`: the first period's number, then the daily one (null: the person set none).
 export const numberAt = (overlay, profile, t) => periodLimit(overlay, { profile, now: t });
-export const contextOf = (profile, overlay, now) => ({ frequency: frequencyOf(profile), hour: profile.sweepHour ?? graph().sweep.defaultHour, noteHash: sha(noteOf()).slice(0, 12), number: (t) => numberAt(overlay, profile, t), now });
+export const contextOf = (profile, overlay, now) => ({ hnOn: profile.hn !== false, frequency: frequencyOf(profile), hour: profile.sweepHour ?? graph().sweep.defaultHour, noteHash: sha(noteOf()).slice(0, 12), number: (t) => numberAt(overlay, profile, t), now });
 
 // Each saved row, the sweep words and the Hacker News words have their own due time by the person's search frequency: a row that never
 // ran is due, a row that ran is due again when its own last run is a period old, and a row that failed before any payment is due again
 // after a few minutes. A row held after a payment (it needs the writer) is never due by itself. No one clock decides for all.
+// Due means: the last run is before the start of this period (a row runs at most one time in a period), and, for a daily search, the
+// morning hour has come.
+const periodDue = (lastAt, ctx) => {
+  const ps = periodStart(ctx.now, ctx.frequency);
+  if (lastAt >= ps) return false;
+  return ctx.frequency === 'daily' ? new Date(ctx.now).getHours() >= ctx.hour : true;
+};
 const rowDue = (r, ctx) => {
   if (r.held) return false;
-  if (r.retry) return ctx.now - Date.parse(r.retry.at) >= RETRY_MS;
+  if (r.retry) {
+    // a row that did not run is tried again after a few minutes, three times in a period, then it waits for the next period
+    if (r.retry.period === periodStart(ctx.now, ctx.frequency) && r.retry.tries >= MAX_TRIES) return false;
+    return ctx.now - Date.parse(r.retry.at) >= RETRY_MS;
+  }
   if (!r.lastRun) return true;
-  return searchIsDue({ lastAt: Date.parse(r.lastRun.at), now: ctx.now, frequency: ctx.frequency, hour: ctx.hour });
+  return periodDue(Date.parse(r.lastRun.at), ctx);
 };
 export function dueNow(state, ctx, { forWriter = false } = {}) {
   const se = searchOf(state);
@@ -201,8 +220,9 @@ export function dueNow(state, ctx, { forWriter = false } = {}) {
   const rows = se.rows.filter((r) => rowDue(r, ctx) && !(forWriter && r.retry));
   const done = new Set((se.engine.companiesDone || []).map((c) => c.toLowerCase()));
   const companies = plan.companies.filter((c) => !done.has((typeof c === 'string' ? c : c.name).toLowerCase()));
-  const sweep = Boolean(plan.words) && (se.engine.sweepKey !== key(plan.words) || !se.engine.sweepAt || searchIsDue({ lastAt: Date.parse(se.engine.sweepAt), now: ctx.now, frequency: ctx.frequency, hour: ctx.hour }));
-  const hn = Boolean(plan.hnWords) && se.engine.hnKey !== key(plan.hnWords);
+  const sweep = Boolean(plan.words) && (se.engine.sweepKey !== key(plan.words) || !se.engine.sweepAt || periodDue(Date.parse(se.engine.sweepAt), ctx));
+  // With Hacker News off the words are kept and never due; the facts say so.
+  const hn = ctx.hnOn !== false && Boolean(plan.hnWords) && se.engine.hnKey !== key(plan.hnWords);
   return { rows, companies, sweep, hn, any: Boolean(rows.length || companies.length || sweep || hn) };
 }
 // What has not run yet in this period: a saved row (not held, not waiting for a retry) with no run since the period began, or the sweep.
@@ -276,12 +296,12 @@ export function searchFacts(state, profile, overlay, now) {
     jobsSeen: jobs.length,
     counts: { fit: jobs.filter((j) => live(j) && j.mark === 'fit').length, possible: jobs.filter((j) => live(j) && j.mark === 'possible').length, awaitingCheck: awaitingCheck(state), fitThisPeriod: fitCount(state, period) },
     writer: { due: w.due, why: w.why, batches: plan ? plan.batches : 0, stopped: plan ? plan.stopped : false, planned: plan ? plan.at : null, history: plan ? plan.history : [] },
-    rows: se.rows.map((r) => ({ id: r.id, tool: r.tool, query: r.query, ...(r.hosts.length ? { host: r.hosts } : {}), remote: r.remote, ...(r.country ? { country: r.country } : {}), why: r.why, runs: r.runs, lastRun: r.lastRun, ...(r.held ? { held: r.held } : {}), ...(r.retry ? { notRun: r.retry } : {}), ...countsBy(state, r.id) })),
+    rows: se.rows.map((r) => ({ id: r.id, tool: r.tool, query: r.query, ...(r.hosts.length ? { host: r.hosts } : {}), remote: r.remote, ...(r.country ? { country: r.country } : {}), why: r.why, runs: r.runs, lastRun: r.lastRun, ...(r.held ? { held: r.held } : {}), ...(r.retry ? { notRun: { status: r.retry.status, reason: r.retry.reason, tries: r.retry.tries } } : {}), ...countsBy(state, r.id) })),
     dropped: (se.dropped || []).slice(-20),
     perPeriod: { rows: se.rows.filter((r) => !r.held).length, cents: rowsCostCents(se.rows.filter((r) => !r.held)) },
-    sweep: sources('sweep', { words: plan ? plan.words : null, stopped: se.engine.sweepStopped || null, last: se.lastBox ? { at: se.lastBox.at, boardsRead: se.lastBox.boardsRead, kept: se.lastBox.kept, added: se.lastBox.added } : null, boards: (se.boards || []).length }),
+    sweep: sources('sweep', { words: plan ? plan.words : null, stopped: se.engine.sweepStopped || null, lastSeconds: se.engine.sweepSeconds ?? null, lastBoardsRead: se.engine.sweepRead ?? null, leftOutByCountry: se.engine.sweepCountryOut ?? null, last: se.lastBox ? { at: se.lastBox.at, boardsRead: se.lastBox.boardsRead, kept: se.lastBox.kept, added: se.lastBox.added } : null, boards: (se.boards || []).length }),
     // `found` counts the jobs made from Hacker News comments after the post review; `waiting` is the comments that the review has not read yet.
-    hn: sources('hn', { words: plan ? plan.hnWords : null, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }),
+    hn: sources('hn', { off: profile.hn === false ? 'Hacker News is off for this person: write no hnWords' : undefined, words: plan ? plan.hnWords : null, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }),
     yc: sources('yc', { lastAt: (state.yc || {}).lastAt || null }),
     companies: plan ? plan.companies.map((c) => (typeof c === 'string' ? c : c.name)) : [],
   };

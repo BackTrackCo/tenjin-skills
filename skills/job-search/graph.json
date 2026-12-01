@@ -230,6 +230,7 @@
   "staleListingDays": 60,
   "rows": {
     "firstSinceDays": 30,
+    "noPlaceWords": ["remote", "anywhere", "worldwide", "global", "distributed", "flexible"],
     "boardHosts": ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co"],
     "tools": {
       "exa-search": {"kind": "web_search", "fixed": {"type": "lite", "numResults": 10}, "maxHosts": 20, "maxQuery": 400},

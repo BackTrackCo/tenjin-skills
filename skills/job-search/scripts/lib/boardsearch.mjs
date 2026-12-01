@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { graph } from './graph.mjs';
 import { fetchBoard, parseBoardUrl } from './boards.mjs';
 import { employerName } from './employer.mjs';
-import { mergeJobs, sha } from './dedupe.mjs';
+import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { guardedFetch } from './net.mjs';
 import { INDEX_HOSTS, NO_ZSTD, hasZstd, readJobIndex } from './jobindex.mjs';
@@ -28,9 +28,9 @@ export const STORE_BATCH = 50;
 // whose words are too wide before it reads, and a flag goes past it. At the measured rate of 215 to 280 boards a minute, 13,000 boards
 // are about 60 minutes of reads.
 export const SWEEP_BOARD_LIMIT = 13000;
-// A test may lower the limit with JOB_SEARCH_SWEEP_LIMIT; nothing else changes it.
-export const sweepLimit = () => Number(process.env.JOB_SEARCH_SWEEP_LIMIT) || SWEEP_BOARD_LIMIT;
-export const SWEEP_BOARDS_PER_MINUTE = [215, 280];
+// The limit is the one constant. The variable JOB_SEARCH_SWEEP_LIMIT can only lower it (a test does); it never raises it.
+export const sweepLimit = () => Math.min(SWEEP_BOARD_LIMIT, Number(process.env.JOB_SEARCH_SWEEP_LIMIT) || SWEEP_BOARD_LIMIT);
+export const SWEEP_BOARDS_PER_MINUTE = [215, 650]; // the slow end is the first measure; a timed run read 1,807 boards in under 167 seconds (650 a minute or more)
 // A board read for these words is not read again in the same period: a sweep that was stopped goes on where it stopped.
 export const wordsKey = (w) => sha(JSON.stringify(w)).slice(0, 12);
 export const sweepEstimate = (n) => ({ boards: n, minutes: [Math.ceil(n / SWEEP_BOARDS_PER_MINUTE[1]), Math.ceil(n / SWEEP_BOARDS_PER_MINUTE[0])] });
@@ -64,35 +64,46 @@ export function parseWords(raw) {
 }
 // A 2-letter or 3-letter code is compared whole. A name is compared as whole words ("united states" is in "United States of America").
 const wordsOnly = (t) => ` ${String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
-const countryOk = (job, w) => {
-  const jc = String(job.country || '').trim().toLowerCase();
-  if (!w.countries.length || !jc) return true;
-  return w.countries.some((c) => (c.length <= 3 ? jc === c : wordsOnly(jc).includes(wordsOnly(c))));
-};
+// The country rule of a box with `countries`, for a remote job. In this order: (1) the country of the job, or of the index row with the
+// same link (`country_iso`): a code is compared whole, a name as whole words. (2) With no country, the place text: it stays when it holds
+// one of the person's country words as a whole word (a name, a region word such as "North America", or a code; a code that is also a
+// state code, as CA is, can let a job of that state stay: the check then judges it). (3) It stays when the place text names no place (it is empty, or holds
+// only the words in graph.json rows.noPlaceWords). (4) Else it is out of the box.
+const countryOf = (job, indexCountry) => String(job.country || indexCountry || '').trim().toLowerCase();
+export function countryOk(job, w, indexCountry = '', text = `${job.city || ''} ${job.region || ''}`) {
+  if (!w.countries.length) return true;
+  const jc = countryOf(job, indexCountry);
+  if (jc) return w.countries.some((c) => (c.length <= 3 ? jc === c : wordsOnly(jc).includes(wordsOnly(c))));
+  const hay = wordsOnly(text);
+  if (w.countries.some((c) => hay.includes(wordsOnly(c)))) return true;
+  const none = new Set(graph().rows.noPlaceWords);
+  return hay.split(' ').every((x) => !x || none.has(x));
+}
 const placeHay = (job) => `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase();
 
 // A normalized board job against the box. The text filter reads the whole posting text when the read gave it (`fullText`, dropped
 // after the filter), else the text that the state keeps. Place rule: with place words, a job needs a place word or it is remote and
 // remote is allowed. With no place words and remote on, only remote jobs stay (and `countries` applies). With neither, any place.
-export function jobMatches(job, w) {
+export function jobMatches(job, w, indexCountry = '') {
   const title = String(job.title || '').toLowerCase();
   if (!w.title.some((t) => title.includes(t))) return false;
   if (w.text.length) {
     const d = String(job.fullText ?? job.desc ?? '').toLowerCase();
     if (!w.text.some((t) => d.includes(t))) return false;
   }
-  if (!w.place.length) return w.remote ? job.remote === true && countryOk(job, w) : true;
+  if (!w.place.length) return w.remote ? job.remote === true && countryOk(job, w, indexCountry) : true;
   if (w.place.some((p) => placeHay(job).includes(p))) return true;
-  return w.remote && job.remote === true && countryOk(job, w);
+  return w.remote && job.remote === true && countryOk(job, w, indexCountry);
 }
 // A row of the daily file against the box: loose on purpose, since the live read decides. The same place rule.
 export function rowMatches(row, w) {
   if (row.stale || !w.title.some((t) => row.title.toLowerCase().includes(t))) return false;
   const isRemote = row.remote === true || /remote/i.test(row.location);
-  if (!w.place.length) return w.remote ? isRemote : true;
+  const inCountry = () => countryOk({ country: row.country }, w, '', row.location);
+  if (!w.place.length) return w.remote ? isRemote && inCountry() : true;
   const hay = `${row.location} ${row.country}`.toLowerCase();
   if (w.place.some((p) => hay.includes(p))) return true;
-  return w.remote && isRemote;
+  return w.remote && isRemote && inCountry();
 }
 
 // ---- recruiter boards ----------------------------------------------------------------------------------------------------------
@@ -224,6 +235,7 @@ export async function loadIndexes({ fetch, now = Date.now(), read = readJobIndex
 // ---- which boards have a match -------------------------------------------------------------------------------------------------
 export function selectBoards(indexRows, lists, w) {
   const found = new Map();
+  const countries = new Map(); // link -> country_iso of the matched index rows, for the live filter
   let matched = 0;
   let unmapped = 0;
   for (const host of INDEX_HOSTS) {
@@ -232,6 +244,7 @@ export function selectBoards(indexRows, lists, w) {
     for (const row of indexRows[host] || []) {
       if (!rowMatches(row, w)) continue;
       matched++;
+      if (row.country) countries.set(normalizeUrl(row.url), row.country);
       const p = parseBoardUrl(row.url);
       let b = p && p.ats === host && p.token && SLUG.test(p.token) ? { ats: host, token: p.token, region: apiRegion(host, p.region) } : null;
       if (!b) {
@@ -243,7 +256,23 @@ export function selectBoards(indexRows, lists, w) {
       if (!found.has(id)) found.set(id, { ...b, name: row.company || b.token, from: 'data' });
     }
   }
-  return { boards: found, matched, unmapped };
+  return { boards: found, matched, unmapped, countries };
+}
+
+// The size of a box, from the copies on disk only: no request is made, and with no copy it says the count is not known. At the hand-in
+// of a rows file the writer sees it before code runs the box.
+export function previewBox(state, words) {
+  const w = parseWords(words);
+  const rows = {};
+  let have = 0;
+  for (const host of INDEX_HOSTS) { const c = readIndexCopy(host); rows[host] = c ? c.rows : []; if (c) have++; }
+  if (!have) return { known: false, line: 'the index of boards is not on this computer yet, so the size of the box is not known; the first run reads it' };
+  const saved = readJson(listsFile(), {});
+  const lists = Object.fromEntries(graph().hosts.map((h) => [h, (saved[h] || {}).rows || []]));
+  const sel = selectBoards(rows, lists, w);
+  const boards = new Map(sel.boards);
+  for (const b of boardsOf(state)) if ((b.from === 'model' || b.from === 'found') && b.token && SLUG.test(b.token)) boards.set(boardId(b), b);
+  return { known: true, indexRows: sel.matched, boards: boards.size, estimate: sweepEstimate(boards.size), over: boards.size > sweepLimit() ? overLimitLine(sweepEstimate(boards.size), sweepLimit()) : null };
 }
 
 // ---- the sweep -----------------------------------------------------------------------------------------------------------------
@@ -261,10 +290,13 @@ export const DROPPED_KEEP = 50;
 
 // Reads one board and filters it at once, so memory holds only the matching jobs and never the whole list of the board. The whole
 // posting text (`fullText`) is used by the text filter and dropped here.
-async function readOneBoard(b, { w, eff, overlay, fetch, now }) {
+async function readOneBoard(b, { w, eff, overlay, fetch, now, countries = new Map() }) {
   const res = await fetchBoard({ ...b, keepFull: w.text.length > 0 }, fetch);
   if (!res.ok) return { b, ok: false, reason: res.reason, take: [], dropped: [] };
-  const hits = res.jobs.filter((j) => jobMatches(j, w));
+  const ic = (j) => countries.get(normalizeUrl(j.url)) || '';
+  const hits = res.jobs.filter((j) => jobMatches(j, w, ic(j)));
+  // how many jobs the country rule left out (they would match with no countries in the box)
+  const countryOut = w.countries.length ? res.jobs.filter((j) => jobMatches(j, { ...w, countries: [] }, ic(j)) && !jobMatches(j, w, ic(j))).length : 0;
   for (const j of res.jobs) delete j.fullText;
   const recruiter = isRecruiter(b.token, b.name);
   const mine = [];
@@ -282,7 +314,7 @@ async function readOneBoard(b, { w, eff, overlay, fetch, now }) {
     perCompany.set(j.company, n + 1);
     take.push(j);
   }
-  return { b, ok: true, open: res.jobs.length, matched: hits.length, take, dropped, recruiter };
+  return { b, ok: true, open: res.jobs.length, matched: hits.length, take, dropped, recruiter, countryOut };
 }
 
 // `onBatch(part)` is called after each STORE_BATCH boards with {at, jobs, entries, ...}: the caller stores it, so a stopped command
@@ -313,15 +345,17 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   const dropped = [];
   const kept = [];
   let droppedTotal = 0;
+  let countryOut = 0;
   let noMatch = 0;
   let read = 0;
   for (let i = 0; i < todo.length; i += batchSize) {
-    const results = await pool(todo.slice(i, i + batchSize), READ_AT_ONCE, (b) => readOneBoard(b, { w, eff, overlay, fetch, now }));
+    const results = await pool(todo.slice(i, i + batchSize), READ_AT_ONCE, (b) => readOneBoard(b, { w, eff, overlay, fetch, now, countries: sel.countries }));
     const part = { at, words: w, jobs: [], entries: [] };
     for (const r of results) {
       part.entries.push({ b: r.b, ok: r.ok });
       if (!r.ok) { unread.push({ board: `${r.b.ats}:${r.b.token}`, from: r.b.from, reason: r.reason }); continue; }
       read++;
+      countryOut += r.countryOut || 0;
       droppedTotal += r.dropped.length;
       for (const d of r.dropped) if (dropped.length < DROPPED_KEEP) dropped.push(d);
       part.jobs.push(...r.take);
@@ -333,7 +367,7 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   }
   return {
     at, jobs: kept, counts, noMatch, unread, dropped, droppedTotal, words: w,
-    fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: read, boardsAsked: all.length, skipped, bytes: idx.bytes, estimate, line,
+    fileRowsMatched: sel.matched, unmappedRows: sel.unmapped, boardsRead: read, boardsAsked: all.length, skipped, countryOut, bytes: idx.bytes, estimate, line,
   };
 }
 

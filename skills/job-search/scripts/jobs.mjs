@@ -37,7 +37,7 @@ import { FREQUENCIES, frequencyOf, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
 import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
-import { addAndStore, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
+import { addAndStore, boardsOf, previewBox, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
 import { applyRowsFile, contextOf, personalOf, searchFacts, validateRowsFile, writerDue } from './lib/engine.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
 import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
@@ -261,7 +261,7 @@ const commands = {
     return out({
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
-      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, places: verdictPlaces(profile), minPay: (profile.unattended || {}).minPay ?? null, resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
       jobs: keys.map((k) => reviewView(st.jobs[k])),
     });
   },
@@ -1042,7 +1042,10 @@ const commands = {
         return out({ error: `the rows file was not stored: ${e.message}. Nothing changed: rewrite the file.` }, 2);
       }
       updateState((st) => releaseClaims(st, (key, reason) => key === 'search' && reason === 'search_due'));
-      return out({ ...r, next: r.stopped ? (r.nothingNew ? 'the file adds nothing new, so it is a stop; the saved rows run again when each is due (a later day), and the writer comes back only when the note changes or a day ends short of the number' : 'stop recorded; the saved rows run again when each is due (a later day)') : 'code runs the new rows, companies and words (the watcher, or J route; a first J route can run for minutes, so run it in the background); the writer comes back after the check, with the counts' });
+      // the size of a new box, before code runs it (from the copies on disk; the hand-in never fails for want of them)
+      let box;
+      if (r.words) { try { box = previewBox(loadState(), v.plan.words); } catch (e) { box = { known: false, line: `the size of the box could not be read (${e.message})` }; } }
+      return out({ ...r, ...(box ? { box } : {}), next: r.stopped ? (r.nothingNew ? 'the file adds nothing new, so it is a stop; the saved rows run again when each is due (a later day), and the writer comes back only when the note changes or a day ends short of the number' : 'stop recorded; the saved rows run again when each is due (a later day)') : 'code runs the new rows, companies and words (the watcher, or J route; a first J route can run for minutes, so run it in the background); the writer comes back after the check, with the counts' });
     }
     if (sub === 'plan') {
       if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);
@@ -1517,7 +1520,7 @@ const commands = {
       const keys = p.jobs.map((j) => normalizeUrl(j.url));
       const SHOW_UNREAD = 5;
       return out({
-        selected: p.estimate.boards, estimateMinutes: p.estimate.minutes, read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, unmappedRows: p.unmappedRows, kept: p.jobs.length, added, seconds: Math.round((Date.now() - t0) / 100) / 10,
+        selected: p.estimate.boards, estimateMinutes: p.estimate.minutes, leftOutByCountry: p.countryOut || 0, read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, unmappedRows: p.unmappedRows, kept: p.jobs.length, added, seconds: Math.round((Date.now() - t0) / 100) / 10,
         ...(p.line ? { line: p.line } : {}), boards: p.counts, boardsWithNoMatch: p.noMatch,
         unread: { count: p.unread.length, first: p.unread.slice(0, SHOW_UNREAD) }, dropped: p.droppedTotal,
         ...(flags.show ? { jobs: p.jobs.map((j, i) => showLine({ ...j, key: keys[i] })) } : {}),

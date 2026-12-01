@@ -245,3 +245,24 @@ test('an X-post event is confirmed on its own page and its text never reaches a 
   const dir = path.join(ROOT, 'skills', 'job-search', 'scripts', 'lib');
   for (const file of fs.readdirSync(dir).filter((x) => x.endsWith('.mjs') && !['events.mjs', 'routed.mjs', 'work.mjs'].includes(x))) assert.doesNotMatch(fs.readFileSync(path.join(dir, file), 'utf8'), /event\.quote|\.quote\b/, file);
 });
+
+test('a LinkedIn event search that matched nothing (a 404 with no charge) is no posts: the events route does not throw and keeps the paid answers of the others', async () => {
+  reset([job(1, 'PostHog')]);
+  const base = fakeRouter();
+  const client = {
+    timeouts: router.TIMEOUTS,
+    async start() {},
+    async close() {},
+    async request(args) {
+      if (args.tool === 'anyapi-linkedin-search-posts') return { status: 'spec', id: 'o-li', __text: 'POST https://api.getanyapi.com/v1/run/linkedin.search_posts\nInputs:\n- query (string, required); the query\n' };
+      if (args.id === 'o-li') return { status: 'failed', reason: 'the seller answered 404: {"error":"the requested resource was not found (no charge)","code":"provider_rejected_request"}' };
+      return base.request(args);
+    },
+  };
+  const r = await routed.routeEvents({ profile: { search: { place: 'San Francisco, CA' }, events: true }, overlay: empty, client, fetch: lumaFetch(), sleep, now: NOW });
+  assert.ok(r.added >= 1, JSON.stringify(r));
+  const s = store.loadState();
+  assert.ok(s.events.lastRouteAt, 'the run is recorded');
+  assert.deepEqual(s.events.pages.map((p) => p.url), ['https://example-company.test/events'], 'the paid web answer was kept');
+  assert.equal(r.lines.some((l) => /linkedin.*held/.test(l)), false, 'a run that found nothing is not a held search');
+});

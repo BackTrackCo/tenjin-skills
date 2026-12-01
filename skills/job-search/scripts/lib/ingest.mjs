@@ -103,7 +103,9 @@ export function validateIngest(o) {
     if (missing.length) return `no outcome for ${missing.length} post${missing.length > 1 ? 's' : ''} (${missing[0]}${missing.length > 1 ? ', ...' : ''}); the posts stay in the queue`;
     if (o.leads !== undefined && !Array.isArray(o.leads)) return 'leads must be a list';
   }
-  for (const [i, p] of list.entries()) {
+  // each fault of the file is named in one answer
+  const bad = [];
+  for (const [i, p] of list.entries()) { const why = (() => {
     const at = `${POSTING_NEEDS.includes(o.need) ? 'posting' : 'post'} ${i}`;
     if (POSTING_NEEDS.includes(o.need)) {
       if (p.employerWebsite !== undefined && p.employerWebsite !== null && typeof p.employerWebsite !== 'string') return `${at}: employerWebsite must be text`;
@@ -121,8 +123,9 @@ export function validateIngest(o) {
       if (!isStr(p.url) || typeof p.author !== 'string' || typeof p.text !== 'string' || !(p.postedAt === null || isStr(p.postedAt))) return `${at}: url, author, postedAt and text are required`;
       if (p.links !== undefined && !(Array.isArray(p.links) && p.links.every(isStr))) return `${at}: links must be a list of links`;
     }
-  }
-  return null;
+    return null;
+  })(); if (why) bad.push(why); }
+  return bad.length ? bad.join('; ') : null;
 }
 
 // Raw results from the free web searches: code reads the URLs, drops repeats, keeps board links first, then X posts, then
@@ -158,6 +161,8 @@ const salaryText = (s) => (s ? `${s.min ?? ''}-${s.max ?? ''} ${s.currency}/${s.
 // `foundBy` names the row or source that found each job (the job record keeps it), `windowDays` is the row's own look-back.
 export async function planIngest({ obj: given, state, profile, overlay, fetch, now = Date.now(), foundBy = null, windowDays = null, noClock = false }) {
   const obj = normalizeWeb(given);
+  // a model may write "" for a date that it does not know: that is null
+  if (obj && Array.isArray(obj.postings)) for (const p of obj.postings) if (p && p.postedAt === '') p.postedAt = null;
   const reason = validateIngest(obj);
   const need = obj && NEEDS.includes(obj.need) ? obj.need : 'unknown';
   const plan = { need, foundBy, noClock, held: [], jobs: [], unresolved: 0, careers: null, posts: [], dropped: (obj && obj.droppedRaw) || 0, droppedItems: [], closed: 0, cost: obj && obj.cost !== undefined ? String(typeof obj.cost === 'object' ? JSON.stringify(obj.cost) : obj.cost).slice(0, 80) : null };
@@ -249,7 +254,8 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     const yc = p.applyLinks.map((l) => l.url).find((u) => /workatastartup\.com/.test(u)) || p.applyLinks.map((l) => l.url).find(isYc) || null;
     const unconfirmedWarn = tooOld && p.postedAt ? `posted ${String(p.postedAt).slice(0, 10)}, not confirmed open` : 'not confirmed open';
     // A job made from a post carries the post's own text (the start and the end, as a board job does), not the model's line.
-    const src = (state.posts || []).find((x) => x.url === p.sourceUrl);
+    // only when the posting belongs to the outcome of that same post: a posting never gets the text of another post
+    const src = (obj.outcomes || []).some((o) => o.url === p.sourceUrl && o.outcome === 'job') ? (state.posts || []).find((x) => x.url === p.sourceUrl) : null;
     const sourceText = src ? String(src.body || src.text || '').replace(/\s+/g, ' ').trim() : '';
     plan.jobs.push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? cutEnds(sourceText) : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
     plan.unresolved++;
@@ -265,9 +271,12 @@ function planPosts({ obj, state, plan }) {
   const leads = new Map((obj.leads || []).map((l) => [l.url, l]));
   plan.outcomes = [];
   plan.leads = [];
-  for (const o of obj.outcomes) {
-    if (!posts.has(o.url)) return `outcome for a post that is not in the queue: ${o.url}`;
-    if (o.outcome === 'job' && !(obj.postings || []).some((p) => p.sourceUrl === o.url)) return `post ${o.url} is marked job but has no posting with that sourceUrl`;
+  const bad = [];
+  for (const o of obj.outcomes) { const why = (() => {
+    const first = [];
+    if (!posts.has(o.url)) first.push(`outcome for a post that is not in the queue: ${o.url}`);
+    if (o.outcome === 'job' && !(obj.postings || []).some((p) => p.sourceUrl === o.url)) first.push(`post ${o.url} is marked job but has no posting with that sourceUrl: the sourceUrl of a job is the link of its post`);
+    if (first.length) return first.join('; ');
     if (o.outcome === 'lead') {
       const post = posts.get(o.url);
       // The handle and the email are read by code from the post's own record and text; the model's record is optional.
@@ -293,8 +302,9 @@ function planPosts({ obj, state, plan }) {
       plan.leads.push({ url: o.url, key: leadKey(o.url), source: isX ? 'x' : 'hn', channel, author: post.author || '', handle: isX ? String(post.author).replace(/^@/, '') : handle, email: l.email || null, emailFromPost: Boolean(l.email) && emailsIn(text).includes(l.email), employer: o.employer || l.employer || '', role: o.role || l.role || '', place: o.place || l.place || '', excerpt: text.slice(0, 280), status: 'new', foundAt: new Date().toISOString(), intro: null, joinedJob: null });
     }
     plan.outcomes.push({ url: o.url, outcome: o.outcome, reason: o.reason || null });
-  }
-  return null;
+    return null;
+  })(); if (why) bad.push(why); }
+  return bad.length ? bad.join('; ') : null;
 }
 
 // A post that left the queue is remembered by its text: it comes back only when its text changes.

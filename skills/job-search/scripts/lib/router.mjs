@@ -281,16 +281,26 @@ async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
   if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`)) return again(client, need, save);
-  // A search that matched nothing is a run that found nothing, not a fault: an answer of "unverified" whose list is empty (X), and a
-  // 404 that says "no charge" for a tool that answers so when nothing matches (LinkedIn posts; graph.json rows.tools emptyOn404).
-  if (need.tool && env.status === 'unverified') {
+  // A search that matched nothing is a run that found nothing, not a fault. Only for the row tools of graph.json: an answer of
+  // "unverified" whose list is present and empty (X), and the one answer that the live test saw for LinkedIn posts: provider status 404,
+  // the code provider_rejected_request and the "not found" text (a 404 with no charge). Any other answer is a fault.
+  const rowTool = need.tool && graph().rows.tools[need.tool];
+  const emptyAnswer = () => {
+    const rd = readResult(need.kind, { items: [], posts: [], results: [] }, need.fields); // the empty list in the shape that this need's caller reads
+    return { ok: true, status: 'fulfilled', cost: null, empty: true, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath: null, cost: null, ...rd.ingest } };
+  };
+  if (rowTool && env.status === 'unverified') {
     try {
       const res = typeof env.result === 'string' ? JSON.parse(env.result) : env.result;
       const rd = readResult(need.kind, res, need.fields);
-      if (rd.ok && !(rd.ingest.results || rd.ingest.postings || rd.ingest.posts || [1]).length) env = { ...env, status: 'fulfilled' };
+      const list = rd.ok ? rd.ingest.results ?? rd.ingest.postings ?? rd.ingest.posts : undefined;
+      if (Array.isArray(list) && list.length === 0) env = { ...env, status: 'fulfilled' };
     } catch {}
   }
-  if (need.tool && env.status !== 'fulfilled' && ((graph().rows.tools[need.tool] || {}).emptyOn404 === true) && /provider_rejected_request|\bno charge\b/i.test(JSON.stringify(env))) return { ok: true, status: 'fulfilled', cost: null, empty: true, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath: null, cost: null, results: [] } };
+  if (rowTool && rowTool.emptyOn404 === true && env.status !== 'fulfilled') {
+    const text = JSON.stringify(env);
+    if (/\b404\b/.test(text) && /provider_rejected_request/.test(text) && /not found/i.test(text)) return emptyAnswer();
+  }
   if (env.status !== 'fulfilled') return H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env);
   if (sup && !sup.any && String(env.supplier || '').toLowerCase() !== sup.host) return H(need, 'supplier_mismatch', 'the envelope names a different supplier than the spec');
   let result;

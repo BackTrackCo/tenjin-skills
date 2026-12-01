@@ -283,7 +283,8 @@ test('remote knows the country, the text filter reads the posting, and perCompan
   assert.equal(all.jobs.length, 5, 'with no country, every remote job counts');
   const de = await run({ ...base, countries: ['DE', 'Germany'] });
   const ids = de.jobs.map((j) => j.sourceId).sort();
-  assert.deepEqual(ids, ['405', '406', 'a1', 'a3'], 'a remote job of another country (a2) is out, and a job with no country stays');
+  assert.deepEqual(ids, ['406', 'a1', 'a3'], 'a remote job of another country (a2) is out, "Remote - US" with no country field is out by its place text, and a job whose place names no place stays');
+  assert.equal(de.countryOut, 2, 'the sweep says how many jobs the country rule left out');
   const noRemote = await run({ ...base, remote: false });
   assert.equal(noRemote.jobs.length, 0);
   const text = await run({ ...base, text: ['figma'] });
@@ -612,10 +613,10 @@ test('a list row that holds the board link in the slug column gives the token an
 // ---- the limit on one box sweep: a count of boards, read before any read ------------------------------------------------------------
 test('the sweep limit is one named constant of 13,000 boards, about 60 minutes at the measured rate', () => {
   assert.equal(bs.SWEEP_BOARD_LIMIT, 13000);
-  assert.deepEqual(bs.SWEEP_BOARDS_PER_MINUTE, [215, 280]);
-  assert.deepEqual(bs.sweepEstimate(13000), { boards: 13000, minutes: [47, 61] });
+  assert.deepEqual(bs.SWEEP_BOARDS_PER_MINUTE, [215, 650]);
+  assert.deepEqual(bs.sweepEstimate(13000), { boards: 13000, minutes: [20, 61] });
   assert.deepEqual(bs.sweepEstimate(215).minutes, [1, 1]);
-  assert.match(bs.overLimitLine(bs.sweepEstimate(20000), 13000), /20000 boards, over the limit of 13000 \(about 72 to 94 minutes of reads\)\. Nothing was read\. Narrow the words.*--past-limit/);
+  assert.match(bs.overLimitLine(bs.sweepEstimate(20000), 13000), /20000 boards, over the limit of 13000 \(about 31 to 94 minutes of reads\)\. Nothing was read\. Narrow the words.*--past-limit/);
 });
 
 test('below the limit the sweep says how many boards the words select before it reads; above the limit it stops before any read; the flag goes past it', async () => {
@@ -673,4 +674,22 @@ test('J boards sweep above the limit: exit 4, one line that says to narrow the w
     const past = await cli(['sweep'], { words: wordsFile, 'past-limit': true }, f);
     assert.deepEqual([past.code, past.json.read], [0, 3]);
   } finally { delete process.env.JOB_SEARCH_SWEEP_LIMIT; }
+});
+
+test('a remote job with no country field is judged by its place text: the person\'s country words stay, a place of another country is out, a text with no place stays', () => {
+  const box = bs.parseWords({ title: ['engineer'], remote: true, countries: ['CA', 'Canada', 'North America', 'Americas'] });
+  const job = (city, extra = {}) => ({ title: 'Engineer', city, region: '', country: '', remote: true, ...extra });
+  const out = ['Remote - US', 'London | UK (Remote)', 'US - Remote', 'New York | NY', 'Remote | USA'];
+  const stay = ['Remote - Canada', 'Remote (North America)', 'Remote', '', 'Anywhere', 'Remote - Worldwide'];
+  assert.deepEqual(out.map((c) => bs.jobMatches(job(c), box)), out.map(() => false), 'out: the five place texts of the timed run');
+  assert.deepEqual(stay.map((c) => bs.jobMatches(job(c), box)), stay.map(() => true));
+  // the country of the index row with the same link comes first
+  assert.equal(bs.jobMatches(job('Remote - US'), box, 'CA'), true);
+  assert.equal(bs.jobMatches(job('Remote'), box, 'US'), false);
+  // the index rows follow the same rule, so that the board selection and the live filter agree
+  const row = (location, country = '') => ({ title: 'Engineer', company: 'C', location, country, remote: true, stale: false });
+  assert.deepEqual(['Remote - US', 'Remote | USA'].map((l) => bs.rowMatches(row(l), box)), [false, false]);
+  assert.deepEqual(['Remote - Canada', 'Remote', ''].map((l) => bs.rowMatches(row(l), box)), [true, true, true]);
+  assert.equal(bs.rowMatches(row('Remote - US', 'CA'), box), true);
+  assert.equal(bs.rowMatches(row('Remote', 'US'), box), false);
 });
