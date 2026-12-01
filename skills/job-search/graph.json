@@ -233,6 +233,7 @@
     "careers_page": "find the careers page of {company} from its website {url} and the job board it uses",
     "linkedin_profile": "read the public LinkedIn profile at {url}: return the profile as JSON",
     "people_search": "people search: {role} at {company} ({url}){where}",
+    "people_search_warm": "people search: people at {company} ({url}) who worked at {past} before",
     "event_web": "coming events by {company} near {place}: meetups, talks, hackathons, office hours, demo days and recruiting events",
     "event_posts_x": "posts on X that mention a meetup, talk or hackathon by {company} in the coming days",
     "event_posts_linkedin": "public LinkedIn posts that mention an event by {company}",

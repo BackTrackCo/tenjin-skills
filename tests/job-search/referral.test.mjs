@@ -279,6 +279,7 @@ test('a big-employer hint needs overlapping dates and both titles, which it carr
 // A router client that answers by the need: a spec, then the run. It counts the profile reads.
 function fakeRouter({ employees, leads, histories }) {
   const reads = [];
+  const queries = [];
   let last = null;
   const client = {
     timeouts: router.TIMEOUTS,
@@ -287,7 +288,7 @@ function fakeRouter({ employees, leads, histories }) {
     async request(args) {
       if (args.tool === 'companyenrich-properties') { last = 'company'; return { status: 'spec', id: 'o-company', __text: 'company profile lookup' }; }
       if (typeof args.query === 'string') {
-        if (/people search/.test(args.query)) { last = 'people'; return { status: 'spec', id: 'o-people', __text: 'POST https://x402.orthogonal.com/people/search' }; }
+        if (/people search/.test(args.query)) { last = 'people'; queries.push(args.query); return { status: 'spec', id: 'o-people', __text: 'POST https://x402.orthogonal.com/people/search' }; }
         last = 'profile';
         last = { profile: /linkedin\.com\/in\/([\w-]+)/.exec(args.query)[1] };
         return { status: 'spec', id: 'o-profile', __text: 'POST https://api.getanyapi.com/v1/run/linkedin.profile' };
@@ -299,7 +300,7 @@ function fakeRouter({ employees, leads, histories }) {
       return { status: 'fulfilled', supplier: 'api.getanyapi.com', result: JSON.stringify({ output: { found: true, data: { firstName: handle, lastName: 'Sample', headline: 'x', experience: histories[handle] || [] } } }), cost: ['x'] };
     },
   };
-  return { client, reads };
+  return { client, reads, queries };
 }
 const lead = (handle) => ({ firstname: handle, lastname: 'Sample', headline: 'Engineer at Target Placeholder', profileUrl: `https://www.linkedin.com/in/${handle}`, lastJobTitle: 'Software Engineer', lastCompanyName: 'Target Placeholder', address: 'Berlin' });
 const exp = (title, start, end) => [{ position: title, companyName: 'Placeholder Labs', startDate: start, endDate: end }];
@@ -310,6 +311,9 @@ test('small past employer: each person now at the target who also worked there i
   const f = fakeRouter({ employees: '11-50', leads: [lead('alex'), lead('sam')], histories: {} });
   const log = await routed.routeWarmPaths({ profile: prof({ resumeHistory: history }), client: f.client, now: NOW });
   assert.equal(log[0].small, true);
+  assert.deepEqual(f.queries.length, 1);
+  assert.match(f.queries[0], /^people search: people at Target Placeholder \(.*\) who worked at Placeholder Labs before$/, 'the warm-path query reads as a sentence, with no empty role');
+  assert.doesNotMatch(f.queries[0], /search:\s+at /);
   assert.deepEqual(f.reads, [], 'no overlap check for a small employer');
   const hints = store.loadState().alsoWorked['target placeholder'].hints;
   assert.deepEqual(hints.map((h) => [h.name, h.pastCompany, h.basis]), [['alex Sample', 'Placeholder Labs', 'small employer'], ['sam Sample', 'Placeholder Labs', 'small employer']]);

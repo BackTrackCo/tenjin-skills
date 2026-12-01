@@ -320,7 +320,7 @@ export async function routeWarmPaths({ profile, client = new RouterClient(), now
     const found = [];
     for (const past of pasts(target)) {
       const small = await pastIsSmall(past, target.key);
-      const [ps] = await runRound([{ kind: 'people_search', text: fill('people_search', { company: target.company, url: target.employerWebsite || '', where: '' }), fields: { jobKey: target.key, website: target.employerWebsite || null, company: target.company, names: companyNames(target), pastCompany: past, city: '', count: 25 }, query: null, jobKey: target.key }], { client });
+      const [ps] = await runRound([{ kind: 'people_search', text: fill('people_search_warm', { company: target.company, url: target.employerWebsite || '', past }), fields: { jobKey: target.key, website: target.employerWebsite || null, company: target.company, names: companyNames(target), pastCompany: past, city: '', count: 25 }, query: null, jobKey: target.key }], { client });
       if (!ps.ok) { log.push({ company: target.company, past, ok: false, status: ps.status }); continue; }
       for (const c of ps.ingest.contacts || []) {
         if (small) { found.push({ name: c.name, title: c.title, url: c.sourceUrl, pastCompany: past, basis: 'small employer' }); continue; }
