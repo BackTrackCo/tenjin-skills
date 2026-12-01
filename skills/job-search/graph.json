@@ -228,6 +228,10 @@
   },
   "followUpDays": 14,
   "staleListingDays": 60,
+  "rows": {
+    "noPlaceWords": ["remote", "anywhere", "worldwide", "global", "distributed", "flexible", "position", "role", "job", "work", "working", "based", "friendly", "first", "only", "fully", "eligible", "hybrid", "home", "from", "wfh", "100", "or"],
+    "countryAliases": {"us": ["usa"], "ca": ["can"], "gb": ["uk"], "uk": ["gb"]}
+  },
   "needTemplates": {
     "job_postings": "job postings for {role} roles in {place}, posted in the last {days} days",
     "careers_page": "find the careers page of {company} from its website {url} and the job board it uses",
