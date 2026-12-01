@@ -811,9 +811,15 @@ test('U2: with no copy of the index on disk, the hand-in reads it, and says what
   reset();
   const f = world({ boards: BOARDS });
   const box = await bs.previewBox(store.loadState(), BOX, { fetch: f });
-  assert.equal(box.known, true);
-  assert.equal(box.boards, 3);
-  assert.match(box.note, /before the text filter and before the live read/);
+  if (hasZstd()) {
+    assert.equal(box.known, true);
+    assert.equal(box.boards, 3);
+    assert.match(box.note, /before the text filter and before the live read/);
+  } else {
+    // this Node has no ZSTD, so the job files are not read and the size of the box is not known
+    assert.equal(box.known, false);
+    assert.match(box.line, /not known/);
+  }
   // a read that fails: the answer is "not known", and the hand-in still stores the file
   reset();
   const dead = await bs.previewBox(store.loadState(), BOX, { fetch: async () => { throw new Error('offline'); } });
