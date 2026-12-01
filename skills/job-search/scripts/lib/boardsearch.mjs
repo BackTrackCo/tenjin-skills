@@ -143,6 +143,7 @@ export async function loadLists({ fetch, now = Date.now() }) {
 export async function loadIndexes({ fetch, now = Date.now(), read = readJobIndex }) {
   const rows = {};
   const notes = [];
+  const failed = [];
   let bytes = 0;
   for (const host of INDEX_HOSTS) {
     const copy = readIndexCopy(host);
@@ -156,9 +157,13 @@ export async function loadIndexes({ fetch, now = Date.now(), read = readJobIndex
     } else {
       rows[host] = copy ? copy.rows : [];
       if (copy) writeIndexCopy(host, { ...copy, tried: new Date(now).toISOString() });
-      notes.push(`the ${host} job file (${r.reason})${copy ? `, using the copy from ${copy.at.slice(0, 10)}` : ', no copy'}`);
+      failed.push({ host, reason: r.reason, copy: copy ? copy.at.slice(0, 10) : null });
     }
   }
+  // Hosts that failed for the same reason are told once ("the ashby and lever job files (no ZSTD), no copy").
+  const groups = new Map();
+  for (const f of failed) { const k = `${f.reason}|${f.copy}`; groups.set(k, [...(groups.get(k) || []), f]); }
+  for (const g of groups.values()) notes.push(`the ${g.map((x) => x.host).join(' and ')} job file${g.length > 1 ? 's' : ''} (${g[0].reason})${g[0].copy ? `, using the copy from ${g[0].copy}` : ', no copy'}`);
   return { rows, notes, bytes };
 }
 
