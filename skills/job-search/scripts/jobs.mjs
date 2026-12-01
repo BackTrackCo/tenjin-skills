@@ -824,7 +824,7 @@ const commands = {
     // A run with words of the caller is a search of its own: it gets an id, and the posts it keeps record it.
     const sid = words.length ? updateState((st) => startSearch(st, { kind: 'hn', input: { words: cleanWords(words) } })) : null;
     const r = await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, words, ...(sid ? { foundBy: sid } : {}) });
-    if (sid) updateState((st) => finishSearch(st, sid, { found: r.kept, new: r.kept }));
+    if (sid) updateState((st) => finishSearch(st, sid, { found: r.kept, new: r.kept, posts: r.kept }));
     return out(sid ? { ...r, search: sid } : r);
   },
   // Fill-only: per job, or with a fill_only rule. Fill, read back, never submit, leave the tab open.

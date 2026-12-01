@@ -550,3 +550,64 @@ test('J work --commit --groups also writes the post review batch as a file with 
   assert.match(search, /`--groups` may be added to a `J work --commit` that you already ran without it/);
   for (const f of ['slice.md', 'review.md']) assert.match(fs.readFileSync(path.join(dir, f), 'utf8'), /Never search the disk for a file: if a path in your prompt does not exist, stop and say so/);
 });
+
+// ---- freelance runs ---------------------------------------------------------------------------------------------------------------
+test('after J search round --done, J work with no --check hands out no numbered and no unmarked slice job; --check does; the next period works as before', () => {
+  reset();
+  const mk = (n, extra) => job({ key: `https://example-jobs.test/r${n}`, title: `R ${n}`, ...extra });
+  const jobs = [mk(1, { foundBy: 's1', slice: true, finder: { fit: 90, why: 'x', at: 'x' } }), mk(2, { foundBy: 's1', slice: true }), mk(3, { foundBy: 'hn' })];
+  store.updateState((s) => { for (const j of jobs) s.jobs[j.key] = j; });
+  const titles = (now, check) => work.buildWorkList(store.loadState(), empty, now, profile, check === undefined ? {} : { check }).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
+  assert.deepEqual(titles(NOW).sort(), ['R 1', 'R 2', 'R 3'], 'before the round ends: the need of the round (50) takes them');
+  store.updateState((s) => ss.endRound(s, { now: NOW, frequency: 'daily' }));
+  assert.deepEqual(titles(NOW), ['R 3'], 'after the end: the first group only');
+  assert.equal(work.buildWorkList(store.loadState(), empty, NOW, profile).checkWaits, 2);
+  assert.deepEqual(titles(NOW, 5).sort(), ['R 1', 'R 2', 'R 3'], 'an explicit count still hands them out');
+  assert.equal(titles(NOW + 2 * DAY).length, 3, 'the next period has no round record: the need takes them again');
+  const plan = work.buildWorkList(store.loadState(), empty, NOW + 2 * DAY, profile).items.filter((i) => i.reason === 'search_due');
+  assert.equal(plan.length, 1, 'and its plan item is due');
+});
+
+test('the counters are right: marks and jobs made from posts count also for a job that the check skipped, a Hacker News search counts its posts, and a paid search whose pages go through the post review counts them', async () => {
+  reset();
+  const eres = { results: [{ title: 'Contract Go Engineer - Upwork', url: 'https://www.upwork.com/jobs/1', highlights: ['Contract Go work for a client.'] }, { title: 'Contract Designer - Upwork', url: 'https://www.upwork.com/jobs/2', highlights: ['Contract design work.'] }] };
+  const f = fake({ answers: [spec('00000000-0000-4000-8000-000000000601', 'api.exa.ai'), { status: 'fulfilled', supplier: 'api.exa.ai', cost: ['provider price 0.004 USD'], result: JSON.stringify(eres) }] });
+  const [r] = await paid.runPaid({ entries: E([entry('exa-search', 'contract go upwork')]), profile, fetch: fakeFetch({}), client: client(f), now: NOW });
+  assert.equal(r.posts, 2);
+  const posts = store.loadState().posts;
+  assert.equal(posts.length, 2);
+  assert.ok(posts.every((p) => p.foundBy === r.search));
+  const urls = posts.map((p) => p.url);
+  const post = (u, n) => ({ title: `Contract ${n}`, employer: 'Upwork, client not named', city: '', region: '', country: '', employmentType: 'contract', remote: true, postedAt: null, salary: null, applyLinks: [{ url: u, publisher: '' }], description: 'd', sourceUrl: u });
+  await ing.ingest({ obj: { need: 'post_review', status: 'fulfilled', batch: urls, outcomes: urls.map((u) => ({ url: u, outcome: 'job' })), postings: urls.map((u, i) => post(u, i)) }, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
+  const jobs = Object.values(store.loadState().jobs);
+  assert.equal(jobs.length, 2);
+  assert.ok(jobs.every((j) => j.postReview === true && j.postSource && j.foundBy === r.search));
+  // the check marks one and skips the other: both stay counted
+  store.updateState((s) => { const [a, b] = Object.values(s.jobs); a.finder = { fit: 90, why: 'x', at: 'x' }; b.finder = { fit: 60, why: 'x', at: 'x' }; b.status = 'skipped'; });
+  const c = ss.countsBy(store.loadState(), r.search);
+  assert.deepEqual([c.fromPosts, c.marked], [2, 2]);
+  const line = ss.searchFacts(store.loadState(), profile, empty, NOW).history.find((h) => h.ids.includes(r.search));
+  assert.deepEqual([line.posts, line.fromPosts, line.marked], [2, 2, 2]);
+  // a Hacker News search with words counts the posts that it kept
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'jobs.mjs'), 'utf8');
+  assert.match(src, /finishSearch\(st, sid, \{ found: r\.kept, new: r\.kept, posts: r\.kept \}\)/);
+});
+
+test('the post review gate defines the employer, the lead rule and the query; review.md names the unnamed company warning; section 1 names the freelance check, X and the example of little new', () => {
+  const dir = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references');
+  const gate = work.buildWorkList((() => { reset(); store.updateState((s) => { s.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'x', author: 'a', postedAt: null }]; }); return store.loadState(); })(), empty, NOW, profile).items.find((i) => i.reason === 'post_review').gate;
+  assert.match(gate, /Never make up an employer/);
+  assert.match(gate, /`Upwork, client not named`/);
+  assert.match(gate, /a post that asks for a direct message or an email is a lead/);
+  assert.match(gate, /"role": "<the role of the person>"/);
+  const review = fs.readFileSync(path.join(dir, 'review.md'), 'utf8');
+  assert.match(review, /`<Site>, client not named`[^\n]*warning `unnamed company`/);
+  assert.match(review, /`--check <n>` takes the numbered jobs first/);
+  const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
+  assert.match(search, /one check wave reads each job that the round found/);
+  assert.match(search, /for a backend engineer X found posts and no job/);
+  assert.match(search, /fewer new jobs than half of the wave before, and no new job at 70 or more/);
+});

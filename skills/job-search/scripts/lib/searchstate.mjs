@@ -64,15 +64,15 @@ const unchecked = (j) => j.status === 'new' && !j.parked && !j.left && !(j.revie
 export const countsBy = (state, by, match = (j) => j.foundBy === by) => {
   const n = { fit: 0, possible: 0, waiting: 0, marked: 0, fromPosts: 0 };
   for (const j of Object.values(state.jobs)) {
-    if (!live(j)) continue;
     const own = match(j);
-    // a job marked counts under each search that found it (`marked` is the marks that the search's slices gave, not the jobs it found first)
+    // Marks and jobs made from posts count every job, also one that the check skipped (a "no" leaves the live set but was marked and found).
+    // A job marked counts under each search that found it (`marked` is the marks that the search's slices gave, not the jobs it found first).
     if (j.finder && (own || (j.alsoFoundBy || []).includes(by))) n.marked++;
-    if (!own) continue;
+    if (own && (j.postReview === true || (j.via === 'hn' && j.fromPost))) n.fromPosts++;
+    if (!own || !live(j)) continue;
     if (j.mark === 'fit') n.fit++;
     else if (j.mark === 'possible') n.possible++;
     if (unchecked(j)) n.waiting++;
-    if (j.via === 'hn' && j.fromPost) n.fromPosts++;
   }
   return n;
 };
