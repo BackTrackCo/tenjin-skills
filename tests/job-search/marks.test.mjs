@@ -70,7 +70,7 @@ test('a repeat of a job keeps its mark and its contact titles', () => {
   store.updateState((s) => { dedupe.mergeJobs(s, [{ ...j, mark: undefined, contactTitles: undefined, fit: undefined, desc: 'a new text' }], new Date(NOW).toISOString()); });
   const kept = store.loadState().jobs[j.key];
   assert.deepEqual([kept.mark, kept.fit, kept.contactTitles], ['possible', 61, ['Head of Design']]);
-  assert.notEqual(kept.hash, 'h30', 'the posting changed, so it is reviewed again');
+  assert.notEqual(kept.hash, 'h30', 'the hash moved with the new text');
 });
 
 // ---- J review show ---------------------------------------------------------------------------------------------
@@ -150,4 +150,18 @@ test('in an auto mode a possible job, and a fit job under the bar, need the pers
   assert.equal(att.json.handout.key, poss.key, 'the job with the person\'s yes is handed out by the attended path, not parked');
   assert.equal(store.loadState().jobs[low.key].parked, null);
   batch.closeBatch();
+});
+
+// ---- a job ranked before the marks existed ------------------------------------------------------------------------
+test('a reviewed job with a score and no mark gets one more check, and the rank op is accepted for it at any status', () => {
+  const old = (n, status) => job(n, { status, fit: 80, fitLine: 'old line', reviewedHash: `h${n}`, mark: undefined, contactTitles: undefined });
+  const fresh = job(81, { status: 'reviewed', fit: 80, mark: 'fit' });
+  reset(old(80, 'reviewed'), fresh, old(82, 'apply_ready'));
+  const due = () => work.buildWorkList(store.loadState(), empty, NOW, {}).items.filter((i) => i.reason === 'review_due').map((i) => i.key.split('/').pop()).sort();
+  assert.deepEqual(due(), ['80', '82'], 'the job that has a mark is not asked again');
+  const k = Object.keys(store.loadState().jobs).find((x) => x.endsWith('/82'));
+  const r = ops([{ op: 'rank', key: k, mark: 'fit', fit: 91, line: 'ok', contactTitles: ['Head of Design'] }]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.deepEqual([store.loadState().jobs[k].status, store.loadState().jobs[k].mark, store.loadState().jobs[k].contactTitles], ['apply_ready', 'fit', ['Head of Design']]);
+  assert.deepEqual(due(), ['80'], 'one rank closes it');
 });

@@ -4,7 +4,7 @@ First time requested, ask how many jobs via `J ask contacts` ("5 jobs (Recommend
 
 ## Finding contacts
 
-1. **Code first:** a hiring post's author (X handle or email in post text) is already a contact. With Tenjin, `J contacts route` runs company lookup and people search in code (no subagent), for the titles that the review gave for that job's own team (`contactTitles`), filtered by the job's city. A job ranked with no titles is not searched (`notSearched` names it): rank it again. Never open `profileUrl` yourself.
+1. **Code first:** a hiring post's author (X handle or email in post text) is already a contact. With Tenjin, `J contacts route` runs company lookup and people search in code (no subagent), for the titles that the review gave for that job's own team (`contactTitles`), filtered by the job's city. A job ranked with no titles is not searched (`notSearched` names it): run `J review show <key>`, then `J ops` with a `rank` op for it (same mark and score, with `contactTitles`); a rank is accepted at any status. Never open `profileUrl` yourself.
 2. **Free ways (Agent `model: "haiku"`):** team pages, talks, blog posts, GitHub and LinkedIn profile URLs visible in search snippets. Never fetch or sign in to LinkedIn, and never use YC company pages.
 
 Every contact requires a source link, how to reach them, and one thing they care about (`J ops` refuses incomplete records):
