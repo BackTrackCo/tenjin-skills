@@ -78,7 +78,11 @@ test('words are cleaned: split on commas, de-duplicated, at most ten, and the pe
   assert.equal(hn.cleanWords(Array.from({ length: 30 }, (_, i) => `w${i}`)).length, 10);
   assert.deepEqual(hn.wordsOf(null, { search: { role: 'backend engineer', variants: ['platform engineer'] } }), { words: ['backend engineer', 'platform engineer'], from: 'role' });
   assert.deepEqual(hn.wordsOf(null, profile, ['go']), { words: ['go'], from: 'caller' });
-  assert.deepEqual(hn.wordsOf({ hn: { words: ['rust'], wordsFrom: 'caller' } }, profile), { words: ['rust'], from: 'caller' }, 'the watcher keeps the words a caller gave');
+  const given = { hn: { words: ['rust'], wordsFrom: 'caller', roleKey: hn.roleKeyOf(profile) } };
+  assert.deepEqual(hn.wordsOf(given, profile), { words: ['rust'], from: 'caller' }, 'the watcher keeps the words a caller gave');
+  assert.deepEqual(hn.wordsOf(given, { search: { ...profile.search, role: 'designer' } }), { words: ['designer'], from: 'role' }, 'a new role makes the caller words stale');
+  assert.equal(hn.wordsOf(given, { search: { ...profile.search, roleWords: ['go'] } }).from, 'role', 'so do new role words');
+  assert.deepEqual(hn.wordsOf(null, { search: { role: 'backend engineer', roleWords: ['golang'], variants: ['platform engineer'] } }).words, ['backend engineer', 'golang', 'platform engineer'], 'the role words are searched too');
 });
 
 test('the cursor is the last read time: the next read asks only for newer comments, and new words start from the beginning', async () => {

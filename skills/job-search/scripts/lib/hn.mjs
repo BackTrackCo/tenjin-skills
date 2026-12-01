@@ -48,14 +48,16 @@ export function cleanWords(list) {
   }
   return out.slice(0, MAX_WORDS);
 }
-// Words a caller gave stay for the watcher's later reads until the caller gives others. Without any, the person's own role words.
+// Words a caller gave stay for the watcher's later reads until the caller gives others, or until the person's role or role words change
+// (then they are stale). Without any, the person's own role, role words and variants.
+export const roleKeyOf = (profile) => { const s = (profile && profile.search) || {}; return JSON.stringify([s.role || '', s.roleWords || [], s.variants || []]); };
 export function wordsOf(state, profile, given) {
   const own = cleanWords(given);
   if (own.length) return { words: own, from: 'caller' };
   const prev = (state && state.hn) || {};
-  if (prev.wordsFrom === 'caller' && Array.isArray(prev.words) && prev.words.length) return { words: prev.words, from: 'caller' };
+  if (prev.wordsFrom === 'caller' && Array.isArray(prev.words) && prev.words.length && prev.roleKey === roleKeyOf(profile)) return { words: prev.words, from: 'caller' };
   const s = (profile && profile.search) || {};
-  return { words: cleanWords([s.role, ...(Array.isArray(s.variants) ? s.variants : [])]), from: 'role' };
+  return { words: cleanWords([s.role, ...(Array.isArray(s.roleWords) ? s.roleWords : []), ...(Array.isArray(s.variants) ? s.variants : [])]), from: 'role' };
 }
 const wordsKey = (words) => [...words].map((w) => w.toLowerCase()).sort().join('|');
 
@@ -135,7 +137,7 @@ export function persistHn(chunk, now = Date.now()) {
       seen: [...new Set([...(prev.seen || []), ...(chunk.newIds || [])])], // job story ids only
       thread: chunk.thread !== undefined ? chunk.thread : prev.thread || null,
       lastRead: chunk.lastRead !== undefined ? chunk.lastRead : prev.lastRead || 0, // seconds, the thread's cursor
-      ...(chunk.words !== undefined || prev.words !== undefined ? { words: chunk.words !== undefined ? chunk.words : prev.words, wordsFrom: chunk.words !== undefined ? chunk.wordsFrom : prev.wordsFrom } : {}), // the words the cursor was read with
+      ...(chunk.words !== undefined || prev.words !== undefined ? { words: chunk.words !== undefined ? chunk.words : prev.words, wordsFrom: chunk.words !== undefined ? chunk.wordsFrom : prev.wordsFrom, roleKey: chunk.words !== undefined ? chunk.roleKey : prev.roleKey } : {}), // the words the cursor was read with
       ...(chunk.freelancerThread !== undefined || prev.freelancerThread !== undefined ? { freelancerThread: chunk.freelancerThread !== undefined ? chunk.freelancerThread : prev.freelancerThread || null } : {}),
       ...(chunk.freelancerLastRead !== undefined || prev.freelancerLastRead !== undefined ? { freelancerLastRead: chunk.freelancerLastRead !== undefined ? chunk.freelancerLastRead : prev.freelancerLastRead || 0 } : {}),
       remaining,
@@ -159,7 +161,7 @@ export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now
   let fetched = 0;
   let kept = threadKept.length;
   let freelancerThread = prev.freelancerThread || null;
-  persistHn({ thread: t.thread, lastRead: t.lastRead, words, wordsFrom: from, kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
+  persistHn({ thread: t.thread, lastRead: t.lastRead, words, wordsFrom: from, roleKey: roleKeyOf(profile), kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
   if (fl === 'also' || fl === 'only') {
     const ft = await readFreelancerThread({ fetch, words, lastRead: same ? prev.freelancerLastRead || 0 : 0, threadSeen: prev.freelancerThread || null });
     freelancerThread = ft.thread;
