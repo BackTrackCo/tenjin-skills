@@ -173,3 +173,16 @@ test('webPlan, routed roundNeeds, supplier mappers, Reddit ingest and report ada
   assert.match(report.renderReport(s, { rules: [], lessons: [] }, { now: NOW, profile: { ...base, freelance: 'only' }, short: true }), /freelance and contract only/);
 });
 
+test('F3: J review show prints the freelance setting, off by default, and the check text gives the rule for each setting', () => {
+  reset();
+  const k = 'https://boards.greenhouse.io/acme/jobs/77';
+  store.updateState((s) => { s.jobs[k] = mkJob({ key: k, status: 'new' }); });
+  for (const [set, want] of [[undefined, 'off'], ['also', 'also'], ['only', 'only'], ['off', 'off']]) {
+    J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' }, ...(set ? { freelance: set } : {}) }));
+    assert.equal(J('review', 'show', k).json.person.freelance, want, String(set));
+  }
+  const md = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
+  assert.match(md, /With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`/);
+  assert.match(md, /With `also`, contract and permanent jobs are both fine/);
+  assert.match(md, /With `off`, the contract warning below stays as it is/);
+});
