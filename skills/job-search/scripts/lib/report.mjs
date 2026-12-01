@@ -84,6 +84,9 @@ function renderShort(state, overlay, { since, now, profile }) {
   const best = [...new Set(mine.filter((j) => typeof j.fit === 'number').sort(byMarkThenScore).map((j) => j.company))].slice(0, 3);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob).length;
   L.push(`${fresh.length} new job${fresh.length === 1 ? '' : 's'}; ${planned.length} planned to apply to${done.length ? `, ${done.length} submitted` : ''}; ${mine.length} for you to apply to yourself${best.length ? ` (best you can apply to yourself: ${best.join(', ')})` : ''}${leads ? `; ${leads} ${leads === 1 ? 'person' : 'people'} hiring` : ''}.`);
+  { const kept = jobs.filter((j) => live(j) && ['reviewed', 'shortlisted', 'prepared', 'apply_ready', 'submitted', 'confirmed', 'interview', 'offer'].includes(j.status));
+    const possible = kept.filter((j) => j.mark === 'possible').length;
+    if (possible) L.push(`${kept.filter((j) => j.mark === 'fit').length} fit and ${possible} possible job${possible === 1 ? '' : 's'}: possible jobs come after the fit jobs and do not count toward your number.`); }
   const stateOf = (j) => (j.status === 'apply_ready' ? (state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
   if (planned.length || done.length) {
     L.push('', `## Planned to apply to (${planned.length + done.length})`);

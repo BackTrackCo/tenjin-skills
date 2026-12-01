@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { fakeFetch, fixture, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+import { fakeFetch, fixture, mkJob, runJobs, seedPlan, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const S = '../../skills/job-search/scripts/lib/';
@@ -33,7 +33,7 @@ const client = (f, timeouts = {}) => new router.RouterClient({ bin: f.bin, timeo
 const sp = (n) => ({ ...FX[n].step1.json, __text: FX[n].step1.text });
 const env = (n) => ({ ...FX[n].step2.envelope, result: JSON.stringify(FX[n].step2.envelope.result) });
 const prof = { places: ['New York'], includeOld: true, search: { role: 'software engineer', place: 'New York City' } };
-const need = { kind: 'job_postings', text: FX['job-postings'].step1.query, fields: { role: 'software engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null } };
+const need = { kind: 'job_postings', text: FX['job-postings'].step1.query, fields: { query: 'software engineer jobs in new york city', remote: false, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null } };
 
 // A process the client can talk to: stdin lines are answered by `reply`, stdout is a real stream.
 function mockProc({ reply, exitOnEnd = null, neverExits = false }) {
@@ -53,7 +53,8 @@ const ok = (id, text) => JSON.stringify({ jsonrpc: '2.0', id, result: { content:
 test('31: a paid result is kept the moment it arrives and ingested at once; a kept one is finished at the next start without paying again', async () => {
   reset();
   const J = FX['job-postings'];
-  const f = fake({ answers: [{ ...J.step1.json, __text: J.step1.text }, env('job-postings'), sp('x-posts'), sp('exa-search')] });
+  const f = fake({ answers: [{ ...J.step1.json, __text: J.step1.text }, env('job-postings'), sp('exa-search'), env('exa-search')] });
+  await seedPlan({ rows: [{ tool: 'openwebninja-jsearch', query: 'software engineer jobs in new york city', remote: false, why: 'job listings' }, { tool: 'exa-search', host: 'boards', query: 'software engineer New York', why: 'the board hosts' }] }, { now: NOW });
   const seen = [];
   const watch = setInterval(() => { const p = (store.loadState().routed.pendingIngest || []).length; if (p) seen.push(p); }, 1);
   await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client: client(f), now: NOW });
@@ -186,21 +187,23 @@ test('57: a need the router answered but code cannot read does not go to the rou
   const J = FX['job-postings'];
   const unknown = { ...J.step1.json, __text: 'Request: GET https://unknown-seller.example/search\n' };
   const f = fake({ answers: [unknown, sp('exa-search'), env('exa-search')] });
+  reset([mkJob({ key: 'https://www.example-jobs.test/view/57', status: 'reviewed', employerPosting: null, openConfirmed: false, unresolved: 'no_board', company: 'Co57', employerWebsite: 'co57.test', fit: 80 })]);
+  await seedPlan({ rows: [{ tool: 'exa-search', host: 'boards', query: 'software engineer New York', why: 'the board hosts' }] }, { now: NOW });
   await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client: client(f), now: NOW });
   const s = store.loadState();
-  const pending = s.search.needPending.find((n) => n.kind === 'job_postings');
+  const pending = s.search.needPending.find((n) => n.kind === 'careers_page');
   assert.equal(pending.routerAnswered, true);
-  const item = work.buildWorkList(s, empty, NOW, prof).items.find((i) => i.key === 'need:job_postings');
+  const item = work.buildWorkList(s, empty, NOW, prof).items.find((i) => i.key === 'need:careers_page');
   assert.match(item.gate, /Do not send the need to the router again/);
 });
 
 // ---- 59 ---------------------------------------------------------------------------------------------------------
-test('59: the round estimate follows the real number of variants', () => {
-  const one = prices.roundCents({ search: { role: 'e' } });
-  assert.ok(Math.abs(prices.roundCents({ search: { role: 'e', variants: ['a', 'b'] } }) - one * 3) < 1e-9);
-  assert.ok(Math.abs(prices.roundCents({ search: { role: 'e', variants: Array.from({ length: 9 }, (_, i) => `v${i}`) } }) - one * 10) < 1e-9);
-  assert.match(prices.hintLines({ search: { role: 'e', variants: ['a', 'b'] } }).daily_search, /About \d+(\.\d)?¢ a round, the role and 2 variants\./);
-  assert.match(prices.hintLines({ search: { role: 'e' } }).daily_search, /About \d+(\.\d)?¢ a round\.$/);
-  assert.equal(JSON.stringify(require_graph()).includes('variantsPerRound'), false);
-  function require_graph() { return JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')); }
+test('59: the price of a search row is the range of the four row tools, with no count of rows', () => {
+  assert.deepEqual(prices.rowRange(), [0.2, 0.4]);
+  assert.equal(prices.rowText(), '0.2¢ to 0.4¢');
+  assert.match(prices.hintLines().daily_search, /About 0\.2¢ to 0\.4¢ for each search row\.$/);
+  assert.match(prices.paceText('weekly'), /run again once a week, about 0\.2¢ to 0\.4¢ for each row each time/);
+  const g = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8'));
+  assert.equal(JSON.stringify(g).includes('variantsPerRound'), false);
+  for (const t of Object.values(g.rows.tools)) assert.ok(g.prices.needs[{ web_search: 'board_search' }[t.kind] || t.kind], `${t.kind} has a price`);
 });

@@ -9,6 +9,7 @@ import { hintLines, offerItems, outdatedLine, pricesCheckedAt, paceText, searchR
 import { employerName } from './employer.mjs';
 import { noteOf } from './prefs.mjs';
 import { resolveWatchList } from './sweep.mjs';
+import { contextOf, searchOf, writerDue } from './engine.mjs';
 import { sha } from './dedupe.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
@@ -32,8 +33,9 @@ const GATES = {
   email_due: 'Intro emails to addresses the poster published. Attended: `J email batch`, `J ask email`, `J email approve <ids> --skip-rest`. Then `J email next` (add --unattended under the email consent) and send only what it hands out; `J email sent <id>` after each.',
   fill_ready: 'Filled and waiting. Do not submit. The person checks the open tab, presses submit and says so; then `J submitted <key>`.',
   employer_page: 'Passed review, no employer posting yet (or a re-verify: the item says so). Haiku: find and read the employer\'s own careers page; write {need:"careers_page", jobKey, careersUrl, status:"fulfilled", boardLinks, otherLinks, listings:[{title, url, city, remote}], signIn}; `J ingest <file>`. Code fetches nothing from the page.',
-  search_due: 'Run this search round (references/search.md): free web searches first, then the router needs if Tenjin is there; one ingest file per need with query.round; then `J search next`.',
-  post_review: 'A batch of up to 100 X or Hacker News hiring posts, one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A file with a post that has no outcome is refused.',
+  search_due: 'Run the free web searches (references/search.md, section 1): `J search plan`, one ingest file, `J ingest`. No funded Tenjin is here to run rows.',
+  search_writer: 'The search writer: one Agent with `model: "sonnet"` and effort `medium`. It reads `J search facts`, writes the rows file by references/search.md and runs `J search rows --file <f>`. Code runs the rows (the watcher, or `J route`); this item comes back after the check, with the counts.',
+  post_review: 'A batch of up to 100 hiring posts (X, LinkedIn, Hacker News, or a page a search row found), one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A file with a post that has no outcome is refused.',
   new_job: 'Review: `J review show <keys>` prints each job\'s text, place, pay, open state and warnings, the person\'s facts and their note. Mark each job fit, possible (one real doubt, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
   review_due: 'Review again: the posting changed, or the job was ranked before marks existed (it has a score and no mark). Same steps as new_job. A job that is already reviewed or further gets only a rank op, never a transition. If it does not fit now, mark it possible and name the reason in line: the person decides.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
@@ -62,37 +64,12 @@ export function unattendedBatchOpen() {
   return isActive() && batchMode() === 'unattended';
 }
 
-// The daily search is rounds: one query per need for one role-word variant (round 0 is the role itself, round N is
-// search.variants[N-1]). Code stops when a round adds no new job that passes dedupe, date, place and role words,
-// or when the variants run out. No cap on results.
-export function variantFor(profile, round) {
-  return round === 0 ? null : ((profile.search || {}).variants || [])[round - 1] || null;
-}
-export function searchRound(state, profile, now) {
-  if (!profile.search || !profile.search.role) return null;
-  if (state.search && state.search.session && !state.search.session.finished) return state.search.session.round;
-  const last = state.routed && state.routed.lastSearchAt ? Date.parse(state.routed.lastSearchAt) : null;
-  return searchIsDue({ lastAt: last, now, frequency: frequencyOf(profile), hour: profile.sweepHour ?? graph().sweep.defaultHour }) ? 0 : null;
-}
+// Without a funded Tenjin the search is one free hand-out for each period (`J search plan`). With Tenjin, a writer plans search rows
+// and code runs them (engine.mjs), so the work list holds the writer's step only when the writer is due.
 export function searchDue(state, profile, now, { unattendedOpen = false } = {}) {
-  return !unattendedOpen && searchRound(state, profile, now) !== null;
-}
-// `search next`: judge the round that just ended and move on, or finish.
-export function advanceSearch(state, profile) {
-  const sess = state.search.session;
-  if (!sess || sess.finished) return { done: true, reason: 'no search in progress' };
-  const last = (profile.search.variants || []).length;
-  if (sess.roundAdded === 0) {
-    sess.finished = true;
-    return { done: true, reason: 'the last round added no new job' };
-  }
-  if (sess.round >= last) {
-    sess.finished = true;
-    return { done: true, reason: 'the variants ran out' };
-  }
-  sess.round += 1;
-  sess.roundAdded = 0;
-  return { done: false, round: sess.round, variant: variantFor(profile, sess.round) };
+  if (unattendedOpen || !profile.search || !profile.search.role) return false;
+  const last = state.routed && state.routed.lastSearchAt ? Date.parse(state.routed.lastSearchAt) : null;
+  return searchIsDue({ lastAt: last, now, frequency: frequencyOf(profile), hour: profile.sweepHour ?? graph().sweep.defaultHour });
 }
 
 // "Leave it": the model decided to leave a job as it is, with a reason from a closed list. The record is
@@ -207,7 +184,7 @@ export const unclaimedDue = (state, items, now = Date.now()) => items.filter((i)
 // Every write to an item raises its state version: the version is a hash of the job's own record, apart from the clocks
 // that a re-verify touches without any news.
 export function itemVersion(job) {
-  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, ...rest } = job;
+  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, foundBy, alsoFoundBy, ...rest } = job;
   return sha(canonical(rest)).slice(0, 10);
 }
 // What waits for the person never wakes the model: a sheet that needs their yes (unless they gave it, or the mode is auto),
@@ -260,18 +237,18 @@ export const HINT_LINES = { ...hintLines(), outdated: outdatedLine(null) };
 // line about its moment. Writing has no line until the Neon switch.
 export function tenjinOffer(moment, state = {}, frequency = 'daily', profile = {}) {
   const t = state.tenjin || {};
-  const first = t.status === 'outdated' ? outdatedLine(t.version) : hintLines(profile)[moment] || null;
+  const first = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment] || null;
   const o = offerItems();
-  const list = [`- ${o.sources}`, `- ${o.boards}`, searchRoundNote(profile), `- ${o.posting}`, `- ${o.contacts}`, `- ${o.linkedin}`, `- ${o.background}`].join('\n');
+  const list = [`- ${o.sources}`, `- ${o.boards}`, searchRoundNote(), `- ${o.posting}`, `- ${o.contacts}`, `- ${o.linkedin}`, `- ${o.background}`].join('\n');
   const head = 'Set up Tenjin? It adds these to Job Search. You pay per use from a funded wallet, within your spending limits:';
-  const tail = `${paceText(frequency, profile)}, plus any lookups and contact searches. Prices are estimates, checked on ${pricesCheckedAt()}.`;
+  const tail = `${paceText(frequency)}, plus any lookups and contact searches. Prices are estimates, checked on ${pricesCheckedAt()}.`;
   return `${first ? `${first}\n\n` : ''}${head}\n${list}\n${tail}`;
 }
 export function tenjinHint(state, moment, profile = {}) {
   const t = state.tenjin || {};
   if (!t.status || t.status === 'ready') return null;
   // An outdated Tenjin gets the same hint at every moment, naming the installed version.
-  const line = t.status === 'outdated' ? outdatedLine(t.version) : (profile && profile.search ? hintLines(profile) : HINT_LINES)[moment];
+  const line = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment];
   return line ? { moment, status: t.status, line } : null;
 }
 // The shared `askDue` state: Tenjin not ready, an attended turn, and the session's one ask not yet answered. Every command
@@ -308,11 +285,17 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   const items = [];
   const inventory = [];
   const holdSetup = setupActive(state, profile, now);
-  if (searchDue(state, profile, now, opts) && !holdSetup && !itemStillLeft(state, 'search', profile, now)) {
-    const round = searchRound(state, profile, now);
-    const last = state.routed.lastSearchAt;
-    const since = last ? new Date(Math.max(Date.parse(last) - 86400000, now - 14 * 86400000)) : new Date(now - 14 * 86400000);
-    items.push({ key: 'search', reason: 'search_due', title: 'Daily routed search', company: '', gate: GATES.search_due, hint: tenjinHint(state, 'daily_search', profile), askTenjin: tenjinAsk(state, { unattended: opts.unattended === true }), query: { role: profile.search.role, place: profile.search.place || '', remote: profile.search.remote === true, since: since.toISOString().slice(0, 10), variant: variantFor(profile, round), round }, routed: !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status) });
+  const routed = !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status);
+  if (!holdSetup && !opts.unattendedOpen && profile.search && profile.search.role && !itemStillLeft(state, 'search', profile, now)) {
+    const base = { key: 'search', reason: 'search_due', company: '', hint: tenjinHint(state, 'daily_search', profile), askTenjin: tenjinAsk(state, { unattended: opts.unattended === true }), routed };
+    if (routed) {
+      const w = writerDue(state, contextOf(profile, overlay, now));
+      if (w.due) items.push({ ...base, title: 'Search writer', gate: GATES.search_writer, why: w.why, rv: `w:${searchOf(state).plan ? searchOf(state).plan.batches : 0}:${w.why}` });
+    } else if (searchDue(state, profile, now, opts)) {
+      const last = state.routed.lastSearchAt;
+      const since = last ? new Date(Math.max(Date.parse(last) - 86400000, now - 14 * 86400000)) : new Date(now - 14 * 86400000);
+      items.push({ ...base, title: 'Daily free search', gate: GATES.search_due, query: { role: profile.search.role, place: profile.search.place || '', remote: profile.search.remote === true, since: since.toISOString().slice(0, 10) }, rv: `free:${last || 'new'}` });
+    }
   }
   // The web search stays a model step with Tenjin (the router answers native): one item per round, until recorded as done.
   // A routed need that code could not run (no offer, an unknown service it could not fill or read) is one Haiku item in the round's wake.
@@ -391,7 +374,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   }
   for (const i of items) {
     const job = state.jobs[i.key];
-    i.v = i.rv ? i.rv : i.reason === 'email_due' ? sha(canonical(pendingEmails(state).map((c) => c.id))).slice(0, 10) : i.reason === 'need_due' ? (() => { const n = state.search.needPending.find((x) => `need:${x.kind}` === i.key); return `${n.round}:${n.at}`; })() : job ? itemVersion(job) : i.reason === 'search_due' ? `${(state.search.session || {}).round ?? 'new'}:${state.routed.lastSearchAt}` : String(i.posts ? i.posts.length : 0);
+    i.v = i.rv ? i.rv : i.reason === 'email_due' ? sha(canonical(pendingEmails(state).map((c) => c.id))).slice(0, 10) : i.reason === 'need_due' ? (() => { const n = state.search.needPending.find((x) => `need:${x.kind}` === i.key); return `${n.round}:${n.at}`; })() : job ? itemVersion(job) : String(i.posts ? i.posts.length : 0);
     { const ep = (state.claimEpochs || {})[ckey(i)]; if (ep) i.v = `${i.v}~${ep}`; } // a timed-out claim on a still-open item: one more wake
     i.waitsForPerson = waitsForPerson(state, profile, i, overlay);
   }

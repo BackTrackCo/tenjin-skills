@@ -27,7 +27,7 @@ test('code computes the hint at its moments from the Tenjin state; nothing stops
     s.tenjin.status = status;
     const i = search();
     assert.equal(i.routed, false);
-    assert.match(i.hint.line, /^With Tenjin, each search round can also cover job postings from LinkedIn, Indeed/);
+    assert.match(i.hint.line, /^With Tenjin, each search can also cover job postings from LinkedIn, Indeed/);
     assert.equal(i.hint.moment, 'daily_search');
     assert.equal(i.askTenjin, true);
   }

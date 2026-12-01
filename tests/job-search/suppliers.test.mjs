@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { fakeFetch, fixture, reader, tmpHome } from './helpers/env.mjs';
+import { fakeFetch, fixture, reader, seedPlan, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const router = await import('../../skills/job-search/scripts/lib/router.mjs');
@@ -137,8 +137,8 @@ test('people: total 0 is a normal empty answer; a person found is a likely conta
   assert.deepEqual([c.name, c.notConfirmed, c.channel, c.sourceUrl], ['Person J', true, 'linkedin', 'https://www.linkedin.com/in/person-j']);
 });
 
-// ---- the board search runs in code, by catalog tool id ---------------------------------------
-test('board search: with Tenjin it runs in code by tool id, ingests board-confirmed links, and is never a model step', async () => {
+// ---- the search rows run in code, by catalog tool id ---------------------------------------
+test('search rows: with Tenjin they run in code by tool id, ingest board-confirmed links, and are never a model step', async () => {
   reset();
   const prof = { places: ['New York'], includeOld: true, search: { role: 'software engineer', place: 'New York City' } };
   const J = fixture('router/job-postings.json');
@@ -146,16 +146,20 @@ test('board search: with Tenjin it runs in code by tool id, ingests board-confir
   const answers = [{ ...J.step1.json, __text: J.step1.text }, jrun, sp('exa-search'), run('exa-search')];
   const g = fake({ answers });
   const fetch = fakeFetch({});
+  await seedPlan({ rows: [{ tool: 'openwebninja-jsearch', query: 'software engineer jobs in new york city', remote: false, why: 'the job listing search' }, { tool: 'exa-search', host: 'boards', query: 'software engineer New York', remote: false, why: 'the three board hosts' }] }, { now: NOW });
   const log = await routed.routedRounds({ profile: prof, fetch, client: client(g), now: NOW });
-  assert.ok(log.some((l) => l.need === 'job_postings' && l.ok));
+  assert.ok(log.some((l) => l.need === 'job_postings' && l.ok), JSON.stringify(log));
   assert.equal(log.some((l) => l.need === 'x_hiring_posts'), false, 'the old X hiring need is gone');
   assert.ok(log.some((l) => l.need === 'web_search' && l.ok), 'the board search ran');
   const calls = g.log().filter((l) => l.call).map((l) => l.call);
-  assert.deepEqual(calls.filter((c) => c.tool), [{ tool: 'exa-search' }]);
-  assert.equal(calls.some((c) => typeof c.query === 'string' && /site:|boards?|search api/i.test(c.query)), false, 'no {query} route for the board search');
+  assert.deepEqual(calls.filter((c) => c.tool), [{ tool: 'openwebninja-jsearch' }, { tool: 'exa-search' }]);
+  assert.equal(calls.some((c) => typeof c.query === 'string'), false, 'no {query} route for a row');
+  const sent = calls.filter((c) => c.id).map((c) => c.input);
+  assert.deepEqual(sent[0], { query: 'software engineer jobs in new york city', num_pages: 3, date_posted: 'month' }, 'three pages for one price, its own look-back, no work_from_home for a row that is not remote');
+  assert.deepEqual(sent[1], { query: 'software engineer New York', type: 'lite', numResults: 10, includeDomains: ['jobs.ashbyhq.com', 'job-boards.greenhouse.io', 'boards.greenhouse.io', 'jobs.lever.co'] });
   const s = store.loadState();
   assert.ok(s.held.filter((h) => h.detail.startsWith('routed:web_search')).every((h) => /board .* unavailable/.test(h.detail)), 'only a board lookup may hold it (no board answers in this test), never the router call');
   const wl = (await import('../../skills/job-search/scripts/lib/work.mjs')).buildWorkList(s, empty, NOW, prof);
   assert.ok(!wl.items.some((i) => i.reason === 'web_search_due'));
-  assert.equal(routed.roundNeeds(prof, s, NOW, 0).find((n) => n.kind === 'web_search').tool, 'exa-search');
+  assert.deepEqual(s.search.rows.map((r) => [r.id, r.lastRun.status, r.runs]), [['r1', 'ok', 1], ['r2', 'ok', 1]]);
 });

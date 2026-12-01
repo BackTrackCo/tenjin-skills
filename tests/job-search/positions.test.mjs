@@ -80,6 +80,7 @@ test('the frequency sets when search_due comes up', () => {
   const at = (h) => new Date(NOW - h * H).toISOString();
   const due = (freq, hoursAgo) => {
     const s = store.emptyState();
+    s.held.push({ reason: 'tenjin_missing', detail: 'missing' }); // the free search is the one that follows the frequency
     s.routed.lastSearchAt = at(hoursAgo);
     return work.buildWorkList(s, empty, NOW, { ...profile, frequency: freq, sweepHour: 0 }).items.some((i) => i.reason === 'search_due');
   };

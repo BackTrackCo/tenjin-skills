@@ -38,7 +38,7 @@ test('J search plan prints the ask in place of the free queries until the ask is
   const a = J('search', 'plan').json;
   assert.deepEqual([a.ask, a.moment], ['tenjin', 'daily_search']);
   assert.equal(a.queries, undefined, 'no free query is handed out before the ask');
-  assert.match(a.hint.line, /^With Tenjin, each search round can also cover job postings from LinkedIn, Indeed and other job boards/);
+  assert.match(a.hint.line, /^With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards/);
   assert.equal(a.question.questions[0].options[0].label, 'Set up Tenjin (Recommended)');
   assert.equal(J('search', 'plan').json.ask, 'tenjin', 'still due until answered');
   J('tenjin', 'ask-done', 'no');
@@ -145,7 +145,7 @@ const graph = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '.
 const FIXTURE_FOR = { board_search: ['exa-search', 'step2'], job_postings: ['job-postings', 'step2'], event_posts_x: ['x-posts', 'step2'], careers_page: ['careers-page', 'step2'], people_search: ['people-search', 'step2'], company_lookup: ['company-lookup', 'step2'], linkedin_profile: ['linkedin-profile', 'step2'] };
 
 test('each price estimate equals its fixture\'s recorded cost, plus 15% for a routed query only, rounded up to a tenth of a cent', () => {
-  assert.equal(graph.prices.checkedAt, '2026-11-25');
+  assert.equal(graph.prices.checkedAt, '2026-12-01');
   assert.equal(graph.prices.routingFeeShare, 0.15);
   for (const [need, [name, key]] of Object.entries(FIXTURE_FOR)) {
     const fx = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'router', `${name}.json`), 'utf8'));
@@ -158,9 +158,9 @@ test('each price estimate equals its fixture\'s recorded cost, plus 15% for a ro
   }
 });
 
-test('a call by catalog tool id carries no routing fee: the board search, the company lookup and the two LinkedIn post reads are the only ones', () => {
+test('a call by catalog tool id carries no routing fee: the board search, the job listing search, the X and LinkedIn post searches, the company lookup and the event post reads are the only ones', () => {
   const toolId = Object.entries(graph.prices.needs).filter(([, v]) => v.via === 'tool_id').map(([k]) => k).sort();
-  assert.deepEqual(toolId, ['board_search', 'company_lookup', 'event_posts_linkedin', 'event_posts_people']);
+  assert.deepEqual(toolId, ['board_search', 'company_lookup', 'event_posts_linkedin', 'event_posts_people', 'job_postings', 'job_posts_linkedin', 'job_posts_x']);
   assert.equal(graph.prices.needs.board_search.estimateCents, 0.4, 'the provider price, no fee');
   assert.equal(graph.prices.needs.company_lookup.estimateCents, 1.3, '1.225 rounded up to a tenth');
   assert.equal(graph.prices.needs.people_search.estimateCents, 1.2, 'a routed query keeps the 15%');
@@ -169,7 +169,7 @@ test('a call by catalog tool id carries no routing fee: the board search, the co
 });
 
 test('the hint lines are the approved copy, built from the prices; one line each, once; none for writing', () => {
-  assert.equal(work.HINT_LINES.daily_search, 'With Tenjin, each search round can also cover job postings from LinkedIn, Indeed and other job boards, and search company job boards directly, without using your Claude usage. About 0.8¢ a round.');
+  assert.equal(work.HINT_LINES.daily_search, 'With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly, without using your Claude usage. About 0.2¢ to 0.4¢ for each search row.');
   assert.equal(work.HINT_LINES.employer_posting, 'With Tenjin, I can look up this company\'s careers page to find its own application page, for about 0.6¢.');
   assert.equal(work.HINT_LINES.contacts, 'With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about 1.2¢ a job, or about 2.5¢ when I first need to look up the company\'s website.');
   assert.equal(work.HINT_LINES.linkedin_resume, 'With Tenjin, I can read your LinkedIn profile from this link, once, for about 2.3¢.');
@@ -186,19 +186,19 @@ test('the ask is the approved copy word for word, the moment\'s line first, with
   const LIST = `Set up Tenjin? It adds these to Job Search. You pay per use from a funded wallet, within your spending limits:
 - More job sources: postings from LinkedIn, Indeed and other job boards across the web
 - A direct search of company job boards (Greenhouse, Lever, Ashby)
-  These two run in each search round, for about 0.8¢ a round.
+  These run as search rows, for about 0.2¢ to 0.4¢ each.
 - The company's own application page for a job you saw on another site: about 0.6¢ a job
 - A hiring manager or team lead to contact when the free search finds nobody: about 1.2¢ a job, or about 2.5¢ when the company's website must be looked up first
 - Your LinkedIn profile link read as your resume: about 2.3¢, once
 - These searches run in the background, so they use none of your Claude usage
 `;
-  const tail = (pace) => `${pace}, plus any lookups and contact searches. Prices are estimates, checked on 2026-11-25.`;
+  const tail = (pace) => `${pace}, plus any lookups and contact searches. Prices are estimates, checked on 2026-12-01.`;
   const missing = { tenjin: { status: 'missing' } };
-  assert.equal(work.tenjinOffer('daily_search', missing), `${work.HINT_LINES.daily_search}\n\n${LIST}${tail('At one search round a day, that is about 0.8¢ a day')}`);
-  assert.equal(work.tenjinOffer('contacts', missing, 'twice_daily'), `${work.HINT_LINES.contacts}\n\n${LIST}${tail('At two search rounds a day, that is about 1.6¢ a day')}`);
-  assert.equal(work.tenjinOffer('linkedin_resume', missing, 'weekly'), `${work.HINT_LINES.linkedin_resume}\n\n${LIST}${tail('At one search round a week, that is about 0.8¢ a week')}`);
+  assert.equal(work.tenjinOffer('daily_search', missing), `${work.HINT_LINES.daily_search}\n\n${LIST}${tail('The saved search rows run again once a day, about 0.2¢ to 0.4¢ for each row each time')}`);
+  assert.equal(work.tenjinOffer('contacts', missing, 'twice_daily'), `${work.HINT_LINES.contacts}\n\n${LIST}${tail('The saved search rows run again twice a day, about 0.2¢ to 0.4¢ for each row each time')}`);
+  assert.equal(work.tenjinOffer('linkedin_resume', missing, 'weekly'), `${work.HINT_LINES.linkedin_resume}\n\n${LIST}${tail('The saved search rows run again once a week, about 0.2¢ to 0.4¢ for each row each time')}`);
   // out of date: the out-of-date line first, the list and the pace line unchanged
-  assert.equal(work.tenjinOffer('daily_search', { tenjin: { status: 'outdated', version: '0.9.0' } }), `Your Tenjin (0.9.0) is out of date. Update it to turn these on again.\n\n${LIST}${tail('At one search round a day, that is about 0.8¢ a day')}`);
+  assert.equal(work.tenjinOffer('daily_search', { tenjin: { status: 'outdated', version: '0.9.0' } }), `Your Tenjin (0.9.0) is out of date. Update it to turn these on again.\n\n${LIST}${tail('The saved search rows run again once a day, about 0.2¢ to 0.4¢ for each row each time')}`);
 });
 
 test('every hint and offer line names its price, no seller name appears, and every routed need has a line', () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { fakeFetch, fixture, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+import { fakeFetch, fixture, mkJob, runJobs, seedPlan, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const S = '../../skills/job-search/scripts/lib/';
@@ -194,12 +194,14 @@ test('28: role title matching and the word helper are deleted from verify.mjs', 
 });
 
 // ---- 29 -----------------------------------------------------------------------------------------------------------
-test('29: J search plan starts again at round 0 once a session has finished', () => {
+test('29: J search plan hands out the free queries for the role alone: there are no role-word variants', () => {
   reset();
-  runJobs(home, ['profile', 'set', JSON.stringify({ search: { role: 'software engineer', place: 'Berlin', variants: ['developer'] } })]);
-  store.updateState((s) => { s.search.session = { startedAt: new Date(NOW).toISOString(), round: 1, roundAdded: 0, finished: true }; });
+  runJobs(home, ['profile', 'set', JSON.stringify({ search: { role: 'software engineer', place: 'Berlin' } })]);
   const r = runJobs(home, ['search', 'plan']);
-  assert.equal(r.json.query ? r.json.query.round : r.json.round, 0, r.stdout);
+  assert.equal(r.json.round, undefined, r.stdout);
+  assert.equal(r.json.query.variant, undefined);
+  assert.ok(r.json.queries.every((q) => q.includes('software engineer')), r.stdout);
+  assert.equal(runJobs(home, ['search', 'next']).code, 2, 'the round-by-round step is gone');
 });
 
 // ---- 30, 46 -------------------------------------------------------------------------------------------------------
@@ -283,20 +285,21 @@ function fake(script) {
   fs.writeFileSync(bin, `#!/bin/sh\nFAKE_SCRIPT="${sf}" FAKE_LOG="${path.join(dir, 'log.jsonl')}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
   return { bin };
 }
-test('5: a paid result with a bad link is held with its reason and the round is not due again', async () => {
+test('5: a paid result with a bad link is held with its reason and the row is marked run, so it is not due again', async () => {
   reset();
   const J = FX['job-postings'];
   const bad = JSON.stringify(J.step2.envelope.result).replace(/"(job_apply_link|apply_link)":"https?:\/\//g, '"$1":"');
   const jrun = { ...J.step2.envelope, result: bad };
-  const unknown = { ...FX['x-posts'].step1.json, __text: 'Request: GET https://unknown-seller.example/search\n' };
-  const sp = (n) => ({ ...FX[n].step1.json, __text: FX[n].step1.text });
-  const f = fake({ answers: [{ ...J.step1.json, __text: J.step1.text }, jrun, unknown, sp('exa-search'), { ...FX['exa-search'].step2.envelope, result: JSON.stringify(FX['exa-search'].step2.envelope.result) }] });
+  const f = fake({ answers: [{ ...J.step1.json, __text: J.step1.text }, jrun] });
   const prof = { places: ['New York'], includeOld: true, search: { role: 'software engineer', place: 'New York City' } };
+  await seedPlan({ rows: [{ tool: 'openwebninja-jsearch', query: 'software engineer jobs in new york city', remote: false, why: 'job listings' }] }, { now: NOW });
   const client = new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300 } });
   const log = await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client, now: NOW });
   assert.ok(log.some((l) => l.need === 'job_postings'), 'the paid need was ingested or held, never thrown');
   const s = store.loadState();
-  assert.ok(s.routed.lastSearchAt, 'the round is marked done');
-  assert.equal(work.searchRound(s, prof, NOW + 60000), null, 'not due again a minute later');
+  assert.ok(s.routed.lastSearchAt, 'the run is marked done');
+  assert.deepEqual([s.search.rows[0].lastRun.status, s.search.rows[0].lastRun.new], ['ok', 0], 'the row ran, and its file was held');
+  const again = await routed.routedRounds({ profile: prof, fetch: fakeFetch({}), client: new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300 } }), now: NOW + 60000 });
+  assert.equal(again.some((l) => l.need), false, 'not run again a minute later');
   assert.ok(s.held.some((h) => /routed:job_postings: posting \d+: every apply link must start with http/.test(h.detail)));
 });

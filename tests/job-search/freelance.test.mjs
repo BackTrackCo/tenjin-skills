@@ -13,7 +13,7 @@ const platforms = await import(`${S}platforms.mjs`);
 const hn = await import(`${S}hn.mjs`);
 const ws = await import(`${S}websearch.mjs`);
 const routed = await import(`${S}routed.mjs`);
-const jobsSup = await import(`${S}suppliers/jobs.mjs`);
+const rowsSup = await import(`${S}suppliers/rows.mjs`);
 const ingest = await import(`${S}ingest.mjs`);
 const apply = await import(`${S}apply.mjs`);
 const report = await import(`${S}report.mjs`);
@@ -118,29 +118,23 @@ test('HN freelance track reads Seeking freelancer thread, drops SEEKING WORK, an
   assert.deepEqual(urlsOnly, ['hn:101', 'hn:102', 'hn:201'], 'only mode reads the hiring thread whole (review judges contract fit) and the SEEKING FREELANCER post');
 });
 
-test('webPlan, routed roundNeeds, supplier mappers, Reddit ingest and report adapt cleanly to freelance off|also|only', async () => {
+test('webPlan, row mappers, Reddit ingest and report adapt cleanly to freelance off|also|only', async () => {
   const base = { search: { role: 'software engineer', place: 'Berlin', remote: true } };
   const s = store.emptyState();
 
-  assert.equal(ws.webPlan(base, 0, null, NOW).queries.length, 5);
-  const planAlso = ws.webPlan({ ...base, freelance: 'also' }, 0, null, NOW);
+  assert.equal(ws.webPlan(base, null, NOW).queries.length, 5);
+  const planAlso = ws.webPlan({ ...base, freelance: 'also' }, null, NOW);
   assert.equal(planAlso.queries.length, 8);
   assert.ok(planAlso.queries.some((q) => q.includes('r/forhire')));
   assert.ok(planAlso.queries.some((q) => q.includes('upwork.com/freelance-jobs')));
 
-  const planOnly = ws.webPlan({ ...base, freelance: 'only' }, 0, null, NOW);
+  const planOnly = ws.webPlan({ ...base, freelance: 'only' }, null, NOW);
   assert.equal(planOnly.queries.length, 4);
   assert.ok(planOnly.queries.every((q) => /freelance|contract|forhire/i.test(q)));
 
-  assert.equal(routed.roundNeeds(base, s, NOW, 0).length, 2, 'the postings search and the board search');
-  const needsAlso = routed.roundNeeds({ ...base, freelance: 'also' }, s, NOW, 0);
-  assert.equal(needsAlso.length, 3);
-  assert.equal(needsAlso.filter((n) => n.fields.freelance === true).length, 1);
-  assert.equal(needsAlso.some((n) => n.kind === 'x_hiring_posts'), false, 'no hiring search on X');
-  const needsOnly = routed.roundNeeds({ ...base, freelance: 'only' }, s, NOW, 0);
-  assert.equal(needsOnly.length, 2);
-  assert.match(jobsSup.mapper(needsOnly[0].fields).query, /freelance contract software engineer jobs in berlin/);
-  assert.equal(needsOnly[1].kind, 'web_search');
+  // A freelance search is a row like any other: the writer puts the words in the query, and the row's own remote flag decides the call.
+  assert.deepEqual(rowsSup.jsearch.mapper({ query: 'freelance contract software engineer jobs in berlin', remote: false, days: 30 }), { query: 'freelance contract software engineer jobs in berlin', num_pages: 3, date_posted: 'month' });
+  assert.equal(rowsSup.jsearch.mapper({ query: 'freelance contract software engineer jobs', remote: true, days: 2, country: 'DE' }).work_from_home, true);
 
   // Reddit freelance post ingests cleanly as a post without requiring a company field
   const rawObj = {

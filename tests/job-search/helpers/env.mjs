@@ -82,3 +82,14 @@ export async function reader() {
   const read = (kind, result, fields = {}) => { const r = readResult(kind, result, fields); if (!r.ok) throw new Error(r.reason); return r.ingest; };
   return { read, readResult };
 }
+
+// A plan of search rows in the state, as `J search rows --file` stores it: `file` is the writer's file. Returns the stored row ids.
+export async function seedPlan(file, { now = Date.now(), profile = {}, overlay = { rules: [] } } = {}) {
+  const eng = await import('../../../skills/job-search/scripts/lib/engine.mjs');
+  const { updateState } = await import('../../../skills/job-search/scripts/lib/store.mjs');
+  const v = eng.validateRowsFile({ why: 'a test plan', ...file });
+  if (v.faults) throw new Error(v.faults.join('; '));
+  const ctx = eng.contextOf(profile, overlay, now);
+  updateState((s) => eng.applyRowsFile(s, v.plan, { now, noteHash: ctx.noteHash, frequency: ctx.frequency }));
+  return updateState((s) => s.search.rows.map((r) => r.id));
+}

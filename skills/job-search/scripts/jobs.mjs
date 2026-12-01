@@ -9,7 +9,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
+import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -38,6 +38,7 @@ import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
 import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
 import { addAndStore, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
+import { applyRowsFile, contextOf, searchFacts, validateRowsFile, writerDue } from './lib/engine.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
 import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
@@ -1015,26 +1016,43 @@ const commands = {
     }) || { submitted: key });
   },
 
-  // After a search round is ingested: code decides whether another round (the next role-word variant) is worth it.
+  // The search. With Tenjin a writer plans rows (`facts`, then `rows --file`) and code runs them (`J route`, or the watcher); without a
+  // funded Tenjin, `plan` hands out the free web searches.
   async search([sub, kind], flags) {
     const profile = readProfile();
+    if (sub === 'facts') {
+      if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);
+      return out(searchFacts(loadState(), profile, loadOverlay(), Date.now()));
+    }
+    if (sub === 'rows') {
+      if (!flags.file || flags.file === true) return out({ error: 'search rows --file <file>: {"rows": [{"tool", "query", "host", "remote", "country", "why"}], "companies": [...], "words": {...}, "hnWords": [...], "why": "...", "last": true}' }, 2);
+      let raw;
+      try {
+        raw = readJsonArg(flags.file);
+      } catch (e) {
+        return out({ error: `the rows file is not JSON (${e.message}): rewrite it` }, 2);
+      }
+      const v = validateRowsFile(raw);
+      if (v.faults) return out({ error: `the rows file was not stored: ${v.faults.join('; ')}. Nothing changed: rewrite the file.` }, 2);
+      const ctx = contextOf(profile, loadOverlay(), Date.now());
+      const r = updateState((st) => { logRun(st, 'search_writer', v.plan.rows.length); return applyRowsFile(st, v.plan, { now: ctx.now, noteHash: ctx.noteHash, frequency: ctx.frequency }); });
+      updateState((st) => releaseClaims(st, (key, reason) => key === 'search' && reason === 'search_due'));
+      return out({ ...r, next: r.stopped && !r.added && !r.companies && !r.words ? 'stop recorded: the saved rows run again on the next day' : 'code runs the new rows, companies and words (the watcher, or J route); the writer comes back after the check, with the counts' });
+    }
     if (sub === 'plan') {
       if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);
       const st = loadState();
       // Ask first: while the session's Tenjin ask is due, the ask is printed in place of the free queries.
       const ask = askFirst(st, 'daily_search', { unattended: flags.unattended === true || batch.isActive() && batch.batchMode() === 'unattended' });
       if (ask) return out(ask);
-      // a finished session starts again at round 0: its last round is not today's plan
-      const round = st.search.session && !st.search.session.finished ? st.search.session.round : 0;
-      const plan = webPlan(profile, round, st.routed.lastSearchAt);
+      const plan = webPlan(profile, st.routed.lastSearchAt);
       if ((st.tenjin || {}).status === 'ready') {
-        return out({ ...plan, tenjinReady: true, note: 'Tenjin is funded and ready. Prefer routed search in code (J route, J hn, J yc, and watched boards) instead of free manual web search unless the person explicitly asked for free-only.' });
+        return out({ ...plan, tenjinReady: true, note: 'Tenjin is funded and ready. Search rows run in code (J search facts, J search rows, J route); use free manual web search only when the person explicitly asked for free-only.' });
       }
       return out(plan);
     }
     if (sub === 'done') return out(updateState((s) => { s.search.needPending = (s.search.needPending || []).filter((n) => n.kind !== kind); return { done: kind }; }));
-    if (sub !== 'next') return out({ error: 'search plan | next | done <need kind>' }, 2);
-    return out(updateState((s) => advanceSearch(s, profile)));
+    return out({ error: 'search facts | rows --file <file> | plan | done <need kind>' }, 2);
   },
 
   // The start: the resume (a file, a link or the text), then one question-tool call (apply mode, search frequency,
@@ -1525,7 +1543,8 @@ const commands = {
     const gate = tenjinReady();
     if (gate) return out(gate, 4);
     const log = await routedRounds({ profile, fetch: globalThis.fetch });
-    return out({ rounds: log });
+    const w = writerDue(loadState(), contextOf(profile, loadOverlay(), Date.now()));
+    return out({ rounds: log, ...(w.due ? { next: 'the search writer is due (J work lists search_due): it plans the rows that J route runs' } : {}) });
   },
 
   // "Leave it": the item stays in the report but is not due work until there is news about the job, an answer from the

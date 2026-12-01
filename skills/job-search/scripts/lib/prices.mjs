@@ -10,26 +10,23 @@ const tenths = (cents) => Math.round(cents * 10);
 export const fmt = (cents) => `${Number.isInteger(cents) ? cents : (Math.round(cents * 10) / 10).toString()}¢`;
 const sumTenths = (...needs) => needs.reduce((n, k) => n + tenths(price(k)), 0);
 
-// A search round runs the postings and the board search for the role and for each variant in the person's own list, so its
-// price follows the real number of variants (the role alone when there are none). A round that adds no new job stops early, so
-// this is the most one round costs.
-export const variantCount = (profile = {}) => 1 + (Array.isArray((profile.search || {}).variants) ? profile.search.variants.length : 0);
-export const roundCents = (profile = {}) => (sumTenths('job_postings', 'board_search') * variantCount(profile)) / 10;
-const roundWords = (profile) => { const n = variantCount(profile); return n > 1 ? `a round, the role and ${n - 1} variant${n > 2 ? 's' : ''}` : 'a round'; };
+// A search row is one call of one tool (the board search, the job listing search, X posts or LinkedIn posts), so a row costs between
+// the cheapest and the dearest of these. The writer decides how many rows there are: code adds no count and no budget.
+const ROW_NEEDS = ['board_search', 'job_postings', 'job_posts_x', 'job_posts_linkedin'];
+export const rowRange = () => [Math.min(...ROW_NEEDS.map(price)), Math.max(...ROW_NEEDS.map(price))];
+export const rowText = () => { const [lo, hi] = rowRange(); return lo === hi ? fmt(lo) : `${fmt(lo)} to ${fmt(hi)}`; };
 export const contactsCents = () => price('people_search');
 export const contactsWithLookupCents = () => (tenths(price('people_search')) + tenths(price('company_lookup'))) / 10;
 
-export function paceText(frequency = 'daily', profile = {}) {
-  const round = roundCents(profile);
-  if (frequency === 'twice_daily') return `At two search rounds a day, that is about ${fmt(round * 2)} a day`;
-  if (frequency === 'weekly') return `At one search round a week, that is about ${fmt(round)} a week`;
-  return `At one search round a day, that is about ${fmt(round)} a day`;
+export function paceText(frequency = 'daily') {
+  const again = frequency === 'twice_daily' ? 'twice a day' : frequency === 'weekly' ? 'once a week' : 'once a day';
+  return `The saved search rows run again ${again}, about ${rowText()} for each row each time`;
 }
 
 // The hint lines, one per moment, said once. Writing has no line until the Neon switch.
-export function hintLines(profile = {}) {
+export function hintLines() {
   return {
-    daily_search: `With Tenjin, each search round can also cover job postings from LinkedIn, Indeed and other job boards, and search company job boards directly, without using your Claude usage. About ${fmt(roundCents(profile))} ${roundWords(profile)}.`,
+    daily_search: `With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly, without using your Claude usage. About ${rowText()} for each search row.`,
     employer_posting: `With Tenjin, I can look up this company's careers page to find its own application page, for about ${fmt(price('careers_page'))}.`,
     contacts: `With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about ${fmt(contactsCents())} a job, or about ${fmt(contactsWithLookupCents())} when I first need to look up the company's website.`,
     events: `With Tenjin, I can also search the web, public X posts and public LinkedIn posts (also your contacts' own posts) for events by these companies, for about ${fmt(price('board_search') + price('event_posts_x') + price('event_posts_linkedin'))} a company, and a little more for each contact.`,
@@ -49,5 +46,5 @@ export function offerItems() {
     background: 'These searches run in the background, so they use none of your Claude usage',
   };
 }
-export const searchRoundNote = (profile = {}) => `  These two run in each search round, for about ${fmt(roundCents(profile))} ${roundWords(profile)}.`;
+export const searchRoundNote = () => `  These run as search rows, for about ${rowText()} each.`;
 export const pricesCheckedAt = () => graph().prices.checkedAt;

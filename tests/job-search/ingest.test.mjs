@@ -128,19 +128,22 @@ test('an X post found by a web search is stored for review, once, and becomes a 
   assert.ok(wl.items.some((i) => i.reason === 'post_review'));
 });
 
-test('search_due: due with no search yet, not due after one, due again after a day; without Tenjin the item is not routed', () => {
+test('search_due: with Tenjin it is the writer, due at the first run; without Tenjin it is the free search, once for each period', () => {
   reset();
   const s = store.loadState();
   const items = (st, now) => work.buildWorkList(st, empty, now, profile).items.filter((i) => i.reason === 'search_due');
+  const [writer] = items(s, NOW);
+  assert.equal(writer.title, 'Search writer');
+  assert.equal(writer.why, 'first');
+  assert.match(writer.gate, /model: "sonnet"/);
+  assert.match(writer.gate, /effort `medium`/);
+  s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
   const [due] = items(s, NOW);
-  assert.deepEqual(due.query, { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-09', variant: null, round: 0 });
+  assert.deepEqual(due.query, { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-09' });
+  assert.equal(due.routed, false, 'the free web searches run without Tenjin');
   s.routed.lastSearchAt = new Date(NOW - 3600000).toISOString();
   assert.equal(items(s, NOW).length, 0);
   assert.equal(items(s, NOW + 27 * 3600000).length, 1);
-  s.routed.lastSearchAt = null;
-  s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
-  assert.equal(items(s, NOW).length, 1, 'the free web searches run without Tenjin');
-  assert.equal(items(s, NOW)[0].routed, false);
   assert.equal(work.buildWorkList(s, empty, NOW, {}).items.length, 0, 'no search settings, no item');
 });
 
