@@ -5,6 +5,7 @@ import { confirmedEvents } from './events.mjs';
 import { REFERRAL_LIST_LINE, referralListWaiting, referralNote } from './referral.mjs';
 import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
+import { unattendedNeedsYes } from './apply.mjs';
 import { liveRules, oldRulesNotice } from './overlay.mjs';
 
 // The score a list line shows: a possible job says so, because the line above it is a fit job with the same kind of number.
@@ -57,7 +58,7 @@ const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 // A job a sweep closed is no longer waiting on the person. A yes is needed only when the mode asks for one: in fill-only and the auto
 // modes none is, and in "Just open the pages" nothing is submitted.
 const live = (j) => !graph().terminal.includes(j.status);
-const yesNeeded = (state, profile, j) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && !String((profile || {}).applyMode || '').startsWith('auto');
+const yesNeeded = (state, profile, j) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j));
 const mailLine = (state, profile, overlay, n) => (emailConsentCurrent(state, profile || {}, overlay)
   ? `${n} intro email draft${n > 1 ? 's' : ''} will be sent to the addresses the posters published (you gave consent for that).`
   : `${n} intro email draft${n > 1 ? 's' : ''} wait${n > 1 ? '' : 's'} for your yes (addresses the posters published; none goes without it).`);
