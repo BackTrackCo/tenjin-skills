@@ -62,7 +62,7 @@ export function emptyState() {
     routed: { skipReason: null, lastSearchAt: null, lastCost: null, pendingIngest: [], roundLock: null },
     watched: null,
     hn: { seen: [], thread: null, lastRead: 0, lastAt: null, remaining: 0 },
-    search: { session: null },
+    search: { session: null, boards: [] },
     emails: null,
     watcherEver: false,
     tenjinSetup: null,

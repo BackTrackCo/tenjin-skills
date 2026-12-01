@@ -35,7 +35,9 @@ import { copyToUploads, removeStage, stageUpload, workingFolder } from './lib/up
 import * as qs from './lib/questions.mjs';
 import { FREQUENCIES, frequencyOf, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
+import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
+import { addBoards, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
 import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
@@ -1460,6 +1462,45 @@ const commands = {
       return out({ removed: r.removed, watching: r.watch.length });
     }
     return out({ error: 'watch list | add <company or careers link> | remove <company or board>' }, 2);
+  },
+  // The board list and the search box (state.search.boards, never profile.watch): `add` takes company names, `sweep` reads the boards that
+  // match the model's words, `read` takes one job by its link, live from its board. Free reads only; nothing here calls Tenjin.
+  async boards([sub, arg], flags) {
+    const fetch = globalThis.fetch;
+    if (sub === 'list') {
+      const list = boardsOf(loadState());
+      const by = {};
+      for (const b of list) by[b.from] = (by[b.from] || 0) + 1;
+      return out({ boards: list.length, by, picks: list.filter((b) => b.from !== 'data').map((b) => `${b.ats}:${b.token}`) });
+    }
+    if (sub === 'add') {
+      if (!flags.file || flags.file === true) return out({ error: 'boards add --file <file>: a JSON list of company names, or {"name", "board"} with a guess ("ashby:token" or a careers link)' }, 2);
+      const entries = readJsonArg(flags.file);
+      if (!Array.isArray(entries) || !entries.length) return out({ error: 'the file is a non-empty JSON list of company names or {"name", "board"}' }, 2);
+      const r = await addBoards(entries, loadState(), { fetch });
+      const saved = updateState((st) => { const keep = boardsOf(st); for (const b of r.added) { const [ats, token] = b.board.split(':'); if (!keep.some((x) => x.ats === ats && x.token === token)) keep.push({ name: b.name, ats, token, region: 'us', from: 'model', lastRead: null }); } return keep.length; });
+      return out({ added: r.added, already: r.already, noBoard: r.noBoard, boards: saved });
+    }
+    if (sub === 'sweep') {
+      if (!flags.words || flags.words === true) return out({ error: 'boards sweep --words <file>: {"title": [...], "place": [...], "remote": true, "countries": [...], "text": [...], "perCompany": 3}; add --show for one short line per job' }, 2);
+      const t0 = Date.now();
+      const p = await runBoxSweep({ state: loadState(), profile: readProfile(), overlay: loadOverlay(), words: readJsonArg(flags.words), fetch });
+      const added = updateState((st) => persistBox(st, p));
+      const keys = p.jobs.map((j) => normalizeUrl(j.url));
+      return out({
+        read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, kept: p.jobs.length, added: added.length, seconds: Math.round((Date.now() - t0) / 100) / 10,
+        ...(p.line ? { line: p.line } : {}), boards: p.counts, unread: p.unread, dropped: p.dropped.length,
+        ...(flags.show ? { jobs: p.jobs.map((j, i) => showLine({ ...j, key: keys[i] })) } : {}),
+      });
+    }
+    if (sub === 'read') {
+      if (!arg) return out({ error: 'boards read <job link>' }, 2);
+      const r = await readOne(arg, { fetch });
+      if (!r.job) return out({ line: r.line, ...(r.closed ? { open: 'no' } : {}) });
+      const stored = updateState((st) => storeOne(st, r.job, { profile: readProfile(), overlay: loadOverlay() }));
+      return out({ open: 'yes', ...stored, job: reviewView({ ...r.job, key: normalizeUrl(r.job.url), openConfirmed: true }), line: showLine({ ...r.job, key: normalizeUrl(r.job.url) }) });
+    }
+    return out({ error: 'boards list | add --file <file> | sweep --words <file> [--show] | read <job link>' }, 2);
   },
   // Example intros: one writer call per job, for the contacts with a channel. Never sent.
   async intros([sub, key], flags) {

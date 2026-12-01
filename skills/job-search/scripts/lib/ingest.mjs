@@ -7,6 +7,7 @@ import { careersFromLinks, classifyLinks, probeBoards, resolveFromCareersPage } 
 import { HN_SITE, isNeverAutomated, isYc, linkedinOf, siteLinksOf } from './platforms.mjs';
 import { parseBoardUrl } from './boards.mjs';
 import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
+import { noteFoundBoards } from './boardsearch.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { catchUpDays } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
@@ -417,6 +418,7 @@ export function persistIngest(plan, now = Date.now()) {
   const at = new Date(now).toISOString();
   return updateState((state) => {
     const added = mergeJobs(state, plan.jobs, at);
+    noteFoundBoards(state, plan.jobs);
     if (plan.company) {
       const cj = state.jobs[plan.company.key];
       if (plan.company.website) {

@@ -6,6 +6,10 @@
     "lever",
     "ashby"
   ],
+  "recruiterBoards": [
+    "clera",
+    "jobgether"
+  ],
   "applyHostNames": {
     "greenhouse": [
       "boards.greenhouse.io",
