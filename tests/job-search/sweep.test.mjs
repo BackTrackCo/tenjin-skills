@@ -90,16 +90,16 @@ test('watched boards: role titles pass straight to review with no code hint; exp
   const board = { jobs: [{ id: 1, title: 'Member of Technical Staff' }, { id: 2, title: 'SWE II' }, { id: 3, title: 'Software Engineer' }].map((j) => ({ ...j, company_name: 'Figma', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: '' })) };
   const payload = await sweep.runSweep({ state: store.emptyState(), profile: { ...roleProfile, watch: [{ url: 'https://boards.greenhouse.io/figma' }] }, overlay: empty, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board }), now: NOW });
   assert.equal(payload.jobs.length, 3, 'all 3 watched-board jobs reach Haiku review');
-  // Explicit user rules still drop in code and report --all lists each dropped job with title and reason.
-  const ruleOverlay = { rules: [{ id: 'r1', effect: 'exclude_term', value: 'executive' }], lessons: [] };
-  const board2 = { jobs: [{ id: 1, title: 'Account Executive, Enterprise' }, { id: 3, title: 'Software Engineer' }].map((j) => ({ ...j, company_name: 'Figma', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: '' })) };
+  // A company the person named still drops in code, and report --all lists each dropped job with title and reason.
+  const ruleOverlay = { rules: [{ id: 'r1', effect: 'exclude_company', value: 'Initech' }], lessons: [] };
+  const board2 = { jobs: [{ id: 1, title: 'Account Executive, Enterprise', company_name: 'Initech' }, { id: 3, title: 'Software Engineer' }].map((j) => ({ company_name: 'Figma', ...j, location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: '' })) };
   const payload2 = await sweep.runSweep({ state: store.emptyState(), profile: { ...roleProfile, watch: [{ url: 'https://boards.greenhouse.io/figma' }] }, overlay: ruleOverlay, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board2 }), now: NOW });
   assert.equal(payload2.jobs.length, 1);
   assert.deepEqual(payload2.dropCounts, { rule: 1 });
   store.updateState((s) => { Object.assign(s, store.emptyState()); });
   sweep.persist(payload2);
   const text = (await import('../../skills/job-search/scripts/lib/report.mjs')).renderReport(store.loadState(), ruleOverlay, { now: NOW });
-  assert.match(text, /## Dropped by code \(1\)[\s\S]*Account Executive, Enterprise, Figma: rule:exclude_term:r1/);
+  assert.match(text, /## Dropped by code \(1\)[\s\S]*Account Executive, Enterprise, Initech: rule:exclude_company:r1/);
 });
 
 test('cross-source merge keeps one job and records the other URL', () => {

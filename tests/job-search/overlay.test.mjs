@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkJob, tmpHome } from './helpers/env.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { SKILL, mkJob, tmpHome } from './helpers/env.mjs';
 
 tmpHome();
 const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
@@ -52,16 +54,24 @@ test('triggers: two captcha stops on a host in 7 days and a broken form (dry que
   assert.deepEqual(made, ['company_attended:Globex', 'host_attended:lever', 'host_last:lever']);
 });
 
-test('rules take effect on jobs: exclusions, required terms, pay floor', () => {
-  const overlay = { rules: [
-    { id: '1', effect: 'exclude_company', value: 'Acme' }, { id: '2', effect: 'exclude_term', value: 'clearance' },
-    { id: '3', effect: 'require_term', value: 'python' }, { id: '4', effect: 'min_pay', value: 150000 },
-  ] };
-  assert.ok(ov.applyRulesToJob(mkJob({ company: 'Acme Corp', desc: 'python' }), overlay).drops.some((d) => d.includes('exclude_company')));
-  assert.ok(ov.applyRulesToJob(mkJob({ company: 'Globex', desc: 'needs clearance python' }), overlay).drops.some((d) => d.includes('exclude_term')));
-  assert.ok(ov.applyRulesToJob(mkJob({ company: 'Globex', desc: 'java' }), overlay).drops.some((d) => d.includes('require_term')));
-  assert.ok(ov.applyRulesToJob(mkJob({ company: 'Globex', desc: 'python', salary: '100000-120000 USD' }), overlay).drops.some((d) => d.includes('min_pay')));
-  assert.deepEqual(ov.applyRulesToJob(mkJob({ company: 'Globex', desc: 'python', salary: null }), overlay).drops, [], 'no pay shown, no drop');
+test('the only rule that drops a job is a company the person named, on the whole normalized name', () => {
+  const overlay = { rules: [{ id: '1', effect: 'exclude_company', value: 'Acme' }] };
+  const drops = (company) => ov.applyRulesToJob(mkJob({ company }), overlay).drops;
+  assert.deepEqual(drops('Acme'), ['rule:exclude_company:1']);
+  assert.deepEqual(drops('ACME Inc.'), ['rule:exclude_company:1'], 'case and a company suffix do not matter');
+  assert.deepEqual(drops('Acme Corp'), ['rule:exclude_company:1']);
+  assert.deepEqual(drops('Acmetron'), [], 'a name that only contains the value is another company');
+  assert.deepEqual(drops('Pacme Labs'), []);
+  assert.deepEqual(drops('The Acme Group'), [], 'not the same name');
+});
+
+test('words in a posting, pay and job type never drop a job: those old rules are gone and point to the note', () => {
+  const overlay = { rules: [{ id: '2', effect: 'exclude_term', value: 'clearance' }, { id: '3', effect: 'require_term', value: 'python' }, { id: '4', effect: 'min_pay', value: 150000 }, { id: '5', effect: 'employment_type', value: 'fulltime' }] };
+  const job = mkJob({ company: 'Globex', title: 'Fintech designer', desc: 'needs clearance, java', salary: '100000-120000 USD', type: 'Contract' });
+  assert.deepEqual(ov.applyRulesToJob(job, overlay).drops, [], 'a rule left in a rules file from an older version does nothing');
+  for (const effect of ['exclude_term', 'require_term', 'min_pay', 'employment_type', 'note']) assert.throws(() => ov.addRule({ effect, value: 'x', words: 'the person said so' }), /J prefs set/, effect);
+  const graph = JSON.parse(fs.readFileSync(path.join(SKILL, 'graph.json'), 'utf8'));
+  for (const effect of ['exclude_term', 'require_term', 'min_pay', 'employment_type', 'note']) assert.ok(!graph.ruleEffects.includes(effect), `${effect} left the vocabulary`);
 });
 
 test('rules list and removal through the CLI; a bad effect exits 2', () => {

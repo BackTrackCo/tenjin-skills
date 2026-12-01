@@ -7,6 +7,7 @@ import { applyPathOf, consentStatus, periodLimit } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { hintLines, offerItems, outdatedLine, pricesCheckedAt, paceText, searchRoundNote } from './prices.mjs';
 import { employerName } from './employer.mjs';
+import { noteOf } from './prefs.mjs';
 import { resolveWatchList } from './sweep.mjs';
 import { sha } from './dedupe.mjs';
 import { canonical } from './overlay.mjs';
@@ -103,7 +104,7 @@ export const LEAVE_REASONS = ['low_score', 'no_match', 'no_careers_page', 'sign_
 // run) comes back at the next period; a contacts item comes back on news about its job. A post batch is never left.
 export const ITEM_LEAVE_REASONS = { search: ['no_web_search'], contacts: ['none_found'], email: ['not_sending'] };
 export const itemKind = (key) => (key === 'search' || key === 'web' || String(key).startsWith('need:') ? 'search' : String(key).startsWith('contacts:') ? 'contacts' : key === 'email' ? 'email' : String(key).startsWith('posts:') ? 'posts' : 'job');
-const RULE_EFFECTS = ['exclude_company', 'exclude_term', 'require_term', 'min_pay', 'place', 'remote', 'employment_type'];
+const RULE_EFFECTS = ['exclude_company', 'place', 'remote'];
 export const rulesVersion = (overlay) => (overlay.rules || []).filter((r) => RULE_EFFECTS.includes(r.effect)).map((r) => `${r.effect}=${r.value}`).sort().join('|');
 const hostOf = (u) => { try { return new URL(/^https?:/i.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
 // The host a sign-in wall sits on: the other system's page, else the employer's site, else the posting.
@@ -124,7 +125,7 @@ export function inputsHash(state, job, overlay, profile = {}, reason = null) {
   const search = profile.search || {};
   let parts;
   if (reason === 'low_score') {
-    parts = { ...base, role: search.role || '', variants: search.variants || [], place: search.place || '', remote: search.remote === true, rules: rulesVersion(overlay), levels: (profile.unattended || {}).excludeLevels || [], floor: (profile.unattended || {}).minScore ?? null, resume: sha(String(profile.resumeText || '')).slice(0, 12) };
+    parts = { ...base, role: search.role || '', variants: search.variants || [], place: search.place || '', remote: search.remote === true, rules: rulesVersion(overlay), note: sha(noteOf()).slice(0, 12), levels: (profile.unattended || {}).excludeLevels || [], floor: (profile.unattended || {}).minScore ?? null, resume: sha(String(profile.resumeText || '')).slice(0, 12) };
   } else if (reason === 'other_system') {
     parts = { ...base, host: signInHost(job), denied: sha(JSON.stringify([...graph().neverHosts].sort())).slice(0, 8) };
   } else if (reason === 'sign_in') {

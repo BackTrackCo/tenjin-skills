@@ -161,7 +161,7 @@ test('unattended: a changed rules hash needs a new consent', () => {
   assert.ok(run(s, { mode: 'unattended' }).handout);
   const changed = { ...profile(), unattended: { ...U, minScore: 50 } };
   assert.equal(run(s, { mode: 'unattended', profile: changed }).refused, 'rules_changed');
-  const withRule = { rules: [{ id: 'r', effect: 'exclude_term', value: 'x' }], lessons: [] };
+  const withRule = { rules: [{ id: 'r', effect: 'exclude_company', value: 'x' }], lessons: [] };
   assert.equal(run(s, { mode: 'unattended', overlay: withRule }).refused, 'rules_changed');
 });
 

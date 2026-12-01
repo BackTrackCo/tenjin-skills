@@ -179,17 +179,12 @@
   ],
   "ruleEffects": [
     "exclude_company",
-    "exclude_term",
-    "require_term",
-    "min_pay",
     "place",
     "remote",
-    "employment_type",
     "period_max",
     "contact_count",
     "notify_quiet_hours",
     "notify_off",
-    "note",
     "fill_only",
     "referral_delay_days",
     "events_window_days"

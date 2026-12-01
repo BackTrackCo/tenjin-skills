@@ -8,6 +8,7 @@ import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib
 import { applyOp, applyOps, bump, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, loadOverlay, removeRule } from './lib/overlay.mjs';
+import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
@@ -222,6 +223,16 @@ const commands = {
     }
     if (sub === 'remove') return out({ removed: removeRule(rest[0]) });
     return out(loadOverlay().rules);
+  },
+  // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
+  async prefs([sub], flags) {
+    if (sub === 'show') { const p = loadPrefs(); return out({ note: p.note, updatedAt: p.updatedAt, words: p.note ? p.note.trim().split(/\s+/).length : 0, cap: NOTE_WORD_CAP, versions: p.history.length + (p.note ? 1 : 0) }); }
+    if (sub === 'history') return out({ versions: noteHistory() });
+    if (sub === 'set') {
+      if (!flags.file || flags.file === true) return out({ error: 'prefs set --file <file>: the whole note, as plain text (use - for stdin)' }, 2);
+      return out(setNote(fs.readFileSync(flags.file === '-' ? 0 : flags.file, 'utf8')));
+    }
+    return out({ error: 'prefs show | set --file <file> | history' }, 2);
   },
   async lessons([sub, ...rest], flags) {
     if (sub === 'derive') return out(deriveLessons(loadState()));
