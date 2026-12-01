@@ -3,9 +3,9 @@ import { graph } from './graph.mjs';
 // The only network door for the scripts. Hosts outside this list are refused.
 export const ALLOWED_HOSTS = [
   'boards-api.greenhouse.io',
-  'boards-api.eu.greenhouse.io', // not verified
+  'boards-api.eu.greenhouse.io', // does not resolve (checked 2026-12-01); nothing calls it, Greenhouse is always read on the US host
   'api.lever.co',
-  'api.eu.lever.co', // not verified
+  'api.eu.lever.co', // verified (checked 2026-12-01): an EU Lever board answers only here
   'api.ashbyhq.com',
   'api.github.com',
   'hacker-news.firebaseio.com', // the official Hacker News API, never news.ycombinator.com

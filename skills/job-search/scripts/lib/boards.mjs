@@ -36,7 +36,7 @@ export function hostedUrl({ ats, region = 'us', token, jobId }) {
 
 export function boardApiUrl({ ats, region = 'us', token }) {
   if (!/^[A-Za-z0-9._-]+$/.test(token || '')) throw new Error('bad board token');
-  // The EU API hosts (boards-api.eu.greenhouse.io, api.eu.lever.co) are not verified.
+  // An EU Lever board answers only on api.eu.lever.co (checked 2026-12-01). boards-api.eu.greenhouse.io does not resolve: Greenhouse is always read on the US API host, which answers for EU boards (see `apiRegion` in boardsearch.mjs).
   if (ats === 'greenhouse') return `https://${region === 'eu' ? 'boards-api.eu.greenhouse.io' : 'boards-api.greenhouse.io'}/v1/boards/${token}/jobs?content=true`;
   if (ats === 'lever') return `https://${region === 'eu' ? 'api.eu.lever.co' : 'api.lever.co'}/v0/postings/${token}?mode=json`;
   if (ats === 'ashby') return `https://api.ashbyhq.com/posting-api/job-board/${token}?includeCompensation=true`;
