@@ -600,3 +600,11 @@ test('J boards sweep at the command level: it prints the counts and stores the j
   const again = await cli(['sweep'], { words: wordsFile }, f);
   assert.equal(again.json.added, 0);
 });
+
+test('a list row that holds the board link in the slug column gives the token and the EU region', async () => {
+  reset();
+  const csv = { greenhouse: 'name,slug,url\nAcme,acme,https://x\n', ashby: 'name,slug,url\nLinear,linear,https://y\n', lever: 'name,slug,url\nAave Labs,https://jobs.eu.lever.co/aavelabs,https://jobs.eu.lever.co/aavelabs\n1inch,1inch,https://jobs.lever.co/1inch\n' };
+  const f = async (url) => { const h = path.basename(new URL(url).pathname, '.csv'); return { ok: true, status: 200, text: async () => csv[h], headers: { get: () => null } }; };
+  const { lists } = await bs.loadLists({ fetch: f, now: NOW });
+  assert.deepEqual(lists.lever, [['Aave Labs', 'aavelabs', 'eu'], ['1inch', '1inch', 'us']]);
+});

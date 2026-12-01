@@ -129,7 +129,13 @@ async function fetchList(host, fetch) {
   const head = (rows[0] || []).map((x) => x.trim().toLowerCase());
   const [iName, iSlug, iUrl] = ['name', 'slug', 'url'].map((k) => head.indexOf(k));
   if (iName < 0 || iSlug < 0) return { reason: 'the columns changed (no name and slug)' };
-  const out = rows.slice(1).filter((r) => SLUG.test(r[iSlug] || '')).map((r) => [r[iName].trim(), r[iSlug], /\.eu\./.test(r[iUrl] || '') ? 'eu' : 'us']);
+  // A slug is a token. A few rows (EU Lever boards) hold the board link in the slug column: the token and region come from the link.
+  const cell = (r) => {
+    const v = (r[iSlug] || '').trim();
+    if (/^https?:\/\//i.test(v)) { const p = parseBoardUrl(v); return p && p.token && SLUG.test(p.token) ? [p.token, p.region || 'us'] : null; }
+    return SLUG.test(v) ? [v, /\.eu\./.test(r[iUrl] || '') ? 'eu' : 'us'] : null;
+  };
+  const out = rows.slice(1).map((r) => ({ r, c: cell(r) })).filter((x) => x.c).map(({ r, c }) => [r[iName].trim(), c[0], c[1]]);
   if (!out.length) return { reason: 'the list has no boards' };
   return { rows: out };
 }
