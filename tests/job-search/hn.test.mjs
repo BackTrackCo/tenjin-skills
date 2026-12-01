@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, fakeFetch, fixture, tmpHome } from './helpers/env.mjs';
+import { ROOT, fakeFetch, fixture, runJobs, tmpHome } from './helpers/env.mjs';
 
 tmpHome();
 const hn = await import('../../skills/job-search/scripts/lib/hn.mjs');
@@ -180,4 +180,13 @@ test('an hn_hiring_posts ingest uses the posting shape and the same employer ste
   const r = await ing.ingest({ obj, state: store.loadState(), profile: { places: ['Berlin'], includeOld: true }, overlay: { rules: [], lessons: [] }, fetch: fakeFetch({ 'https://api.lever.co/v0/postings/acme': lever }), now: Date.parse('2026-11-23T10:00:00Z') });
   assert.equal(r.added, 1);
   assert.equal(Object.values(store.loadState().jobs)[0].via, 'hn');
+});
+
+test('J hn --words needs at least one word, and gives a plain error when it has none', () => {
+  const home = tmpHome();
+  runJobs(home, ['profile', 'set', JSON.stringify({ search: { role: 'software engineer' } })]);
+  const none = runJobs(home, ['hn', '--words']);
+  assert.equal(none.code, 2);
+  assert.match(none.json.error, /hn --words <word\.\.\.>/);
+  assert.equal(runJobs(home, ['hn', '--words', ' , ,']).code, 2, 'only separators: no word');
 });
