@@ -10,12 +10,11 @@ const router = await import('../../skills/job-search/scripts/lib/router.mjs');
 const routed = await import('../../skills/job-search/scripts/lib/routed.mjs');
 const ing = await import('../../skills/job-search/scripts/lib/ingest.mjs');
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
-const x = await import('../../skills/job-search/scripts/lib/suppliers/x.mjs');
 const careers = await import('../../skills/job-search/scripts/lib/suppliers/careers.mjs');
 const people = await import('../../skills/job-search/scripts/lib/suppliers/people.mjs');
 const { read } = await reader();
 const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
-const FX = Object.fromEntries(['x-posts', 'careers-page', 'people-search', 'exa-search'].map((n) => [n, fixture(`router/${n}.json`)]));
+const FX = Object.fromEntries(['careers-page', 'people-search', 'exa-search'].map((n) => [n, fixture(`router/${n}.json`)]));
 const sp = (name) => ({ ...FX[name].step1.json, __text: FX[name].step1.text });
 const run = (name, key = 'step2') => ({ ...FX[name][key].envelope, result: JSON.stringify(FX[name][key].envelope.result) });
 const empty = { rules: [], lessons: [] };
@@ -35,38 +34,6 @@ function fake(script) {
 }
 const client = (f) => new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300 } });
 const needOf = (kind, fields, text = 'x') => ({ kind, text, fields, query: fields });
-
-// ---- the X search ----------------------------------------------------------------------
-test('X: the mapper gives keywords plus operators, sorted by latest, never a sentence', () => {
-  const m = x.mapper({ role: 'software engineer', place: 'New York City', since: '2026-11-21' });
-  assert.equal(m.sort, 'latest');
-  assert.match(m.query, /^hiring "software engineer" \("New York City" OR NYC\) since:2026-11-21$/);
-  assert.equal(x.mapper({ role: 'designer', place: 'Berlin', since: null }).query, 'hiring "designer" ("Berlin")');
-});
-
-test('X: the reader maps each tweet to a post with its author handle, date, text and linked URLs', () => {
-  const { posts } = read('x_hiring_posts', FX['x-posts'].step2.envelope.result);
-  assert.equal(posts.length, 5);
-  assert.deepEqual(posts[0], { url: 'https://x.com/person_a/status/1000000000000000001', author: 'person_a', postedAt: '2026-11-23T13:30:39.000Z', text: posts[0].text, links: ['https://jobs.ashbyhq.com/thinkingmachines/d7513f3d-6a49-485d-b3c7-ecb629ad48db'], source: 'x' });
-  assert.deepEqual(posts[3].links, [], 'a hiring post with no link');
-  assert.throws(() => read('x_hiring_posts', { nope: 1 }), /no list of items with url and text/);
-});
-
-test('X through the router: a post with a board link is checked on the board, the rest are kept for review', async () => {
-  const f = fake({ answers: [sp('x-posts'), run('x-posts')] });
-  const fields = { role: 'software engineer', place: 'New York City', remote: false, since: '2026-11-21' };
-  const [r] = await router.runRound([needOf('x_hiring_posts', fields)], { client: client(f) });
-  assert.equal(r.ok, true);
-  assert.deepEqual(f.log().filter((l) => l.call)[1].call.input, FX['x-posts'].step2.input === undefined ? undefined : f.log().filter((l) => l.call)[1].call.input);
-  assert.equal(r.cost, 'provider price 0.005 USD');
-  reset();
-  const fetch = fakeFetch({ [`${GH}/anthropic/`]: ghBoard('Anthropic', [{ id: 5174743008, title: 'Senior Software Engineer, Full-stack' }]), 'https://api.ashbyhq.com/posting-api/job-board/thinkingmachines': { jobs: [] } });
-  const out = await ing.ingest({ obj: r.ingest, state: store.loadState(), profile: { places: ['New York'], includeOld: true }, overlay: empty, fetch, now: NOW });
-  const s = store.loadState();
-  assert.equal(out.held.length >= 0, true);
-  assert.ok(Object.values(s.jobs).some((j) => j.employerPosting && j.employerPosting.token === 'anthropic' && j.employerPosting.confidence === 'exact'), 'the Greenhouse link became a posting in code');
-  assert.equal(s.posts.length, 3, 'the Ashby post (board has no such job), the shortened link and the post with no link are not jobs; the rest go to review');
-});
 
 // ---- the careers-page finder -----------------------------------------------------------
 test('careers: the mapper always sends an absolute https URL', () => {
@@ -150,7 +117,7 @@ test('people: total 0 is a normal empty answer; a person found is a likely conta
   const inBlr = read('people_search', FX['people-search'].step2_non_empty.envelope.result, { jobKey: 'k', city: 'Bengaluru' });
   assert.equal(inBlr.contacts.length, 2, 'no place text drop in code: the city filters the search, and each contact keeps its place');
   assert.equal(inBlr.contacts[0].title, 'Engineering Manager');
-  const job = { key: 'https://x.test/2', url: 'https://x.test/2', title: 'Engineer', company: 'Acme', city: 'New York', status: 'reviewed', hash: 'h', warnings: [], employerWebsite: 'acme.test', v: 1 };
+  const job = { key: 'https://x.test/2', url: 'https://x.test/2', title: 'Engineer', company: 'Acme', city: 'New York', status: 'reviewed', hash: 'h', warnings: [], employerWebsite: 'acme.test', v: 1, contactTitles: ['Engineering Manager', 'CTO'] };
   reset();
   store.updateState((s) => { s.jobs[job.key] = job; s.contactsRequested = [job.key]; });
   assert.equal(routed.jobNeeds(store.loadState(), {}, empty)[0].kind, 'people_search');
@@ -176,12 +143,12 @@ test('board search: with Tenjin it runs in code by tool id, ingests board-confir
   const prof = { places: ['New York'], includeOld: true, search: { role: 'software engineer', place: 'New York City' } };
   const J = fixture('router/job-postings.json');
   const jrun = { ...J.step2.envelope, result: JSON.stringify(J.step2.envelope.result) };
-  const answers = [{ ...J.step1.json, __text: J.step1.text }, jrun, sp('x-posts'), run('x-posts'), sp('exa-search'), run('exa-search')];
+  const answers = [{ ...J.step1.json, __text: J.step1.text }, jrun, sp('exa-search'), run('exa-search')];
   const g = fake({ answers });
   const fetch = fakeFetch({});
   const log = await routed.routedRounds({ profile: prof, fetch, client: client(g), now: NOW });
   assert.ok(log.some((l) => l.need === 'job_postings' && l.ok));
-  assert.ok(log.some((l) => l.need === 'x_hiring_posts' && l.ok));
+  assert.equal(log.some((l) => l.need === 'x_hiring_posts'), false, 'the old X hiring need is gone');
   assert.ok(log.some((l) => l.need === 'web_search' && l.ok), 'the board search ran');
   const calls = g.log().filter((l) => l.call).map((l) => l.call);
   assert.deepEqual(calls.filter((c) => c.tool), [{ tool: 'exa-search' }]);

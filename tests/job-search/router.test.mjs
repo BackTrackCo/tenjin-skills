@@ -108,7 +108,8 @@ test('the supplier is picked by the host in the spec text, and nowhere else', ()
   assert.equal(sup.pickSupplier('Request: GET https://x402.openwebninja.com/jsearch/search-v2', 'job_postings').host, 'x402.openwebninja.com');
   assert.equal(sup.pickSupplier('Supplier: other.test', 'job_postings'), null);
   assert.equal(sup.pickSupplier('Request: GET https://x402.openwebninja.com/jsearch/search-v2', 'x_hiring_posts'), null, 'a supplier is picked for its own need only');
-  assert.equal(sup.pickSupplier(spec('x-posts').nextStep + FX['x-posts'].step1.text, 'x_hiring_posts').host, 'glim.sh');
+  assert.equal(sup.pickSupplier(spec('x-posts').nextStep + FX['x-posts'].step1.text, 'x_hiring_posts'), null, 'the X hiring need is gone: no supplier is picked for it');
+  assert.equal(sup.pickSupplier(spec('x-posts').nextStep + FX['x-posts'].step1.text, 'event_posts_x').host, 'glim.sh');
   assert.equal(sup.pickSupplier(FX['careers-page'].step1.text, 'careers_page').host, 'signal.halowerk.com');
   assert.equal(sup.pickSupplier(FX['people-search'].step1.text, 'people_search').host, 'x402.orthogonal.com');
 });

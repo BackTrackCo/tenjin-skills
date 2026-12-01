@@ -19,7 +19,7 @@ import { assertEventRead } from './net.mjs';
 const fill = (kind, f) => graph().needTemplates[kind].replace(/\{(\w+)\}/g, (_, k) => (f[k] === undefined ? '' : String(f[k])));
 export const needText = (kind, q) => fill(kind, { ...q, role: q.variant || q.role, place: q.place || 'any place' });
 
-const SEARCH_KINDS = ['job_postings', 'x_hiring_posts'];
+const SEARCH_KINDS = ['job_postings'];
 export function roundNeeds(profile, state, now, round) {
   const since = state.routed && state.routed.lastSearchAt ? new Date(Math.max(Date.parse(state.routed.lastSearchAt) - 86400000, now - 14 * 86400000)) : new Date(now - 14 * 86400000);
   const days = Math.max(1, Math.ceil((now - since.getTime()) / 86400000));

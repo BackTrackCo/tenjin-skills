@@ -46,9 +46,9 @@ test('the author posts need takes a profile link only; its answer joins a repost
   assert.doesNotMatch(JSON.stringify(r), /Placeholder Person|reactions|engagement/i);
 });
 
-test('the X search shape is picked by its host for both X needs; the glim.sh supplier still wins on its own host', () => {
+test('the X search shape is picked by its host for the event X need; the glim.sh supplier still wins on its own host', () => {
   const anyapi = 'POST https://api.getanyapi.com/v1/run/twitter.search';
-  for (const kind of ['x_hiring_posts', 'event_posts_x']) {
+  for (const kind of ['event_posts_x']) {
     const s = sup.pickSupplier(anyapi, kind);
     assert.ok(s, `${kind} is not held as no_adapter`);
     assert.equal(s.host, 'api.getanyapi.com');
@@ -112,14 +112,4 @@ test('routeEvents runs the LinkedIn post search and the key people\'s posts by t
   assert.ok(fetched.every((u) => /^https:\/\/luma\.com\/[A-Za-z0-9_-]+$/.test(u)), 'only event pages are read, never a LinkedIn page');
   assert.doesNotMatch(JSON.stringify(fetched), /linkedin/);
   for (const u of fetched) assert.doesNotThrow(() => net.assertEventRead(u));
-});
-
-test('the X search answer for the hiring need goes through the same ingest: the posts are kept for review, text capped', async () => {
-  const ingestMod = await import(`${S}ingest.mjs`);
-  store.updateState((s) => { Object.assign(s, store.emptyState()); });
-  const s = sup.pickSupplier('POST https://api.getanyapi.com/v1/run/twitter.search', 'x_hiring_posts');
-  const obj = { need: 'x_hiring_posts', query: { role: 'engineer', place: 'San Francisco, CA', remote: false, since: '2026-11-20' }, status: 'fulfilled', fullResultPath: null, cost: null, ...read('x_hiring_posts', XSEARCH) };
-  await ingestMod.ingest({ obj, state: store.loadState(), profile: { search: { role: 'engineer', place: 'San Francisco, CA' } }, overlay: empty, fetch: async () => ({ ok: false, status: 404, text: async () => '' }), now: NOW });
-  const posts = store.loadState().posts || [];
-  assert.deepEqual(posts.map((p) => p.url).sort(), ['https://x.com/placeholder_user/status/1', 'https://x.com/placeholder_user/status/2']);
 });

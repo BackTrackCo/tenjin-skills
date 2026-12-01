@@ -33,7 +33,7 @@ Fill `company`, `place` and `remote` only for job-platform results from the snip
 
 ## 2. Model fallback for an unmapped need (`need_due`)
 
-If Tenjin's `request` tool is unavailable, run `J routed skip <why>` or `J leave need:<kind> --reason no_web_search`. Otherwise state the need in plain words naming no seller (`job_postings` or `x_hiring_posts`), leaving `needs_approval`, funding, limits and failures to the router. Never resend a need whose router call was already paid. Write one ingest file in the skill's own shape (reading `fullResultPath` if a field is missing), run `J ingest <file>`, then `J search done <kind>`:
+If Tenjin's `request` tool is unavailable, run `J routed skip <why>` or `J leave need:<kind> --reason no_web_search`. Otherwise state the need in plain words naming no seller (`job_postings`), leaving `needs_approval`, funding, limits and failures to the router. Never resend a need whose router call was already paid. Write one ingest file in the skill's own shape (reading `fullResultPath` if a field is missing), run `J ingest <file>`, then `J search done <kind>`:
 
 ```json
 {"need":"job_postings","query":{"role":"..","place":"..","remote":false,"since":"2026-11-16","variant":null,"round":0},
@@ -43,7 +43,7 @@ If Tenjin's `request` tool is unavailable, run `J routed skip <why>` or `J leave
    "description":"at most 2000 characters","sourceUrl":""}]}
 ```
 
-Use `"posts":[{"url","author","postedAt","text"}]` for `x_hiring_posts`, and `"salary": null` when absent. Reviewed post batches (`post_review`) use:
+Use `"salary": null` when absent. Reviewed post batches (`post_review`) use:
 
 ```json
 {"need":"hn_hiring_posts","status":"fulfilled","query":{"role":"..","place":"..","remote":false,"since":"2026-11-16"},

@@ -111,7 +111,7 @@ test('an empty list holds the source', async () => {
   const d = doc();
   d.postings = [];
   assert.match((await run(d)).held[0], /the list is empty/);
-  assert.equal((await run({ ...fixture('ingest-x-posts.json'), posts: [] })).held[0].includes('x_hiring_posts'), true);
+  assert.match((await run({ need: 'x_hiring_posts', status: 'fulfilled', posts: [] })).held[0], /need must be one of/, 'the hiring search on X is gone: its answer is refused');
 });
 
 test('a board that cannot be read holds that board, not the whole source', async () => {
@@ -120,7 +120,7 @@ test('a board that cannot be read holds that board, not the whole source', async
   assert.match(r.held[0], /board greenhouse:figma unavailable \(rate limited \(429\)\)/);
 });
 
-test('X posts are stored for review, once, and become a post_review item', async () => {
+test('an X post found by a web search is stored for review, once, and becomes a post_review item', async () => {
   reset();
   assert.equal((await run(fixture('ingest-x-posts.json'))).posts, 1);
   assert.equal((await run(fixture('ingest-x-posts.json'))).posts, 0);

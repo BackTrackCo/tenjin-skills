@@ -343,7 +343,7 @@ export function pruneResults(state = {}, now = Date.now(), { maxAgeDays = 14, di
   return { removed };
 }
 
-const SEARCH_KINDS = new Set(['job_postings', 'x_hiring_posts', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
+const SEARCH_KINDS = new Set(['job_postings', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
 export const isPaid404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\b404\b/.test(`${r.status} ${r.reason}`) || r.status === 'not_found'));
 
 // A whole round: serialized across sibling processes on the shared wallet channel, one process, needs one at a time, then shutdown.

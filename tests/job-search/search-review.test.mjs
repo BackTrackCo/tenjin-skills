@@ -129,8 +129,11 @@ test('23: a post with several board links becomes one job per link', async () =>
   reset();
   const links = [1, 2, 3].map((n) => `https://boards.greenhouse.io/acme/jobs/${n}`);
   const f = fakeFetch({ [`${GH}/acme/`]: ghBoard('Acme', [1, 2, 3].map((id) => ({ id, title: `Software Engineer ${id}` }))) });
-  const obj = { need: 'x_hiring_posts', status: 'fulfilled', query: { role: 'e', place: '', remote: false, since: null }, posts: [{ url: 'https://x.com/a/status/1', author: 'a', postedAt: null, text: `hiring ${links.join(' ')}`, links }] };
-  const r = await ing.ingest({ obj, state: store.loadState(), profile, overlay: empty, fetch: f, now: NOW });
+  // an X post found by a web search is kept as a post; code turns the board links in its text into jobs
+  const obj = { need: 'web_search', status: 'fulfilled', query: { role: 'e', place: '', remote: false, since: null }, raw: [{ query: 'hiring', results: [{ url: 'https://x.com/a/status/1', title: 'hiring', snippet: `hiring ${links.join(' ')}`, author: 'a' }] }] };
+  await ing.ingest({ obj, state: store.loadState(), profile, overlay: empty, fetch: f, now: NOW });
+  assert.equal(store.loadState().posts.length, 1);
+  const r = await ing.resolveBoardPosts({ profile, overlay: empty, fetch: f, now: NOW });
   assert.equal(r.added, 3);
 });
 
@@ -164,7 +167,7 @@ test('26: screenJob checks only factual missing place (no place named) and leave
   assert.equal(verify.placeMatches, undefined, 'city/country matcher is deleted');
 });
 
-test('27: Hacker News sends every non-empty top-level comment to review (no word-count or keyword prefilter) and keeps the SEEKING WORK fact skip', async () => {
+test('27: Hacker News sends every non-empty top-level comment the words matched to review (no word-count prefilter) and keeps the SEEKING WORK fact skip', async () => {
   assert.equal(hn.keepPost, undefined, 'content prefilter is deleted');
   assert.equal(hn.isFreelancerClientPost('SEEKING WORK | Full-stack developer available'), false);
   assert.equal(hn.isFreelancerClientPost('SEEKING FREELANCER | Senior React dev'), true);
@@ -180,7 +183,7 @@ test('27: Hacker News sends every non-empty top-level comment to review (no word
       }),
     };
   };
-  const r = await hn.readThread({ fetch });
+  const r = await hn.readThread({ fetch, words: ['swe'] });
   assert.deepEqual(r.kept.map((p) => p.url), ['hn:1', 'hn:2'], 'every non-empty top-level comment reaches review');
 });
 

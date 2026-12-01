@@ -428,14 +428,14 @@ test('R3 #9: unattended place guard fails closed on review placeFit verdict, val
   // rank op records and validates placeFit with the place list it was judged against; a later unattended.places makes it count for nothing.
   const j = mkReadyJob(18, 'Acme', { status: 'new', placeFit: undefined, placeFitFor: undefined });
   reset([j], { eeoText: EEO, applyMode: 'auto_write', unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } });
-  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'maybe', line: 'x' }])).code, 2, 'invalid placeFit refused');
-  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'yes', placeFitFor: 'United States', line: 'x' }])).code, 2, 'placeFitFor is a list');
-  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 88, placeFit: 'yes', placeFitFor: ['United States'], line: 'US match' }])).code, 0);
+  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 92, mark: 'fit', placeFit: 'maybe', line: 'x' }])).code, 2, 'invalid placeFit refused');
+  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 92, mark: 'fit', placeFit: 'yes', placeFitFor: 'United States', line: 'x' }])).code, 2, 'placeFitFor is a list');
+  assert.equal(J('ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 92, mark: 'fit', placeFit: 'yes', placeFitFor: ['United States'], line: 'US match' }])).code, 0);
   assert.equal(store.loadState().jobs[j.key].placeFit, 'yes');
   assert.deepEqual(store.loadState().jobs[j.key].placeFitFor, ['United States']);
   const usRule = { unattended: { roles: ['engineer'], places: ['United States'], remote: false, minScore: 50, hosts: ['*'] } };
-  assert.equal(apply.unattendedRuleFailure({ ...store.loadState().jobs[j.key], fit: 88 }, usRule, empty, NOW), null);
-  assert.equal(apply.unattendedRuleFailure({ ...store.loadState().jobs[j.key], fit: 88 }, parisRule, empty, NOW), 'place_not_in_rules', 'a verdict for other places counts for nothing');
+  assert.equal(apply.unattendedRuleFailure({ ...store.loadState().jobs[j.key], fit: 92 }, usRule, empty, NOW), null);
+  assert.equal(apply.unattendedRuleFailure({ ...store.loadState().jobs[j.key], fit: 92 }, parisRule, empty, NOW), 'place_not_in_rules', 'a verdict for other places counts for nothing');
 });
 
 // ---- Finding 10: company context in writing prompts & generic draft specificity flag -----------------------------
@@ -684,14 +684,14 @@ test('cross-win: paid 404 short-circuits same-round and later-round search calls
   assert.equal(out[0].ok, false);
   assert.equal(out[1].status, 'paid_404', 'second same-kind search short-circuited without paying');
 
-  // 2. Cross-posted hiring post text deduplication across X and another URL
+  // 2. Cross-posted hiring post text deduplication across X and another URL (an X post found by a web search)
   const { ingest, isCrossPostText } = await import('../../skills/job-search/scripts/lib/ingest.mjs');
   const body = 'We are hiring a founding backend engineer to build distributed payment infrastructure in TypeScript and Go, remote friendly.';
   assert.equal(isCrossPostText(body, `${body} https://x.com/a`), true, 'the same text with a link set aside');
   assert.equal(isCrossPostText(body, `Hiring! ${body}`), false, 'a text that only contains another is a different post');
   const q = { role: 'backend engineer', place: 'Remote', remote: true, since: '2026-11-20' };
   await ingest({
-    obj: { need: 'x_hiring_posts', status: 'fulfilled', query: q, posts: [{ url: 'https://x.com/founder1/status/111', author: 'founder1', postedAt: '2026-11-28T00:00:00Z', text: body }] },
+    obj: { need: 'web_search', status: 'fulfilled', query: q, raw: [{ query: 'hiring', results: [{ url: 'https://x.com/founder1/status/111', title: 'post', snippet: body, author: 'founder1' }] }] },
     state: store.loadState(),
     profile: { search: { role: 'backend engineer', place: 'Remote', remote: true } },
     overlay: { rules: [], lessons: [] },
@@ -699,7 +699,7 @@ test('cross-win: paid 404 short-circuits same-round and later-round search calls
     now: NOW,
   });
   await ingest({
-    obj: { need: 'x_hiring_posts', status: 'fulfilled', query: q, posts: [{ url: 'https://x.com/founder2/status/222', author: 'founder2', postedAt: '2026-11-28T01:00:00Z', text: body }] },
+    obj: { need: 'web_search', status: 'fulfilled', query: q, raw: [{ query: 'hiring', results: [{ url: 'https://x.com/founder2/status/222', title: 'post', snippet: body, author: 'founder2' }] }] },
     state: store.loadState(),
     profile: { search: { role: 'backend engineer', place: 'Remote', remote: true } },
     overlay: { rules: [], lessons: [] },
@@ -764,7 +764,7 @@ test('should-keep fixture (PR #2 review): none of the real-world titles, places,
     if (url.includes('search_by_date')) return { ok: true, status: 200, json: async () => ({ hits: [{ objectID: '999', title: 'Ask HN: Who is hiring?', created_at_i: 1 }] }) };
     return { ok: true, status: 200, json: async () => ({ hits: hnShouldKeep.map((comment_text, i) => ({ objectID: String(1000 + i), parent_id: 999, author: `u${i}`, comment_text, created_at_i: 100 + i })) }) };
   };
-  const threadRes = await hn.readThread({ fetch: hnFetch });
+  const threadRes = await hn.readThread({ fetch: hnFetch, words: ['engineer'] });
   assert.equal(threadRes.kept.length, hnShouldKeep.length, 'all real-world HN hiring posts reach review with zero drops');
   assert.equal(work.POST_BATCH, 100, 'post_review batches up to 100 posts per Haiku call');
 
