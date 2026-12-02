@@ -75,11 +75,15 @@ export function intervalWords(freq) {
 // A search is due 4 hours before its interval ends (a sixth of the interval when that is shorter, so 2 hours for a twice-a-day search),
 // and always when it is past due by 2 hours (half the interval when that is shorter). A daily search before its morning hour waits for
 // it, as before.
+// The lead before an interval ends when the next run is due: 4 hours, or a sixth of the interval when that is shorter.
+export const dueLead = (interval) => Math.min(4 * HOUR, interval / 6);
+// A daily source (Hacker News, the YC role pages) is due once the time since its last read reaches the interval less that lead.
+export const sourceDue = (lastAtMs, now, frequency) => now - lastAtMs >= (intervalMsOf(frequency) ?? INTERVAL_MS.daily) - dueLead(intervalMsOf(frequency) ?? INTERVAL_MS.daily);
 export function searchIsDue({ lastAt, now, frequency = 'daily', hour = 7 }) {
   if (lastAt === null || lastAt === undefined) return true;
   const interval = intervalMsOf(frequency) ?? INTERVAL_MS.daily;
   const elapsed = now - lastAt;
-  const lead = Math.min(4 * HOUR, interval / 6);
+  const lead = dueLead(interval);
   const grace = Math.min(2 * HOUR, interval / 2);
   if (elapsed >= interval + grace) return true;
   if (elapsed < interval - lead) return false;
@@ -98,9 +102,14 @@ export function periodStart(now, frequency = 'daily') {
     const ms = intervalMsOf(frequency);
     const t = new Date(now);
     const midnight = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
-    if (ms <= 24 * HOUR) return midnight + Math.floor((now - midnight) / ms) * ms;
-    const days = Math.round(ms / (24 * HOUR));
     const epochMonday = new Date(1970, 0, 5).getTime(); // a Monday, local midnight
+    // An interval that does not divide a day, or that is not whole days, is stepped exactly from that Monday, so every window is as long as the
+    // stated interval ("three times a week" is 56 hours, "every 10 hours" is 10).
+    const DAY_MS = 24 * HOUR;
+    const divides = ms <= DAY_MS && DAY_MS % ms === 0;
+    if (!divides && ms % DAY_MS !== 0) return epochMonday + Math.floor((now - epochMonday) / ms) * ms;
+    if (ms <= DAY_MS) return midnight + Math.floor((now - midnight) / ms) * ms;
+    const days = Math.round(ms / DAY_MS);
     const dayNumber = Math.round((midnight - epochMonday) / (24 * HOUR));
     const startDay = dayNumber - (((dayNumber % days) + days) % days);
     const s = new Date(epochMonday);

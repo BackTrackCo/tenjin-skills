@@ -62,6 +62,7 @@ export function undoImport(state, id) {
 export const listImports = (state) => Object.entries(state.imports || {}).map(([id, r]) => ({ id, ...r }));
 
 // Company-and-title match of any age against what was imported, for a job that arrives under another link.
+export const appliedBefore = (state, job) => (state.applications || []).some((a) => a.key === job.key) || importedBefore(state, job);
 export const importedBefore = (state, job) => {
   const k = companyTitleKey(job);
   return (state.applications || []).some((a) => a.source === 'import' && a.companyKey === k);

@@ -321,7 +321,7 @@
       "daysInMonth": 30,
       "paidSearches": {
         "perJob": 0.24,
-        "minPerRound": 6,
+        "minPerRound": 9,
         "allPerRound": 20,
         "basis": "measured: 12 searches for a need of 50 and 9 for a need of 10"
       },

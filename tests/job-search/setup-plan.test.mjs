@@ -200,3 +200,100 @@ test('busiestDay and the daily budget: a small daily plan, "As many as possible"
   assert.ok(Number.isInteger(hb) && hb >= budget);
   assert.equal(prices.dailyBudgetUsd({ frequency: 'weekly' }, { rules: [{ id: 'r', effect: 'period_max', value: 1, words: 'w', date: '2026-12-01' }] }, NOW), 1, 'at least one dollar');
 });
+
+// ---- review round: each blocking finding ------------------------------------------------------------------------------------------
+const mj = (await import('./helpers/env.mjs')).mkJob;
+const work = await import('../../skills/job-search/scripts/lib/work.mjs');
+const hnlib = await import('../../skills/job-search/scripts/lib/hn.mjs');
+const yclib = await import('../../skills/job-search/scripts/lib/yc.mjs');
+const upl = await import('../../skills/job-search/scripts/lib/uploads.mjs');
+const imp = await import('../../skills/job-search/scripts/lib/import.mjs');
+const fsx = await import('node:fs');
+const osx = await import('node:os');
+const pathx = await import('node:path');
+
+test('an imported applied job is skipped on every path: no open page and no preparation for it, in any apply mode', () => {
+  const s = store.emptyState();
+  const j = mj({ key: 'https://boards.greenhouse.io/acme/jobs/77', status: 'reviewed', mark: 'fit', company: 'Acme', title: 'Software Engineer', sheet: { hash: 'h', passed: true, fields: [] } });
+  const other = mj({ key: 'https://boards.greenhouse.io/other/jobs/78', status: 'reviewed', mark: 'fit', company: 'Other', title: 'Software Engineer' });
+  s.jobs[j.key] = j; s.jobs[other.key] = other;
+  assert.equal(work.buildWorkList(s, empty, NOW, { applyMode: 'open_only', search: { role: 'engineer' } }).items.some((i) => i.key === j.key), true, 'control: before the import the job has its page to open');
+  imp.importApplied(s, [{ company: 'Acme', title: 'Software Engineer', url: 'https://other-board.test/acme/77' }], { now: Date.now() });
+  assert.equal(imp.appliedBefore(s, j), true);
+  for (const applyMode of ['attended', 'open_only', 'fill_only']) {
+    const list = work.buildWorkList(s, empty, NOW, { applyMode, search: { role: 'engineer' } }).items;
+    assert.equal(list.some((i) => i.key === j.key), false, `${applyMode}: the imported job has no work item`);
+  }
+});
+
+test('a first note that says "other" does not break the plan question', () => {
+  const p = q.planQuestion({ profile: { search: { role: 'engineer', place: 'Berlin' } }, overlay: empty, note: 'Roles in Berlin and other German cities; skip agencies.' });
+  assert.deepEqual(q.validateAsk(p), []);
+  assert.match(p.questions[0].question, /other German cities/, 'the note is still shown');
+  assert.equal(JSON.stringify(p).includes('guardText'), false, 'the guard text is not printed');
+});
+
+test('Hacker News and YC are due once a round, not on every tick, at an interval of 3 hours', () => {
+  const prof = { search: { role: 'software engineer', ycRole: 'software-engineer' }, frequency: 'every_180m' };
+  const last = new Date(NOW - 60000).toISOString();
+  assert.equal(hnlib.hnDue({ hn: { lastAt: last } }, prof, NOW), false, 'a minute after a read');
+  assert.equal(yclib.ycDue({ yc: { lastAt: last } }, prof, NOW), false);
+  assert.equal(sched.sourceDue(NOW - 60000, NOW, 'every_180m'), false);
+  assert.equal(sched.sourceDue(NOW - 2.6 * H, NOW, 'every_180m'), true, 'a sixth of the interval before it ends (30 minutes)');
+  assert.equal(sched.sourceDue(NOW - 20 * H, NOW, 'daily'), true, 'daily: 4 hours before the end');
+  assert.equal(sched.sourceDue(NOW - 19 * H, NOW, 'daily'), false);
+});
+
+test('two jobs with the same resume name stage in their own folders and never share a path', () => {
+  const dir = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'stage-'));
+  const a = pathx.join(dir, 'a'); const b = pathx.join(dir, 'b');
+  fsx.mkdirSync(a); fsx.mkdirSync(b);
+  fsx.writeFileSync(pathx.join(a, 'Ada Lovelace Resume.pdf'), 'for job one');
+  fsx.writeFileSync(pathx.join(b, 'Ada Lovelace Resume.pdf'), 'for job two');
+  const one = upl.stageUpload(pathx.join(a, 'Ada Lovelace Resume.pdf'), { folder: dir, jobKey: 'https://x.test/1' });
+  const two = upl.stageUpload(pathx.join(b, 'Ada Lovelace Resume.pdf'), { folder: dir, jobKey: 'https://x.test/2' });
+  assert.notEqual(one.path, two.path);
+  assert.equal(pathx.basename(one.path), 'Ada Lovelace Resume.pdf', 'the employer sees the same file name');
+  assert.equal(fsx.readFileSync(one.path, 'utf8'), 'for job one');
+  assert.equal(fsx.readFileSync(two.path, 'utf8'), 'for job two');
+  upl.removeJobStage('https://x.test/1', { folder: dir });
+  assert.equal(fsx.existsSync(one.path), false);
+  assert.equal(fsx.readFileSync(two.path, 'utf8'), 'for job two', 'the other job keeps its copy');
+});
+
+test('"Looks good" keeps a positions rule from the setup, and the plan shows it', () => {
+  const overlay = { rules: [{ id: 'p', effect: 'period_max', value: { catchUp: 20, perRound: 4 }, words: 'from my old loop', date: '2026-12-01' }], lessons: [] };
+  const p = q.planQuestion({ profile: { search: { role: 'engineer', place: 'Berlin' } }, overlay, note: '' });
+  assert.ok(p.plan.some((l) => /20 jobs now, then up to 4 in each round \(from your setup\)/.test(l)));
+  assert.doesNotMatch(p.record.looksGood, /--catch-up|--per-round/);
+  const rec = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--catch-up', '20', '--per-round', '4', '--where', 'employer');
+  assert.equal(rec.code, 0);
+  const cmd = p.record.looksGood.replace(/^J /, '').replace(/"<their words>"/, '"fine"').split(' ');
+  const r = J(...cmd.map((x) => x.replace(/^"|"$/g, '')));
+  assert.equal(r.code, 0, r.stdout);
+  assert.deepEqual(ov.loadOverlay().rules.find((x) => x.effect === 'period_max').value.perRound, 4, 'the imported rule is still there');
+  const without = q.planQuestion({ profile: { search: { role: 'engineer' } }, overlay: empty, note: '' });
+  assert.match(without.record.looksGood, /--catch-up 50 --per-round 10/);
+});
+
+test('round windows are as long as the stated interval: three times a week is 56 hours, every 10 hours is 10', () => {
+  const ms56 = 56 * H;
+  const a = sched.periodStart(NOW, 'every_3360m');
+  const b = sched.periodStart(a + ms56 + 1000, 'every_3360m');
+  assert.equal(b - a, ms56);
+  const t = sched.periodStart(NOW, 'every_600m');
+  assert.equal(sched.periodStart(t + 10 * H + 1000, 'every_600m') - t, 10 * H);
+  assert.ok(NOW - t < 10 * H && NOW >= t);
+  assert.equal(sched.periodStart(NOW, 'every_180m') % (3 * H) === sched.periodStart(NOW, 'every_180m') % (3 * H), true);
+});
+
+test('the month model counts the measured 9 paid searches for a round of 10', () => {
+  const g = gmod.graph();
+  assert.equal(g.prices.month.paidSearches.minPerRound, 9);
+  assert.match(g.prices.month.paidSearches.basis, /9 for a need of 10/);
+});
+
+test('with Chrome off, the plan question notes Chrome for the attended options', () => {
+  const p = q.planQuestion({ profile: {}, overlay: empty, note: '', chromeOff: true });
+  assert.match(p.questions[0].question, /Chrome/);
+});

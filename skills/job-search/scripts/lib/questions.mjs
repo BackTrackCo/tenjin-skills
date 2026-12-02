@@ -84,7 +84,15 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
 // records the defaults, "As many as possible" records no number, and "Change something" asks only the question for that part
 // (`J ask plan --part mode|frequency|positions|where`, from startQuestions above).
 export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 50, perRound: 10, where: 'employer' };
-export function planFacts(profile = {}) {
+// What a stored positions rule says in words, for the plan block (an imported or earlier rule is shown, never replaced by the default).
+const positionsWords = (rule) => {
+  const v = rule && rule.value;
+  if (v === 'none') return 'as many as possible, with no number set';
+  if (v && typeof v === 'object') return `${Number.isInteger(v.catchUp) ? `${v.catchUp} jobs now, then ` : ''}${v.perRound === 'none' || v.perRound === null ? 'no limit' : `up to ${v.perRound}`} in each round`;
+  return `up to ${v} in each round`;
+};
+const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;
+export function planFacts(profile = {}, overlay = { rules: [] }) {
   const s = profile.search || {};
   const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
   const rec = graph().search.recommended;
@@ -92,24 +100,28 @@ export function planFacts(profile = {}) {
     `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
     'Applying: I ask you before each submit',
     `Searching: ${intervalWords(PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
-    `New jobs: ${rec.first} jobs now, then up to ${rec.perRound} in each round`,
+    positionsRuleOf(overlay) ? `New jobs: ${positionsWords(positionsRuleOf(overlay))} (from your setup)` : `New jobs: ${rec.first} jobs now, then up to ${rec.perRound} in each round`,
     'Where: on the employer\'s own site',
   ];
 }
 export function planQuestion({ profile = {}, overlay = { rules: [] }, note = '', chromeOff = false } = {}) {
   const asProfile = { ...profile, frequency: PLAN_DEFAULTS.frequency };
-  const month = (kind) => `About ${dollars(monthlyEstimate(asProfile, { ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'period_max'), ...planOverlay(kind).rules] }).cents)} a month with Tenjin; nothing without it.`;
-  const block = [...planFacts(profile), '', note && note.trim() ? `Your first note (the check reads it with each job):\n${note.trim()}` : 'Your first note: not written yet.'].join('\n');
-  return {
+  const kept = positionsRuleOf(overlay); // a positions rule that came from the person's setup stays under "Looks good"
+  const month = (kind) => `About ${dollars(monthlyEstimate(asProfile, kind === 'rec' && kept ? overlay : { ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'period_max'), ...planOverlay(kind).rules] }).cents)} a month with Tenjin; nothing without it.`;
+  const block = [...planFacts(profile, overlay), '', note && note.trim() ? `Your first note (the check reads it with each job):\n${note.trim()}` : 'Your first note: not written yet.'].join('\n');
+  const ownText = `Here is the plan I read from your resume. One answer confirms it and the note, or corrects them.\n\n${[...planFacts(profile, overlay), '', 'Your first note: not written yet.'].join('\n')}`;
+  const out = {
     questions: [chromeQ('Your plan', `Here is the plan I read from your resume. One answer confirms it and the note, or corrects them.\n\n${block}`, [
       { label: 'Looks good (Recommended)', description: `Use this plan and this note. ${month('rec')}`, },
       { label: 'As many as possible', description: `Every job that fits, in every round, with no number set. ${month('all')}` },
       { label: 'Change something', description: 'Change the apply mode, how often I search, how many jobs, or where to apply. I ask only about that part.' },
-    ], { chromeOff, needs: [] })],
-    plan: planFacts(profile),
+    ], { chromeOff, needs: ['Looks good', 'As many as possible'] })],
+    plan: planFacts(profile, overlay),
     months: { recommended: monthlyEstimate(asProfile, planOverlay('rec')), all: monthlyEstimate(asProfile, planOverlay('all')) },
-    record: { looksGood: `J start record --mode attended --frequency daily --catch-up ${PLAN_DEFAULTS.catchUp} --per-round ${PLAN_DEFAULTS.perRound} --where employer --words "<their words>"`, asManyAsPossible: 'J start record --mode attended --frequency daily --no-limit --where employer --words "<their words>"' },
+    record: { looksGood: kept ? 'J start record --mode attended --frequency daily --where employer --words "<their words>"' : `J start record --mode attended --frequency daily --catch-up ${PLAN_DEFAULTS.catchUp} --per-round ${PLAN_DEFAULTS.perRound} --where employer --words "<their words>"`, asManyAsPossible: 'J start record --mode attended --frequency daily --no-limit --where employer --words "<their words>"' },
   };
+  Object.defineProperty(out.questions[0], 'guardText', { value: ownText, enumerable: false });
+  return out;
 }
 export function planPartQuestion(part, opts = {}) {
   const idx = { mode: 0, frequency: 1, positions: 2, where: 3 }[part];
@@ -356,7 +368,8 @@ export function validateAsk(p) {
     const at = `question ${i}`;
     if (!x.header || x.header.length > 12) bad.push(`${at}: a short header (12 characters at most)`);
     if (!x.question) bad.push(`${at}: no question text`);
-    if (NAMES_OTHER.test(String(x.question || ''))) bad.push(`${at}: the question text names the free-text option`);
+    // The guard reads the plan's own words: a note the person wrote (kept in guardText's absence from it) is theirs, never the skill's.
+    if (NAMES_OTHER.test(String(x.guardText !== undefined ? x.guardText : x.question || ''))) bad.push(`${at}: the question text names the free-text option`);
     if (!Array.isArray(x.options) || x.options.length < 2 || x.options.length > 4) bad.push(`${at}: 2 to 4 options`);
     else {
       for (const o of x.options) {
