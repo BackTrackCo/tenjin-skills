@@ -1,5 +1,5 @@
 import { graph } from './graph.mjs';
-import { dollars, fmt, monthlyEstimate, planOverlay, searchCostCents, contactsCents } from './prices.mjs';
+import { dollars, fmt, monthlyEstimate, planOverlay, searchCostCents, contactsCents, dailyBudgetUsd } from './prices.mjs';
 import { needOf } from './searchstate.mjs';
 import { ruleValue } from './overlay.mjs';
 
@@ -101,7 +101,22 @@ export function setupDue(state, { attended = true } = {}) {
   const m = moneyOf(state);
   return attended && NOT_READY.includes(statusOf(state)) && (state.start || {}).moneyEligible === true && !m.answer;
 }
-export const installCommand = (usd) => `tenjin install --yes --fund ${usd}`;
+// The install Job Search runs sets two limits sized from the plan: $1 a call, and a daily budget of about 2 times the plan's busiest day
+// (whole dollars, at least 1), shared by all Tenjin use on the machine. The person sees no limit; they see the month and the runway.
+export const MAX_AUTO_SPEND = 1;
+export const installCommand = (usd, budgetUsd) => `tenjin install --max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}`;
+export const budgetCommand = (budgetUsd) => `tenjin install --session-budget ${budgetUsd}`;
+const withContacts = (overlay) => ({ rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: 'all' }] });
+// The daily budget of each money option, from the same rates as the month.
+export const budgetsFor = (profile, overlay, now = Date.now()) => ({ add5: dailyBudgetUsd(profile, overlay, now), add10: dailyBudgetUsd(profile, withContacts(overlay), now) });
+// Later, when the person picks a plan that spends more, raise the limit Job Search set. Never lower it, and never touch a limit Job Search did not set.
+export function budgetRaise(state, profile, overlay, now = Date.now()) {
+  const b = moneyOf(state).budget;
+  if (!b || b.setBy !== 'job-search') return null;
+  const eff = moneyOf(state).answer === 'add10' ? withContacts(overlay) : overlay;
+  const usd = dailyBudgetUsd(profile, eff, now);
+  return usd > b.usd ? { usd, command: budgetCommand(usd), from: b.usd } : null;
+}
 // Matches the first two sentences of tenjin-agent's ROUTING_FEE_TERMS, without its limits sentence: the person sees no limits.
 export const FEE_SENTENCE = 'Tenjin charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately.';
 const AFTER_INSTALL = `After the install: follow the funding step it returns (Pay in the browser); relay the Terms and Privacy line as the install output asks and, in the same message, say this sentence as written: "${FEE_SENTENCE}" Never relay the receipt's limits line, and name no limit unless the person asks or a limit stops a call; give the month and the runway in its place.`;
@@ -120,17 +135,19 @@ export function moneyQuestion({ profile = {}, overlay = { rules: [] }, status, v
   first.label = `${first.label} (Recommended)`;
   const update = status === 'outdated' ? `Your Tenjin${version ? ` (${version})` : ''} is out of date, so I update it first. ` : '';
   const needsInstall = status === 'missing' || status === 'outdated';
+  const budgets = budgetsFor(profile, overlay, now);
   return {
     questions: [{ header: 'Tenjin', question: `${update}${ADDITIONS} Add it now?`, multiSelect: false, options: [first, second, free] }],
     install: {
       say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : 'I will add funds to your Tenjin balance',
       needsInstall,
-      commands: needsInstall ? { add5: installCommand(5), add10: installCommand(10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
+      commands: needsInstall ? { add5: installCommand(5, budgets.add5), add10: installCommand(10, budgets.add10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
       steps: needsInstall
         ? 'On a yes: say the sentence above, install or update the Tenjin CLI from tenjin.sh, run the command for the chosen option with your own Bash call in this attended turn. ' + AFTER_INSTALL + ' Then J money answer add5|add10 and J tenjin. Never in a woken turn.'
         : 'On a yes: run the command for the chosen option (the browser opens the Pay step), then J money answer add5|add10 and J tenjin. Name no limit unless the person asks or a limit stops a call.',
     },
     record: 'J money answer add5|add10|free',
+    budgets: needsInstall ? budgets : null,
   };
 }
 

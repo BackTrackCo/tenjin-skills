@@ -34,7 +34,7 @@ import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
 import { copyJobResume, copyToUploads, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
-import { AMOUNTS, dayOf, markLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, recordAnswer, runwayAsk, runwayOf, setupDue } from './lib/money.mjs';
+import { AMOUNTS, budgetRaise, dayOf, markLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, recordAnswer, runwayAsk, runwayOf, setupDue } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
 import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
@@ -210,12 +210,30 @@ const commands = {
         const now = Date.now();
         const m = moneyOf(s);
         s.money = { ...m, answer, answeredAt: new Date(now).toISOString(), ...(answer === 'free' ? { noDay: dayOf(now) } : {}), amount: AMOUNTS[answer] || null };
+        // a limit Job Search set at install is recorded as its own; a person who had Tenjin before keeps their limits untouched
+        if (AMOUNTS[answer] && m.pendingBudgets && m.pendingBudgets[answer]) s.money.budget = { usd: m.pendingBudgets[answer], setBy: 'job-search', at: new Date(now).toISOString() };
+        s.money.pendingBudgets = null;
         // a yes holds the round until Tenjin is ready, as a yes to any ask does
         if (answer !== 'free') {
           s.tenjinSetup = { at: new Date(now).toISOString(), period: periodStart(now, frequencyOf(readProfile())) };
           if (!s.held.some((h) => h.reason === 'tenjin_setup')) s.held.push({ reason: 'tenjin_setup', detail: 'waiting for Tenjin to be ready' });
         }
         return { recorded: answer, ...(AMOUNTS[answer] ? { amount: AMOUNTS[answer], next: 'run J tenjin once the funding step is done' } : { next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' }) };
+      }));
+    }
+    if (sub === 'budget') {
+      // After the person picks a plan that spends more: print the raise (if any) for the parent to run in this attended turn.
+      if (batch.isActive() && batch.batchMode() === 'unattended') return out({ raise: false, why: 'no limit change in an unattended turn' });
+      const r = budgetRaise(loadState(), readProfile(), loadOverlay(), Date.now());
+      return out(r ? { raise: true, usd: r.usd, command: r.command, next: `run the command with your own Bash call in this attended turn, then J money budget-set ${r.usd}; name no limit to the person` } : { raise: false });
+    }
+    if (sub === 'budget-set') {
+      return out(updateState((s) => {
+        const usd = Number(answer);
+        const b = moneyOf(s).budget;
+        if (!b || b.setBy !== 'job-search' || !Number.isInteger(usd) || usd <= b.usd) return { recorded: false };
+        s.money = { ...moneyOf(s), budget: { ...b, usd, at: new Date().toISOString() } };
+        return { recorded: true, usd };
       }));
     }
     if (sub === 'add-tenjin') {
@@ -228,7 +246,7 @@ const commands = {
       const overlay = loadOverlay();
       return out({ money: moneyOf(st), counts: moneyCounts(st, profile, overlay, Date.now()), runway: runwayOf(st, profile, overlay, Date.now()), month: monthCents(st, profile, overlay, Date.now()) });
     }
-    return out({ error: 'money status | answer add5|add10|free | add-tenjin' }, 2);
+    return out({ error: 'money status | answer add5|add10|free | budget | budget-set <usd> | add-tenjin' }, 2);
   },
 
   async profile([sub, arg]) {
@@ -1310,7 +1328,11 @@ const commands = {
       const overlay = loadOverlay();
       const now = Date.now();
       let p = null;
-      if (setupDue(st, { attended: true })) p = moneyQuestion({ profile, overlay, status: (st.tenjin || {}).status, version: (st.tenjin || {}).version, now });
+      if (setupDue(st, { attended: true })) {
+        p = moneyQuestion({ profile, overlay, status: (st.tenjin || {}).status, version: (st.tenjin || {}).version, now });
+        // the limits this install sets are Job Search's own: remember them until the person answers
+        updateState((s) => { s.money = { ...moneyOf(s), pendingBudgets: p.budgets || null }; });
+      }
       else { const r = runwayAsk(st, profile, overlay, now, { attended: true }); if (r) p = { ...r.question, kind: 'runway', record: 'J tenjin ask-done yes|no --kind runway' }; }
       if (!p) return out({ asked: false, why: (st.tenjin || {}).status === 'ready' ? 'Tenjin is ready and its runway is long enough' : 'the money choice was made, or this is not a new install' });
       const bad = qs.validateAsk(p);

@@ -36,8 +36,9 @@ test('J ask money: one question with $5 once, $10 once and Free for now, each wi
   for (const o of x.options.slice(0, 2)) assert.match(o.description, /About \$\d+\.\d\d a month at your pace, so \$\d+ lasts about \d+ (months|days)\. You add it once; nothing renews\./);
   assert.match(x.question, /more job-board listings.*company job boards.*application page.*hiring managers.*LinkedIn/s, 'one sentence names every addition');
   assert.equal(r.json.install.say, 'I will run the Tenjin installer from tenjin.sh');
-  assert.equal(r.json.install.commands.add5, 'tenjin install --yes --fund 5');
-  assert.equal(r.json.install.commands.add10, 'tenjin install --yes --fund 10');
+  assert.match(r.json.install.commands.add5, /^tenjin install --max-auto-spend 1 --session-budget [1-9]\d* --fund 5$/);
+  assert.match(r.json.install.commands.add10, /^tenjin install --max-auto-spend 1 --session-budget [1-9]\d* --fund 10$/);
+  assert.deepEqual(r.json.install.commands, { add5: money.installCommand(5, r.json.budgets.add5), add10: money.installCommand(10, r.json.budgets.add10) });
   assert.doesNotMatch(JSON.stringify(r.json.questions), /limit|\$1 a call|\$5 a day/i, 'a skill install shows no limits');
 });
 
@@ -96,8 +97,10 @@ test('the install command that the money choice prints runs with the chosen amou
     const r = spawnSync('/bin/sh', ['-c', install.commands[key]], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   }
-  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['install --yes --fund 5', 'install --yes --fund 10']);
-  assert.equal(money.installCommand(5), 'tenjin install --yes --fund 5');
+  const { budgets } = J('ask', 'money').json;
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [`install --max-auto-spend 1 --session-budget ${budgets.add5} --fund 5`, `install --max-auto-spend 1 --session-budget ${budgets.add10} --fund 10`]);
+  assert.equal(money.installCommand(5, 3), 'tenjin install --max-auto-spend 1 --session-budget 3 --fund 5');
+  assert.equal(money.budgetCommand(4), 'tenjin install --session-budget 4');
 });
 
 test('static: nothing under scripts/ starts curl, sh or tenjin install; the only commands it runs are tenjin --version and tenjin balance --json', () => {
@@ -221,4 +224,59 @@ test('the text after the install pins the funding step, the Terms line, the fee 
   assert.equal(money.FEE_SENTENCE.split('. ').length, 2, 'two sentences only; the limits sentence is not carried');
   assert.doesNotMatch(money.FEE_SENTENCE, /limit/i);
   assert.match(install.steps, /Never relay the receipt's limits line, and name no limit unless the person asks or a limit stops a call; give the month and the runway in its place/);
+});
+
+test('the installed-CLI path passes no limit, and the person sees no limit in the question or after the install', () => {
+  reset({ ...eligible, tenjin: { status: 'unfunded' } });
+  const r = J('ask', 'money').json;
+  assert.deepEqual(r.install.commands, { add5: 'tenjin fund 5', add10: 'tenjin fund 10' });
+  assert.equal(r.budgets, null);
+  assert.doesNotMatch(JSON.stringify(r.questions), /budget|limit|\$1 a call|a day/i);
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  const m = J('ask', 'money').json;
+  assert.doesNotMatch(JSON.stringify(m.questions), /budget|limit|\$1 a call|a day/i);
+  assert.doesNotMatch(m.install.steps, /session-budget|max-auto-spend/, 'the steps name no limit flag');
+});
+
+test('the daily budget Job Search set follows the plan: a raise on a higher pick, none on a lower pick, none for the person\'s own limits', () => {
+  const run = (...a) => J(...a).json;
+  // Job Search installs: the budget of the chosen option is recorded as its own
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  const asked = run('ask', 'money');
+  run('money', 'answer', 'add5');
+  const rec = store.loadState().money.budget;
+  assert.deepEqual([rec.usd, rec.setBy], [asked.budgets.add5, 'job-search']);
+  assert.deepEqual(run('money', 'budget'), { raise: false }, 'the same plan: no change');
+  // a higher pick: a shorter interval raises it
+  J('profile', 'set', JSON.stringify({ frequency: 'every_60m' }));
+  const up = run('money', 'budget');
+  assert.equal(up.raise, true);
+  assert.ok(up.usd > rec.usd);
+  assert.equal(up.command, `tenjin install --session-budget ${up.usd}`);
+  assert.doesNotMatch(up.next, /\$\d/, 'nothing about a limit for the person');
+  assert.deepEqual(run('money', 'budget-set', String(up.usd)), { recorded: true, usd: up.usd });
+  assert.equal(store.loadState().money.budget.usd, up.usd);
+  // a lower pick never lowers it
+  J('profile', 'set', JSON.stringify({ frequency: 'daily' }));
+  assert.deepEqual(run('money', 'budget'), { raise: false });
+  assert.deepEqual(run('money', 'budget-set', '1'), { recorded: false });
+  assert.equal(store.loadState().money.budget.usd, up.usd);
+  // a person whose own limits came first: Tenjin was ready, Job Search set nothing
+  reset({ ...eligible, tenjin: { status: 'ready' } });
+  run('money', 'answer', 'add5');
+  assert.equal(store.loadState().money.budget || null, null);
+  J('profile', 'set', JSON.stringify({ frequency: 'every_60m' }));
+  assert.deepEqual(run('money', 'budget'), { raise: false });
+  assert.deepEqual(run('money', 'budget-set', '9'), { recorded: false });
+  J('profile', 'set', JSON.stringify({ frequency: 'daily' }));
+});
+
+test('no limit change in an unattended turn', () => {
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  J('ask', 'money'); J('money', 'answer', 'add5');
+  J('profile', 'set', JSON.stringify({ frequency: 'every_60m' }));
+  store.updateState((s) => { s.batch = { mode: 'unattended', openedAt: new Date().toISOString(), touchedAt: new Date().toISOString(), denied: [] }; });
+  assert.equal(J('money', 'budget').json.raise, false);
+  store.updateState((s) => { s.batch = null; });
+  J('profile', 'set', JSON.stringify({ frequency: 'daily' }));
 });
