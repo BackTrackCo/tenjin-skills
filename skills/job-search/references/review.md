@@ -12,33 +12,25 @@ You receive up to 20 job keys from `J work`. Run `J review show <key> ...` (sepa
 - Unchanged postings are not reviewed again.
 - Submit results via `J ops <file>` (file path, inline JSON, or `-` for stdin).
 
-## Decision: fit, possible or no
+## The decision: fit, possible or no
 
-- **`fit`:** work, level, main tools and location match the person, and shown pay meets or exceeds any floor. Missing pay still allows `fit` (score 75 to 89).
-- **`possible`:** could fit, with one concrete doubt named in `line`:
-  - Unclear location or remote eligibility: a remote job with no country is `possible` with `placeFit: "unsure"`, never `fit`, unless the text confirms the person can work it.
-  - Pay range crossing the floor, ceiling equal to the floor (name the range), or a currency other than the floor's (do not compare raw numbers; mark `possible` naming the currency unless clearly far above or below).
-  - Level one step off (name the level), one main tool missing, or a required language absent from the person's facts (unless listed as a plus).
-  - Any preference from the note not stated in the posting (company stage, citizenship, remote terms): treat as `possible`, never skip for unstated facts.
-- **Freelance setting (`person.freelance` in `J review show`: `off`, `also`, `only`):**
-  - With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`. A job that does not state contract vs permanent is `possible` with that doubt in `line`, unless it shows clear employee indicators (annual salary with benefits, equity or stock options), in which case mark `no` with `work: permanent`.
-  - With `also`, contract and permanent jobs are both fine and get no contract warning.
-  - With `off`, the contract warning below stays as it is.
-  - Compare hourly and annual pay only when the text gives enough basis (~2,000 hours/year); otherwise mark `possible`.
-- **`no`:** other work, incompatible level or location, pay clearly below floor, closed, not a job, or a refusal from the note. Skip with a reason starting with `work`, `level`, `place`, `pay`, `company`, `closed` or `not a job`, then a few words (shown in the report).
+- **`fit`:** the person would want to apply. The work, the level and the main tools match the person. The person can work from the place. Pay, when it is shown, is not below the floor. A job that shows no pay is still `fit` (score 75 to 89). The stored text of a long posting leaves out its middle. A main tool that the shown text does not name is "not shown", and that alone is not a doubt: when the title and the shown work match the person, the job is `fit` at 75 to 89. A main tool is "missing" only when the text names another stack in its place.
+- **`possible`:** the job can fit, but one real doubt is open, and you name it in `line` (for example the place or the remote terms are not clear, the pay range goes below and above the floor, one main tool is missing, or the level is one step off). A condition from the person's note that the text does not show (company stage, citizenship, remote terms) is one doubt for `possible`, and never a reason to skip a job. A pay range whose top is only the person's floor is `possible`, naming the range. A posting that asks for a language that the person's facts do not show is `possible` with the language as the doubt, unless the posting says the language is a plus. A level one step from the person's level is `possible`, with the level named as the doubt. A remote job with no country is `possible` with `placeFit: "unsure"`, never `fit`, unless the text shows that the person can take it. A pay in another currency than the person's floor is not compared by number: it is `possible` with the doubt named, unless the text shows it is clearly far above or far below.
+- **The freelance setting** (`person.freelance` in `J review show`: `off`, `also` or `only`). With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`; a job that does not say if it is contract work is `possible`, with that doubt in `line`. A job that does not say, and that shows the signs of an employee job (a pay by the year together with benefits, equity or stock options), is permanent work: `no` with the same reason. With `also`, contract and permanent jobs are both fine and get no contract warning. With `off`, the contract warning below stays as it is. A pay by the hour and a pay by the year are compared only when the text gives enough to do it (about 2,000 hours make a year); if not, the job is `possible`.
+- **`no`:** anything else: other work, a level or place the person cannot take, pay clearly below the floor, a closed job, not a job, or a refusal from the note. Skip it with a reason that starts with one of `work`, `level`, `place`, `pay`, `company`, `closed`, `not a job`, then a few words. Every skipped job and its reason appear in the report.
 
-Judge real work and geography from the text, not title words alone (`Member of Technical Staff`, `SWE II`, `Backend Developer` and `Full-Stack Developer` can all be Software Engineer; `SF Bay Area`, `Palo Alto`, `NYC`, `Vancouver WA` and `London ON` are distinct places). A remote job fits only if workable from where the person lives. Never decide by script or keyword rule.
+Judge the real work, not only the title words (`Member of Technical Staff`, `SWE II`, `Backend Developer` and `Full-Stack Developer` can all be a Software Engineer) and the real geography (`SF Bay Area`, `Palo Alto`, `NYC`, `Vancouver WA` and `London ON` are different places). A remote job fits only if a person who lives where this person lives can take it. Read the text of each job before you decide. Do not decide by a script or a keyword rule.
 
-## Score (0 to 100)
+## The score (0 to 100)
 
-Scores order jobs within each mark (`fit` first, then `possible`). Use the same absolute scale across every call; do not spread scores to fill the range.
+The score orders the jobs inside a mark: the person sees fit jobs first, then possible jobs, each by score. Use the same scale for every job, in every call. Do not spread the scores to fill the scale.
 
-- **90 to 100:** work, level, main tools, location and pay (if a floor is set) are all explicitly confirmed in the text. Unattended submits require `fit` at 90+, so use 90+ only when every requirement is explicit.
-- **75 to 89:** clear match, with one fact unstated (such as pay or a main tool).
-- **60 to 74:** one real doubt (typical `possible` score).
-- **Below 60:** two doubts shown in the text, or one condition the text shows is probably unmet (unstated conditions do not count toward `no`). Mark `no` unless the note asks for it.
+- **90 to 100:** the work, the level, the main tools and the place all match the person, and the text shows it. Pay, when the person has a floor, is shown and is not below the floor.
+- **75 to 89:** they match, but one fact is not shown (for example the pay, or one of the main tools).
+- **60 to 74:** one real doubt (level one step off, tools near but not the same, place or remote terms not clear, pay range across the floor). This is the usual score of a `possible` job.
+- **Below 60:** two doubts that the text shows, or one condition of the person that the text shows is probably not met. A condition that the text does not show is not a doubt that counts toward `no`. Such a job is `no`, unless the note says the person wants it.
 
-A `possible` job never goes unattended.
+An unattended submit goes only to a `fit` job at a score of 90 or more, so give 90 or more only when the text shows every part. A `possible` job never goes unattended.
 
 ## Place verdict and contact titles
 
