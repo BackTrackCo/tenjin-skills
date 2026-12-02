@@ -23,7 +23,7 @@ Setup asks only what it needs now; the rest comes when it matters. `J tenjin` se
 4. **Auto mode extras (shown back for a clear yes):** unattended rules (`profile.unattended`: `roles`, `places`, `remote` (review judges each job's place against both), `minPay`, `excludeCompanies`, `excludeLevels`, `minScore`, `hosts`: hiring systems or `*`), then `J consent record unattended --optional-writing skip|wait` (`J ask optional-writing`), plus `J consent record writing` for fully auto. A dry run precedes the first unattended submit.
 5. **First search, report and loop status** in the same session (`J work`, references/search.md): with Tenjin `ready`, plan the search round (`J search facts`, then subagents run its slices; `J hn`, `J yc` and watched boards run too); without a funded Tenjin, ask to install, update or fund Tenjin first (`J search plan` -> `J ask tenjin` -> `J tenjin ask-done yes|no`) before falling back to free search. The first report says what was searched and from where. Start `J watch` last (in Claude Code) and end every setup and round reply with one explicit **Loop status** line saying whether the background loop (`J watch`) is running now or not (and what setup step or schedule choice it is waiting on if not).
 
-## Bring your setup (D7)
+## Bring your setup
 
 People who built job skills and sessions by hand in Claude Code keep what those already do.
 

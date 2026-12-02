@@ -101,7 +101,7 @@ test('periods and due times follow the interval', () => {
   assert.equal(due('weekly', 24 * 6.9), true);
 });
 
-test('D12: the number counts for each round, with an hourly, a daily and a weekly interval', () => {
+test('the number counts for each round, with an hourly, a daily and a weekly interval', () => {
   const at = new Date(NOW - 3 * 24 * H).toISOString();
   const lim = (v, frequency, when = NOW) => ap.periodLimit(rule(v), { profile: { frequency }, now: when });
   for (const f of ['every_60m', 'daily', 'weekly']) {

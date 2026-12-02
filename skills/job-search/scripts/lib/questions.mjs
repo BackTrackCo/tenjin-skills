@@ -80,7 +80,7 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
   };
 }
 
-// The plan, in one question (R3): the plan read from the resume and the first note in one block, with each option's month. "Looks good"
+// The plan, in one question: the plan read from the resume and the first note in one block, with each option's month. "Looks good"
 // records the defaults, "As many as possible" records no number, and "Change something" asks only the question for that part
 // (`J ask plan --part mode|frequency|positions|where`, from startQuestions above).
 export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 50, perRound: 10, where: 'employer' };

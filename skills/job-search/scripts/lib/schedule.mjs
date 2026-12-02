@@ -1,5 +1,5 @@
 // How often the skill searches, and the period that the positions count belongs to.
-// A frequency is stored as an interval (R20). The three older values stay as names for their intervals, so a saved profile still
+// A frequency is stored as an interval. The three older values stay as names for their intervals, so a saved profile still
 // reads: `daily` is 24 hours, `twice_daily` 12 and `weekly` 168. Any other interval is stored as `every_<minutes>m`, from every
 // hour to every 30 days (`every_180m` is every 3 hours).
 export const FREQUENCIES = ['daily', 'twice_daily', 'weekly'];
