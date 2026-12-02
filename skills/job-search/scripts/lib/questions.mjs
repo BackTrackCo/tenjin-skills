@@ -143,15 +143,6 @@ export function resumeChoiceQuestion({ header, question, guess, next, source = '
   return { questions: [q(header, question, [{ label: `${guess} (from your ${from})`, description: `The best reading of your ${from === 'LinkedIn' ? 'LinkedIn profile, which has no job titles' : 'resume'}. No answer means this one.` }, { label: next, description: 'The next best reading.' }])] };
 }
 
-export function tenjinAsk({ line, status }) {
-  const funded = status === 'unfunded';
-  // The offer text itself asks "Set up Tenjin?"; the funded-but-empty variant keeps its own question.
-  return { questions: [q('Tenjin', funded ? `${line} Add funds to Tenjin?` : line, [
-    { label: `${funded ? 'Add funds' : 'Set up Tenjin'} (Recommended)`, description: funded ? 'Runs Tenjin\'s own funding step; you pick the amount there.' : 'Follows the install flow at tenjin.sh, which asks its own spending questions and funding step.' },
-    { label: 'Not now', description: 'Everything free keeps working. I will mention it again but ask at most once per session.' },
-  ])] };
-}
-
 // Asked the first time the person asks for contacts. No answer means 5; the answer is kept as the contact_count rule.
 export function contactsCountQuestion() {
   const cost = `The free ways are a Haiku step; the router\'s people search runs in code at the router\'s price for each job the free ways left without a contact, plus a company lookup (about ${fmt(graph().prices.needs.company_lookup.estimateCents)}) for a job whose website is not known.`;

@@ -73,5 +73,5 @@ export function hintState({ run = defaultRun, bin = findTenjin() } = {}) {
   if (t.status === 'outdated') return { status: 'outdated', version: t.version, tested: TESTED_VERSION };
   const b = readBalance({ run, bin: t.bin });
   // An unreadable balance is not "unfunded": the router answers for itself, so it counts as ready.
-  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION };
+  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null };
 }

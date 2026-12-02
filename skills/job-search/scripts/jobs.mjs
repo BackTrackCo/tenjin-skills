@@ -34,6 +34,7 @@ import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
 import { copyJobResume, copyToUploads, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
+import { AMOUNTS, dayOf, markLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, recordAnswer, runwayAsk, runwayOf, setupDue } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
 import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
@@ -163,11 +164,17 @@ function withEventsQuestion(p, profile) {
 
 const commands = {
   // Only sets the hint state the hint moments read. It never stops the start and asks nothing.
-  async tenjin([sub, answer]) {
+  async tenjin([sub, answer], flags = {}) {
     if (sub === 'ask-done') {
-      // The ask is made at most once per session; a no is recorded with its date.
+      // The answer to a free-path ask goes in the ask ledger (lib/money.mjs): a no is "Not now" with its day, "never" is "Don't ask again".
+      if (!['yes', 'no', 'never'].includes(answer)) return out({ error: 'tenjin ask-done yes|no|never' }, 2);
       return out(updateState((s) => {
-        s.tenjin = { ...(s.tenjin || {}), askedAt: new Date().toISOString(), ...(answer === 'no' ? { declinedAt: new Date().toISOString() } : {}) };
+        s.tenjin = { ...(s.tenjin || {}), askedAt: new Date().toISOString() };
+        if (setupDue(s, { attended: true })) {
+          // the setup choice answered through the older command: yes is the $5 choice, no is "Free for now"
+          const t = Date.now();
+          s.money = { ...moneyOf(s), answer: answer === 'yes' ? 'add5' : 'free', answeredAt: new Date(t).toISOString(), ...(answer === 'yes' ? {} : { noDay: dayOf(t) }), ...(answer === 'never' ? { dontAsk: true } : {}) };
+        } else s.money = recordAnswer(s, answer, Date.now(), flags.kind === 'runway' ? 'runway' : 'free_path');
         // A yes holds the moment as tenjin_setup for this period, until `J tenjin` says ready; then it runs in code.
         if (answer === 'yes') {
           s.tenjinSetup = { at: new Date().toISOString(), period: periodStart(Date.now(), frequencyOf(readProfile())) };
@@ -181,7 +188,9 @@ const commands = {
       s.held = s.held.filter((h) => h.reason !== 'tenjin_missing' && !(h.reason === 'tenjin_setup' && r.status === 'ready'));
       if (r.status === 'ready') s.tenjinSetup = null;
       if (r.status === 'missing') s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
-      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString() };
+      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null };
+      // a runway ask is made once while the balance is low; it is allowed again after the runway recovers
+      if (s.money && s.money.runwayLow && r.status === 'ready') { const rw = runwayOf(s, readProfile(), loadOverlay(), Date.now()); if (rw && rw.days >= 14) s.money = { ...s.money, runwayLow: false }; }
     });
     return out({
       ...r,
@@ -191,6 +200,36 @@ const commands = {
     });
   },
 
+
+  // The money choice and its ledger. `J ask money` is the one question at setup (and the runway ask); `J money answer` records it. Nothing
+  // here installs or funds anything: the parent runs the install command it prints, in an attended turn, after the person's yes.
+  async money([sub, answer], flags = {}) {
+    if (sub === 'answer') {
+      if (!['add5', 'add10', 'free'].includes(answer)) return out({ error: 'money answer add5|add10|free' }, 2);
+      return out(updateState((s) => {
+        const now = Date.now();
+        const m = moneyOf(s);
+        s.money = { ...m, answer, answeredAt: new Date(now).toISOString(), ...(answer === 'free' ? { noDay: dayOf(now) } : {}), amount: AMOUNTS[answer] || null };
+        // a yes holds the round until Tenjin is ready, as a yes to any ask does
+        if (answer !== 'free') {
+          s.tenjinSetup = { at: new Date(now).toISOString(), period: periodStart(now, frequencyOf(readProfile())) };
+          if (!s.held.some((h) => h.reason === 'tenjin_setup')) s.held.push({ reason: 'tenjin_setup', detail: 'waiting for Tenjin to be ready' });
+        }
+        return { recorded: answer, ...(AMOUNTS[answer] ? { amount: AMOUNTS[answer], next: 'run J tenjin once the funding step is done' } : { next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' }) };
+      }));
+    }
+    if (sub === 'add-tenjin') {
+      // "add Tenjin": the person asks for it themselves, so the asks and the weekly line start again
+      return out(updateState((s) => { s.money = { ...moneyOf(s), dontAsk: false, notNow: 0 }; return { reset: true }; }));
+    }
+    if (sub === 'status' || !sub) {
+      const st = loadState();
+      const profile = readProfile();
+      const overlay = loadOverlay();
+      return out({ money: moneyOf(st), counts: moneyCounts(st, profile, overlay, Date.now()), runway: runwayOf(st, profile, overlay, Date.now()), month: monthCents(st, profile, overlay, Date.now()) });
+    }
+    return out({ error: 'money status | answer add5|add10|free | add-tenjin' }, 2);
+  },
 
   async profile([sub, arg]) {
     if (sub === 'get') return out(readProfile());
@@ -730,7 +769,8 @@ const commands = {
   async report(_, flags) {
     const s = loadState();
     const all = flags.all === true;
-    const base = { since: s.lastReportAt, profile: readProfile() };
+    const money = moneyLines(s, readProfile(), loadOverlay(), Date.now());
+    const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: money.lines };
     const full = renderReport(s, loadOverlay(), base);
     const text = all ? full : renderReport(s, loadOverlay(), { ...base, short: true });
     const dir = ensureDir(path.join(stateDir(), 'reports'));
@@ -742,6 +782,7 @@ const commands = {
         st.uploadLines = [];
         st.hostsReported = [...new Set([...(st.hostsReported || []), ...firstApplicationHosts(st).map((h) => h.host)])];
       }
+      markLines(st, money.mark);
       for (const c of st.consentLog || []) c.acked = true;
       markShown(st); // the person is shown the waiting items now: no push repeats them
       (st.events ||= { items: {}, shown: [], lastAt: null }).shown = [...new Set([...(st.events.shown || []), ...confirmedEvents(st).map((x) => x.event.id)])];
@@ -1162,7 +1203,7 @@ const commands = {
       const afterStart = tenjin === 'ready'
         ? 'plan the search round (J search facts) and the report (Tenjin is funded and ready; do not offer a free-only search first), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
         : ['missing', 'outdated', 'unfunded'].includes(tenjin)
-          ? 'before any free search, ask to set up, update or fund Tenjin via J search plan (ask: tenjin) and record J tenjin ask-done yes|no, then run the search and the report, and tell the person whether the loop is running'
+          ? 'before any free search, make the money choice once (J ask money, then J money answer add5|add10|free), then run the search and the report, and tell the person whether the loop is running'
           : 'run J tenjin, then run the routed search if ready (or ask to set up/fund Tenjin before free search) and the report, and tell the person whether the loop is running';
       return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then ask four quick choices and one question about referrals, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart, start: st.start || null });
     }
@@ -1204,7 +1245,7 @@ const commands = {
     const askReferral = !referralListAnswered(nextProfile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
     const askFreelance = nextProfile.freelance === undefined;
     updateState((s) => {
-      s.start = { ...(s.start || {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
+      s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);
@@ -1262,7 +1303,20 @@ const commands = {
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
-    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), tenjin: () => qs.tenjinAsk(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
+    if (kind === 'money') {
+      if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; the money line goes in the report' }, 4);
+      const st = loadState();
+      const profile = readProfile();
+      const overlay = loadOverlay();
+      const now = Date.now();
+      let p = null;
+      if (setupDue(st, { attended: true })) p = moneyQuestion({ profile, overlay, status: (st.tenjin || {}).status, version: (st.tenjin || {}).version, now });
+      else { const r = runwayAsk(st, profile, overlay, now, { attended: true }); if (r) p = { ...r.question, kind: 'runway', record: 'J tenjin ask-done yes|no --kind runway' }; }
+      if (!p) return out({ asked: false, why: (st.tenjin || {}).status === 'ready' ? 'Tenjin is ready and its runway is long enough' : 'the money choice was made, or this is not a new install' });
+      const bad = qs.validateAsk(p);
+      return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
+    }
+    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
     if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | tenjin --json {line,status} | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();

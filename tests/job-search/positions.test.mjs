@@ -10,6 +10,7 @@ const ap = await import('../../skills/job-search/scripts/lib/apply.mjs');
 const work = await import('../../skills/job-search/scripts/lib/work.mjs');
 const sched = await import('../../skills/job-search/scripts/lib/schedule.mjs');
 const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
+const money = await import('../../skills/job-search/scripts/lib/money.mjs');
 const q = await import('../../skills/job-search/scripts/lib/questions.mjs');
 
 const NOW = Date.parse('2026-11-23T12:00:00');
@@ -38,7 +39,7 @@ test('the start: the resume is a plain question, then one call with four questio
 });
 
 test('the other questions go through the same tool: resume choice, Tenjin ask, EEO, optional writing, facts, the yes', () => {
-  const all = [q.resumeChoiceQuestion({ header: 'Role', question: 'Which role?', guess: 'Backend engineer', next: 'Data engineer' }), q.tenjinAsk({ line: 'Tenjin adds X.', status: 'missing' }), q.tenjinAsk({ line: 'Tenjin adds X.', status: 'unfunded' }), q.optionalWritingQuestion(), q.factQuestion({ label: 'Work authorization', options: ['Yes', 'No'] }), q.sheetYesQuestion({ company: 'Acme', title: 'Engineer' })];
+  const all = [q.resumeChoiceQuestion({ header: 'Role', question: 'Which role?', guess: 'Backend engineer', next: 'Data engineer' }), money.moneyQuestion({ status: 'missing' }), money.freePathQuestion({ line: { text: 'Tenjin adds X.' }, month: 'About $1 a month.', status: 'unfunded' }), q.optionalWritingQuestion(), q.factQuestion({ label: 'Work authorization', options: ['Yes', 'No'] }), q.sheetYesQuestion({ company: 'Acme', title: 'Engineer' })];
   for (const p of all) assert.deepEqual(q.validateAsk(p), [], JSON.stringify(p).slice(0, 80));
   assert.match(all[0].questions[0].options[0].label, /\(from your resume\)$/);
   assert.equal(all[4].questions[0].options.at(-1).label, 'Skip this job');

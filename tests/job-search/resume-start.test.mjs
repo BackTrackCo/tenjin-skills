@@ -172,10 +172,10 @@ test('a LinkedIn link gives a thin profile: the role is confirmed with the guess
 });
 
 test('without Tenjin a LinkedIn link asks first, then is a hint moment with an export ask; it is never fetched', async () => {
-  reset({ tenjin: { status: 'missing' } });
+  reset({ tenjin: { status: 'missing' }, start: { moneyEligible: true } });
   const spy = serve({});
   const first = await rs.setFromLink({ url: 'https://www.linkedin.com/in/pat', state: store.loadState(), fetchImpl: spy });
-  assert.deepEqual([first.read, first.ask, first.moment], [false, 'tenjin', 'linkedin_resume'], 'the ask comes before the export-or-text fallback');
+  assert.deepEqual([first.read, first.ask, first.moment], [false, 'money', 'linkedin_resume'], 'the ask comes before the export-or-text fallback');
   J('tenjin', 'ask-done', 'no');
   const r = await rs.setFromLink({ url: 'https://www.linkedin.com/in/pat', state: store.loadState(), fetchImpl: spy });
   assert.equal(r.read, false);

@@ -25,6 +25,8 @@ export function emptyState() {
     approvals: {},
     applications: [],
     imports: {},
+    money: {},
+    paidCalls: [],
     contacts: {},
     signals: { counts: {}, observations: [] },
     held: [],

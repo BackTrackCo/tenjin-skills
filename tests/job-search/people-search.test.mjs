@@ -189,14 +189,14 @@ test('J contacts route prints the reasons through the CLI', () => {
   } finally { remove(); }
 });
 
-test('the contacts question and the Tenjin ask cover the company lookup; no seller name appears', () => {
+test('the contacts question and the Tenjin hint cover the company lookup; no seller name appears', () => {
   const desc = JSON.stringify(qs.contactsCountQuestion());
   assert.match(desc, /company lookup \(about 1\.3¢\) for a job whose website is not known/);
-  assert.match(work.tenjinOffer('contacts', { tenjin: { status: 'missing' } }), /about 2\.5¢ when the company's website must be looked up first/);
+  assert.match(work.HINT_LINES.contacts, /about 2\.5¢ when I first need to look up the company's website/);
   const graph = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8'));
   assert.equal(graph.needTemplates.company_lookup, undefined, 'called by tool id, no need text');
   assert.ok(graph.prices.needs.company_lookup && graph.prices.needs.people_search, 'both are priced');
-  assert.doesNotMatch(desc + work.tenjinOffer('contacts'), /orthogonal|icypeas|agentsearch|companyenrich/i);
+  assert.doesNotMatch(desc + work.HINT_LINES.contacts, /orthogonal|icypeas|agentsearch|companyenrich/i);
 });
 
 test('the company lookup request input has only keys from its spec', () => {

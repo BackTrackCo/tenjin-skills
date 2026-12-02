@@ -162,7 +162,7 @@ export function firstApplicationHosts(state) {
 }
 
 // The report is rendered from state and the overlay, never written by the model.
-export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false } = {}) {
+export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [] } = {}) {
   if (short) return renderShort(state, overlay, { since, now, profile: profile || {} });
   const jobs = Object.values(state.jobs);
   const fresh = jobs.filter((j) => j.status === 'new' || j.status === 'reviewed').filter((j) => !since || Date.parse(j.firstSeen) >= Date.parse(since));
@@ -326,6 +326,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   const hints = ['employer_posting'].map((m) => tenjinHint(state, m)).filter(Boolean);
   const stuckNoPosting = jobs.filter((j) => !j.employerPosting && j.unresolved && !['skipped', 'closed'].includes(j.status)).length;
   if (hints.length && stuckNoPosting) L.push('', hints[0].line);
+  if (moneyText.length) L.push('', ...moneyText);
   // Every job the contacts search did not cover says so with its reason; "returned nothing" only after a search ran.
   const contactNotes = jobs.filter((j) => j.contactsStatus && (j.contactsStatus.state === 'searched' ? (j.contactsStatus.found > j.contactsStatus.kept || !(state.contacts[j.key] || []).length) : !(state.contacts[j.key] || []).length && (state.contactsRequested || []).includes(j.key)));
   if (contactNotes.length) {
