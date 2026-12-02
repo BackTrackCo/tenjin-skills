@@ -280,3 +280,112 @@ test('no limit change in an unattended turn', () => {
   store.updateState((s) => { s.batch = null; });
   J('profile', 'set', JSON.stringify({ frequency: 'daily' }));
 });
+
+// ---- review round: each blocking finding ------------------------------------------------------------------------------------------
+const stubTenjin = (usd) => {
+  const dir = path.join(home, '.local', 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tenjin'), `#!/bin/sh\ncase "$1" in --version) echo "9.9.9";; balance) echo '{"ok":true,"data":{"balance":{"atomic":"${Math.round(usd * 1e6)}","usd":"${usd}"}}}';; *) exit 1;; esac\n`, { mode: 0o755 });
+  return dir;
+};
+
+test('the short report carries the money lines, and a line is marked as shown only when the printed text carried it', () => {
+  reset({ tenjin: { status: 'missing' }, start: { moneyEligible: true }, money: { answer: 'free', noDay: '2026-01-01' } });
+  store.updateState((s) => { for (let i = 1; i <= 3; i++) { const j = fit(i); s.jobs[j.key] = j; } });
+  J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' }, frequency: 'daily' }));
+  const short = J('report');
+  assert.match(short.stdout, /Tenjin's paid sources would add to the jobs waiting now: 3 of your 3 fit jobs have no application page/);
+  assert.match(store.loadState().money.weeklyAt, /^\d{4}-/);
+  assert.doesNotMatch(J('report', '--all').stdout, /Tenjin's paid sources would add to the jobs waiting now/, 'shown once, in the report the person read');
+  // with Tenjin ready the proof and the runway reach the short report
+  reset({ tenjin: { status: 'ready', balanceCents: 400 } });
+  store.updateState((s) => { s.search.history = [{ id: 's1', paid: true, tool: 'exa-search', at: new Date().toISOString() }]; const j = fit(1, { foundBy: 's1' }); s.jobs[j.key] = j; });
+  const ready = J('report').stdout;
+  assert.match(ready, /found only by Tenjin's searches/);
+  assert.match(ready, /Tenjin: .* left, /);
+});
+
+test('no text served at a start points to the removed ask command or says to ask outside the ledger', () => {
+  const root = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search');
+  const files = fs.readdirSync(root, { recursive: true }).filter((f) => /\.(md|mjs)$/.test(f) && f !== 'CHANGES.md').map((f) => path.join(root, f));
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /J ask tenjin|ask: tenjin|on `askTenjin`/, f);
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  const t = J('tenjin');
+  assert.doesNotMatch(JSON.stringify(t.json), /J ask tenjin|ask via J search plan/);
+  assert.equal(J('ask', 'bogus').code, 2);
+  assert.doesNotMatch(J('ask', 'bogus').stdout, /tenjin --json/);
+});
+
+test('the application-page ask can be asked: the J work item carries its kind, question and install, and keeps the free task text', () => {
+  const threeDaysAgo = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10);
+  reset({ tenjin: { status: 'missing' }, start: { moneyEligible: true }, money: { answer: 'free', noDay: threeDaysAgo } });
+  store.updateState((s) => { for (let i = 1; i <= 2; i++) { const j = fit(i, { employerPosting: null, unresolved: 'no_board' }); s.jobs[j.key] = j; } });
+  J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' } }));
+  const items = J('work').json.items.filter((i) => i.reason === 'employer_page');
+  assert.ok(items.length >= 1);
+  for (const i of items) {
+    assert.equal(i.ask.kind, 'free_path');
+    assert.match(i.ask.question.questions[0].question, /^2 of your 2 fit jobs have no application page/);
+    assert.equal(i.ask.install.needsInstall, true);
+    assert.ok(i.gate, 'the free lookup keeps its task text');
+  }
+});
+
+test('the shortfall counts the fit jobs the free sources found in the last round, submitted ones included', () => {
+  const s = store.emptyState();
+  s.tenjin = { status: 'missing' };
+  const at = new Date(NOW - DAY).toISOString();
+  s.search.rounds = [{ at }];
+  for (let i = 1; i <= 10; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' }, foundBy: 'greenhouse', firstSeen: new Date(NOW - 3600000).toISOString(), status: i <= 9 ? 'submitted' : 'reviewed' }); s.jobs[j.key] = j; }
+  const ov = { rules: [{ id: 'p', effect: 'period_max', value: 10, words: 'ten', date: '2026-12-01' }], lessons: [] };
+  const c = money.moneyCounts(s, { search: { role: 'e', place: 'Berlin' }, frequency: 'daily' }, ov, NOW);
+  assert.equal(c.shortfall, null, '10 found of 10 set: no shortfall');
+  const fewer = { ...ov, rules: [{ ...ov.rules[0], value: 12 }] };
+  const c2 = money.moneyCounts(s, { search: { role: 'e', place: 'Berlin' }, frequency: 'daily' }, fewer, NOW);
+  assert.deepEqual([c2.shortfall.have, c2.shortfall.number], [10, 12]);
+});
+
+test('the paying options name the installer, and a free-path ask carries the same install object', () => {
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  const m = J('ask', 'money').json;
+  for (const o of m.questions[0].options.slice(0, 2)) assert.match(o.description, /I run the Tenjin installer from tenjin\.sh after your yes\./);
+  const st = { ...store.emptyState(), tenjin: { status: 'missing' }, start: eligible.start, money: { answer: 'free', noDay: '2026-01-01' } };
+  const j = fit(1); st.jobs[j.key] = j;
+  const ask = money.freePathAsk(st, profile, empty, NOW, 'employer_posting', { attended: true });
+  const q = money.freePathQuestion({ line: ask.line, month: 'x', status: 'missing' });
+  assert.match(q.questions[0].options[0].description, /installer from tenjin\.sh/);
+  const info = money.installInfo({ profile, overlay: empty, status: 'missing', now: NOW });
+  assert.match(info.commands.add5, /^tenjin install --max-auto-spend 1 --session-budget \d+ --fund 5$/);
+  assert.match(money.freePathQuestion({ line: ask.line, month: 'x', status: 'unfunded' }).questions[0].options[0].description, /I add the funds after your yes\./);
+});
+
+test('the runway ask rides on J tenjin when Tenjin is ready and the balance runs out within 14 days, with the fund command', () => {
+  reset({ tenjin: { status: 'ready' } });
+  stubTenjin(0.05);
+  const r = J('tenjin');
+  assert.equal(r.json.status, 'ready');
+  assert.equal(r.json.kind, 'runway');
+  assert.match(r.json.question.questions[0].question, /^Your Tenjin balance lasts about \d+ more days? at this pace\. Add \$5 once\?$/);
+  assert.equal(r.json.install.commands.add5, 'tenjin fund 5');
+  stubTenjin(50);
+  assert.equal(J('tenjin').json.kind, undefined, 'a long runway asks nothing');
+  fs.rmSync(path.join(home, '.local', 'bin', 'tenjin'), { force: true });
+});
+
+test('the proof counts and prices the same span: every paid search there has been', () => {
+  const s = store.emptyState();
+  s.tenjin = { status: 'ready' };
+  s.search.history = [{ id: 'old', paid: true, tool: 'exa-search', at: new Date(NOW - 90 * DAY).toISOString() }, { id: 'new', paid: true, tool: 'exa-search', at: new Date(NOW - DAY).toISOString() }];
+  for (const [i, id] of [[1, 'old'], [2, 'new']]) { const j = fit(i, { foundBy: id }); s.jobs[j.key] = j; }
+  const p = money.proofOf(s, NOW);
+  assert.equal(p.only, 2);
+  assert.equal(p.cents, 0.8, 'both searches are priced, not only the last 30 days');
+});
+
+test('the balance a routed command reads is kept, so the runway line is current', () => {
+  reset({ tenjin: { status: 'ready', balanceCents: 999 } });
+  stubTenjin(2);
+  J('route', 'bogus');
+  fs.rmSync(path.join(home, '.local', 'bin', 'tenjin'), { force: true });
+  assert.ok(store.loadState().tenjin.balanceCents !== 999);
+});

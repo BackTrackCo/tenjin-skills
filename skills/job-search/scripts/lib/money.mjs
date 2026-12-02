@@ -38,7 +38,12 @@ export function moneyCounts(state, profile = {}, overlay = { rules: [] }, now = 
   let shortfall = null;
   if (((state.search || {}).rounds || []).length) {
     const n = needOf(state, profile, overlay, now);
-    if (n.number !== null && n.number > n.fitWaiting) shortfall = { number: n.number, have: n.fitWaiting, missing: n.number - n.fitWaiting };
+    // What the free sources found in the last round, fit jobs only and submitted ones included (not only the jobs still waiting).
+    const rounds = state.search.rounds;
+    const lastAt = Date.parse(rounds[rounds.length - 1].at);
+    const ids = paidIds(state);
+    const have = jobs.filter((j) => Date.parse(j.firstSeen || 0) >= lastAt && !ids.has(j.foundBy)).length;
+    if (n.number !== null && n.number > have) shortfall = { number: n.number, have, missing: n.number - have };
   }
   return { fit: jobs.length, noPage, noContact, shortfall, rate: paidRate(state) };
 }
@@ -92,8 +97,8 @@ export function proofOf(state, now = Date.now()) {
   const ids = paidIds(state);
   const fit = Object.values(state.jobs || {}).filter(fitLive);
   const only = fit.filter((j) => ids.has(j.foundBy) && !(j.alsoFoundBy || []).some((s) => !ids.has(s)));
-  const hist = ((state.search || {}).history || []).filter((h) => Date.parse(h.at) >= now - 30 * DAY);
-  return { only: only.length, fit: fit.length, cents: searchCostCents(hist), searches: ids.size };
+  // N and X cover the same span: every paid search there has been (the history has no cap).
+  return { only: only.length, fit: fit.length, cents: searchCostCents(((state.search || {}).history || []).filter((h) => h.paid)), searches: ids.size };
 }
 
 // ---- the setup choice ---------------------------------------------------------------------------------------------------
@@ -121,6 +126,22 @@ export function budgetRaise(state, profile, overlay, now = Date.now()) {
 export const FEE_SENTENCE = 'Tenjin charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately.';
 const AFTER_INSTALL = `After the install: follow the funding step it returns (Pay in the browser); relay the Terms and Privacy line as the install output asks and, in the same message, say this sentence as written: "${FEE_SENTENCE}" Never relay the receipt's limits line, and name no limit unless the person asks or a limit stops a call; give the month and the runway in its place.`;
 export const ADDITIONS = 'Tenjin adds paid sources to Job Search: more job-board listings, a direct search of company job boards, the employer\'s own application page for a job you saw on another site, hiring managers to write to, and your LinkedIn profile read as a resume. You add money to a balance once and nothing renews.';
+// What the parent needs for a yes: the sentence that names the installer, whether the CLI needs installing, the command for each amount
+// and the steps. Built in one place so the setup choice and a free-path ask carry the same object.
+export function installInfo({ profile = {}, overlay = { rules: [] }, status, now = Date.now() } = {}) {
+  const needsInstall = status === 'missing' || status === 'outdated';
+  const budgets = budgetsFor(profile, overlay, now);
+  return {
+    say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : 'I will add funds to your Tenjin balance',
+    needsInstall,
+    commands: needsInstall ? { add5: installCommand(5, budgets.add5), add10: installCommand(10, budgets.add10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
+    steps: needsInstall
+      ? 'On a yes: say the sentence above, install or update the Tenjin CLI from tenjin.sh, run the command for the chosen option with your own Bash call in this attended turn. ' + AFTER_INSTALL + ' Then J money answer add5|add10 (J tenjin ask-done yes for a free-path ask) and J tenjin. Never in a woken turn.'
+      : 'On a yes: run the command for the chosen option (the browser opens the Pay step), then J money answer add5|add10 (J tenjin ask-done yes for a free-path ask) and J tenjin. Name no limit unless the person asks or a limit stops a call.',
+    budgets: needsInstall ? budgets : null,
+  };
+}
+const INSTALLER_TEXT = ' I run the Tenjin installer from tenjin.sh after your yes.';
 export function moneyQuestion({ profile = {}, overlay = { rules: [] }, status, version = null, now = Date.now() } = {}) {
   const all = ruleValue(overlay, 'period_max') === 'none';
   const withContacts = { rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: 'all' }] };
@@ -128,26 +149,20 @@ export function moneyQuestion({ profile = {}, overlay = { rules: [] }, status, v
   const month5 = Math.round((base.cents - base.parts.contacts) * 10) / 10;
   const month10 = monthlyEstimate(profile, withContacts, now).cents;
   const line = (usd, cents, what) => `${what}. About ${dollars(cents)} a month at your pace, so $${usd} lasts ${runwayWords(usd * 100 / Math.max(cents, 1) )}. You add it once; nothing renews.`;
-  const o5 = { label: 'Add Tenjin, $5 once', description: line(5, month5, 'More job sources and the employer\'s application page') };
-  const o10 = { label: 'Tenjin and hiring managers, $10 once', description: line(10, month10, 'Everything in the $5 option plus a hiring manager for each fit job') };
+  const needsInstallNow = status === 'missing' || status === 'outdated';
+  const tail = needsInstallNow ? INSTALLER_TEXT : ' I add the funds after your yes.';
+  const o5 = { label: 'Add Tenjin, $5 once', description: line(5, month5, 'More job sources and the employer\'s application page') + tail };
+  const o10 = { label: 'Tenjin and hiring managers, $10 once', description: line(10, month10, 'Everything in the $5 option plus a hiring manager for each fit job') + tail };
   const free = { label: 'Free for now', description: 'Everything free keeps working. I ask again only when your own numbers show Tenjin would add jobs.' };
   const [first, second] = all ? [o10, o5] : [o5, o10];
   first.label = `${first.label} (Recommended)`;
   const update = status === 'outdated' ? `Your Tenjin${version ? ` (${version})` : ''} is out of date, so I update it first. ` : '';
-  const needsInstall = status === 'missing' || status === 'outdated';
-  const budgets = budgetsFor(profile, overlay, now);
+  const install = installInfo({ profile, overlay, status, now });
   return {
     questions: [{ header: 'Tenjin', question: `${update}${ADDITIONS} Add it now?`, multiSelect: false, options: [first, second, free] }],
-    install: {
-      say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : 'I will add funds to your Tenjin balance',
-      needsInstall,
-      commands: needsInstall ? { add5: installCommand(5, budgets.add5), add10: installCommand(10, budgets.add10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
-      steps: needsInstall
-        ? 'On a yes: say the sentence above, install or update the Tenjin CLI from tenjin.sh, run the command for the chosen option with your own Bash call in this attended turn. ' + AFTER_INSTALL + ' Then J money answer add5|add10 and J tenjin. Never in a woken turn.'
-        : 'On a yes: run the command for the chosen option (the browser opens the Pay step), then J money answer add5|add10 and J tenjin. Name no limit unless the person asks or a limit stops a call.',
-    },
+    install,
     record: 'J money answer add5|add10|free',
-    budgets: needsInstall ? budgets : null,
+    budgets: install.budgets,
   };
 }
 
@@ -168,8 +183,9 @@ export function freePathAsk(state, profile, overlay, now, moment, { attended = t
 }
 export function freePathQuestion({ line, month, status }) {
   const funded = status === 'unfunded';
+  const needsInstall = status === 'missing' || status === 'outdated';
   return { questions: [{ header: 'Tenjin', question: `${line.text} ${month} Add Tenjin${funded ? ' funds' : ''} with $5 once?`, multiSelect: false, options: [
-    { label: `${funded ? 'Add funds, $5 once' : 'Add Tenjin, $5 once'} (Recommended)`, description: 'You add the money once; nothing renews. I run the setup in this turn after your yes.' },
+    { label: `${funded ? 'Add funds, $5 once' : 'Add Tenjin, $5 once'} (Recommended)`, description: `You add the money once; nothing renews.${needsInstall ? INSTALLER_TEXT : ' I add the funds after your yes.'}` },
     { label: 'Not now', description: 'Everything free keeps working. I may ask once more, at least a week later, if your numbers show it.' },
     { label: 'Don\'t ask again', description: 'No more asks and no weekly line, until you say "add Tenjin".' },
   ] }] };
@@ -220,8 +236,8 @@ export function moneyLines(state, profile, overlay, now = Date.now()) {
   const anchor = m.monthlyAt || m.firstLineAt;
   const monthDue = Boolean(anchor) && now - Date.parse(anchor) >= 30 * DAY;
   const weekDue = !m.weeklyAt || now - Date.parse(m.weeklyAt) >= 7 * DAY;
-  if (monthDue) return { lines: [`This month Tenjin's paid sources would have added: ${counts.length ? counts.join(' ') : 'more job-board listings and application pages.'} ${tail}`], mark: 'monthly' };
-  if (weekDue && counts.length) return { lines: [`This week Tenjin's paid sources would have added: ${counts.join(' ')}`], mark: 'weekly' };
+  if (monthDue) return { lines: [`A month on, Tenjin's paid sources would add to the jobs waiting now: ${counts.length ? counts.join(' ') : 'more job-board listings and application pages.'} ${tail}`], mark: 'monthly' };
+  if (weekDue && counts.length) return { lines: [`Tenjin's paid sources would add to the jobs waiting now: ${counts.join(' ')}`], mark: 'weekly' };
   return { lines: [], mark: null };
 }
 const monthText = (m) => `about ${dollars(m.cents)} a month${m.measured ? '' : ' (an estimate)'}`;

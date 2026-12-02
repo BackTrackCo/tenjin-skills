@@ -33,7 +33,7 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs *) TaskCreate Task
 
 ## The round
 
-On wake or user request, run `J work --commit` (`--unattended` on wake), handle items by `reason`, and start `J watch` last, after `J work --commit` claimed everything handed out (`J ops`/`J ingest` work needs another). Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (each browser subagent in its own tab; the one writer call stays single). Say `hint` in one line; on `askTenjin`, follow `tenjin.sh` on yes.
+On wake or user request, run `J work --commit` (`--unattended` on wake), handle items by `reason`, and start `J watch` last, after `J work --commit` claimed everything handed out (`J ops`/`J ingest` work needs another). Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (each browser subagent in its own tab; the one writer call stays single). Say `hint` in one line; on `ask: money`, see Tenjin & questions.
 
 | Reason | Action | Reference |
 | --- | --- | --- |

@@ -73,7 +73,7 @@ const loopLine = (state, profile, now) => {
   return 'Loop: not running (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a schedule).';
 };
 
-function renderShort(state, overlay, { since, now, profile }) {
+function renderShort(state, overlay, { since, now, profile, moneyText = [] }) {
   const jobs = Object.values(state.jobs);
   const L = [`# Job Search report, ${new Date(now).toISOString().slice(0, 10)}`, ''];
   if (profile.search && profile.search.role) {
@@ -141,6 +141,7 @@ function renderShort(state, overlay, { since, now, profile }) {
   for (const u of state.uploadLines || []) L.push('', `Upload: ${u}.`);
   const consent = (state.consentLog || []).filter((c) => !c.acked);
   if (consent.length) { L.push('', '## Consent changes (check that each one was yours)'); for (const c of consent) L.push(`- ${c.at.slice(0, 16).replace('T', ' ')}: ${c.what}.`); }
+  if (moneyText.length) L.push('', ...moneyText);
   L.push('', loopLine(state, profile, now));
   if (planned.length) L.push('', CONTACTS_LINE);
   L.push('', ALL_LINE);
@@ -163,7 +164,7 @@ export function firstApplicationHosts(state) {
 
 // The report is rendered from state and the overlay, never written by the model.
 export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [] } = {}) {
-  if (short) return renderShort(state, overlay, { since, now, profile: profile || {} });
+  if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText });
   const jobs = Object.values(state.jobs);
   const fresh = jobs.filter((j) => j.status === 'new' || j.status === 'reviewed').filter((j) => !since || Date.parse(j.firstSeen) >= Date.parse(since));
   fresh.sort(byMarkThenScore);

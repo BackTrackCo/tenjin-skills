@@ -108,7 +108,8 @@ test('J work asks on the free path only at a moment with the person\'s own numbe
   const w = J('work').json;
   const page = w.items.find((i) => i.reason === 'employer_page');
   assert.deepEqual([page.ask.ask, page.ask.moment], ['money', 'employer_posting']);
-  assert.equal(page.gate, undefined, 'no free-path task text before the ask');
+  assert.ok(page.gate, 'the free lookup keeps its task text beside a free-path ask');
+  assert.deepEqual([page.ask.kind, typeof page.ask.question, page.ask.install.needsInstall], ['free_path', 'object', true], 'the item carries the ask itself, with its install');
   const c = w.items.find((i) => i.reason === 'contacts_requested');
   assert.ok(c.gate && !c.ask, 'the free ways come first, with their task text');
   const a = work.askFirst(store.loadState(), 'employer_posting');
@@ -131,7 +132,7 @@ test('Tenjin outdated: the money choice names the update', () => {
   const q = J('ask', 'money').json;
   assert.match(q.questions[0].question, /^Your Tenjin \(0\.1\.0-alpha\.20\) is out of date, so I update it first\./);
   const l = work.askFirst(store.loadState(), 'linkedin_resume');
-  assert.match(l.hint.line, /is out of date/);
+  assert.equal(l.hint, null, 'the update line shows once: it was printed above');
 });
 
 test('SKILL.md: run a free path only from what those commands printed', () => {
@@ -189,4 +190,14 @@ test('every hint line names its price, no seller name appears, and every routed 
   const PRICE_KEY = { event_web: 'board_search', event_posts_x: 'event_posts_x', event_posts_linkedin: 'event_posts_linkedin', event_posts_people: 'event_posts_people', job_postings: 'job_postings', web_search: 'board_search', company_lookup: 'company_lookup', careers_page: 'careers_page', people_search: 'people_search', people_search_warm: 'people_search', linkedin_profile: 'linkedin_profile' };
   for (const kind of [...Object.keys(graph.needTemplates), 'web_search', 'company_lookup']) assert.ok(graph.prices.needs[PRICE_KEY[kind] || kind], `${kind} has a price`);
   for (const need of Object.keys(graph.prices.needs)) assert.ok(graph.prices.needs[need].estimateCents > 0, need);
+});
+
+test('each hint kind shows once, recorded in the ledger, and nothing shows after "Don\'t ask again"', () => {
+  const searchHint = () => J('work').json.items.find((i) => i.reason === 'search_due').hint;
+  reset({ status: 'missing' }, [], { ...eligible, money: { answer: 'free', noDay: '2026-01-01' } });
+  assert.match(searchHint().line, /^With Tenjin, each search can also cover/);
+  assert.ok(store.loadState().money.hints.daily_search, 'recorded when printed');
+  assert.equal(searchHint(), null, 'not again');
+  reset({ status: 'missing' }, [], { ...eligible, money: { answer: 'free', noDay: '2026-01-01', dontAsk: true } });
+  assert.equal(searchHint(), null, 'none after Don\'t ask again');
 });

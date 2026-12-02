@@ -10,7 +10,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
+import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -34,7 +34,7 @@ import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
-import { AMOUNTS, budgetRaise, dayOf, markLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, recordAnswer, runwayAsk, runwayOf, setupDue } from './lib/money.mjs';
+import { AMOUNTS, budgetRaise, budgetsFor, dayOf, markLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, recordAnswer, runwayAsk, runwayOf, setupDue } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
 import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
@@ -83,7 +83,11 @@ export function reviewView(j) {
     url: j.url,
   };
 }
+hintLedger.on = true;
+// Each hint kind a command printed is recorded once (state.money.hints), so it never shows again.
+const flushHints = () => { const shown = takeHints(); if (shown.length) { try { updateState((s) => { const m = moneyOf(s); s.money = { ...m, hints: { ...(m.hints || {}), ...Object.fromEntries(shown.map((k) => [k, new Date().toISOString()])) } }; }); } catch {} } };
 const out = (o, code = 0) => {
+  flushHints();
   // After a start, every J command says when the watcher is not running: it must be started again (SKILL.md).
   if (o && typeof o === 'object' && !Array.isArray(o) && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
     try {
@@ -123,10 +127,10 @@ function loadQuestions(file) {
 // The routed commands run only when Tenjin is ready; an outdated, missing or unfunded Tenjin pays nothing and gets its hint.
 function tenjinReady() {
   const r = hintState();
-  updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString() }; });
+  updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null }; });
   if (r.status === 'ready') return null;
   const hint = tenjinHint(loadState(), 'daily_search', readProfile());
-  return { ran: false, tenjin: r.status, hint: hint ? hint.line : null, next: 'nothing was sent to the router; before falling back to free search, ask to set up, update or fund Tenjin via J search plan / J ask tenjin and record J tenjin ask-done yes|no' };
+  return { ran: false, tenjin: r.status, hint: hint ? hint.line : null, next: 'nothing was sent to the router; the free path runs. Ask about Tenjin only when a command prints ask: money (the setup choice comes from J ask money; a later ask is asked as printed and recorded with J tenjin ask-done yes|no|never)' };
 }
 
 // The staged copy is deleted when the last job that staged it is done with it: after its upload, and again at every later step
@@ -175,7 +179,11 @@ const commands = {
           // the setup choice answered through the older command: yes is the $5 choice, no is "Free for now"
           const t = Date.now();
           s.money = { ...moneyOf(s), answer: answer === 'yes' ? 'add5' : 'free', answeredAt: new Date(t).toISOString(), ...(answer === 'yes' ? {} : { noDay: dayOf(t) }), ...(answer === 'never' ? { dontAsk: true } : {}) };
-        } else s.money = recordAnswer(s, answer, Date.now(), flags.kind === 'runway' ? 'runway' : 'free_path');
+        } else {
+          s.money = recordAnswer(s, answer, Date.now(), flags.kind === 'runway' ? 'runway' : 'free_path');
+          // a yes to a free-path ask installs with limits sized from the plan: those limits are Job Search's own (a person who had Tenjin ready keeps theirs)
+          if (answer === 'yes' && flags.kind !== 'runway' && ['missing', 'outdated'].includes((s.tenjin || {}).status)) s.money.budget = { usd: budgetsFor(readProfile(), loadOverlay(), Date.now()).add5, setBy: 'job-search', at: new Date().toISOString() };
+        }
         // A yes holds the moment as tenjin_setup for this period, until `J tenjin` says ready; then it runs in code.
         if (answer === 'yes') {
           s.tenjinSetup = { at: new Date().toISOString(), period: periodStart(Date.now(), frequencyOf(readProfile())) };
@@ -197,7 +205,8 @@ const commands = {
       ...r,
       next: r.status === 'ready'
         ? 'Tenjin is funded and ready. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
-        : 'Tenjin is not ready. Before any step that uses Tenjin or any free fallback, ask via J search plan / J ask tenjin (naming benefits and prices) and record J tenjin ask-done yes|no.',
+        : 'Tenjin is not ready. The free path runs. Ask about Tenjin only when a command prints ask: money: the setup choice is J ask money, a later ask is asked as printed and recorded with J tenjin ask-done yes|no|never.',
+      ...(r.status === 'ready' ? (() => { const ra = runwayAsk(loadState(), readProfile(), loadOverlay(), Date.now(), { attended: flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended') }); return ra ? { ask: 'money', kind: 'runway', question: ra.question, install: { say: 'I will add funds to your Tenjin balance', commands: { add5: 'tenjin fund 5' } }, next: 'ask it with the question tool; on a yes run the command and J tenjin, then record J tenjin ask-done yes|no --kind runway' } : {}; })() : {}),
     });
   },
 
@@ -801,7 +810,8 @@ const commands = {
         st.uploadLines = [];
         st.hostsReported = [...new Set([...(st.hostsReported || []), ...firstApplicationHosts(st).map((h) => h.host)])];
       }
-      markLines(st, money.mark);
+      // a weekly or monthly line is marked as shown only when the text the person got carried it
+      if (money.lines.length && text.includes(money.lines[0])) markLines(st, money.mark);
       for (const c of st.consentLog || []) c.acked = true;
       markShown(st); // the person is shown the waiting items now: no push repeats them
       (st.events ||= { items: {}, shown: [], lastAt: null }).shown = [...new Set([...(st.events.shown || []), ...confirmedEvents(st).map((x) => x.event.id)])];
@@ -809,6 +819,7 @@ const commands = {
       if (!all) for (const k of Object.keys(st.shown || {})) if (k.startsWith('update:')) delete st.shown[k];
     });
     process.stdout.write(text + '\n');
+    if (all) flushHints(); else takeHints(); // the short report carries no hint line: nothing is recorded as shown
     // The reply ends with one line on what Tenjin adds. It is not part of the report file. No price.
     if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also add more job-board listings and find people to write to. Ask me to set it up.\n');
   },
@@ -1348,7 +1359,7 @@ const commands = {
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
     const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
-    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | tenjin --json {line,status} | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
+    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
     if (p.plain) return out(p); // a plain question: ask it in words, with the guess in its text

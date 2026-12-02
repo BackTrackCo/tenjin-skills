@@ -85,7 +85,7 @@ test('the weekly and monthly report lines: one line, each at most once in its sp
   const line = (now) => money.moneyLines(s, profile, empty, now);
   const w1 = line(START + 2 * DAY);
   assert.equal(w1.mark, 'weekly');
-  assert.match(w1.lines[0], /^This week Tenjin's paid sources would have added: 4 of your 4 fit jobs have no application page/);
+  assert.match(w1.lines[0], /^Tenjin's paid sources would add to the jobs waiting now: 4 of your 4 fit jobs have no application page/);
   money.markLines(s, w1.mark, START + 2 * DAY);
   assert.deepEqual(line(START + 5 * DAY).lines, [], 'once a week');
   const w2 = line(START + 10 * DAY);
@@ -93,7 +93,7 @@ test('the weekly and monthly report lines: one line, each at most once in its sp
   money.markLines(s, w2.mark, START + 10 * DAY);
   const m = line(START + 33 * DAY);
   assert.equal(m.mark, 'monthly');
-  assert.match(m.lines[0], /^This month Tenjin's paid sources would have added: .* Tenjin would read these for about \$\d+\.\d\d a month \(an estimate\)\.$/);
+  assert.match(m.lines[0], /^A month on, Tenjin's paid sources would add to the jobs waiting now: .* Tenjin would read these for about \$\d+\.\d\d a month \(an estimate\)\.$/);
   money.markLines(s, m.mark, START + 33 * DAY);
   assert.deepEqual(line(START + 34 * DAY).lines, []);
   // no known number: no weekly line at all
@@ -106,17 +106,17 @@ test('"Don\'t ask again" ends the asks and the weekly line until the person says
   store.updateState((s) => { Object.assign(s, person()); });
   J('profile', 'set', JSON.stringify(profile));
   const first = J('report', '--all');
-  assert.match(first.stdout, /This week Tenjin's paid sources would have added: 4 of your 4 fit jobs/);
+  assert.match(first.stdout, /Tenjin's paid sources would add to the jobs waiting now: 4 of your 4 fit jobs/);
   assert.match(store.loadState().money.weeklyAt, /^\d{4}-/);
-  assert.doesNotMatch(J('report', '--all').stdout, /This week Tenjin's paid sources/, 'shown once');
+  assert.doesNotMatch(J('report', '--all').stdout, /Tenjin's paid sources would add to the jobs waiting now/, 'shown once');
   store.updateState((s) => { s.money = { ...s.money, weeklyAt: null, monthlyAt: null }; });
   assert.equal(J('tenjin', 'ask-done', 'never').code, 0);
   assert.equal(store.loadState().money.dontAsk, true);
-  assert.doesNotMatch(J('report', '--all').stdout, /Tenjin's paid sources would have added/);
+  assert.doesNotMatch(J('report', '--all').stdout, /Tenjin's paid sources would add to the jobs waiting now/);
   assert.equal(money.freePathAsk(store.loadState(), profile, empty, START + 20 * DAY, 'employer_posting', { attended: true }), null);
   assert.equal(J('money', 'add-tenjin').code, 0);
   assert.equal(store.loadState().money.dontAsk, false);
-  assert.match(J('report', '--all').stdout, /Tenjin's paid sources would have added/);
+  assert.match(J('report', '--all').stdout, /Tenjin's paid sources would add to the jobs waiting now/);
 });
 
 test('the report with Tenjin not installed ends with no invented count', () => {

@@ -15,7 +15,7 @@ import { checkRank, needOf, roundOfPeriod } from './searchstate.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
 import { postFacts } from './postinfo.mjs';
-import { setupDue, freePathAsk, freePathQuestion, monthCents } from './money.mjs';
+import { setupDue, freePathAsk, freePathQuestion, installInfo, monthCents } from './money.mjs';
 import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
@@ -236,12 +236,23 @@ export function plannedJobs(state, profile, overlay, now = Date.now()) {
 // Where Tenjin would do better, and what it adds there, with what it costs. Code decides when; the model never does. The figures come
 // from graph.json `prices` (lib/prices.mjs), so a price change flows into the text.
 export const HINT_LINES = { ...hintLines(), outdated: outdatedLine(null) };
+// Each hint kind (a moment) shows once: it is recorded in `state.money.hints` when a command prints it (`out` in jobs.mjs), and nothing
+// shows after "Don't ask again". Within one command a kind is returned once, so several items do not repeat it.
+// Only the J command line records (`hintLedger.on`); a library call from a test or the watcher reads the stored ledger and records nothing.
+export const hintLedger = { on: false };
+const pendingHints = new Set();
+export const takeHints = () => { const l = [...pendingHints]; pendingHints.clear(); return l; };
 export function tenjinHint(state, moment, profile = {}) {
   const t = state.tenjin || {};
   if (!t.status || t.status === 'ready') return null;
+  const m = state.money || {};
+  const kind = t.status === 'outdated' ? 'outdated' : moment; // the update line is its own kind
+  if (m.dontAsk || (m.hints || {})[kind] || (hintLedger.on && pendingHints.has(kind))) return null;
   // An outdated Tenjin gets the same hint at every moment, naming the installed version.
   const line = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment];
-  return line ? { moment, status: t.status, line } : null;
+  if (!line) return null;
+  if (hintLedger.on) pendingHints.add(kind);
+  return { moment, status: t.status, line };
 }
 // The money asks come from one tested place (lib/money.mjs) and its ledger in `state.money`: the setup choice (`J ask money`, once, for a
 // new install), the free-path asks (at most 2, a week apart, only at a moment with the person's own numbers, never on the day of a
@@ -261,7 +272,7 @@ export function askFirst(state, moment, { unattended = false } = {}) {
   const ask = freePathAsk(state, profile, overlay, now, moment, { attended: !unattended });
   if (!ask) return null;
   const month = monthCents(state, profile, overlay, now);
-  return { ask: 'money', kind: 'free_path', moment, hint, line: ask.line.text, question: freePathQuestion({ line: ask.line, month: `Tenjin's paid sources would cost about ${dollars(month.cents)} a month at your pace.`, status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no|never' };
+  return { ask: 'money', kind: 'free_path', moment, hint, line: ask.line.text, install: installInfo({ profile, overlay, status: (state.tenjin || {}).status, now }), question: freePathQuestion({ line: ask.line, month: `Tenjin's paid sources would cost about ${dollars(month.cents)} a month at your pace.`, status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no|never' };
 }
 // On a yes the moment holds as `tenjin_setup` for this period, until `J tenjin` says ready; then it runs through the router.
 export const setupActive = (state, profile, now = Date.now()) => {
@@ -407,7 +418,8 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       i.hint = tenjinHint(state, 'employer_posting');
       // the ask comes in place of the free path's task text (attended, Tenjin not ready, the session's ask unanswered)
       const a = askFirst(state, 'employer_posting', { unattended: opts.unattended === true || unattendedBatchOpen() });
-      if (a) { i.ask = { ask: a.ask, moment: a.moment, hint: a.hint }; delete i.gate; }
+      // The setup choice comes in place of the free path's task text; a free-path ask comes with the task text (the free lookup still runs).
+      if (a) { i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, ...(a.kind === 'free_path' ? { line: a.line, question: a.question, install: a.install, next: a.next } : { next: a.next }) }; if (a.kind === 'setup') delete i.gate; }
     }
     if (i.reason === 'contacts_requested') i.hint = tenjinHint(state, 'contacts');
   }
