@@ -102,5 +102,30 @@ export function monthlyEstimate(profile = {}, overlay = { rules: [] }, now = Dat
   const cents = tenth(searchesCents + pagesCents + contactsTotal + eventsTotal);
   return { cents, parts, rounds: roundsInMonth, jobs: Math.round(jobsInMonth), frequency: freq, checkedAt: m.checkedAt, estimate: true };
 }
+// The busiest day of a plan: the first run plus that day's paid work (the rounds that fit in a day, with the people and events work of their jobs), from the same rates as monthlyEstimate. Used to size a daily budget.
+export function busiestDay(profile = {}, overlay = { rules: [] }, now = Date.now()) {
+  const m = model();
+  const freq = frequencyOf(profile);
+  const perDay = Math.max(1, Math.round(86400000 / intervalMsOf(freq)));
+  const rule = ruleValue(overlay, 'period_max');
+  const perRound = periodLimit(overlay, { profile, now, ignoreCatchUp: true });
+  const all = rule !== undefined && rule !== null && perRound === null;
+  const rec = graph().search.recommended;
+  const firstNumber = all ? null : rule && typeof rule === 'object' && Number.isInteger(rule.catchUp) ? rule.catchUp : rule === undefined || rule === null ? rec.first : perRound;
+  const later = all ? null : perRound === null || perRound === undefined ? periodLimit({ rules: [{ effect: 'period_max', value: rec.perRound }] }, { profile, now }) : perRound;
+  // With no number set the first run is at least the recommended first size.
+  const first = roundCents(all ? Math.max(rec.first, m.allJobsPerDay.value) : firstNumber);
+  const next = roundCents(later);
+  const searches = first.searchCents + (perDay - 1) * next.searchCents;
+  const pages = first.pageCents + (perDay - 1) * next.pageCents;
+  const jobs = first.jobs + (perDay - 1) * next.jobs;
+  const contactRule = ruleValue(overlay, 'contact_count');
+  const contactJobs = contactRule === 'all' ? jobs : Math.min(jobs, Number.isInteger(Number(contactRule)) && Number(contactRule) > 0 ? Number(contactRule) : m.defaultContactJobs);
+  const contacts = contactJobs * (price('people_search') + m.companyLookupShare.value * price('company_lookup'));
+  const events = profile.events === true ? jobs * m.eventsCompaniesShare.value * (price('board_search') + price('event_posts_x') + price('event_posts_linkedin')) : 0;
+  return { cents: Math.round((searches + pages + contacts + events) * 10) / 10, rounds: perDay, jobs: Math.round(jobs) };
+}
+// A daily budget in whole dollars: about 2 times the busiest day, rounded up, and at least 1.
+export const dailyBudgetUsd = (profile, overlay, now) => Math.max(1, Math.ceil((2 * busiestDay(profile, overlay, now).cents) / 100));
 export const dollars = (cents) => `$${(Math.round(cents) / 100).toFixed(2)}`;
 export const monthText = (est) => `about ${dollars(est.cents)} a month with Tenjin`;

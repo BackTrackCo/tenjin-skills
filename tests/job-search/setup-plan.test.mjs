@@ -181,3 +181,22 @@ test('J ask plan shows the note', async () => {
   assert.equal(J('prefs', 'set', '--file', `${home}/note.txt`).code, 0);
   assert.match(J('ask', 'plan').json.questions[0].question, /I skip jobs that need German/);
 });
+
+test('busiestDay and the daily budget: a small daily plan, "As many as possible" and an hourly interval, in whole dollars of at least 1', () => {
+  const daily = prices.busiestDay({ frequency: 'daily' }, empty, NOW);
+  const month = prices.monthlyEstimate({ frequency: 'daily' }, empty, NOW);
+  assert.equal(daily.rounds, 1);
+  assert.ok(daily.cents > 0 && daily.cents <= month.cents, 'one day is part of the month');
+  const budget = prices.dailyBudgetUsd({ frequency: 'daily' }, empty, NOW);
+  assert.ok(Number.isInteger(budget) && budget >= 1);
+  assert.equal(budget, Math.max(1, Math.ceil((2 * daily.cents) / 100)));
+  const all = prices.busiestDay({ frequency: 'daily' }, prices.planOverlay('all'), NOW);
+  assert.ok(all.cents >= daily.cents, 'as many as possible is never a smaller day');
+  assert.ok(prices.dailyBudgetUsd({ frequency: 'daily' }, prices.planOverlay('all'), NOW) >= budget);
+  const hourly = prices.busiestDay({ frequency: 'every_60m' }, empty, NOW);
+  assert.equal(hourly.rounds, 24);
+  assert.ok(hourly.cents > daily.cents);
+  const hb = prices.dailyBudgetUsd({ frequency: 'every_60m' }, empty, NOW);
+  assert.ok(Number.isInteger(hb) && hb >= budget);
+  assert.equal(prices.dailyBudgetUsd({ frequency: 'weekly' }, { rules: [{ id: 'r', effect: 'period_max', value: 1, words: 'w', date: '2026-12-01' }] }, NOW), 1, 'at least one dollar');
+});
