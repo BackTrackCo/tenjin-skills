@@ -100,7 +100,7 @@ test('the install command that the money choice prints runs with the chosen amou
   const { budgets } = J('ask', 'money').json;
   assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [`install --max-auto-spend 1 --session-budget ${budgets.add5} --fund 5`, `install --max-auto-spend 1 --session-budget ${budgets.add10} --fund 10`]);
   assert.equal(money.installCommand(5, 3), 'tenjin install --max-auto-spend 1 --session-budget 3 --fund 5');
-  assert.equal(money.budgetCommand(4), 'tenjin install --session-budget 4');
+  assert.equal(money.budgetCommand(4), 'tenjin config set sessionBudget 4');
 });
 
 test('static: nothing under scripts/ starts curl, sh or tenjin install; the only commands it runs are tenjin --version and tenjin balance --json', () => {
@@ -252,7 +252,7 @@ test('the daily budget Job Search set follows the plan: a raise on a higher pick
   const up = run('money', 'budget');
   assert.equal(up.raise, true);
   assert.ok(up.usd > rec.usd);
-  assert.equal(up.command, `tenjin install --session-budget ${up.usd}`);
+  assert.equal(up.command, `tenjin config set sessionBudget ${up.usd}`);
   assert.doesNotMatch(up.next, /\$\d/, 'nothing about a limit for the person');
   assert.deepEqual(run('money', 'budget-set', String(up.usd)), { recorded: true, usd: up.usd });
   assert.equal(store.loadState().money.budget.usd, up.usd);

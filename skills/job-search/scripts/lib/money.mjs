@@ -105,7 +105,7 @@ export function setupDue(state, { attended = true } = {}) {
 // (whole dollars, at least 1), shared by all Tenjin use on the machine. The person sees no limit; they see the month and the runway.
 export const MAX_AUTO_SPEND = 1;
 export const installCommand = (usd, budgetUsd) => `tenjin install --max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}`;
-export const budgetCommand = (budgetUsd) => `tenjin install --session-budget ${budgetUsd}`;
+export const budgetCommand = (budgetUsd) => `tenjin config set sessionBudget ${budgetUsd}`;
 const withContacts = (overlay) => ({ rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: 'all' }] });
 // The daily budget of each money option, from the same rates as the month.
 export const budgetsFor = (profile, overlay, now = Date.now()) => ({ add5: dailyBudgetUsd(profile, overlay, now), add10: dailyBudgetUsd(profile, withContacts(overlay), now) });
