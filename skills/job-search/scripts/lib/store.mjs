@@ -24,6 +24,7 @@ export function emptyState() {
     sweep: { lastAt: null },
     approvals: {},
     applications: [],
+    imports: {},
     contacts: {},
     signals: { counts: {}, observations: [] },
     held: [],

@@ -57,14 +57,15 @@ test('the need is the number for the period less the fit jobs that wait; with no
   const s = job({ mark: 'fit', fit: 95, status: 'submitted' }); st.jobs[s.key] = s;
   assert.deepEqual(ss.needOf(st, profile, rule(20), NOW), { number: 20, sizeFrom: 'number', fitWaiting: 5, need: 15 }, 'a possible job and a submitted job do not wait');
   assert.equal(ss.needOf(st, profile, rule(3), NOW).need, 0, 'never below zero');
-  // no number: 50 in the first period (no search before it), then 10 a day
+  // no number: 50 in the first period (no search before it), then 10 for each round
   assert.deepEqual(ss.needOf(st, profile, empty, NOW), { number: 50, sizeFrom: 'recommended', fitWaiting: 5, need: 45 });
   st.search.history.push({ id: 's1', kind: 'sweep', input: {}, at: new Date(NOW - 2 * 3600000).toISOString(), found: 1, new: 1 });
   assert.equal(ss.needOf(st, profile, empty, NOW).number, 50, 'a search in the history does not end the first period: only the end of a round does');
   ss.endRound(st, { waves: 2, now: NOW - 2 * DAY });
   assert.equal(ss.needOf(st, profile, empty, NOW).number, 10);
-  assert.equal(ss.needOf(st, { ...profile, frequency: 'weekly' }, empty, NOW).number, 70);
-  assert.equal(ss.needOf(st, { ...profile, frequency: 'twice_daily' }, empty, Date.parse('2026-12-01T08:00:00')).number, 5);
+  // the number counts for each round: an hourly, a daily and a weekly interval all get 10, and the 50 of the first round stays 50
+  for (const f of ['every_60m', 'daily', 'weekly']) assert.equal(ss.needOf(st, { ...profile, frequency: f }, empty, NOW).number, 10, `${f}: 10 for each round`);
+  assert.equal(ss.needOf(st, { ...profile, frequency: 'twice_daily' }, empty, Date.parse('2026-12-01T08:00:00')).number, 10);
 });
 
 test('J search facts: the note, the need, the paid tools, the history with its counts, and the harness limit as a fact', () => {

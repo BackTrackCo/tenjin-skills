@@ -299,7 +299,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       const start = periodStart(now, frequencyOf(profile));
       const hourOk = !(state.search || {}).rounds || !state.search.rounds.length || frequencyOf(profile) !== 'daily' || new Date(now).getHours() >= (profile.sweepHour ?? graph().sweep.defaultHour);
       if (profile.search && profile.search.role && !opts.unattendedOpen && need.need > 0 && !roundOfPeriod(state, start) && hourOk) {
-        items.push({ ...base, title: 'Plan the search round', gate: GATES.search_plan, need: need.need, sizeFrom: need.sizeFrom, rv: `s:${start}:${need.need}` });
+        items.push({ ...base, title: 'Plan the search round', gate: GATES.search_plan, need: Number.isFinite(need.need) ? need.need : null, sizeFrom: need.sizeFrom, rv: `s:${start}:${need.need}` });
       }
     } else if (searchDue(state, profile, now, opts)) {
       const last = state.routed.lastSearchAt;

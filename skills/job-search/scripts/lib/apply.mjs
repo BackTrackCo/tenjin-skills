@@ -4,7 +4,8 @@ import { duplicateWithin, sha } from './dedupe.mjs';
 import { isFillOnly } from './fillonly.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hostOf, isNeverAutomated } from './platforms.mjs';
-import { stagedPathFor } from './uploads.mjs';
+import { resumeSourceFor, stagedPathFor } from './uploads.mjs';
+import { importedBefore } from './import.mjs';
 import { NEEDS_HISTORY } from './sheet.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
 import { companyExcludedBy } from './employer.mjs';
@@ -16,23 +17,21 @@ const HOUR = 3600000;
 
 // ---- unattended consent -------------------------------------------------
 // The positions rule: a number, or no limit. The person's words and date are kept with the rule.
-// The rule is a number (the daily number), 'none', or {catchUp, perDay, at}: a first-run catch-up, then a daily number. The
-// catch-up applies once, to the period the rule was recorded in, and is not carried over. The daily number is split across
-// a twice-a-day period (the first takes the odd one: 9 gives 5 and 4) and counts 7 days' worth for a weekly one. A most,
-// not a target.
+// The number counts for each round (one period of the search interval), whatever the interval: every hour, every day or every week.
+// The rule is a number (the number for each round), 'none', or {catchUp, perRound, at}: a first-run catch-up, then a number for each
+// round. The catch-up applies once, to the period the rule was recorded in, and is not carried over. A rule saved with the older key
+// `perDay` reads as the number for each round. A most, not a target.
 export function periodLimit(overlay, { profile = {}, now = Date.now(), ignoreCatchUp = false } = {}) {
   const v = ruleValue(overlay, 'period_max');
   if (v === undefined || v === 'none' || v === null) return null;
-  if (typeof v !== 'object') return Number(v); // a whole number of positions per period
+  if (typeof v !== 'object') return Number(v); // a whole number of positions for each round
   const freq = frequencyOf(profile);
   const obj = v;
   const at = obj.at ? Date.parse(obj.at) : NaN;
   if (!ignoreCatchUp && Number.isInteger(obj.catchUp) && !Number.isNaN(at) && periodStart(now, freq) === periodStart(at, freq)) return obj.catchUp;
-  if (obj.perDay === 'none' || obj.perDay === undefined || obj.perDay === null) return null;
-  const day = Number(obj.perDay);
-  if (freq === 'weekly') return day * 7;
-  if (freq === 'twice_daily') return new Date(now).getHours() < 12 ? Math.ceil(day / 2) : Math.floor(day / 2);
-  return day;
+  const each = obj.perRound !== undefined ? obj.perRound : obj.perDay;
+  if (each === 'none' || each === undefined || each === null) return null;
+  return Number(each);
 }
 
 export function unattendedProblems(profile) {
@@ -82,7 +81,7 @@ export function limitsOf(overlay) {
   const catchUp = v && typeof v === 'object' && Number.isInteger(v.catchUp) ? v.catchUp : null;
   return { periodMax: periodLimit(overlay, { ignoreCatchUp: true }), catchUp, fillOnly: [...new Set(fill)] };
 }
-// The most one period may hold under these limits: the catch-up number in the first period, else the daily number.
+// The most one period may hold under these limits: the catch-up number in the first period, else the number for each round.
 const firstCap = (l) => (l.catchUp !== null && l.catchUp !== undefined ? l.catchUp : l.periodMax === null || l.periodMax === undefined ? Infinity : l.periodMax);
 // True when the current limits are looser than the ones the consent was given under.
 export function loosened(was, now) {
@@ -214,7 +213,7 @@ export function applyNext(ctx) {
     const skipFields = mode === 'unattended' && !writingOk && state.consent.unattended.optionalWriting === 'skip' ? (job.sheet.fields || []).filter((f) => f.tag === 'new_writing' && !f.required).map((f) => f.label) : [];
     const fillOnly = isFillOnly(job, overlay, profile);
     // The file a form takes is staged in the working folder just before the upload (`J uploads stage <key>`); the handout names that path.
-    const source = (job.sheet.fields || []).some((f) => f.tag === 'upload') ? (profile.resumeUploadPath || profile.resumePath || null) : null;
+    const source = (job.sheet.fields || []).some((f) => f.tag === 'upload') ? resumeSourceFor(job, profile) : null;
     const resume = source ? stagedPathFor(source, folder) : null;
     handouts.push({ key: job.key, url: job.employerPosting.url, host, sheetHash: job.sheet.hash, mode, dryRun: dry, fillOnly, submit: !dry && !fillOnly, skipFields, ...(resume ? { resume, stage: `J uploads stage ${job.key}`, unstage: `J uploads unstage ${job.key}` } : {}), ...(job.submitNow ? { fromFilled: true } : {}) });
     busy.add(host);
@@ -254,9 +253,9 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (job.sheet.eeoMissing) return 'eeo_missing';
   // A resume given as text only has no file: a form that requires one holds this job, which asks once for the file.
   if (profile.resumeThin && [...(job.sheet.fields || []), ...(job.sheet.unanswered || [])].some((f) => NEEDS_HISTORY.test(f.label))) return 'needs_resume_file';
-  if ((job.sheet.fields || []).some((f) => f.tag === 'upload') && profile.resumeSource && !((profile.resumeUploadPath || profile.resumePath) && fs.existsSync(profile.resumeUploadPath || profile.resumePath))) return 'needs_resume_file';
+  if ((job.sheet.fields || []).some((f) => f.tag === 'upload') && profile.resumeSource && !(resumeSourceFor(job, profile) && fs.existsSync(resumeSourceFor(job, profile)))) return 'needs_resume_file';
   if (duplicateWithin(state, job, now, graph().unattendedWindow.duplicateDays)) return 'applied_to_company_title_within_90_days';
-  if (state.applications.some((a) => a.key === job.key)) return 'already_applied';
+  if (state.applications.some((a) => a.key === job.key) || importedBefore(state, job)) return 'already_applied';
   if (companyExcluded(job, profile, overlay)) return 'company_excluded';
   if (mode === 'attended') {
     if (isFillOnly(job, overlay, profile)) return null; // nothing is submitted, so no yes is needed

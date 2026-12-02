@@ -1,4 +1,7 @@
 import { graph } from './graph.mjs';
+import { intervalMsOf, intervalWords, frequencyOf } from './schedule.mjs';
+import { periodLimit } from './apply.mjs';
+import { ruleValue } from './overlay.mjs';
 
 // What each Tenjin capability costs, as estimates: the recorded provider price, plus the routing fee (15%) for a routed query only,
 // rounded up to a tenth of a cent, kept in graph.json under `prices` with the date they were checked and how each need goes (`via`:
@@ -23,7 +26,7 @@ export const contactsCents = () => price('people_search');
 export const contactsWithLookupCents = () => (tenths(price('people_search')) + tenths(price('company_lookup'))) / 10;
 
 export function paceText(frequency = 'daily') {
-  const again = frequency === 'twice_daily' ? 'twice a day' : frequency === 'weekly' ? 'once a week' : 'once a day';
+  const again = intervalWords(frequency);
   return `Each paid search costs about ${searchText()}. A search round happens ${again}, and the number of paid searches in it depends on how many jobs you need`;
 }
 
@@ -52,3 +55,52 @@ export function offerItems() {
 }
 export const searchRoundNote = () => `  These run as paid searches, for about ${searchText()} each.`;
 export const pricesCheckedAt = () => graph().prices.checkedAt;
+
+// ---- the month --------------------------------------------------------------------------------------------------
+// What Tenjin's paid sources cost in a month for the person's plan: the prices above times the plan (the positions of a round, how
+// often a round runs, the contact count, events on or off). The fixed numbers (paid searches for each size, the share of jobs that need
+// an application page, the share of contact searches that need a company lookup) live in graph.json `prices.month` with their basis
+// and date. It is an estimate, and `{cents, parts}` says what each part is. The count of positions for a round is read by
+// `periodLimit`, as the search reads it; this function adds no rule of its own about it.
+const model = () => graph().prices.month;
+const searchAvgCents = () => SEARCH_NEEDS.reduce((n, k) => n + price(k), 0) / SEARCH_NEEDS.length;
+const searchesFor = (jobs) => {
+  const m = model().paidSearches;
+  return jobs === null ? m.allPerRound : Math.max(m.minPerRound, Math.ceil(jobs * m.perJob));
+};
+const roundCents = (jobs) => {
+  const m = model();
+  const searches = searchesFor(jobs);
+  const forJobs = jobs === null ? m.allJobsPerDay.value : jobs;
+  return { searches, searchCents: searches * searchAvgCents(), pageCents: forJobs * m.applicationPageShare.value * price('careers_page'), jobs: forJobs };
+};
+// The overlay of a plan the person has not chosen yet ("recommended" and "all"), so the options of the plan question show their month.
+export const planOverlay = (kind) => ({ rules: kind === 'all' ? [{ effect: 'period_max', value: 'none' }] : [] });
+
+export function monthlyEstimate(profile = {}, overlay = { rules: [] }, now = Date.now()) {
+  const m = model();
+  const freq = frequencyOf(profile);
+  const roundsInMonth = Math.max(1, Math.round((m.daysInMonth * 24 * 3600000) / intervalMsOf(freq)));
+  const rule = ruleValue(overlay, 'period_max');
+  const perRound = periodLimit(overlay, { profile, now, ignoreCatchUp: true });
+  const all = rule !== undefined && rule !== null && perRound === null;
+  const rec = graph().search.recommended;
+  // The first round can be bigger than the rest: the person's catch-up, or the recommended first size when no number was set.
+  const firstNumber = all ? null : rule && typeof rule === 'object' && Number.isInteger(rule.catchUp) ? rule.catchUp : rule === undefined || rule === null ? rec.first : perRound;
+  const later = all ? null : perRound === null || perRound === undefined ? periodLimit({ rules: [{ effect: 'period_max', value: rec.perRound }] }, { profile, now }) : perRound;
+  const first = roundCents(firstNumber);
+  const next = roundCents(later);
+  const searchesCents = first.searchCents + (roundsInMonth - 1) * next.searchCents;
+  const pagesCents = first.pageCents + (roundsInMonth - 1) * next.pageCents;
+  const jobsInMonth = first.jobs + (roundsInMonth - 1) * next.jobs;
+  const contactRule = ruleValue(overlay, 'contact_count');
+  const contactJobs = contactRule === 'all' ? jobsInMonth : Math.min(jobsInMonth, Number.isInteger(Number(contactRule)) && Number(contactRule) > 0 ? Number(contactRule) : m.defaultContactJobs);
+  const contactsTotal = contactJobs * (price('people_search') + m.companyLookupShare.value * price('company_lookup'));
+  const eventsTotal = profile.events === true ? jobsInMonth * m.eventsCompaniesShare.value * (price('board_search') + price('event_posts_x') + price('event_posts_linkedin')) : 0;
+  const tenth = (c) => Math.round(c * 10) / 10;
+  const parts = { searches: tenth(searchesCents), applicationPages: tenth(pagesCents), contacts: tenth(contactsTotal), events: tenth(eventsTotal) };
+  const cents = tenth(searchesCents + pagesCents + contactsTotal + eventsTotal);
+  return { cents, parts, rounds: roundsInMonth, jobs: Math.round(jobsInMonth), frequency: freq, checkedAt: m.checkedAt, estimate: true };
+}
+export const dollars = (cents) => `$${(Math.round(cents) / 100).toFixed(2)}`;
+export const monthText = (est) => `about ${dollars(est.cents)} a month with Tenjin`;

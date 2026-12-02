@@ -229,7 +229,7 @@
   "followUpDays": 14,
   "staleListingDays": 60,
   "search": {
-    "recommended": {"first": 50, "perDay": 10},
+    "recommended": {"first": 50, "perRound": 10},
     "harness": {"subagentsAtOnce": 20, "note": "a limit of the harness for all subagents of the session together, not a target"}
   },
   "rows": {
@@ -313,6 +313,34 @@
         "via": "tool_id",
         "providerUsd": 0.006,
         "estimateCents": 0.6
+      }
+    },
+    "month": {
+      "checkedAt": "2026-12-02",
+      "source": "The 2026-12-01 Job Search runs on tenjin-skills#2: a first round of about 50 fit jobs used 9 to 17 paid searches (US$0.024 to US$0.051), and a later-day round with a need of 10 used 9 (US$0.030). The shares and counts marked assumed below are not measured; the measured 30-day figure replaces the estimate after 7 days of use.",
+      "daysInMonth": 30,
+      "paidSearches": {
+        "perJob": 0.24,
+        "minPerRound": 6,
+        "allPerRound": 20,
+        "basis": "measured: 12 searches for a need of 50 and 9 for a need of 10"
+      },
+      "applicationPageShare": {
+        "value": 0.3,
+        "basis": "assumed: the share of jobs that come from a site other than the employer's own"
+      },
+      "companyLookupShare": {
+        "value": 0.5,
+        "basis": "assumed: the share of contact searches that first need the company's website"
+      },
+      "allJobsPerDay": {
+        "value": 20,
+        "basis": "assumed: new fit jobs a day when no number caps the search"
+      },
+      "defaultContactJobs": 5,
+      "eventsCompaniesShare": {
+        "value": 0.3,
+        "basis": "assumed: the share of applied-to companies whose events are searched"
       }
     }
   }

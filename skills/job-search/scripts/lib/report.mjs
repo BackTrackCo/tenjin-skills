@@ -37,12 +37,13 @@ function introNote(intro, handle, email, published) {
   return `Intro to copy (${intro.channel}${intro.subject ? `, subject: ${intro.subject}` : ''}), you send it yourself: ${text}`;
 }
 
-// A rule's value in words. The object form of period_max reads "100 now, then 10 a day".
+// A rule's value in words. The object form of period_max reads "100 now, then 10 each round".
 export function ruleText(r) {
   const v = r.value;
   if (v === null || v === undefined) return r.effect;
   if (r.effect === 'period_max' && typeof v === 'object') {
-    const day = v.perDay === 'none' || v.perDay === undefined || v.perDay === null ? 'no daily limit' : `${v.perDay} a day`;
+    const each = v.perRound !== undefined ? v.perRound : v.perDay;
+    const day = each === 'none' || each === undefined || each === null ? 'no limit for each round' : `${each} each round`;
     return `${r.effect}: ${Number.isInteger(v.catchUp) ? `${v.catchUp} now, then ${day}` : day}`;
   }
   return `${r.effect} ${typeof v === 'object' ? JSON.stringify(v) : v}`;
@@ -68,7 +69,7 @@ const mailLine = (state, profile, overlay, n) => (emailConsentCurrent(state, pro
 const loopLine = (state, profile, now) => {
   const ws = watcherStatus(state, now);
   if (ws.running) return 'Loop: running in the background (J watch).';
-  if (!(state.start && state.start.modeAt) && !(profile && profile.applyMode)) return 'Loop: not running yet (setup is not complete; run J ask start and J start record).';
+  if (!(state.start && state.start.modeAt) && !(profile && profile.applyMode)) return 'Loop: not running yet (setup is not complete; run J ask plan and J start record).';
   return 'Loop: not running (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a schedule).';
 };
 

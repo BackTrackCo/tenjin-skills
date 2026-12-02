@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+
+const home = tmpHome();
+const store = await import('../../skills/job-search/scripts/lib/store.mjs');
+const imp = await import('../../skills/job-search/scripts/lib/import.mjs');
+const approval = await import('../../skills/job-search/scripts/lib/approval.mjs');
+const batch = await import('../../skills/job-search/scripts/lib/batch.mjs');
+const uploads = await import('../../skills/job-search/scripts/lib/uploads.mjs');
+
+const empty = { rules: [], lessons: [] };
+const J = (...a) => runJobs(home, a);
+const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState()); });
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+// Fixtures built from a generic table: companies and titles that belong to no person.
+const ROWS = [
+  { company: 'Acme', title: 'Software Engineer', url: 'https://boards.greenhouse.io/acme/jobs/111', appliedAt: '2026-10-01' },
+  { company: 'Globex', title: 'Backend Engineer', appliedAt: '2026-06-15' },
+  { company: 'Initech', title: 'Platform Engineer' },
+];
+const write = (rows) => { const f = path.join(tmp('imp-'), 'applied.json'); fs.writeFileSync(f, JSON.stringify(rows)); return f; };
+
+test('import applied adds the jobs with an import id, and a repeat adds nothing', () => {
+  reset();
+  const r = J('import', 'applied', '--file', write(ROWS));
+  assert.equal(r.code, 0, r.stdout);
+  assert.match(r.json.id, /^imp-[0-9a-f]{8}$/);
+  assert.equal(r.json.added, 3);
+  assert.equal(r.json.undo, `J import undo ${r.json.id}`);
+  const apps = store.loadState().applications;
+  assert.deepEqual(apps.map((a) => a.source), ['import', 'import', 'import']);
+  assert.equal(apps[0].key, 'https://boards.greenhouse.io/acme/jobs/111');
+  assert.equal(apps[0].at, '2026-10-01T00:00:00.000Z');
+  const again = J('import', 'applied', '--file', write(ROWS));
+  assert.equal(again.json.added, 0);
+  assert.equal(again.json.skipped.length, 3);
+  assert.equal(store.loadState().applications.length, 3);
+  assert.equal(J('import', 'list').json.imports.length, 2);
+});
+
+test('bad rows are refused with their place, and good rows still go in', () => {
+  reset();
+  const r = J('import', 'applied', '--file', write([{ company: 'A' }, { company: 'B', title: 'T', secret: 'x' }, { company: 'C', title: 'T', appliedAt: 'next year' }, { company: 'D', title: 'T', url: 'ftp://x' }, { company: 'E', title: 'T' }, 'text']));
+  assert.equal(r.json.added, 1);
+  assert.deepEqual(r.json.refused.map((x) => x.at), [0, 1, 2, 3, 5]);
+  assert.match(r.json.refused[1].why, /secret is not a field/);
+  assert.equal(J('import', 'applied').code, 2);
+  assert.equal(J('import', 'nonsense').code, 2);
+});
+
+test('dedupe: an imported applied job is never applied to again, by link or by company and title at any age', () => {
+  reset();
+  J('import', 'applied', '--file', write(ROWS));
+  // the same job comes back from a search under its own link
+  const same = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/111', status: 'apply_ready', company: 'Acme', title: 'Software Engineer' });
+  // the same company and title under another link, applied to eight months ago (outside the 90-day window of a normal application)
+  const other = mkJob({ key: 'https://jobs.lever.co/globex/zzz', status: 'apply_ready', company: 'GLOBEX', title: 'Backend  Engineer' });
+  const fresh = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/222', status: 'apply_ready', company: 'Acme', title: 'Staff Engineer' });
+  for (const j of [same, other, fresh]) j.sheet = { hash: 'h', passed: true, eeoMissing: false, unanswered: [], forbidden: [], fields: [] };
+  store.updateState((s) => { for (const j of [same, other, fresh]) s.jobs[j.key] = j; });
+  const may = (j) => approval.maySubmit(store.loadState(), {}, empty, j.key, 'h', true);
+  assert.equal(may(same).why, 'already_applied');
+  assert.equal(may(other).why, 'already_applied');
+  assert.notEqual(may(fresh).why, 'already_applied', 'a different title at the same company is a different job');
+  assert.equal(imp.importedBefore(store.loadState(), other), true);
+  assert.equal(imp.importedBefore(store.loadState(), fresh), false);
+});
+
+test('import undo removes exactly that import, and only that', () => {
+  reset();
+  const first = J('import', 'applied', '--file', write(ROWS)).json;
+  const second = J('import', 'applied', '--file', write([{ company: 'Umbrella', title: 'Engineer' }])).json;
+  assert.equal(store.loadState().applications.length, 4);
+  const u = J('import', 'undo', first.id);
+  assert.deepEqual([u.json.undone, u.json.removed], [first.id, 3]);
+  assert.deepEqual(store.loadState().applications.map((a) => a.importId), [second.id]);
+  assert.equal(J('import', 'undo', first.id).code, 2, 'a second undo has nothing to undo');
+  assert.equal(J('import', 'undo').code, 2);
+  const mine = store.loadState();
+  assert.equal(imp.listImports(mine).length, 1);
+});
+
+test('an import is refused while a batch is open in an unattended turn, and undo while any batch is open', () => {
+  reset();
+  assert.equal(batch.isBatchDenied('import', 'undo'), true);
+  assert.equal(batch.isBatchDenied('import', 'applied'), false);
+  assert.equal(batch.isBatchDenied('import', 'applied', 'unattended'), true, 'nobody can say yes in an unattended turn');
+  assert.equal(batch.isBatchDenied('resume', 'job'), true);
+});
+
+// ---- a resume file for each job ---------------------------------------------------------------
+test('a resume file made for one job is the one that job\'s form takes; every other job keeps the profile resume', () => {
+  reset();
+  const proj = tmp('cc-proj-');
+  process.env.CLAUDE_PROJECT_DIR = proj;
+  const base = path.join(tmp('cv-'), 'Base Resume.pdf');
+  fs.writeFileSync(base, '%PDF base');
+  J('resume', 'set', '--file', base);
+  const field = { label: 'Resume/CV', tag: 'upload' };
+  const mk = (n) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'apply_ready', company: 'Acme', sheet: { hash: 'h', passed: true, eeoMissing: false, unanswered: [], forbidden: [], fields: [field] } });
+  const a = mk(1);
+  const b = mk(2);
+  store.updateState((s) => { s.jobs[a.key] = a; s.jobs[b.key] = b; });
+  const tailored = path.join(tmp('cv-'), 'Tailored for Acme.pdf');
+  fs.writeFileSync(tailored, '%PDF tailored');
+  const set = J('resume', 'job', a.key, '--file', tailored);
+  assert.equal(set.code, 0, set.stdout);
+  assert.equal(fs.readFileSync(set.json.resumeFile, 'utf8'), '%PDF tailored');
+  assert.equal(fs.statSync(set.json.resumeFile).mode & 0o777, 0o600);
+  const sa = J('uploads', 'stage', a.key);
+  assert.equal(sa.json.name, 'Tailored for Acme.pdf');
+  assert.equal(fs.readFileSync(sa.json.staged, 'utf8'), '%PDF tailored');
+  J('uploads', 'unstage', a.key);
+  const sb = J('uploads', 'stage', b.key);
+  assert.equal(sb.json.name, 'Base Resume.pdf', 'the other job keeps the profile resume');
+  J('uploads', 'unstage', b.key);
+  assert.equal(uploads.resumeSourceFor(store.loadState().jobs[a.key], { resumePath: base }), set.json.resumeFile);
+  assert.equal(uploads.resumeSourceFor({}, { resumePath: base }), base);
+  assert.equal(fs.existsSync(path.join(proj, '.job-search-upload')), false, 'nothing is left in the working folder');
+  delete process.env.CLAUDE_PROJECT_DIR;
+});
+
+test('a job resume must be a document of the job, never a key, an env file or a password file', () => {
+  reset();
+  const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/9', status: 'apply_ready' });
+  store.updateState((s) => { s.jobs[j.key] = j; });
+  const dir = tmp('cv-');
+  for (const name of ['.env', 'id_rsa', 'server.pem', 'passwords.txt', 'notes.md', 'api-token.pdf']) {
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, 'x');
+    assert.equal(J('resume', 'job', j.key, '--file', f).code, 2, name);
+  }
+  assert.equal(J('resume', 'job', j.key, '--file', path.join(dir, 'missing.pdf')).code, 2);
+  assert.equal(J('resume', 'job', 'no-such-job', '--file', path.join(dir, 'x')).code, 2);
+  assert.equal(J('resume', 'job', j.key).code, 2);
+  assert.equal(store.loadState().jobs[j.key].resumeFile, undefined);
+});

@@ -17,14 +17,14 @@ export const STALE_MS = 2 * 60 * 60 * 1000;
 export const BATCH_DENIED = [
   ['rules', 'add'], ['rules', 'remove'],
   ['consent', 'record'], ['writing', 'approve'], ['answer', 'add'], ['fact', 'set'],
-  ['profile', 'set'], ['frequency', 'set'], ['start', 'record'], ['watch', 'remove'],
+  ['profile', 'set'], ['frequency', 'set'], ['resume', 'job'], ['import', 'undo'], ['start', 'record'], ['watch', 'remove'],
   ['dryrun', 'confirm'], ['batch', 'open'],
   ['intros', 'save'], ['contacts', 'count'], ['leads', 'save'], ['leads', 'mark'], ['email', 'approve'], ['email', 'mode'],
 ];
 // Also refused while an unattended batch is open: nobody is there to say yes, so nothing may record one or loosen a stop.
 export const UNATTENDED_DENIED = [
   ['approve', null], ['ask', 'approval'], ['facts', null], ['referral', null], ['fillonly', null], ['unpark', null], ['chrome', 'set'],
-  ['sheet', 'build'], ['eeo', 'set'], ['eeo', 'add'], ['eeo', 'skip'], ['eeo', 'answer'], ['agree', null], ['resume', 'set'],
+  ['import', null], ['resume', 'job'], ['sheet', 'build'], ['eeo', 'set'], ['eeo', 'add'], ['eeo', 'skip'], ['eeo', 'answer'], ['agree', null], ['resume', 'set'],
 ];
 export const isBatchDenied = (cmd, sub, mode = null) => BATCH_DENIED.some(([c, s]) => c === cmd && (s === null || s === sub)) || (mode === 'unattended' && UNATTENDED_DENIED.some(([c, s]) => c === cmd && (s === null || s === sub)));
 
