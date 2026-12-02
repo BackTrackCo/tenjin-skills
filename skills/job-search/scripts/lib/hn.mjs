@@ -2,7 +2,7 @@ import { postSeen } from './ingest.mjs';
 import { guardedFetch } from './net.mjs';
 import { HN_API_HOST } from './platforms.mjs';
 import { updateState } from './store.mjs';
-import { intervalMsOf, frequencyOf } from './schedule.mjs';
+import { sourceDue, frequencyOf } from './schedule.mjs';
 
 // Hacker News through its official APIs only, never news.ycombinator.com (the YC Terms of Use ban automated access to the site):
 //  - the hiring thread's top-level comments that match the caller's words, through the HN Search API by Algolia, new comments only;
@@ -162,4 +162,4 @@ export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now
   return { thread: t.thread, words, fetched, kept, remaining: r.remaining, done: r.remaining === 0 };
 }
 
-export const hnDue = (state, profile, now) => Boolean(profile.search && profile.search.role && profile.hn !== false && (!state.hn || !state.hn.lastAt || (state.hn.remaining || 0) > 0 || now - Date.parse(state.hn.lastAt) >= intervalMsOf(frequencyOf(profile)) - 4 * 3600000));
+export const hnDue = (state, profile, now) => Boolean(profile.search && profile.search.role && profile.hn !== false && (!state.hn || !state.hn.lastAt || (state.hn.remaining || 0) > 0 || sourceDue(Date.parse(state.hn.lastAt), now, frequencyOf(profile))));

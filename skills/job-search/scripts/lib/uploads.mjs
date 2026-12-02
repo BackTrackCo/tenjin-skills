@@ -54,10 +54,12 @@ export function saveToUploads(name, data) {
 export const STAGE_DIR = '.job-search-upload';
 export const workingFolder = (env = process.env) => env.CLAUDE_PROJECT_DIR || process.cwd();
 export const stageDirOf = (folder = workingFolder()) => path.join(folder, STAGE_DIR);
-export const stagedPathFor = (src, folder = workingFolder()) => path.join(stageDirOf(folder), path.basename(src));
+// Each job stages in its own subfolder, with the same file name (the employer sees it), so parallel jobs never share a staged path.
+export const jobStageDirOf = (jobKey, folder = workingFolder()) => path.join(stageDirOf(folder), crypto.createHash('sha256').update(String(jobKey)).digest('hex').slice(0, 12));
+export const stagedPathFor = (src, folder = workingFolder(), jobKey = null) => path.join(jobKey === null || jobKey === undefined ? stageDirOf(folder) : jobStageDirOf(jobKey, folder), path.basename(src));
 const lstatOrNull = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
 
-export function stageUpload(src, { folder = workingFolder() } = {}) {
+export function stageUpload(src, { folder = workingFolder(), jobKey = null } = {}) {
   const dir = stageDirOf(folder);
   const st = lstatOrNull(dir);
   // A link or a file under that name is never followed or replaced.
@@ -68,7 +70,8 @@ export function stageUpload(src, { folder = workingFolder() } = {}) {
     // Keep staged resumes untracked inside a git working tree: "*" ignores both the copy and .gitignore itself.
     const ignore = path.join(dir, '.gitignore');
     if (!lstatOrNull(ignore)) fs.writeFileSync(ignore, '*\n', { mode: 0o600 });
-    const dest = stagedPathFor(src, folder);
+    if (jobKey !== null && jobKey !== undefined) fs.mkdirSync(jobStageDirOf(jobKey, folder), { recursive: true, mode: 0o700 });
+    const dest = stagedPathFor(src, folder, jobKey);
     fs.copyFileSync(src, dest);
     fs.chmodSync(dest, 0o600);
     return { ok: true, path: dest, name: path.basename(src) };
@@ -76,6 +79,15 @@ export function stageUpload(src, { folder = workingFolder() } = {}) {
     try { if (!st) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
     return { ok: false, why: `the working folder cannot be written (${e.code || e.message})` };
   }
+}
+
+// Removes one job's staged subfolder (its own hash name inside the staging folder) and nothing else.
+export function removeJobStage(jobKey, { folder = workingFolder() } = {}) {
+  const dir = jobStageDirOf(jobKey, folder);
+  const st = lstatOrNull(dir);
+  if (!st || !st.isDirectory()) return { removed: false };
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { removed: true };
 }
 
 // Removes the staging folder, by that exact name, when it is a real folder. A link or a file by that name is left alone.

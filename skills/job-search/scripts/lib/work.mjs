@@ -7,6 +7,7 @@ import { applyPathOf, consentStatus, periodLimit, unattendedNeedsYes } from './a
 import { openUrlOf } from './open.mjs';
 import { dollars, hintLines, outdatedLine } from './prices.mjs';
 import { employerName } from './employer.mjs';
+import { appliedBefore } from './import.mjs';
 import { noteOf } from './prefs.mjs';
 import { resolveWatchList } from './sweep.mjs';
 import { sha } from './dedupe.mjs';
@@ -303,11 +304,16 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   const fresh = (state.posts || []).filter((p) => p.status === 'new');
   for (let i = 0; i < fresh.length; i += POST_BATCH) {
     const batch = fresh.slice(i, i + POST_BATCH);
-    items.push({ key: `posts:${batch[0].url}`, reason: 'post_review', title: `${batch.length} hiring posts`, company: '', posts: batch.map(postFacts), gate: GATES.post_review });
+    // The freelance question comes at the first post that is freelance or contract work, not at setup (until the person has answered it).
+    const item = { key: `posts:${batch[0].url}`, reason: 'post_review', title: `${batch.length} hiring posts`, company: '', posts: batch.map(postFacts), gate: GATES.post_review };
+    if (profile.freelance === undefined && i === 0) item.askFreelance = { when: 'a post in this batch is freelance or contract work: ask once with J ask freelance, then J freelance set off|also|only', question: 'J ask freelance' };
+    items.push(item);
   }
   const add = (j, reason) => items.push({ key: j.key, reason, title: j.title, company: j.company, gate: GATES[reason] });
   for (const j of Object.values(state.jobs)) {
     if (graph().terminal.includes(j.status)) continue;
+    // A job the person applied to before (by link, or by company and title from an import) is treated as applied on every path.
+    if (appliedBefore(state, j)) continue;
     if (stillLeft(state, j, overlay, profile)) {
       inventory.push({ key: j.key, title: j.title, company: j.company, left: j.left.reason });
       continue;

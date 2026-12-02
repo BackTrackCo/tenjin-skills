@@ -32,7 +32,7 @@ import { firstApplicationHosts, renderReport } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
 import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
-import { copyJobResume, copyToUploads, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
+import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
 import { AMOUNTS, budgetRaise, dayOf, markLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, recordAnswer, runwayAsk, runwayOf, setupDue } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
@@ -138,6 +138,7 @@ function releaseStage(key) {
     for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS) delete s.staged[k];
     return Object.keys(s.staged || {}).length;
   });
+  if (key) removeJobStage(key);
   return left ? { unstaged: true, kept: 'another job is still uploading' } : { unstaged: true, ...removeStage() };
 }
 
@@ -973,7 +974,7 @@ const commands = {
       const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
       const source = resumeSourceFor(job, profile);
       if (!needsFile || !source) return out({ staged: null, note: 'this form takes no file' });
-      const r = stageUpload(source);
+      const r = stageUpload(source, { jobKey: key });
       if (!r.ok) {
         const line = `${job.company}: the resume was not attached (${r.why}); the form is filled without the file, so attach it in the form`;
         updateState((s) => { (s.uploadLines ||= []); if (!s.uploadLines.includes(line)) s.uploadLines.push(line); });
@@ -1223,7 +1224,7 @@ const commands = {
         : ['missing', 'outdated', 'unfunded'].includes(tenjin)
           ? 'before any free search, make the money choice once (J ask money, then J money answer add5|add10|free), then run the search and the report, and tell the person whether the loop is running'
           : 'run J tenjin, then run the routed search if ready (or ask to set up/fund Tenjin before free search) and the report, and tell the person whether the loop is running';
-      return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then ask four quick choices and one question about referrals, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart, start: st.start || null });
+      return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart, start: st.start || null });
     }
     if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-round n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--words text]' }, 2);
     if (flags.where !== undefined && !['employer', 'site', 'ask'].includes(flags.where)) return out({ error: 'where must be employer, site or ask' }, 2);
@@ -1258,20 +1259,18 @@ const commands = {
     const nextProfile = { ...profile, applyMode: mode, frequency, frequencySource: 'person', apply: { where, source: 'person' }, ...(flags.freelance !== undefined ? { freelance: flags.freelance } : {}) };
     writeJsonAtomic(profileFile(), nextProfile);
     const now = new Date().toISOString();
-    // The referral question is a plain message, never part of the question call: asked once at the start in every mode, and again only
-    // for an auto mode while the list is still unanswered.
-    const askReferral = !referralListAnswered(nextProfile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
-    const askFreelance = nextProfile.freelance === undefined;
+    // The referral question is a plain message that comes at the first attended approval (J ask approval), and in an auto mode as the
+    // referral_list item before the first unattended submit. The freelance question comes at the first freelance post (the post_review
+    // item carries it). Neither is asked at setup.
     updateState((s) => {
-      s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
+      s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);
-    const freelanceStep = askFreelance ? 'ask whether they also want freelance and contract work searched (J ask freelance -> J freelance set off|also|only), ' : '';
     const next = ['attended', 'fill_only', 'open_only'].includes(mode)
-      ? `Do not stop after recording start choices: ${freelanceStep}send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`
-      : `Do not stop after recording start choices: ${freelanceStep}show the unattended rules back for consent, send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`;
-    return out({ recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, ...(askFreelance ? { askFreelance: qs.freelanceQuestion() } : {}), ...(askReferral ? { referral: qs.referralQuestion().plain } : {}), reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
+      ? `Do not stop after recording start choices: run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`
+      : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`;
+    return out({ recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
   },
   // The payload for Claude Code's question tool, so the questions are asked as choices, never as a list in prose.
   async ask([kind], flags) {
@@ -1280,7 +1279,17 @@ const commands = {
       const job = loadState().jobs[flags.key];
       if (!job || !job.sheet) return out({ error: 'ask approval --key <job>: prepare its sheet first' }, 2);
       updateState((st) => { markShown(st, [`yes:${flags.key}`]); st.jobs[flags.key].approvalShown = { hash: job.sheet.hash, at: new Date().toISOString() }; }); // the application is shown with this call: no push repeats it
-      { const ap = qs.approvalQuestions(job, applyPathOf(job, readProfile()), { chromeOff: loadState().chrome === 'off', referral: mayBeRecordOf(readProfile(), job.company) }); const bad = ap.questions.length ? qs.validateAsk(ap) : []; return bad.length ? out({ error: bad.join('; ') }, 2) : out(ap); }
+      {
+        const prof = readProfile();
+        const ap = qs.approvalQuestions(job, applyPathOf(job, prof), { chromeOff: loadState().chrome === 'off', referral: mayBeRecordOf(prof, job.company) });
+        const bad = ap.questions.length ? qs.validateAsk(ap) : [];
+        if (bad.length) return out({ error: bad.join('; ') }, 2);
+        // The referral question comes with the first attended approval, as a plain message before the approval question, once.
+        const stNow = loadState();
+        const referral = !referralListAnswered(prof) && !(stNow.start && stNow.start.referralAskedAt) ? qs.referralQuestion().plain : null;
+        if (referral) updateState((s) => { s.start = { ...(s.start || {}), referralAskedAt: new Date().toISOString() }; });
+        return out(referral ? { ...ap, referral } : ap);
+      }
     }
     if (kind === 'facts') {
       // Every missing fact of every job prepared in this moment, merged by code: one question per fact, naming its jobs. The model asks

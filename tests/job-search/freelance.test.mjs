@@ -41,8 +41,13 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
 
   const rec = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
   assert.equal(rec.code, 0);
-  assert.ok(rec.json.askFreelance, 'prompts freelance track when not yet chosen');
-  assert.match(rec.json.next, /J ask freelance/);
+  assert.equal(rec.json.askFreelance, undefined, 'not asked at setup');
+  // it comes at the first post: the post_review item carries it until the person answers
+  store.updateState((s) => { s.posts = [{ url: 'https://news.ycombinator.com/item?id=1', status: 'new', source: 'hn', text: 'Hiring a contract backend engineer' }]; });
+  const w = J('work', '--unattended').json;
+  const postItem = w.items.find((i) => i.reason === 'post_review');
+  assert.ok(postItem && postItem.askFreelance, 'the first post item carries the freelance question');
+  assert.match(postItem.askFreelance.when, /J ask freelance/);
 
   assert.equal(J('freelance', 'set', 'bogus').code, 2);
   assert.equal(J('profile', 'set', JSON.stringify({ freelance: 'bogus' })).code, 2);
@@ -55,6 +60,7 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
   // Once set (or passed via --freelance), start record does not ask again
   const rec2 = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
   assert.equal(rec2.json.askFreelance, undefined);
+  assert.equal(J('work', '--unattended').json.items.find((i) => i.reason === 'post_review').askFreelance, undefined, 'answered: not carried again');
   assert.equal(rec2.json.recorded.freelance, 'also');
 
   const recOnly = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer', '--freelance', 'only');
