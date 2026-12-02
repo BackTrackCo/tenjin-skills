@@ -228,8 +228,23 @@
   },
   "followUpDays": 14,
   "staleListingDays": 60,
+  "search": {
+    "recommended": {"first": 50, "perDay": 10},
+    "harness": {"subagentsAtOnce": 20, "note": "a limit of the harness for all subagents of the session together, not a target"}
+  },
+  "rows": {
+    "firstSinceDays": 30,
+    "noPlaceWords": ["remote", "anywhere", "worldwide", "global", "distributed", "flexible", "position", "role", "job", "work", "working", "based", "friendly", "first", "only", "fully", "eligible", "hybrid", "home", "from", "wfh", "100", "or"],
+    "countryAliases": {"us": ["usa"], "ca": ["can"], "gb": ["uk"], "uk": ["gb"]},
+    "boardHosts": ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co"],
+    "tools": {
+      "exa-search": {"kind": "web_search", "fixed": {"type": "lite", "numResults": 10}, "maxHosts": 20, "maxQuery": 400},
+      "openwebninja-jsearch": {"kind": "job_postings", "fixed": {"num_pages": 3}, "maxQuery": 300},
+      "anyapi-x-search": {"kind": "job_posts_x", "fixed": {"queryType": "Latest"}, "maxQuery": 500},
+      "anyapi-linkedin-search-posts": {"kind": "job_posts_linkedin", "fixed": {}, "maxQuery": 300, "emptyOn404": true}
+    }
+  },
   "needTemplates": {
-    "job_postings": "job postings for {role} roles in {place}, posted in the last {days} days",
     "careers_page": "find the careers page of {company} from its website {url} and the job board it uses",
     "linkedin_profile": "read the public LinkedIn profile at {url}: return the profile as JSON",
     "people_search": "people search: {role} at {company} ({url}){where}",
@@ -240,7 +255,7 @@
     "event_posts_people": "public LinkedIn posts of one key person at {company}, by their profile link"
   },
   "prices": {
-    "checkedAt": "2026-11-25",
+    "checkedAt": "2026-12-01",
     "routingFeeShare": 0.15,
     "note": "estimate = the recorded provider price, plus the 15% routing fee for a routed query only, rounded up to a tenth of a cent; a call by catalog tool id carries no routing fee (confirmed from the router's own call records, 2026-11-25)",
     "needs": {
@@ -250,9 +265,19 @@
         "estimateCents": 0.4
       },
       "job_postings": {
-        "via": "routed_query",
+        "via": "tool_id",
         "providerUsd": 0.003,
-        "estimateCents": 0.4
+        "estimateCents": 0.3
+      },
+      "job_posts_x": {
+        "via": "tool_id",
+        "providerUsd": 0.00148,
+        "estimateCents": 0.2
+      },
+      "job_posts_linkedin": {
+        "via": "tool_id",
+        "providerUsd": 0.0022,
+        "estimateCents": 0.3
       },
       "careers_page": {
         "via": "routed_query",

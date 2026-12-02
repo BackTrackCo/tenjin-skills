@@ -96,7 +96,7 @@ export function persist(payload) {
     state.sources = { ...state.sources, ...payload.sources };
     state.lastSweep = { at: payload.at, kept: (payload.jobs || []).length, dropCounts: payload.dropCounts || {}, dropped: (payload.dropped || []).slice(0, 200) };
     state.watched = { checked: Object.keys(payload.sources || {}).length, ok: Object.values(payload.sources || {}).filter((x) => x.ok).length, at: payload.at };
-    state.held = [...state.held.filter((h) => !(h.reason === 'source_empty' && !String(h.detail).startsWith('routed:'))), ...(payload.held || [])];
+    state.held = [...state.held.filter((h) => !(h.reason === 'source_empty' && !h.search && !String(h.detail).startsWith('routed:'))), ...(payload.held || [])];
     state.sweep.lastAt = payload.at;
     for (const [q, n] of Object.entries(payload.queries || {})) {
       const y = (state.queryYield[q] ||= { dry: 0 });

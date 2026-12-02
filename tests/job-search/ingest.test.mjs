@@ -128,19 +128,20 @@ test('an X post found by a web search is stored for review, once, and becomes a 
   assert.ok(wl.items.some((i) => i.reason === 'post_review'));
 });
 
-test('search_due: due with no search yet, not due after one, due again after a day; without Tenjin the item is not routed', () => {
+test('search_due: with Tenjin it is the plan of the round, due at the first run; without Tenjin it is the free search, once for each period', () => {
   reset();
   const s = store.loadState();
   const items = (st, now) => work.buildWorkList(st, empty, now, profile).items.filter((i) => i.reason === 'search_due');
+  const [plan] = items(s, NOW);
+  assert.equal(plan.title, 'Plan the search round');
+  assert.match(plan.gate, /model: "haiku"/);
+  s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
   const [due] = items(s, NOW);
-  assert.deepEqual(due.query, { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-09', variant: null, round: 0 });
+  assert.deepEqual(due.query, { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-09' });
+  assert.equal(due.routed, false, 'the free web searches run without Tenjin');
   s.routed.lastSearchAt = new Date(NOW - 3600000).toISOString();
   assert.equal(items(s, NOW).length, 0);
   assert.equal(items(s, NOW + 27 * 3600000).length, 1);
-  s.routed.lastSearchAt = null;
-  s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
-  assert.equal(items(s, NOW).length, 1, 'the free web searches run without Tenjin');
-  assert.equal(items(s, NOW)[0].routed, false);
   assert.equal(work.buildWorkList(s, empty, NOW, {}).items.length, 0, 'no search settings, no item');
 });
 
@@ -214,7 +215,7 @@ test('an ingest file written as the references describe passes as it is: the exa
   const fs = await import('node:fs');
   const path = await import('node:path');
   const ref = fs.readFileSync(path.join(path.resolve(import.meta.dirname, '..', '..'), 'skills', 'job-search', 'references', 'search.md'), 'utf8');
-  const shape = JSON.parse(/```json\n(\{"need":"hn_hiring_posts"[\s\S]*?)\n```/.exec(ref)[1].replace('<every post link in the batch>', 'hn:100').replace('"url":".."', '"url":"hn:100"').replace('"job|lead|not_hiring|no_fit"', '"not_hiring"'));
+  const shape = JSON.parse([...ref.matchAll(/```json\n(\{"need":"hn_hiring_posts"[\s\S]*?)\n```/g)].find((m) => m[1].includes('"query"'))[1].replace('<every post link in the batch>', 'hn:100').replace('"url":".."', '"url":"hn:100"').replace('"job|lead|not_hiring|no_fit"', '"not_hiring"'));
   assert.equal(shape.status, 'fulfilled', 'the reference names the one word');
   shape.query = { role: 'software engineer', place: 'Berlin', remote: false, since: null };
   assert.equal(ing.validateIngest(shape), null, 'the file as written passes, with no edit');

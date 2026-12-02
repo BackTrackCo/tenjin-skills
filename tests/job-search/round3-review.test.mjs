@@ -216,7 +216,7 @@ test('R3 #3: J tenjin omits J events route, and J events route refuses without s
     assert.equal(tj.code, 0, tj.stdout);
     assert.equal(tj.json.status, 'ready');
     assert.doesNotMatch(tj.json.next, /events route/);
-    assert.match(tj.json.next, /J route, J contacts route/);
+    assert.match(tj.json.next, /J search facts.*J contacts route/);
 
     // Events off/unset: exit 4, zero MCP calls.
     const off = J('events', 'route');
@@ -280,9 +280,10 @@ test('R3 #4: stageUpload writes .gitignore inside .job-search-upload so git stat
   }
 });
 
+const lookupJob = (n) => mkJob({ key: `https://www.example-jobs.test/view/${n}`, status: 'reviewed', employerPosting: null, openConfirmed: false, unresolved: 'no_board', company: `Co${n}`, employerWebsite: `co${n}.test`, fit: 80 });
 // ---- Finding 5: round lock heartbeat keeps long rounds locked ----------------------------------------------------
 test('R3 #5: routedRounds refreshes roundLock.at while running so long rounds never lose the lock', async () => {
-  reset([], { search: { role: 'software engineer', place: 'New York City' } });
+  reset([lookupJob(1), lookupJob(2)], { search: { role: 'software engineer', place: 'New York City' } });
   let virtualNow = NOW;
   const lockSnapshots = [];
   const client = {
@@ -311,24 +312,24 @@ test('R3 #5: routedRounds refreshes roundLock.at while running so long rounds ne
 });
 
 // ---- Finding 6: busy router.lock does not drop search round silently ---------------------------------------------
-test('R3 #6: busy router.lock records held router_busy without stamping lastSearchAt or finishing search session', async () => {
-  reset([], { search: { role: 'software engineer', place: 'New York City', variants: ['backend engineer'] } });
-  store.updateState((s) => { s.search.session = { round: 0, roundAdded: 0, finished: false }; });
+test('R3 #6: busy router.lock records held router_busy without stamping lastSearchAt or marking a lookup tried', async () => {
+  reset([lookupJob(1)], { search: { role: 'software engineer', place: 'New York City' } });
   const lockFile = path.join(process.env.TENJIN_SKILLS_DIR, 'router.lock');
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, token: 'busy-holder', at: Date.now() }));
   try {
     const log = await routed.routedRounds({
-      profile: { search: { role: 'software engineer', place: 'New York City', variants: ['backend engineer'] } },
+      profile: { search: { role: 'software engineer', place: 'New York City' } },
       fetch: fakeFetch({}),
       client: new router.RouterClient({ bin: null }),
       now: NOW,
       lock: { lockFile, timeoutMs: 30, pollMs: 10 },
     });
-    assert.ok(log.length > 0 && log.every((e) => e.status === 'router_busy'), JSON.stringify(log));
+    const paid = log.filter((e) => e.need);
+    assert.ok(paid.length > 0 && paid.every((e) => e.status === 'router_busy'), JSON.stringify(log));
     const st = store.loadState();
     assert.equal(st.routed.lastSearchAt, null, 'lastSearchAt must not be stamped when blocked by router.lock');
-    assert.equal(st.search.session.finished, false, 'search session must not be marked finished');
+    assert.equal((st.jobs['https://www.example-jobs.test/view/1'].routedTried || {}).careers_page, undefined, 'a lookup that did not run is not marked tried: it retries on the next tick');
     assert.ok(st.held.some((h) => /router_busy/.test(h.detail)), 'held records router_busy');
   } finally {
     fs.rmSync(lockFile, { force: true });
@@ -623,7 +624,7 @@ test('R3 #15: routeContacts serializes with runRound via router.lock and handles
   c2.start = async () => { events.push('contacts_start'); await s2(); };
   c2.close = async () => { await e2(); events.push('contacts_close'); };
 
-  const need = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { role: 'software engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null, variant: null, round: 0 } };
+  const need = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { query: 'software engineer jobs in new york city', remote: false, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null, variant: null, round: 0 } };
   await Promise.all([
     router.runRound([need], { client: c1 }),
     (async () => { await new Promise((r) => setTimeout(r, 15)); return routed.routeContacts({ keys: [j1.key], profile: {}, fetch: fakeFetch({}), client: c2, now: NOW }); })(),
@@ -677,8 +678,8 @@ test('cross-win: paid 404 short-circuits same-round and later-round search calls
   // 1. Same-round paid 404 short-circuit in runRound
   const f = fakeTenjinMcp({ answers: [{ ...FX.jobs.step1.json, __text: FX.jobs.step1.text }, { status: 'failed', reason: 'upstream answered http 404' }] });
   const c = mcpClient(f);
-  const n1 = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { role: 'software engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null, variant: null, round: 0 } };
-  const n2 = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { role: 'backend engineer', place: 'New York City', remote: false, since: null, days: 3 }, query: { role: 'backend engineer', place: 'New York City', remote: false, since: null, variant: 'backend engineer', round: 0 } };
+  const n1 = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { query: 'software engineer jobs in new york city', remote: false, days: 3 }, query: { role: 'software engineer', place: 'New York City', remote: false, since: null, variant: null, round: 0 } };
+  const n2 = { kind: 'job_postings', text: FX.jobs.step1.query, fields: { query: 'backend engineer jobs in new york city', remote: false, days: 3 }, query: { role: 'backend engineer', place: 'New York City', remote: false, since: null, variant: 'backend engineer', round: 0 } };
   const out = await router.runRound([n1, n2], { client: c });
   assert.equal(out.length, 2);
   assert.equal(out[0].ok, false);

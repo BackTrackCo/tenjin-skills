@@ -27,14 +27,8 @@ export async function latestHiringThread(fetchImpl) {
   return hit && /who is hiring/i.test(hit.title || '') ? { id: String(hit.objectID), title: hit.title, createdAt: hit.created_at_i } : null;
 }
 
-// The newest "Ask HN: Freelancer? Seeking freelancer?" story of the whoishiring account (optional freelance track).
-export async function latestFreelancerThread(fetchImpl) {
-  const r = await getJson(`${ALGOLIA}/search_by_date?tags=story,author_whoishiring&query=%22seeking%20freelancer%22&hitsPerPage=1`, fetchImpl);
-  const hit = (r.hits || [])[0];
-  return hit && /seeking freelancer/i.test(hit.title || '') ? { id: String(hit.objectID), title: hit.title, createdAt: hit.created_at_i } : null;
-}
-
-// Skip freelancer self-promotion ("SEEKING WORK") unless the comment also seeks a freelancer.
+// Skip a "SEEKING WORK" comment (a person who offers their own services) unless it also seeks a freelancer. The Freelancer thread of the
+// whoishiring account ended in October 2025, so this only filters the comments of the hiring thread.
 export const isFreelancerClientPost = (body) => !(/\bseeking work\b/i.test(body) && !/\bseeking freelancer\b/i.test(body));
 
 // The words the thread is searched by: the caller's (the model writes them from the person's note and role), else the person's own
@@ -64,9 +58,9 @@ const wordsKey = (words) => [...words].map((w) => w.toLowerCase()).sort().join('
 // Thread comments by word: one Algolia search for each word in the month's thread, newer than the last read, top-level comments only,
 // deduped. Only a comment that matches a word is kept, so the thread is never read whole and review reads only matches. Nothing is
 // fetched per comment. Whether the role and the place fit is still the check's call.
-async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind, keep = () => true }) {
+async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind, keep = () => true, foundBy = 'hn' }) {
   const thread = await threadOf(fetch);
-  if (!thread || !words.length) return { thread: thread ? thread.id : null, kept: [], lastRead };
+  if (!thread || !words.length) return { thread: thread ? thread.id : null, title: thread ? thread.title : null, createdAt: thread ? thread.createdAt : null, kept: [], lastRead };
   const since = threadSeen === thread.id ? lastRead : 0; // a new thread starts from the beginning
   const filter = since > 0 ? `&numericFilters=${encodeURIComponent(`created_at_i>${since}`)}` : '';
   const byId = new Map();
@@ -80,17 +74,14 @@ async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
     if (!body || !keep(body)) continue;
-    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind });
+    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind, foundBy });
   }
-  return { thread: thread.id, kept, lastRead: Math.max(newest, since) };
+  return { thread: thread.id, title: thread.title, createdAt: thread.createdAt, kept, lastRead: Math.max(newest, since) };
 }
-export const readThread = ({ fetch, words = [], lastRead = 0, threadSeen = null }) => readThreadBy({ fetch, words, lastRead, threadSeen, threadOf: latestHiringThread, kind: 'comment' });
-
-// Freelancer thread comments by word, skipping self-promotion ("SEEKING WORK") comments.
-export const readFreelancerThread = ({ fetch, words = [], lastRead = 0, threadSeen = null }) => readThreadBy({ fetch, words, lastRead, threadSeen, threadOf: latestFreelancerThread, kind: 'freelancer', keep: isFreelancerClientPost });
+export const readThread = ({ fetch, words = [], lastRead = 0, threadSeen = null, foundBy = 'hn' }) => readThreadBy({ foundBy, fetch, words, lastRead, threadSeen, threadOf: latestHiringThread, kind: 'comment', keep: isFreelancerClientPost });
 
 // Job stories: new ids only, one request at a time, saved every 20 items and at the time budget.
-export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 1000, budgetMs = DEFAULT_BUDGET_MS, clock = Date.now, save = null }) {
+export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 1000, budgetMs = DEFAULT_BUDGET_MS, clock = Date.now, save = null, foundBy = 'hn' }) {
   const started = clock();
   const seenSet = new Set(seen);
   const ids = (await getJson(`${FIREBASE}/jobstories.json`, fetch)).filter((id) => !seenSet.has(id));
@@ -114,7 +105,7 @@ export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) =
     if (it && !it.deleted && !it.dead) {
       const body = text(`${it.title || ''} ${it.text || ''}`);
       if (body) {
-        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), status: 'new', source: 'hn', kind: 'job' };
+        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind: 'job', foundBy };
         kept.push(post);
         pendingKept.push(post);
       }
@@ -138,8 +129,6 @@ export function persistHn(chunk, now = Date.now()) {
       thread: chunk.thread !== undefined ? chunk.thread : prev.thread || null,
       lastRead: chunk.lastRead !== undefined ? chunk.lastRead : prev.lastRead || 0, // seconds, the thread's cursor
       ...(chunk.words !== undefined || prev.words !== undefined ? { words: chunk.words !== undefined ? chunk.words : prev.words, wordsFrom: chunk.words !== undefined ? chunk.wordsFrom : prev.wordsFrom, roleKey: chunk.words !== undefined ? chunk.roleKey : prev.roleKey } : {}), // the words the cursor was read with
-      ...(chunk.freelancerThread !== undefined || prev.freelancerThread !== undefined ? { freelancerThread: chunk.freelancerThread !== undefined ? chunk.freelancerThread : prev.freelancerThread || null } : {}),
-      ...(chunk.freelancerLastRead !== undefined || prev.freelancerLastRead !== undefined ? { freelancerLastRead: chunk.freelancerLastRead !== undefined ? chunk.freelancerLastRead : prev.freelancerLastRead || 0 } : {}),
       remaining,
       lastAt: chunk.complete ? new Date(now).toISOString() : prev.lastAt || null,
     };
@@ -147,34 +136,30 @@ export function persistHn(chunk, now = Date.now()) {
   });
 }
 
-// One run: the thread by word through Algolia (a few requests), optional freelancer thread, then job stories (time-boxed). The words
+// One run: the thread by word through Algolia (a few requests), then job stories (time-boxed). The words
 // come from the caller; with none, from the person's role. When the words change, the thread is read again from its start, so a new
 // word finds the older comments too (a comment already stored is never stored twice).
-export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now = Date.now(), gapMs, words: given }) {
+export async function runHn({ fetch, profile, state, budgetMs, sleep, clock, now = Date.now(), gapMs, words: given, foundBy = 'hn' }) {
   const prev = state.hn || {};
   const fl = profile.freelance || 'off';
   const { words, from } = wordsOf(state, profile, given);
-  const same = prev.words !== undefined && wordsKey(prev.words) === wordsKey(words);
-  const t = await readThread({ fetch, words, lastRead: same ? prev.lastRead || 0 : 0, threadSeen: prev.thread || null });
+  // The words of a slice search (a caller with its own search id) read the thread from its start and change nothing that the watcher's
+  // later reads use: not their words, not their cursor.
+  const slice = foundBy !== 'hn';
+  const same = !slice && prev.words !== undefined && wordsKey(prev.words) === wordsKey(words);
+  const t = await readThread({ foundBy, fetch, words, lastRead: same ? prev.lastRead || 0 : 0, threadSeen: prev.thread || null });
   // Every matching hiring comment goes to review, in the freelance-only mode too: whether a post is contract work is the review's call.
   const threadKept = t.kept;
   let fetched = 0;
   let kept = threadKept.length;
-  let freelancerThread = prev.freelancerThread || null;
-  persistHn({ thread: t.thread, lastRead: t.lastRead, words, wordsFrom: from, roleKey: roleKeyOf(profile), kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
-  if (fl === 'also' || fl === 'only') {
-    const ft = await readFreelancerThread({ fetch, words, lastRead: same ? prev.freelancerLastRead || 0 : 0, threadSeen: prev.freelancerThread || null });
-    freelancerThread = ft.thread;
-    kept += ft.kept.length;
-    persistHn({ freelancerThread: ft.thread, freelancerLastRead: ft.lastRead, kept: ft.kept, newIds: [], remaining: prev.remaining || 0 }, now);
-  }
+  persistHn(slice ? { thread: t.thread, kept: threadKept, newIds: [], remaining: prev.remaining || 0 } : { thread: t.thread, lastRead: t.lastRead, words, wordsFrom: from, roleKey: roleKeyOf(profile), kept: threadKept, newIds: [], remaining: prev.remaining || 0 }, now);
   if (fl === 'only') {
     persistHn({ newIds: [], kept: [], remaining: 0, complete: true }, now);
-    return { thread: t.thread, words, freelancerThread, fetched, kept, remaining: 0, done: true };
+    return { thread: t.thread, words, fetched, kept, remaining: 0, done: true };
   }
-  const r = await readJobStories({ fetch, seen: prev.seen || [], profile, budgetMs, sleep, clock, gapMs, save: (chunk) => { const x = persistHn(chunk, now); fetched += x.fetched; kept += x.kept; } });
+  const r = await readJobStories({ foundBy, fetch, seen: prev.seen || [], profile, budgetMs, sleep, clock, gapMs, save: (chunk) => { const x = persistHn(chunk, now); fetched += x.fetched; kept += x.kept; } });
   persistHn({ newIds: [], kept: [], remaining: r.remaining, complete: r.remaining === 0 }, now);
-  return { thread: t.thread, words, ...(fl === 'also' ? { freelancerThread } : {}), fetched, kept, remaining: r.remaining, done: r.remaining === 0 };
+  return { thread: t.thread, words, fetched, kept, remaining: r.remaining, done: r.remaining === 0 };
 }
 
 export const hnDue = (state, profile, now) => Boolean(profile.search && profile.search.role && profile.hn !== false && (!state.hn || !state.hn.lastAt || (state.hn.remaining || 0) > 0 || now - Date.parse(state.hn.lastAt) >= INTERVAL_MS[frequencyOf(profile)] - 4 * 3600000));

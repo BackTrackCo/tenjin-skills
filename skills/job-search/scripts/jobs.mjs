@@ -2,6 +2,7 @@
 // Job Search runtime. Every command prints JSON. Exit 0 ok (an empty work-list too: the JSON says empty), 2 error, 4 refused.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib/paths.mjs';
@@ -9,7 +10,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, advanceSearch, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
+import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -37,12 +38,15 @@ import { FREQUENCIES, frequencyOf, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
 import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
-import { addBoards, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
+import { addAndStore, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
 import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
+import { runPaid, validatePaidFile } from './lib/paid.mjs';
+import { personalOf } from './lib/personal.mjs';
+import { dropSearch, endRound, finishSearch, markFinder, searchFacts, searchOf, startSearch } from './lib/searchstate.mjs';
 import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
@@ -181,7 +185,7 @@ const commands = {
     return out({
       ...r,
       next: r.status === 'ready'
-        ? 'Tenjin is funded and ready. Run routed searches (J route, J contacts route); do not offer a free-only search first.'
+        ? 'Tenjin is funded and ready. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
         : 'Tenjin is not ready. Before any step that uses Tenjin or any free fallback, ask via J search plan / J ask tenjin (naming benefits and prices) and record J tenjin ask-done yes|no.',
     });
   },
@@ -247,8 +251,16 @@ const commands = {
     return out(notice ? { rules: liveRules(o), oldRules: o.rules.filter(isOldRule), notice } : o.rules);
   },
   // What the check reads: each job's own text and facts, the person's facts and their note. Nothing is judged in code.
-  async review([sub, ...keys]) {
-    if (sub !== 'show') return out({ error: 'review show <key...>: up to 20 job keys' }, 2);
+  async review([sub, ...args], flags = {}) {
+    if (sub !== 'show') return out({ error: 'review show <key...> | <JSON list of keys> | --file <file with a JSON list>: up to 20 job keys' }, 2);
+    // the keys as separate arguments, as one JSON list, or in a file as a JSON list
+    let keys;
+    try {
+      const raw = flags.file && flags.file !== true ? [fs.readFileSync(flags.file, 'utf8'), ...args] : args;
+      keys = raw.flatMap((a) => (/^\s*\[/.test(a) ? JSON.parse(a) : [a])).map(String);
+    } catch (e) {
+      return out({ error: `the keys could not be read (${e.message}): give them as separate arguments, a JSON list, or --file with a JSON list` }, 2);
+    }
     if (!keys.length) return out({ error: 'review show needs at least one job key' }, 2);
     if (keys.length > REVIEW_MAX) return out({ error: `review show takes at most ${REVIEW_MAX} jobs at a time` }, 2);
     const st = loadState();
@@ -260,7 +272,7 @@ const commands = {
     return out({
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
-      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, places: verdictPlaces(profile), minPay: (profile.unattended || {}).minPay ?? null, resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
       jobs: keys.map((k) => reviewView(st.jobs[k])),
     });
   },
@@ -298,8 +310,37 @@ const commands = {
       } catch {}
     }
     await prepareInCode({ fetch: globalThis.fetch, profile: readProfile() });
-    const wl = workList({ commit: flags.commit === true, unattended: flags.unattended === true });
+    if (flags.check !== undefined && !/^\d+$/.test(String(flags.check))) return out({ error: 'work --check <n>: a whole number of jobs for the check, from the top of the order of the finder\'s number' }, 2);
+    const wl = workList({ commit: flags.commit === true, unattended: flags.unattended === true, check: flags.check === undefined ? null : Number(flags.check) });
     // An empty list is not an error: wl.empty says so (exit 0 for every list). A committed round ends by starting the watcher again.
+    if (flags.groups !== undefined) {
+      // the jobs for the check as files of 20 keys each, so that the Agent prompt of a check subagent is one line
+      const dir = flags.groups === true ? fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-check-')) : String(flags.groups);
+      fs.mkdirSync(dir, { recursive: true });
+      const keys = wl.items.filter((i) => i.reason === 'new_job' || i.reason === 'review_due').map((i) => i.key);
+      // a last group of fewer than 5 jobs is shared with the group before it (two even groups, none above 20: `review show` takes 20)
+      const chunks = [];
+      for (let k = 0; k < keys.length; k += REVIEW_MAX) chunks.push(keys.slice(k, k + REVIEW_MAX));
+      if (chunks.length > 1 && chunks[chunks.length - 1].length < 5) {
+        const both = [...chunks[chunks.length - 2], ...chunks.pop()];
+        chunks[chunks.length - 1] = both.slice(0, Math.ceil(both.length / 2));
+        chunks.push(both.slice(Math.ceil(both.length / 2)));
+      }
+      const groups = chunks.map((c, n) => {
+        const file = path.join(dir, `check-${n + 1}.json`);
+        fs.writeFileSync(file, JSON.stringify(c));
+        return { path: file, count: c.length };
+      });
+      wl.groups = groups;
+      // each post review batch as a file with its instructions, so that its Agent prompt is one line
+      const batches = [];
+      for (const it of wl.items.filter((i) => i.reason === 'post_review')) {
+        const file = path.join(dir, `post-review-${batches.length + 1}.json`);
+        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, posts: it.posts }));
+        batches.push({ path: file, count: (it.posts || []).length });
+      }
+      if (batches.length) wl.postReview = batches;
+    }
     return out(flags.commit === true ? { ...wl, then: 'start J watch last, with run_in_background, after every item is handed out or done' } : wl);
   },
 
@@ -711,8 +752,9 @@ const commands = {
     if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also add more job-board listings and find people to write to. Ask me to set it up.\n');
   },
 
-  async ingest([file]) {
-    if (!file) return out({ error: 'ingest <file>' }, 2);
+  async ingest([file], flags = {}) {
+    if (!file) return out({ error: 'ingest <file> [--slice "<what you searched>"]' }, 2);
+    if (flags.slice !== undefined && (flags.slice === true || !String(flags.slice).trim())) return out({ error: 'ingest --slice "<what you searched>": a few words that say what this hand-in came from' }, 2);
     let obj;
     try {
       obj = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -722,7 +764,13 @@ const commands = {
     const state = loadState();
     let r;
     try {
-      r = await ingest({ obj, state, profile: readProfile(), overlay: loadOverlay(), fetch: globalThis.fetch });
+      // A hand-in of a search slice is one search of its own: it gets an id, and each job it adds records that id.
+      const slice = flags.slice === undefined ? null : String(flags.slice).trim().slice(0, 200);
+      if (slice && !(obj && ['job_postings', 'web_search'].includes(obj.need) && !Array.isArray(obj.batch))) return out({ error: '--slice goes with a hand-in of postings (need job_postings) or of web results (need web_search): not with the post review or another need' }, 2);
+      const sid = slice ? updateState((s) => startSearch(s, { kind: 'web', input: { slice } })) : null;
+      r = await ingest({ obj, state, profile: readProfile(), overlay: loadOverlay(), fetch: globalThis.fetch, ...(sid ? { foundBy: sid, noClock: true } : {}) });
+      // a refused hand-in leaves no entry in the history
+      if (sid && r.held.length && !r.added && !r.posts && !r.applyYourself && !r.closedOnBoard && !r.dropped && !(r.refused || []).length && r.held.every((d) => !/ unavailable \(/.test(d))) { updateState((s) => dropSearch(s, sid)); r = { ...r }; } else if (sid) { const o = obj || {}; updateState((s) => finishSearch(s, sid, { found: (o.postings || o.results || o.posts || []).length, new: r.added, ...(r.posts ? { posts: r.posts } : {}) })); r = { ...r, search: sid }; }
     } catch (e) {
       // The file could not be read as the shape the need takes: say what to rewrite, and let the item come back for it.
       if (obj) updateState((s) => releaseClaims(s, ingestClaims(obj)));
@@ -756,7 +804,7 @@ const commands = {
       return out(updateState((s) => {
         const k = leadKey(url);
         const l = (s.leads || []).find((x) => x.key === k);
-        if (!l) throw new Error('no such lead');
+        if (!l) return { marked: null, note: 'this post has no lead: nothing to mark' }; // a post that is not a lead needs no mark
         l.status = state; // kept as a dedupe key, never shown again
         return { marked: state };
       }));
@@ -766,7 +814,13 @@ const commands = {
   // The public Y Combinator job pages, read in code for discovery only (the listed paths, slowly, robots.txt obeyed).
   async yc(_, flags) {
     const budgetMs = flags.budget ? Number(flags.budget) * 1000 : DEFAULT_YC_BUDGET_MS;
-    return out(await runYc({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs }));
+    if (readProfile().yc === false) return out(await runYc({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs }));
+    const sid = updateState((st) => startSearch(st, { kind: 'yc', input: {} }));
+    const r = await runYc({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, foundBy: sid });
+    const mineJobs = Object.values(loadState().jobs).filter((j) => j.foundBy === sid);
+    const mine = mineJobs.length;
+    updateState((st) => finishSearch(st, sid, { found: mine, new: mine }));
+    return out({ ...r, search: sid, keys: mineJobs.map((j) => j.key) });
   },
   // The Hacker News hiring thread, searched by the words the caller gives (`J hn --words go "machine learning" platform`): only a
   // comment that matches a word goes to review. With no words, the person's role words. The words stay for the watcher's reads.
@@ -774,7 +828,11 @@ const commands = {
     const budgetMs = flags.budget ? Number(flags.budget) * 1000 : DEFAULT_BUDGET_MS;
     const words = flags.words === undefined ? [] : [...(typeof flags.words === 'string' ? [flags.words] : []), ...pos];
     if (flags.words !== undefined && !cleanWords(words).length) return out({ error: 'hn --words <word...>: one or more search words, for example --words go "machine learning" platform' }, 2);
-    return out(await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, words }));
+    // A run with words of the caller is a search of its own: it gets an id, and the posts it keeps record it.
+    const sid = words.length ? updateState((st) => startSearch(st, { kind: 'hn', input: { words: cleanWords(words) } })) : null;
+    const r = await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, words, ...(sid ? { foundBy: sid } : {}) });
+    if (sid) updateState((st) => finishSearch(st, sid, { found: r.kept, new: 0, posts: r.kept }));
+    return out(sid ? { ...r, search: sid } : r);
   },
   // Fill-only: per job, or with a fill_only rule. Fill, read back, never submit, leave the tab open.
   // The person applies on a job site (LinkedIn, Indeed, YC or another). In an attended turn the skill opens the job's page there
@@ -1015,7 +1073,8 @@ const commands = {
     }) || { submitted: key });
   },
 
-  // After a search round is ingested: code decides whether another round (the next role-word variant) is worth it.
+  // The search. With Tenjin the parent plans the round from `facts` and hands in what the subagents find; without a funded Tenjin,
+  // `plan` hands out the free web searches.
   async search([sub, kind], flags) {
     const profile = readProfile();
     if (sub === 'plan') {
@@ -1024,17 +1083,68 @@ const commands = {
       // Ask first: while the session's Tenjin ask is due, the ask is printed in place of the free queries.
       const ask = askFirst(st, 'daily_search', { unattended: flags.unattended === true || batch.isActive() && batch.batchMode() === 'unattended' });
       if (ask) return out(ask);
-      // a finished session starts again at round 0: its last round is not today's plan
-      const round = st.search.session && !st.search.session.finished ? st.search.session.round : 0;
-      const plan = webPlan(profile, round, st.routed.lastSearchAt);
-      if ((st.tenjin || {}).status === 'ready') {
-        return out({ ...plan, tenjinReady: true, note: 'Tenjin is funded and ready. Prefer routed search in code (J route, J hn, J yc, and watched boards) instead of free manual web search unless the person explicitly asked for free-only.' });
-      }
+      const plan = webPlan(profile, st.routed.lastSearchAt);
+      if ((st.tenjin || {}).status === 'ready') return out({ ...plan, tenjinReady: true, note: 'Tenjin is funded and ready. You plan the search round from J search facts; use the free web searches only when the person explicitly asked for free-only.' });
       return out(plan);
     }
+    if (sub === 'facts') {
+      if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);
+      const facts = searchFacts(loadState(), profile, loadOverlay(), Date.now());
+      // `--person`: only the person and the note, a short answer for a slice
+      return out(flags.person === true ? { person: facts.person, note: facts.note } : facts);
+    }
+    if (sub === 'paid') {
+      if (!flags.file || flags.file === true) return out({ error: 'search paid --file <file>: [{"tool": "<id>", "input": {"query": "...", "host": "boards", "remote": true, "country": "us", "days": 7}}]. The tools are in `J search facts` (paid.tools).' }, 2);
+      let raw;
+      try {
+        raw = readJsonArg(flags.file);
+      } catch (e) {
+        return out({ error: `the file is not JSON (${e.message}): rewrite it` }, 2);
+      }
+      const v = validatePaidFile(raw, personalOf(profile));
+      if (v.faults) return out({ error: `no search was run: ${v.faults.join('; ')}. Nothing was paid: rewrite the file.` }, 2);
+      const gate = tenjinReady();
+      if (gate) return out(gate, 4);
+      const results = await runPaid({ entries: v.entries, profile, fetch: globalThis.fetch });
+      const approval = results.some((r) => r.status === 'needs_approval');
+      return out({ results, ...(approval ? { next: 'a search needs the person\'s approval: it was not sent again. Say so in the report and send no other paid search before the person answers.' } : {}) }, approval ? 4 : 0);
+    }
+    if (sub === 'mark') {
+      if (!flags.file || flags.file === true) return out({ error: 'search mark --file <file>: [{"key": "<job key>", "fit": 0-100, "why": "<one short line>"}]' }, 2);
+      let raw;
+      try {
+        raw = readJsonArg(flags.file);
+      } catch (e) {
+        return out({ error: `the file is not JSON (${e.message}): rewrite it` }, 2);
+      }
+      if (!Array.isArray(raw)) return out({ error: 'the file is a JSON list of {key, fit, why}' }, 2);
+      const r = updateState((st) => markFinder(st, raw));
+      return out({ ...r, next: 'the number only sorts the list for the check; it never marks a job fit' }, r.refused.length && !r.stored ? 2 : 0);
+    }
+    if (sub === 'round') {
+      if (flags.done !== true) return out({ error: 'search round --done [--waves <n>]: record that the waves of this round are done (the count is information only)' }, 2);
+      if (flags.waves !== undefined && !/^\d+$/.test(String(flags.waves))) return out({ error: '--waves is a whole number' }, 2);
+      const r = updateState((st) => endRound(st, { waves: flags.waves === undefined ? null : Number(flags.waves), frequency: frequencyOf(profile) }));
+      return out({ round: r, next: 'the plan item for this period is closed; the history keeps what ran' });
+    }
+    if (sub === 'input') {
+      // the full stored input of a search, so that a repeat is exact
+      const e = searchOf(loadState()).history.find((h) => h.id === kind);
+      return e ? out(e) : out({ error: kind ? `no search has the id ${kind}` : 'search input <id>: the full stored entry of a search (its box, the names of --only, the paid entry)' }, 2);
+    }
+    if (sub === 'jobs') {
+      const id = flags.search;
+      if (!id || id === true) return out({ error: 'search jobs --search <id> [--unmarked] [--offset <n>] [--limit <n>]: the jobs of one search, one short line each, with the key' }, 2);
+      const st = loadState();
+      if (!searchOf(st).history.some((h) => h.id === id)) return out({ error: `no search has the id ${id}` }, 2);
+      const all = Object.values(st.jobs).filter((j) => (j.foundBy === id || (j.alsoFoundBy || []).includes(id)) && !['skipped', 'closed'].includes(j.status));
+      const list = flags.unmarked === true ? all.filter((j) => !j.finder) : all;
+      const offset = Math.max(0, Number(flags.offset) || 0);
+      const limit = flags.limit === undefined ? list.length : Math.max(0, Number(flags.limit) || 0);
+      return out({ search: id, total: all.length, marked: all.filter((j) => j.finder).length, listed: list.length, offset, lines: list.slice(offset, offset + limit).map((j) => showLine({ ...j, key: j.key })) });
+    }
     if (sub === 'done') return out(updateState((s) => { s.search.needPending = (s.search.needPending || []).filter((n) => n.kind !== kind); return { done: kind }; }));
-    if (sub !== 'next') return out({ error: 'search plan | next | done <need kind>' }, 2);
-    return out(updateState((s) => advanceSearch(s, profile)));
+    return out({ error: 'search facts | paid --file <file> | mark --file <file> | jobs --search <id> | input <id> | round --done | plan | done <need kind>' }, 2);
   },
 
   // The start: the resume (a file, a link or the text), then one question-tool call (apply mode, search frequency,
@@ -1049,7 +1159,7 @@ const commands = {
       const tenjin = (st.tenjin || {}).status || 'unknown';
       const loop = loopStatus(st, missing);
       const afterStart = tenjin === 'ready'
-        ? 'run the routed search (J route, J hn, J yc) and the report (Tenjin is funded and ready; do not offer a free-only search first), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
+        ? 'plan the search round (J search facts) and the report (Tenjin is funded and ready; do not offer a free-only search first), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
         : ['missing', 'outdated', 'unfunded'].includes(tenjin)
           ? 'before any free search, ask to set up, update or fund Tenjin via J search plan (ask: tenjin) and record J tenjin ask-done yes|no, then run the search and the report, and tell the person whether the loop is running'
           : 'run J tenjin, then run the routed search if ready (or ask to set up/fund Tenjin before free search) and the report, and tell the person whether the loop is running';
@@ -1085,7 +1195,7 @@ const commands = {
     const askReferral = !referralListAnswered(nextProfile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
     const askFreelance = nextProfile.freelance === undefined;
     updateState((s) => {
-      s.start = { ...(s.start || {}), modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
+      s.start = { ...(s.start || {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);
@@ -1480,20 +1590,44 @@ const commands = {
       if (!flags.file || flags.file === true) return out({ error: 'boards add --file <file>: a JSON list of company names, or {"name", "board"} with a guess ("ashby:token" or a careers link)' }, 2);
       const entries = readJsonArg(flags.file);
       if (!Array.isArray(entries) || !entries.length) return out({ error: 'the file is a non-empty JSON list of company names or {"name", "board"}' }, 2);
-      const r = await addBoards(entries, loadState(), { fetch });
-      const saved = updateState((st) => { const keep = boardsOf(st); for (const b of r.added) if (!keep.some((x) => x.ats === b.ats && x.token === b.token && x.region === b.region)) keep.push({ name: b.name, ats: b.ats, token: b.token, region: b.region, from: 'model', lastRead: null }); return keep.length; });
-      return out({ added: r.added.map((b) => ({ name: b.name, board: b.board })), already: r.already, noBoard: r.noBoard, boards: saved });
+      const r = await addAndStore(entries, { fetch, load: loadState, update: updateState });
+      const sid = updateState((st) => { const id = startSearch(st, { kind: 'boards', input: { companies: entries.length } }); finishSearch(st, id, { found: r.added.length + r.already.length, new: r.added.length }); return id; });
+      return out({ search: sid, added: r.added.map((b) => ({ name: b.name, board: b.board })), already: r.already, noBoard: r.noBoard, boards: r.boards });
     }
     if (sub === 'sweep') {
-      if (!flags.words || flags.words === true) return out({ error: 'boards sweep --words <file>: {"title": [...], "place": [...], "remote": true, "countries": [...], "text": [...], "perCompany": 3}; add --show for one short line per job' }, 2);
+      if (!flags.words || flags.words === true) return out({ error: 'boards sweep --words <file>: {"title": [...], "place": [...], "remote": true, "countries": [...], "text": [...], "perCompany": 3}; add --show for one short line per job, --past-limit to read more boards than the limit, --only <file> to read only the boards of the companies named in the file (a JSON list of names or {"name", "board"})' }, 2);
       const t0 = Date.now();
       let added = 0;
+      const wordsObj = readJsonArg(flags.words);
+      const prof = readProfile();
+      // `--only <file>`: the boards of the named companies, and no others (the same file shape as `boards add`).
+      let only = null;
+      let onlyNames = null;
+      let noBoard = [];
+      if (flags.only !== undefined) {
+        if (flags.only === true) return out({ error: 'boards sweep --only <file>: a JSON list of company names, or {"name", "board"}' }, 2);
+        const names = readJsonArg(flags.only);
+        onlyNames = Array.isArray(names) ? names.map((n) => String(typeof n === 'string' ? n : (n && n.name) || '')).filter(Boolean) : null;
+        if (!Array.isArray(names) || !names.length) return out({ error: 'the --only file is a non-empty JSON list of company names or {"name", "board"}' }, 2);
+        const r = await addAndStore(names, { fetch, load: loadState, update: updateState });
+        noBoard = r.noBoard;
+        const have = boardsOf(loadState());
+        only = [...r.added.map((b) => b.board), ...r.already.map((b) => b.board)].map((id) => have.find((x) => `${x.ats}:${x.token}` === id)).filter(Boolean);
+        if (!only.length) return out({ error: 'no board was found for the names in the --only file', noBoard }, 2);
+      }
+      // The search gets its id when the first batch is stored, so a sweep that stops over the limit leaves no entry.
+      let sid = null;
+      const idOf = () => (sid ||= updateState((st) => startSearch(st, { kind: 'sweep', input: { words: wordsObj, ...(onlyNames ? { only: onlyNames } : {}) } })));
       // each batch of boards is stored when it is read, so a stopped command keeps the jobs that it already read
-      const p = await runBoxSweep({ state: loadState(), profile: readProfile(), overlay: loadOverlay(), words: readJsonArg(flags.words), fetch, onBatch: (part) => { added += updateState((st) => persistBox(st, part)).length; } });
+      // Before the reads: how many boards the words select and about how long the reads take (a line on stderr, then the same in the JSON).
+      // A board read for the same words in this period is not read again: a repeated sweep reads only the boards that failed before.
+      const p = await runBoxSweep({ state: loadState(), profile: prof, overlay: loadOverlay(), words: wordsObj, fetch, only, pastLimit: flags['past-limit'] === true, skipReadSince: only ? null : periodStart(Date.now(), frequencyOf(prof)), onSelected: (e) => process.stderr.write(`boards sweep: ${e.boards} boards selected, about ${e.minutes[0]} to ${e.minutes[1]} minutes of reads\n`), onBatch: (part) => { const id = idOf(); added += updateState((st) => persistBox(st, { ...part, foundBy: id })).length; } });
+      if (p.stopped) return out({ stopped: p.stopped, selected: p.estimate.boards, estimateMinutes: p.estimate.minutes, read: 0, ...(p.line ? { line: p.line } : {}) }, 4);
+      if (sid) updateState((st) => finishSearch(st, sid, { found: p.jobs.length, new: added, boardsRead: p.boardsRead, selected: p.estimate.boards, unread: p.unread.length, skipped: p.skipped || 0 }));
       const keys = p.jobs.map((j) => normalizeUrl(j.url));
       const SHOW_UNREAD = 5;
       return out({
-        read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, unmappedRows: p.unmappedRows, kept: p.jobs.length, added, seconds: Math.round((Date.now() - t0) / 100) / 10,
+        ...(sid ? { search: sid } : {}), ...(only ? { onlyBoards: only.length, noBoard } : {}), selected: p.estimate.boards, skipped: p.skipped || 0, estimateMinutes: p.estimate.minutes, leftOutByCountry: p.countryOut || 0, read: p.boardsRead, asked: p.boardsAsked, rowsInFile: p.fileRowsMatched, unmappedRows: p.unmappedRows, kept: p.jobs.length, added, seconds: Math.round((Date.now() - t0) / 100) / 10,
         ...(p.line ? { line: p.line } : {}), boards: p.counts, boardsWithNoMatch: p.noMatch,
         unread: { count: p.unread.length, first: p.unread.slice(0, SHOW_UNREAD) }, dropped: p.droppedTotal,
         ...(flags.show ? { jobs: p.jobs.map((j, i) => showLine({ ...j, key: keys[i] })) } : {}),
@@ -1503,7 +1637,7 @@ const commands = {
       if (!arg) return out({ error: 'boards read <job link>' }, 2);
       const r = await readOne(arg, { fetch, boards: boardsOf(loadState()) });
       if (!r.job) return out({ line: r.line, ...(r.closed ? { open: 'no' } : {}) });
-      const stored = updateState((st) => storeOne(st, r.job, { profile: readProfile(), overlay: loadOverlay() }));
+      const stored = updateState((st) => { const id = startSearch(st, { kind: 'boards', input: { link: normalizeUrl(arg) } }); const x = storeOne(st, { ...r.job, foundBy: id }, { profile: readProfile(), overlay: loadOverlay() }); finishSearch(st, id, { found: 1, new: x.added }); return { ...x, search: id }; });
       return out({ open: 'yes', ...stored, job: reviewView({ ...r.job, key: normalizeUrl(r.job.url), openConfirmed: true }), line: showLine({ ...r.job, key: normalizeUrl(r.job.url) }) });
     }
     return out({ error: 'boards list | add --file <file> | sweep --words <file> [--show] | read <job link>' }, 2);
@@ -1517,7 +1651,7 @@ const commands = {
     return out(applyOps(ops));
   },
 
-  // A search round in code through the router, for one attended or manual run. The watcher does the same on its tick.
+  // The careers lookups and the kept paid results, through the router, for one attended or manual run. The watcher does the same on its tick.
   async route() {
     const profile = readProfile();
     if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);

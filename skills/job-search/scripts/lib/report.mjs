@@ -7,6 +7,9 @@ import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
 import { unattendedNeedsYes } from './apply.mjs';
 import { liveRules, oldRulesNotice } from './overlay.mjs';
+import { checkBacklog } from './searchstate.mjs';
+import { fmt, searchCostCents } from './prices.mjs';
+import { frequencyOf, periodStart } from './schedule.mjs';
 
 // The score a list line shows: a possible job says so, because the line above it is a fit job with the same kind of number.
 const scoreOf = (j) => (j.mark === 'possible' ? `${j.fit ?? '?'} possible` : j.fit ?? '?');
@@ -84,6 +87,14 @@ function renderShort(state, overlay, { since, now, profile }) {
   const best = [...new Set(mine.filter((j) => typeof j.fit === 'number').sort(byMarkThenScore).map((j) => j.company))].slice(0, 3);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob).length;
   L.push(`${fresh.length} new job${fresh.length === 1 ? '' : 's'}; ${planned.length} planned to apply to${done.length ? `, ${done.length} submitted` : ''}; ${mine.length} for you to apply to yourself${best.length ? ` (best you can apply to yourself: ${best.join(', ')})` : ''}${leads ? `; ${leads} ${leads === 1 ? 'person' : 'people'} hiring` : ''}.`);
+  { // the jobs that wait for the check, and the paid searches of this period with their cost, from the real searches
+    const b = checkBacklog(state);
+    const waiting = Object.values(b).reduce((n, x) => n + x, 0) - b.noNumberSlice;
+    if (waiting || b.noNumberSlice) L.push(`${waiting} job${waiting === 1 ? '' : 's'} wait${waiting === 1 ? 's' : ''} for the check (${b.atLeast80} with a finder's number of 80 or more)${b.noNumberSlice ? `; ${b.noNumberSlice} more from the searches had no number and are read last` : ''}.`);
+    const since = periodStart(now, frequencyOf(profile || {}));
+    const paid = ((state.search || {}).history || []).filter((h) => h.paid && Date.parse(h.at) >= since);
+    if (paid.length) L.push(`${paid.length} paid search${paid.length === 1 ? '' : 'es'} in this period, about ${fmt(searchCostCents(paid))}.`);
+  }
   const stateOf = (j) => (j.status === 'apply_ready' ? (state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
   if (planned.length || done.length) {
     L.push('', `## Planned to apply to (${planned.length + done.length})`);

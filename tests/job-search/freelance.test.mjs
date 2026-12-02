@@ -12,8 +12,7 @@ const qs = await import(`${S}questions.mjs`);
 const platforms = await import(`${S}platforms.mjs`);
 const hn = await import(`${S}hn.mjs`);
 const ws = await import(`${S}websearch.mjs`);
-const routed = await import(`${S}routed.mjs`);
-const jobsSup = await import(`${S}suppliers/jobs.mjs`);
+const rowsSup = await import(`${S}suppliers/rows.mjs`);
 const ingest = await import(`${S}ingest.mjs`);
 const apply = await import(`${S}apply.mjs`);
 const report = await import(`${S}report.mjs`);
@@ -87,60 +86,66 @@ test('ban-risk freelance marketplaces and Reddit stay on neverHosts and never au
   assert.equal(next.queue[0].reason, 'platform_url');
 });
 
-test('HN freelance track reads Seeking freelancer thread, drops SEEKING WORK, and skips full-time job stories in only mode', async () => {
+test('HN in the freelance setting reads only the hiring thread: no freelancer thread, a SEEKING WORK comment is dropped, and only mode skips the full-time job stories', async () => {
   reset();
   const profile = { search: { role: 'software engineer', roleWords: ['engineer', 'react'], place: 'New York', remote: true }, freelance: 'also' };
   const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  const queries = [];
   const f = async (url) => {
     if (url.includes('query=%22who%20is%20hiring%22')) return ok({ hits: [{ objectID: '100', title: 'Ask HN: Who is hiring? (November 2026)', created_at_i: 1795000000 }] });
-    if (url.includes('query=%22seeking%20freelancer%22')) return ok({ hits: [{ objectID: '200', title: 'Ask HN: Freelancer? Seeking freelancer? (November 2026)', created_at_i: 1795000000 }] });
-    if (url.includes('story_100')) return ok({ hits: [
+    if (url.includes('seeking%20freelancer')) throw new Error('the freelancer thread is not read any more');
+    if (url.includes('story_100')) { queries.push(decodeURIComponent((/query=([^&]*)/.exec(url) || [])[1] || '')); return ok({ hits: [
       { objectID: '101', parent_id: 100, author: 'ft_co', created_at_i: 1795001000, comment_text: 'Acme | Senior React Engineer | Remote | Full-time' },
       { objectID: '102', parent_id: 100, author: 'ct_co', created_at_i: 1795002000, comment_text: 'Beta | Contract React Engineer | Remote | 3-month contract' },
-    ] });
-    if (url.includes('story_200')) return ok({ hits: [
-      { objectID: '201', parent_id: 200, author: 'client1', created_at_i: 1795003000, comment_text: 'SEEKING FREELANCER | Remote | Need a React engineer for a 6-week MVP' },
-      { objectID: '202', parent_id: 200, author: 'dev1', created_at_i: 1795004000, comment_text: 'SEEKING WORK | Remote | Senior React engineer available for freelance' },
-    ] });
+      { objectID: '103', parent_id: 100, author: 'dev1', created_at_i: 1795003000, comment_text: 'SEEKING WORK | Remote | Senior React engineer available for freelance' },
+    ] }); }
     if (url.includes('jobstories.json')) return ok([]);
     return { ok: false, status: 404, json: async () => ({}) };
   };
-  const rAlso = await hn.runHn({ fetch: f, profile, state: store.loadState(), now: NOW });
+  const rAlso = await hn.runHn({ fetch: f, profile, state: store.loadState(), now: NOW, words: ['contract designer', 'contractor go'] });
   assert.equal(rAlso.thread, '100');
-  assert.equal(rAlso.freelancerThread, '200');
-  const urlsAlso = store.loadState().posts.map((p) => p.url).sort();
-  assert.deepEqual(urlsAlso, ['hn:101', 'hn:102', 'hn:201'], 'keeps both hiring comments and SEEKING FREELANCER, drops SEEKING WORK');
+  assert.equal(rAlso.freelancerThread, undefined);
+  assert.deepEqual(queries, ['contract designer', 'contractor go'], 'an entry of two words is one query, with both words');
+  assert.deepEqual(store.loadState().posts.map((p) => p.url).sort(), ['hn:101', 'hn:102'], 'a SEEKING WORK comment is dropped');
+  assert.equal(hn.cleanWords(Array.from({ length: 14 }, (_, i) => `contract w${i}`)).length, 10, 'the limit on the count of entries holds');
+  assert.deepEqual(hn.cleanWords(['contract designer, part-time go']), ['contract designer', 'part-time go']);
 
   reset();
   const rOnly = await hn.runHn({ fetch: f, profile: { ...profile, freelance: 'only' }, state: store.loadState(), now: NOW });
-  assert.equal(rOnly.freelancerThread, '200');
-  const urlsOnly = store.loadState().posts.map((p) => p.url).sort();
-  assert.deepEqual(urlsOnly, ['hn:101', 'hn:102', 'hn:201'], 'only mode reads the hiring thread whole (review judges contract fit) and the SEEKING FREELANCER post');
+  assert.deepEqual(store.loadState().posts.map((p) => p.url).sort(), ['hn:101', 'hn:102'], 'only mode reads the hiring thread (review judges contract fit)');
+  assert.equal(rOnly.remaining, 0);
+  assert.equal(rOnly.done, true);
 });
 
-test('webPlan, routed roundNeeds, supplier mappers, Reddit ingest and report adapt cleanly to freelance off|also|only', async () => {
+test('H1: a state with the old freelancer fields does not make a command fail, and the fields are dropped at the next write', async () => {
+  reset();
+  store.updateState((st) => { st.hn = { ...st.hn, freelancerThread: '200', freelancerInfo: { title: 'x' }, freelancerLastRead: 5 }; });
+  const r = await hn.runHn({ fetch: async (url) => ({ ok: true, status: 200, json: async () => (url.includes('jobstories') ? [] : { hits: [] }) }), profile: { search: { role: 'engineer' } }, state: store.loadState(), now: NOW });
+  assert.equal(r.done, true);
+  const st = store.loadState();
+  assert.equal(st.hn.freelancerThread, undefined);
+  assert.equal(st.hn.freelancerInfo, undefined);
+  assert.equal(hn.latestFreelancerThread, undefined);
+  assert.equal(hn.readFreelancerThread, undefined);
+});
+
+test('webPlan, row mappers, Reddit ingest and report adapt cleanly to freelance off|also|only', async () => {
   const base = { search: { role: 'software engineer', place: 'Berlin', remote: true } };
   const s = store.emptyState();
 
-  assert.equal(ws.webPlan(base, 0, null, NOW).queries.length, 5);
-  const planAlso = ws.webPlan({ ...base, freelance: 'also' }, 0, null, NOW);
+  assert.equal(ws.webPlan(base, null, NOW).queries.length, 5);
+  const planAlso = ws.webPlan({ ...base, freelance: 'also' }, null, NOW);
   assert.equal(planAlso.queries.length, 8);
   assert.ok(planAlso.queries.some((q) => q.includes('r/forhire')));
   assert.ok(planAlso.queries.some((q) => q.includes('upwork.com/freelance-jobs')));
 
-  const planOnly = ws.webPlan({ ...base, freelance: 'only' }, 0, null, NOW);
+  const planOnly = ws.webPlan({ ...base, freelance: 'only' }, null, NOW);
   assert.equal(planOnly.queries.length, 4);
   assert.ok(planOnly.queries.every((q) => /freelance|contract|forhire/i.test(q)));
 
-  assert.equal(routed.roundNeeds(base, s, NOW, 0).length, 2, 'the postings search and the board search');
-  const needsAlso = routed.roundNeeds({ ...base, freelance: 'also' }, s, NOW, 0);
-  assert.equal(needsAlso.length, 3);
-  assert.equal(needsAlso.filter((n) => n.fields.freelance === true).length, 1);
-  assert.equal(needsAlso.some((n) => n.kind === 'x_hiring_posts'), false, 'no hiring search on X');
-  const needsOnly = routed.roundNeeds({ ...base, freelance: 'only' }, s, NOW, 0);
-  assert.equal(needsOnly.length, 2);
-  assert.match(jobsSup.mapper(needsOnly[0].fields).query, /freelance contract software engineer jobs in berlin/);
-  assert.equal(needsOnly[1].kind, 'web_search');
+  // A freelance search is a row like any other: the writer puts the words in the query, and the row's own remote flag decides the call.
+  assert.deepEqual(rowsSup.jsearch.mapper({ query: 'freelance contract software engineer jobs in berlin', remote: false, days: 30 }), { query: 'freelance contract software engineer jobs in berlin', num_pages: 3, date_posted: 'month' });
+  assert.equal(rowsSup.jsearch.mapper({ query: 'freelance contract software engineer jobs', remote: true, days: 2, country: 'DE' }).work_from_home, true);
 
   // Reddit freelance post ingests cleanly as a post without requiring a company field
   const rawObj = {
@@ -159,4 +164,19 @@ test('webPlan, routed roundNeeds, supplier mappers, Reddit ingest and report ada
   assert.doesNotMatch(report.renderReport(s, { rules: [], lessons: [] }, { now: NOW, profile: base, short: true }), /freelance/i);
   assert.match(report.renderReport(s, { rules: [], lessons: [] }, { now: NOW, profile: { ...base, freelance: 'also' }, short: true }), /including freelance and contract work/);
   assert.match(report.renderReport(s, { rules: [], lessons: [] }, { now: NOW, profile: { ...base, freelance: 'only' }, short: true }), /freelance and contract only/);
+});
+
+// ---- fix list 5: the freelancer thread, the post review of a person's own services, the freelance setting in the check ------------
+test('F3: J review show prints the freelance setting, off by default, and the check text gives the rule for each setting', () => {
+  reset();
+  const k = 'https://boards.greenhouse.io/acme/jobs/77';
+  store.updateState((s) => { s.jobs[k] = mkJob({ key: k, status: 'new' }); });
+  for (const [set, want] of [[undefined, 'off'], ['also', 'also'], ['only', 'only'], ['off', 'off']]) {
+    J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' }, ...(set ? { freelance: set } : {}) }));
+    assert.equal(J('review', 'show', k).json.person.freelance, want, String(set));
+  }
+  const md = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
+  assert.match(md, /With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`/);
+  assert.match(md, /With `also`, contract and permanent jobs are both fine/);
+  assert.match(md, /With `off`, the contract warning below stays as it is/);
 });

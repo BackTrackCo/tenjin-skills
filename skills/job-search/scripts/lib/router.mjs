@@ -4,6 +4,7 @@ import path from 'node:path';
 import { findTenjin } from './tenjin.mjs';
 import { ensureDir, rootDir, stateDir } from './paths.mjs';
 import { SUPPLIERS, pickSupplier, pickTool } from './suppliers/index.mjs';
+import { graph } from './graph.mjs';
 import { kindOf, readResult, loopVars, specInput, fitsSpec, fillFromSpec } from './reader.mjs';
 
 // The one file that spawns `tenjin mcp`: a small JSON-RPC client over stdio, no dependency. Each need goes to the
@@ -220,7 +221,13 @@ const sellerOf = (spec) => ((/Request:\s*[A-Z]+\s+https?:\/\/([^/\s{]+)/.exec(St
 const isUnpaidContention = (spec) => spec && spec.status === 'native' && /another routing payment was in progress|channel_busy|could not pay the routing fee in time/i.test(String(spec.reason || '')) && /nothing was routed and no provider was paid/i.test(String(spec.reason || ''));
 
 // Runs one need. Returns {ok, status, ingest, cost, reason}. Never sends a paid run twice; never retries step 2.
-export async function runNeed(client, need, { save = saveResult } = {}) {
+// `prePay` is true on a held result when the run request was never sent: nothing was paid, so the need may run again at once.
+export async function runNeed(client, need, opts = {}) {
+  const sent = { yes: false };
+  const r = await runNeedOnce(client, need, opts, sent);
+  return !r.ok && !sent.yes ? { ...r, prePay: true } : r;
+}
+async function runNeedOnce(client, need, { save = saveResult } = {}, sent) {
   let spec = null;
   let env = null;
   let sup = null;
@@ -264,14 +271,37 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
     return H(need, 'no_input', `${why}. Nothing was paid.`);
   }
   try {
+    sent.yes = true;
     env = await client.request({ id: offer, input }, client.timeouts.run);
   } catch (e) {
-    // A timed-out run is never sent again in this round: the payment may have settled.
-    return H(need, e.code || 'failed', e.message);
+    // A timed-out run is never sent again in this round: the payment may have settled. A provider's 429 is the one exception.
+    if (need.tool && !need.retried && is429(e.message) && !/settle|signed payment|payment (already )?left/i.test(e.message)) return again(client, need, save);
+    return { ...H(need, e.code || 'failed', e.message), unpaid: is429(e.message) };
   }
   // A paid answer that is still running is asked for with the free `{job}` check until it settles; it is never paid for twice.
   if (env.status === 'running' && env.job) env = await collect(client, env);
-  if (env.status !== 'fulfilled') return H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env);
+  if (need.tool && !need.retried && env.status !== 'fulfilled' && is429(`${env.status} ${env.reason || ''} ${env.providerError || ''}`) && !paymentSent(env)) return again(client, need, save);
+  // A search that matched nothing is a run that found nothing, not a fault. Only for the search tools of graph.json (`rows.tools`): an answer
+  // of "unverified" whose list is present and empty (X), and the one answer that the live test saw for LinkedIn posts: provider status 404,
+  // the code provider_rejected_request and the "not found" text (a 404 with no charge). Any other answer is a fault.
+  const searchTool = need.tool && graph().rows.tools[need.tool];
+  const emptyAnswer = () => {
+    const rd = readResult(need.kind, { items: [], posts: [], results: [] }, need.fields); // the empty list in the shape that this need's caller reads
+    return { ok: true, status: 'fulfilled', cost: null, empty: true, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath: null, cost: null, ...rd.ingest } };
+  };
+  if (searchTool && env.status === 'unverified') {
+    try {
+      const res = typeof env.result === 'string' ? JSON.parse(env.result) : env.result;
+      const rd = readResult(need.kind, res, need.fields);
+      const list = rd.ok ? rd.ingest.results ?? rd.ingest.postings ?? rd.ingest.posts : undefined;
+      if (Array.isArray(list) && list.length === 0) env = { ...env, status: 'fulfilled' };
+    } catch {}
+  }
+  if (searchTool && searchTool.emptyOn404 === true && env.status !== 'fulfilled') {
+    const text = JSON.stringify(env);
+    if (/\b404\b/.test(text) && /provider_rejected_request/.test(text) && /not found/i.test(text)) return emptyAnswer();
+  }
+  if (env.status !== 'fulfilled') return { ...H(need, env.status || 'failed', env.reason ? `the router answered ${env.status}: ${env.reason}` : `the router answered ${env.status}`, env), unpaid: isUnpaid(env), ...(env.status === 'needs_approval' ? { needsApproval: true } : {}) };
   if (sup && !sup.any && String(env.supplier || '').toLowerCase() !== sup.host) return H(need, 'supplier_mismatch', 'the envelope names a different supplier than the spec');
   let result;
   try {
@@ -290,9 +320,35 @@ export async function runNeed(client, need, { save = saveResult } = {}) {
     if (read.notFound) return H(need, 'not_found', `${need.kind} from ${seller}: ${read.reason}`);
     return H(need, 'parse_failure', `the answer of ${need.kind} from ${seller} could not be read: ${read.reason}`, env || undefined);
   }
-  return { ok: true, status: 'fulfilled', cost, ingest: { need: need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
+  return { ok: true, status: 'fulfilled', cost, ingest: { need: (kindOf(need.kind) || {}).ingestAs || need.kind, query: need.query, status: 'fulfilled', fullResultPath, cost, ...read.ingest } };
 }
 
+// The provider's own "too many requests" answer: the call is sent one more time, with a fresh spec and offer (an offer pays once).
+// An answer that shows that nothing was paid: the router asks for the person's approval, a 429 (no charge), or it says so.
+const UNPAID_STATUS = ['needs_approval', 'needs_input', 'unpaid', 'blocked', 'native'];
+// Whether a payment was sent for an answer, from the router's own fields only (never the provider's `result`, which is data). A payment was
+// sent when the answer has a settlementTxHash, or its settlement is "unknown", or its reason says that the signed payment left. It was
+// not sent when the status is a no-payment status, or the providerError says charged:false or payment_accepted:false, or the reason says
+// "before any payment", or a 429 came with no settlement, or the cost is 0 USD with no settlement field. When the fields do not decide,
+// the row counts as paid and is held: the safe side for money.
+const paymentSent = (env) => Boolean(env.settlementTxHash) || env.settlement === 'unknown' || /signed payment (already )?left|payment (already )?left/i.test(String(env.reason || ''));
+const isUnpaid = (env) => {
+  if (paymentSent(env)) return false;
+  if (UNPAID_STATUS.includes(env.status)) return true;
+  const pe = String(env.providerError || '');
+  let flags = {};
+  try { flags = JSON.parse(pe); } catch {}
+  if (flags.charged === false || flags.payment_accepted === false || /"charged"\s*:\s*false|"payment_accepted"\s*:\s*false/.test(pe)) return true;
+  if (/before any payment/i.test(String(env.reason || ''))) return true;
+  if (is429(`${env.status} ${env.reason || ''} ${pe}`) || env.providerStatus === 429) return true;
+  const cost = Array.isArray(env.cost) ? env.cost : env.cost === undefined ? [] : [env.cost];
+  return cost.length > 0 && env.settlement === undefined && cost.every((c) => /^provider price 0(\.0+)? USD$/i.test(String(c).trim()));
+};
+const is429 = (text) => /\b429\b|too many requests/i.test(String(text || ''));
+async function again(client, need, save) {
+  await new Promise((r) => setTimeout(r, client.timeouts.contentionRetry ?? TIMEOUTS.contentionRetry));
+  return runNeed(client, { ...need, retried: true }, { save });
+}
 const held = (need, status, reason, env) => ({ ok: false, status, reason: status === 'running' && env && env.job ? `${reason} (job ${env.job}: check it with tenjin, it is already paid)` : reason, need: need.kind, jobId: env && env.job, cost: null });
 
 async function collect(client, first) {
@@ -343,12 +399,13 @@ export function pruneResults(state = {}, now = Date.now(), { maxAgeDays = 14, di
   return { removed };
 }
 
-const SEARCH_KINDS = new Set(['job_postings', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
+const SEARCH_KINDS = new Set(['job_postings', 'job_posts_x', 'job_posts_linkedin', 'web_search', 'event_web', 'event_posts_x', 'event_posts_linkedin']);
 export const isPaid404 = (r) => Boolean(r && !r.ok && (r.status === 'paid_404' || /\b404\b/.test(`${r.status} ${r.reason}`) || r.status === 'not_found'));
 
 // A whole round: serialized across sibling processes on the shared wallet channel, one process, needs one at a time, then shutdown.
 // Once a paid search kind answers 404, later needs of that same kind in the same round are held without paying again.
-export async function runRound(needs, { client = new RouterClient(), save, onResult = null, lock } = {}) {
+// `stopAfter(result)` true: the needs after it are not sent (they come back as not sent, with nothing paid).
+export async function runRound(needs, { client = new RouterClient(), save, onResult = null, lock, stopAfter = null } = {}) {
   if (!needs.length) return [];
   try {
     return await withRouterLock(async () => {
@@ -366,13 +423,21 @@ export async function runRound(needs, { client = new RouterClient(), save, onRes
         for (const need of needs) {
           let r;
           if (SEARCH_KINDS.has(need.kind) && paid404Kinds.has(need.kind)) {
-            r = held(need, 'paid_404', `${need.kind} already answered 404 in this round; held without paying again`);
+            r = { ...held(need, 'paid_404', `${need.kind} already answered 404 in this round; not sent`), unpaid: true, prePay: true };
           } else {
             r = await runNeed(client, need, { save });
             if (SEARCH_KINDS.has(need.kind) && isPaid404(r)) paid404Kinds.add(need.kind);
           }
           out.push(r);
           if (onResult) await onResult(need, r); // the caller keeps a paid result at once, before the next need is started
+          if (stopAfter && stopAfter(r)) {
+            for (const rest of needs.slice(out.length)) {
+              const u = { ...held(rest, 'not_sent', 'an earlier search of this file needs the person\'s approval; not sent'), unpaid: true, prePay: true };
+              out.push(u);
+              if (onResult) await onResult(rest, u);
+            }
+            break;
+          }
         }
       } finally {
         await client.close();

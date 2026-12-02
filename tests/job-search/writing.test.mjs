@@ -66,11 +66,13 @@ test('every dispatch in the skill text names its model', () => {
   assert.doesNotMatch(skill, /neon/i);
 });
 
-test('the writing skill ships no default rules and the skill names no seller', () => {
+// The search rows name their tools (JSearch, Exa, X and LinkedIn posts): the ruling that a skill names no seller is set aside for
+// the search tools. Each other seller stays out of the skill's text.
+test('the writing skill ships no default rules and the skill names no seller but its search tools', () => {
   const writing = fs.readFileSync(path.join(ROOT, 'skills', 'writing', 'SKILL.md'), 'utf8');
   assert.match(writing, /ships no default rules/);
   for (const f of ['SKILL.md', ...fs.readdirSync(path.join(ROOT, 'skills', 'job-search', 'references')).map((r) => `references/${r}`)]) {
     const text = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', f), 'utf8');
-    for (const seller of ['JSearch', 'glim', 'Icypeas', 'Apollo', 'BlockRun', 'x402inference']) assert.doesNotMatch(text, new RegExp(seller, 'i'), `${f} names ${seller}`);
+    for (const seller of ['glim', 'Icypeas', 'Apollo', 'BlockRun', 'x402inference']) assert.doesNotMatch(text, new RegExp(seller, 'i'), `${f} names ${seller}`);
   }
 });

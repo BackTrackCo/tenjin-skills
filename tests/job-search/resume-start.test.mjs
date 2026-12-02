@@ -19,7 +19,7 @@ const qs = await import(`${S}questions.mjs`);
 const li = await import(`${S}suppliers/linkedin.mjs`);
 const prep = await import(`${S}prepare.mjs`);
 const __filename = new URL(import.meta.url).pathname;
-const ws = await import(`${S}suppliers/websearch.mjs`);
+const ws = await import(`${S}suppliers/rows.mjs`);
 const sup = await import(`${S}suppliers/index.mjs`);
 const rd = { ...(await import(`${S}reader.mjs`)) };
 rd.read = (kind, result, fields = {}) => { const r = rd.readResult(kind, result, fields); if (!r.ok) throw new Error(r.reason); return r.ingest; };
@@ -186,10 +186,12 @@ test('without Tenjin a LinkedIn link asks first, then is a hint moment with an e
 
 const WS = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'router', 'exa-search.json'), 'utf8'));
 test('the board search: one recorded mapper for the catalog tool, no seller named in a query, results read as a list of title, URL and date', () => {
-  const need = { role: 'software engineer', place: 'New York', remote: false, since: '2026-11-10' };
-  assert.deepEqual(ws.exa.mapper(need), { query: 'software engineer New York', type: 'lite', includeDomains: ['jobs.ashbyhq.com', 'boards.greenhouse.io', 'job-boards.greenhouse.io', 'jobs.lever.co'], numResults: 10 });
+  const need = { query: 'software engineer New York', hosts: ['boards'] };
+  assert.deepEqual(ws.exa.mapper(need), { query: 'software engineer New York', type: 'lite', numResults: 10, includeDomains: ['jobs.ashbyhq.com', 'job-boards.greenhouse.io', 'boards.greenhouse.io', 'jobs.lever.co'] });
   assert.equal('contents' in ws.exa.mapper(need), false, 'Tenjin sets contents itself');
-  assert.equal(ws.exa.mapper({ role: 'designer', place: '', remote: true }).query, 'designer remote');
+  assert.equal('includeDomains' in ws.exa.mapper({ query: 'designer remote' }), false, 'no host filter when the row has none');
+  assert.deepEqual(ws.exa.mapper({ query: 'a', hosts: ['boards', 'jobs.lever.co', 'myworkdayjobs.com'] }).includeDomains, ['jobs.ashbyhq.com', 'job-boards.greenhouse.io', 'boards.greenhouse.io', 'jobs.lever.co', 'myworkdayjobs.com'], 'a list of hosts, the board hosts once');
+  assert.throws(() => ws.exa.mapper({ query: '  ' }), /no query/);
   assert.deepEqual([ws.exa.RECORDED, ws.exa.TOOL, ws.exa.HOST], [true, 'exa-search', 'api.exa.ai']);
   assert.equal(ws.agentsearch, undefined, 'the {query} route\'s mappers are gone');
   assert.equal(ws.brave, undefined);
@@ -201,8 +203,9 @@ test('the board search: one recorded mapper for the catalog tool, no seller name
   assert.equal(rd.readPublished('last Tuesday', '2026-11-25T00:00:00Z'), null, 'free text it cannot read is dropped');
   const missing = rd.read('web_search', { results: [{ id: 'a', title: 't', url: 'https://jobs.lever.co/acme/abc', highlights: [] }] });
   assert.equal(missing.results[0].postedAt, null, 'publishedDate is sometimes missing: the board\'s own date decides');
-  const x = rd.read('web_search', { data: { results: [{ link: 'https://jobs.lever.co/acme/abc', description: 'd' }, { url: 'https://www.linkedin.com/jobs/view/1', title: 't' }] } });
-  assert.equal(x.results.length, 1, 'only board job links are kept');
+  const x = rd.read('web_search', { data: { results: [{ link: 'https://jobs.lever.co/acme/abc', description: 'd' }, { url: 'https://www.linkedin.com/jobs/view/1', title: 't', highlights: ['a', 'b'] }] } });
+  assert.equal(x.results.length, 2, 'every link is kept: the board links are read on the board, the rest go to the post review');
+  assert.equal(x.results[1].snippet, 'a b', 'with the text the search found');
   assert.throws(() => rd.read('web_search', { nope: 1 }), /no list of items with url/);
   assert.equal(sup.pickTool('exa-search', 'web_search').host, 'api.exa.ai');
   assert.equal(sup.pickTool('exa-search', 'job_postings'), null);
@@ -213,7 +216,7 @@ test('the board search runs by tool id: a free spec first, then the run, nothing
   const run = { ...WS.step2.envelope, result: JSON.stringify(WS.step2.envelope.result) };
   const f = fake({ answers: [{ ...WS.step1.json, __text: WS.step1.text }, run] });
   const before = fs.existsSync(path.join(stateDir(), 'results')) ? fs.readdirSync(path.join(stateDir(), 'results')).length : 0;
-  const need = { kind: 'web_search', tool: 'exa-search', text: null, fields: { role: 'software engineer', place: 'New York', since: '2026-11-10' }, query: { role: 'software engineer', place: 'New York', remote: false, since: '2026-11-10', variant: null, round: 0 } };
+  const need = { kind: 'web_search', tool: 'exa-search', text: null, fields: { query: 'software engineer New York', hosts: ['boards'] }, query: { role: 'software engineer', place: 'New York', remote: false, since: '2026-11-10' } };
   const [r] = await router.runRound([need], { client: new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300 } }) });
   assert.equal(r.ok, true);
   assert.equal(r.cost, 'provider price 0.004 USD');
@@ -233,7 +236,7 @@ test('each offer id pays once: two searches fetch two specs, and a used id answe
   const spec2 = { ...WS.step1.json, id: '00000000-0000-4000-8000-00000000000a' };
   const used = { status: 'needs_input', reason: 'this id pays once' };
   const f = fake({ answers: [{ ...WS.step1.json, __text: WS.step1.text }, run, { ...spec2, __text: WS.step1.text }, used] });
-  const need = { kind: 'web_search', tool: 'exa-search', text: null, fields: { role: 'software engineer', place: 'New York' }, query: { role: 'software engineer', place: 'New York', remote: false, since: null, variant: null, round: 0 } };
+  const need = { kind: 'web_search', tool: 'exa-search', text: null, fields: { query: 'software engineer New York', hosts: ['boards'] }, query: { role: 'software engineer', place: 'New York', remote: false, since: null } };
   const out = await router.runRound([need, need], { client: new router.RouterClient({ bin: f.bin, timeouts: { ...router.TIMEOUTS, shutdown: 300 } }) });
   assert.deepEqual(out.map((r) => r.ok), [true, false]);
   assert.equal(out[1].status, 'needs_input', 'needs_input is held without retrying');

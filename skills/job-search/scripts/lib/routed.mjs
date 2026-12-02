@@ -4,43 +4,18 @@ import { SUPPLIERS } from './suppliers/index.mjs';
 import { ingest } from './ingest.mjs';
 import { loadState, updateState } from './store.mjs';
 import { loadOverlay } from './overlay.mjs';
-import { advanceSearch, inPeriodSet, searchRound, stillLeft, variantFor } from './work.mjs';
+import { inPeriodSet, stillLeft } from './work.mjs';
 import { companyNames, nameMatches, websiteOf } from './company.mjs';
 import { employerName } from './employer.mjs';
 import { bigEmployerMatch, isSmall } from './warmpath.mjs';
 import { dedupeEvents, filterEvents, matchTargets, planTargets, readPage, saveEvents, windowDays } from './events.mjs';
 import { assertEventRead } from './net.mjs';
+import { recoverPaid } from './paid.mjs';
 
-// With Tenjin, a search round runs in code, with no model step before review: the needs go to the router one at a time
-// (router.mjs), each result is ingested, and the same rule as the model-run rounds decides whether the next role-word
-// variant is worth a round. A search that is held (any status but fulfilled, no offer, a timeout) is named in the
-// report; nothing is retried. The board search is a routed need too, run by catalog tool id; a missing mapper holds it for
-// the round with a report line, never a model step.
+// With Tenjin, the careers lookups run in code through the router: the needs go one at a time (router.mjs), each result is
+// ingested, and a lookup that is held (any status but fulfilled, no offer, a timeout) is named in the report; nothing is retried.
+// The searches for jobs are not here: the parent plans them and calls `J search paid` (paid.mjs).
 const fill = (kind, f) => graph().needTemplates[kind].replace(/\{(\w+)\}/g, (_, k) => (f[k] === undefined ? '' : String(f[k])));
-export const needText = (kind, q) => fill(kind, { ...q, role: q.variant || q.role, place: q.place || 'any place' });
-
-const SEARCH_KINDS = ['job_postings'];
-export function roundNeeds(profile, state, now, round) {
-  const since = state.routed && state.routed.lastSearchAt ? new Date(Math.max(Date.parse(state.routed.lastSearchAt) - 86400000, now - 14 * 86400000)) : new Date(now - 14 * 86400000);
-  const days = Math.max(1, Math.ceil((now - since.getTime()) / 86400000));
-  const fl = profile.freelance || 'off';
-  const base = { role: profile.search.role, place: profile.search.place || '', remote: profile.search.remote === true, since: since.toISOString().slice(0, 10), variant: variantFor(profile, round), round };
-  const roleWord = base.variant || base.role;
-  const freelanceNeeds = SEARCH_KINDS.map((kind) => ({
-    kind,
-    text: needText(kind, { ...base, days, role: `freelance or contract ${roleWord}` }),
-    fields: { ...base, days: Math.min(days, 14), role: roleWord, freelance: true },
-    query: base,
-  }));
-  if (fl === 'only') {
-    const web = { kind: 'web_search', tool: 'exa-search', text: null, fields: { ...base, role: `freelance contract ${roleWord}` }, query: base };
-    return [...freelanceNeeds, web];
-  }
-  const searchNeeds = SEARCH_KINDS.map((kind) => ({ kind, text: needText(kind, { ...base, days }), fields: { ...base, days: Math.min(days, 14), role: roleWord }, query: base }));
-  // The board search is one need per round, run through the catalog's search tool by id (no `{query}` route, no seller named).
-  const web = { kind: 'web_search', tool: 'exa-search', text: null, fields: { ...base, role: roleWord }, query: base };
-  return fl === 'also' && round === 0 ? [...searchNeeds, ...freelanceNeeds, web] : [...searchNeeds, web];
-}
 
 // Needs for one job: the employer's careers page for a reviewed job with no employer posting, and the people search for a
 // job the person asked contacts for. Each is tried once; the model's Haiku step stays as the fallback.
@@ -68,7 +43,7 @@ export function jobNeeds(state, profile, overlay, { kinds = ['careers_page', 'pe
 }
 
 
-const hold = (r, now, { clock = true, paid404 = false } = {}) => updateState((s) => {
+const hold = (r, now, { clock = false, paid404 = false } = {}) => updateState((s) => {
   const entry = {
     reason: 'source_empty',
     ...(paid404 ? { status: 'paid_404', kind: r.need, paused: true } : {}),
@@ -111,7 +86,7 @@ const dropLock = () => updateState((s) => { if (s.routed.roundLock && s.routed.r
 // Each need runs on its own: one that cannot run in code never stops the others. An uncovered need is left as a Haiku item
 // for the round's wake. A paid result is kept in state the moment it arrives and ingested at once, so a run that is killed
 // between paying and ingesting finishes the ingest first at the next start and never pays for it again.
-export async function routedRounds({ profile, fetch, client = new RouterClient(), now = Date.now(), maxRounds = 20, lock, lockBeatMs = LOCK_BEAT_MS, clock = null }) {
+export async function routedRounds({ profile, fetch, client = new RouterClient(), now = Date.now(), lock, lockBeatMs = LOCK_BEAT_MS, clock = null }) {
   const log = [];
   if (!takeLock(now)) return [{ need: 'round', ok: false, status: 'already_running' }];
   const lockNow = () => (clock ? clock() : Math.max(now, Date.now()));
@@ -119,7 +94,8 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
   if (beatTimer && typeof beatTimer.unref === 'function') beatTimer.unref();
   try {
     // 1. a result paid for in an earlier run that was never ingested
-    for (const p of loadState().routed.pendingIngest || []) {
+    await recoverPaid({ profile, fetch, now }); // a paid search result that an earlier run kept: its own search id
+    for (const p of (loadState().routed.pendingIngest || []).filter((x) => !x.searchId)) {
       refreshLock(lockNow());
       try {
         await ingest({ obj: p.ingest, state: loadState(), profile, overlay: loadOverlay(), fetch, now });
@@ -130,12 +106,11 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
       }
       updateState((s) => { s.routed.pendingIngest = (s.routed.pendingIngest || []).filter((x) => x.at !== p.at || x.kind !== p.kind); });
     }
-    for (let i = 0; i < maxRounds; i++) {
+    {
       refreshLock(lockNow());
       const state = loadState();
-      const round = searchRound(state, profile, now);
-      if (round === null) break;
-      const all = [...roundNeeds(profile, state, now, round), ...(i === 0 ? jobNeeds(state, profile, loadOverlay(), { kinds: ['careers_page'], now }) : [])];
+      const round = 0;
+      const all = jobNeeds(state, profile, loadOverlay(), { kinds: ['careers_page'], now });
       const needs = all.filter((n) => covered(n.kind) && !paused404Kind(state, n.kind));
       for (const n of all) if (!covered(n.kind)) {
         leaveForModel(n, round, now, false);
@@ -190,12 +165,7 @@ export async function routedRounds({ profile, fetch, client = new RouterClient()
           log.push({ round, need: need.kind, ok: false, status: r.status });
         }
       };
-      const results = await runRound(needs, { client, onResult, lock });
-      if (results.length > 0 && results.every((r) => r.status === 'router_busy')) break;
-      // With Tenjin the board search is a routed need like the others: a failed call holds it for the round, with a report line, and never becomes a model step.
-      updateState((s) => { s.routed.lastSearchAt = s.routed.lastSearchAt || new Date(now).toISOString(); });
-      const next = updateState((s) => (s.search.session ? advanceSearch(s, profile) : { done: true }));
-      if (next.done) break;
+      await runRound(needs, { client, onResult, lock });
     }
   } finally {
     if (beatTimer) clearInterval(beatTimer);
