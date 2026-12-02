@@ -596,7 +596,7 @@ test('the counters are right: marks and jobs made from posts count also for a jo
   assert.match(src, /finishSearch\(st, sid, \{ found: r\.kept, new: r\.kept, posts: r\.kept \}\)/);
 });
 
-test('the post review gate defines the employer, the lead rule and the query; review.md names the unnamed company warning; section 1 names the freelance check, X and the example of little new', () => {
+test('the post review gate defines the employer, the lead rule and the query; review.md names the unnamed company warning; search.md names --check order, the freelance check, X and the example of little new', () => {
   const dir = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references');
   const gate = work.buildWorkList((() => { reset(); store.updateState((s) => { s.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'x', author: 'a', postedAt: null }]; }); return store.loadState(); })(), empty, NOW, profile).items.find((i) => i.reason === 'post_review').gate;
   assert.match(gate, /Never make up an employer/);
@@ -605,9 +605,9 @@ test('the post review gate defines the employer, the lead rule and the query; re
   assert.match(gate, /"role": "<the role of the person>"/);
   const review = fs.readFileSync(path.join(dir, 'review.md'), 'utf8');
   assert.match(review, /`<Site>, client not named`[^\n]*warning `unnamed company`/);
-  assert.match(review, /`--check <n>` takes the numbered jobs first/);
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
+  assert.match(search, /`--check <n>` takes the numbered jobs first/);
   assert.match(search, /one check wave reads each job that the round found/);
-  assert.match(search, /for a backend engineer X found posts and no job/);
+  assert.match(search, /run 1-2 searches per round[^\n]*low yield for backend roles/);
   assert.match(search, /fewer new jobs than half of the wave before, and no new job at 70 or more/);
 });
