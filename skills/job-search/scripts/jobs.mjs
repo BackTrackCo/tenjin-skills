@@ -318,12 +318,19 @@ const commands = {
       const dir = flags.groups === true ? fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-check-')) : String(flags.groups);
       fs.mkdirSync(dir, { recursive: true });
       const keys = wl.items.filter((i) => i.reason === 'new_job' || i.reason === 'review_due').map((i) => i.key);
-      const groups = [];
-      for (let k = 0; k < keys.length; k += REVIEW_MAX) {
-        const file = path.join(dir, `check-${groups.length + 1}.json`);
-        fs.writeFileSync(file, JSON.stringify(keys.slice(k, k + REVIEW_MAX)));
-        groups.push({ path: file, count: keys.slice(k, k + REVIEW_MAX).length });
+      // a last group of fewer than 5 jobs is shared with the group before it (two even groups, none above 20: `review show` takes 20)
+      const chunks = [];
+      for (let k = 0; k < keys.length; k += REVIEW_MAX) chunks.push(keys.slice(k, k + REVIEW_MAX));
+      if (chunks.length > 1 && chunks[chunks.length - 1].length < 5) {
+        const both = [...chunks[chunks.length - 2], ...chunks.pop()];
+        chunks[chunks.length - 1] = both.slice(0, Math.ceil(both.length / 2));
+        chunks.push(both.slice(Math.ceil(both.length / 2)));
       }
+      const groups = chunks.map((c, n) => {
+        const file = path.join(dir, `check-${n + 1}.json`);
+        fs.writeFileSync(file, JSON.stringify(c));
+        return { path: file, count: c.length };
+      });
       wl.groups = groups;
       // each post review batch as a file with its instructions, so that its Agent prompt is one line
       const batches = [];
@@ -824,7 +831,7 @@ const commands = {
     // A run with words of the caller is a search of its own: it gets an id, and the posts it keeps record it.
     const sid = words.length ? updateState((st) => startSearch(st, { kind: 'hn', input: { words: cleanWords(words) } })) : null;
     const r = await runHn({ fetch: globalThis.fetch, profile: readProfile(), state: loadState(), budgetMs, words, ...(sid ? { foundBy: sid } : {}) });
-    if (sid) updateState((st) => finishSearch(st, sid, { found: r.kept, new: r.kept, posts: r.kept }));
+    if (sid) updateState((st) => finishSearch(st, sid, { found: r.kept, new: 0, posts: r.kept }));
     return out(sid ? { ...r, search: sid } : r);
   },
   // Fill-only: per job, or with a fill_only rule. Fill, read back, never submit, leave the tab open.
@@ -1120,6 +1127,11 @@ const commands = {
       const r = updateState((st) => endRound(st, { waves: flags.waves === undefined ? null : Number(flags.waves), frequency: frequencyOf(profile) }));
       return out({ round: r, next: 'the plan item for this period is closed; the history keeps what ran' });
     }
+    if (sub === 'input') {
+      // the full stored input of a search, so that a repeat is exact
+      const e = searchOf(loadState()).history.find((h) => h.id === kind);
+      return e ? out(e) : out({ error: kind ? `no search has the id ${kind}` : 'search input <id>: the full stored entry of a search (its box, the names of --only, the paid entry)' }, 2);
+    }
     if (sub === 'jobs') {
       const id = flags.search;
       if (!id || id === true) return out({ error: 'search jobs --search <id> [--unmarked] [--offset <n>] [--limit <n>]: the jobs of one search, one short line each, with the key' }, 2);
@@ -1132,7 +1144,7 @@ const commands = {
       return out({ search: id, total: all.length, marked: all.filter((j) => j.finder).length, listed: list.length, offset, lines: list.slice(offset, offset + limit).map((j) => showLine({ ...j, key: j.key })) });
     }
     if (sub === 'done') return out(updateState((s) => { s.search.needPending = (s.search.needPending || []).filter((n) => n.kind !== kind); return { done: kind }; }));
-    return out({ error: 'search facts | paid --file <file> | mark --file <file> | jobs --search <id> | round --done | plan | done <need kind>' }, 2);
+    return out({ error: 'search facts | paid --file <file> | mark --file <file> | jobs --search <id> | input <id> | round --done | plan | done <need kind>' }, 2);
   },
 
   // The start: the resume (a file, a link or the text), then one question-tool call (apply mode, search frequency,

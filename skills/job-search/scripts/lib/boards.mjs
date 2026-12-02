@@ -2,7 +2,16 @@ import { guardedFetch } from './net.mjs';
 import { normalizeUrl } from './dedupe.mjs';
 
 // URL parsing -----------------------------------------------------------
+// A job id that is cut (a link that ends with an ellipsis, a Greenhouse id that is not a number, or the start of a UUID that is not whole) is not
+// the id of a job: the link is not a board link.
+const UUID_PART = /^[0-9a-f]{8}(-[0-9a-f]{1,4}){0,4}$/i;
+const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const cutId = (ats, id) => id != null && id !== '' && (ats === 'greenhouse' ? !/^\d+$/.test(id) : UUID_PART.test(id) && !FULL_UUID.test(id));
 export function parseBoardUrl(raw) {
+  const p = parseBoardUrlRaw(raw);
+  return p && !(/(\.\.\.|\u2026)$/.test(String(raw)) || cutId(p.ats, p.jobId)) ? p : null;
+}
+function parseBoardUrlRaw(raw) {
   let u;
   try {
     u = new URL(raw);

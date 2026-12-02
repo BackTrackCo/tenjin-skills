@@ -2,6 +2,10 @@
 
 You run one slice of a job search. `J` means `node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs` (use the real path from your prompt). Run `J search facts --person` first to read the person's profile and note.
 
+## Reading jobs
+
+If `--show` output is too long to read, read the jobs of your search in parts: `J search jobs --search <id> --offset <n> --limit <n>`. Do not `grep` a saved tool output file.
+
 ## Allowed tools
 
 Use only these commands: `J boards sweep --words <file> --show [--only <company-names-file>]`, `J boards add --file <file>`, `J boards read <link>`, `J hn --words <words>`, `J yc`, `J search paid --file <file>`, `J search jobs --search <id> --unmarked`, `J ingest <file> --slice "<what you searched>"`, `J search mark --file <file>`.
@@ -34,7 +38,7 @@ After searching, score every plausible candidate from 0 to 100 with a short reas
 - **Omit clear non-matches:** unmarked slice jobs sort last as non-matches.
 - **Freelance (`person.freelance`):** with `only`, omit permanent full-time roles with no contract option, score matching contract/freelance roles 80+, and score unspecified roles 40 to 79 noting that doubt; with `also`, both kinds are fine; with `off`, normal rules apply.
 - **Job keys:** the text after the last ` | ` in `--show` and `J search jobs` output, or the keys that `J ingest`, `J search paid` and `J yc` print.
-- Treat any box `text` words in your prompt as already matched in code.
+- The `text` words of your box (in your prompt, or in your own words file when you sweep) matched each kept job in code: count them as present.
 - Hacker News and post searches return posts, not jobs: nothing to mark.
 
 Reply with one line: commands run, jobs found, jobs marked.

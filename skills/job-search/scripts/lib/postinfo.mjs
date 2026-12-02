@@ -5,7 +5,8 @@ import { boardTarget } from './boards.mjs';
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 
-export const linksIn = (text) => [...new Set((String(text || '').match(URL_RE) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))];
+// A link that ends with an ellipsis was cut in the post: it is no link.
+export const linksIn = (text) => [...new Set((String(text || '').match(URL_RE) || []).filter((u) => !/(\.\.\.|\u2026)$/.test(u)).map((u) => u.replace(/[.,;:!?]+$/, '')))];
 export const emailsIn = (text) => [...new Set(String(text || '').match(EMAIL_RE) || [])].filter((e) => !/\.(png|jpe?g|gif|svg)$/i.test(e));
 export const isBoardLink = (u) => Boolean(boardTarget([{ url: u }]));
 // Every link of the post: the ones its record carries (an X post's expanded entities) and the ones in the text.

@@ -552,19 +552,24 @@ test('J work --commit --groups also writes the post review batch as a file with 
 });
 
 // ---- freelance runs ---------------------------------------------------------------------------------------------------------------
-test('after J search round --done, J work with no --check hands out no numbered and no unmarked slice job; --check does; the next period works as before', () => {
+test('with no --check J work hands out only the direct sources, before and after J search round --done; --check hands out the rest; the next period plan item is due', () => {
   reset();
   const mk = (n, extra) => job({ key: `https://example-jobs.test/r${n}`, title: `R ${n}`, ...extra });
   const jobs = [mk(1, { foundBy: 's1', slice: true, finder: { fit: 90, why: 'x', at: 'x' } }), mk(2, { foundBy: 's1', slice: true }), mk(3, { foundBy: 'hn' })];
   store.updateState((s) => { for (const j of jobs) s.jobs[j.key] = j; });
-  const titles = (now, check) => work.buildWorkList(store.loadState(), empty, now, profile, check === undefined ? {} : { check }).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
-  assert.deepEqual(titles(NOW).sort(), ['R 1', 'R 2', 'R 3'], 'before the round ends: the need of the round (50) takes them');
+  const wl = (now, check) => work.buildWorkList(store.loadState(), empty, now, profile, check === undefined ? {} : { check });
+  const titles = (now, check) => wl(now, check).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
+  assert.deepEqual(titles(NOW), ['R 3'], 'no count: the direct source only');
+  assert.match(wl(NOW).checkHint, /1 job at 70 or more wait for the check: run J work --commit --check <n> --groups/);
+  assert.equal(wl(NOW, 0).checkHint, undefined, 'a count was given: no hint');
+  assert.deepEqual(titles(NOW, 5).sort(), ['R 1', 'R 2', 'R 3']);
   store.updateState((s) => ss.endRound(s, { now: NOW, frequency: 'daily' }));
-  assert.deepEqual(titles(NOW), ['R 3'], 'after the end: the first group only');
-  assert.equal(work.buildWorkList(store.loadState(), empty, NOW, profile).checkWaits, 2);
+  assert.deepEqual(titles(NOW), ['R 3'], 'after the end: the same');
+  assert.equal(wl(NOW).checkWaits, 2);
+  assert.match(wl(NOW).checkHint, /at 70 or more wait/, 'the hint does not depend on the state of the round');
   assert.deepEqual(titles(NOW, 5).sort(), ['R 1', 'R 2', 'R 3'], 'an explicit count still hands them out');
-  assert.equal(titles(NOW + 2 * DAY).length, 3, 'the next period has no round record: the need takes them again');
-  const plan = work.buildWorkList(store.loadState(), empty, NOW + 2 * DAY, profile).items.filter((i) => i.reason === 'search_due');
+  assert.deepEqual(titles(NOW + 2 * DAY), ['R 3'], 'the next period has no default count either');
+  const plan = wl(NOW + 2 * DAY).items.filter((i) => i.reason === 'search_due');
   assert.equal(plan.length, 1, 'and its plan item is due');
 });
 
@@ -593,7 +598,7 @@ test('the counters are right: marks and jobs made from posts count also for a jo
   const h = tmpHome();
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'jobs.mjs'), 'utf8');
-  assert.match(src, /finishSearch\(st, sid, \{ found: r\.kept, new: r\.kept, posts: r\.kept \}\)/);
+  assert.match(src, /finishSearch\(st, sid, \{ found: r\.kept, new: 0, posts: r\.kept \}\)/);
 });
 
 test('the post review gate defines the employer, the lead rule and the query; review.md names the unnamed company warning; search.md names --check order, the freelance check, X and the example of little new', () => {
@@ -606,8 +611,69 @@ test('the post review gate defines the employer, the lead rule and the query; re
   const review = fs.readFileSync(path.join(dir, 'review.md'), 'utf8');
   assert.match(review, /`<Site>, client not named`[^\n]*warning `unnamed company`/);
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
-  assert.match(search, /`--check <n>` takes the numbered jobs first/);
+  assert.match(search, /`--check <n>` is the count of numbered and unmarked slice jobs/);
   assert.match(search, /one check wave reads each job that the round found/);
-  assert.match(search, /run 1-2 searches per round[^\n]*low yield for backend roles/);
-  assert.match(search, /fewer new jobs than half of the wave before, and no new job at 70 or more/);
+  assert.match(search, /one or two searches per round are enough[^\n]*low yield for backend roles/);
+  assert.match(search, /fewer new jobs than half of the wave before, and `counts.awaitingCheck` at 70 or more did not grow/);
+});
+
+// ---- the last fix list --------------------------------------------------------------------------------------------------------------
+test('J search input prints the full stored entry; a held search shows its status in the facts; an HN search counts posts and no new job', () => {
+  reset();
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const longWords = { title: Array.from({ length: 40 }, (_, i) => `title word ${i}`), place: ['toronto'] };
+  st.search.history = [{ id: 's1', kind: 'sweep', input: { words: longWords, only: ['Acme', 'Beta'] }, at: new Date().toISOString(), found: 1, new: 1 }, { id: 's2', kind: 'paid', input: { tool: 'openwebninja-jsearch', query: 'a jobs' }, at: new Date().toISOString(), found: 0, new: 0, paid: true, status: 'held', reason: 'failed: 503' }];
+  st.search.seq = 2;
+  fs.writeFileSync(file, JSON.stringify(st));
+  const r = runJobs(h, ['search', 'input', 's1']);
+  assert.deepEqual(r.json.input.words.title.length, 40, 'the full box, not the cut line');
+  assert.deepEqual(r.json.input.only, ['Acme', 'Beta']);
+  assert.equal(runJobs(h, ['search', 'input', 's9']).code, 2);
+  const facts = runJobs(h, ['search', 'facts']).json;
+  assert.equal(facts.history.find((x) => x.ids.includes('s2')).status, 'held');
+});
+
+test('--groups shares a last group of fewer than 5 jobs with the group before it, none above 20', () => {
+  reset();
+  const h = tmpHome();
+  runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
+  const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
+  const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (let i = 0; i < 41; i++) { const j = job({ key: `https://example-jobs.test/q${i}`, title: `Q ${i}`, foundBy: 's1', slice: true, finder: { fit: 70 + (i % 20), why: 'x', at: 'x' } }); st.jobs[j.key] = j; }
+  fs.writeFileSync(file, JSON.stringify(st));
+  const r = runJobs(h, ['work', '--check', '41', '--groups', path.join(h, 'g')], { offline: true });
+  assert.deepEqual(r.json.groups.map((g) => g.count), [20, 11, 10]);
+  const none = runJobs(h, ['work', '--groups', path.join(h, 'g2')], { offline: true });
+  assert.deepEqual(none.json.groups, [], 'no count: no group of numbered jobs');
+});
+
+test('a link in a post that is cut (an ellipsis, a cut id) is no board link', async () => {
+  const info = await import(`${S}postinfo.mjs`);
+  const boards = await import(`${S}boards.mjs`);
+  const post = (text) => ({ url: 'hn:1', text, source: 'hn' });
+  assert.deepEqual(info.boardLinksOf(post('Acme hiring https://boards.greenhouse.io/acme/jobs/8935004002 apply')), ['https://boards.greenhouse.io/acme/jobs/8935004002']);
+  assert.deepEqual(info.boardLinksOf(post('Acme hiring https://boards.greenhouse.io/acme/jobs/8935...')), []);
+  assert.deepEqual(info.boardLinksOf(post('Acme hiring https://boards.greenhouse.io/acme/jobs/8935…')), []);
+  assert.deepEqual(info.boardLinksOf(post('Acme https://jobs.lever.co/acme/1a2b3c4d-5e6f')), [], 'a cut UUID');
+  assert.deepEqual(info.boardLinksOf(post('Acme https://jobs.lever.co/acme/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d')), ['https://jobs.lever.co/acme/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d']);
+  assert.equal(boards.parseBoardUrl('https://boards.greenhouse.io/acme/jobs/12x'), null);
+});
+
+test('references/review.md has the two sections of the measured text word for word, and the check hint, slice reading and gate form are in place', () => {
+  const dir = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search');
+  const review = fs.readFileSync(path.join(dir, 'references', 'review.md'), 'utf8');
+  assert.match(review, /A main tool that the shown text does not name is "not shown", and that alone is not a doubt/);
+  assert.match(review, /## The decision: fit, possible or no/);
+  assert.match(review, /## The score \(0 to 100\)/);
+  assert.match(fs.readFileSync(path.join(dir, 'references', 'slice.md'), 'utf8'), /J search jobs --search <id> --offset <n> --limit <n>/);
+  const md = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+  assert.match(md, /never your own/);
+  assert.match(md, /every Y Combinator site \(news\.ycombinator\.com and workatastartup\.com included\)/);
+  assert.match(md, /its paid searches go only through `J search paid`/);
+  assert.ok(md.length <= 10000);
+  const gate = work.buildWorkList((() => { reset(); store.updateState((s) => { s.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'x', author: 'a', postedAt: null }]; }); return store.loadState(); })(), empty, NOW, profile).items.find((i) => i.reason === 'post_review').gate;
+  assert.match(gate, /"status": "fulfilled"/);
 });

@@ -247,7 +247,7 @@ test('the finder\'s number never opens an unattended submit: only the mark and t
   assert.equal(apply.unattendedNeedsYes({ ...base, mark: 'fit', fit: 70 }), true);
 });
 
-test('J work lists the new jobs in the order of the finder\'s number and hands out the numbered ones only up to a count: --check, or the need', () => {
+test('J work lists the new jobs in the order of the finder\'s number and hands out the numbered ones only with --check <n>', () => {
   reset();
   const mk = (n, extra = {}) => job({ key: `https://example-jobs.test/${n}`, title: `Job ${n}`, ...extra });
   const num = (fit) => ({ finder: { fit, why: 'x', at: 'x' }, foundBy: 's1', slice: true });
@@ -255,18 +255,11 @@ test('J work lists the new jobs in the order of the finder\'s number and hands o
   const jobs = [mk(1, num(40)), mk(2, num(90)), mk(3, { foundBy: 's1', slice: true }), mk(4, num(70)), mk(5), mk(6, { foundBy: 'hn' }), mk(7, { foundBy: 's1', fromPost: 'hn:1' }), mk(8, { foundBy: 's9' })];
   store.updateState((s) => { for (const j of jobs) s.jobs[j.key] = j; });
   const titles = (st, ov, check) => work.buildWorkList(st, ov, NOW, profile, check === undefined ? {} : { check }).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
-  assert.deepEqual(titles(store.loadState(), rule(2)), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2', 'Job 4'], 'the jobs of no slice first (the post review, J boards read), then the top of the numbers, as many as the need; a slice job with no number is read last');
-  assert.deepEqual(titles(store.loadState(), rule(2), 4), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2', 'Job 4', 'Job 1', 'Job 3'], 'a count of the parent');
-  assert.deepEqual(titles(store.loadState(), rule(2), 0), ['Job 5', 'Job 6', 'Job 7', 'Job 8']);
-  assert.equal(work.buildWorkList(store.loadState(), rule(2), NOW, profile).checkWaits, 2);
-  // the fit jobs that wait meet the number: no numbered job is handed out, and the jobs of no slice still are
-  store.updateState((s) => { for (let i = 0; i < 5; i++) { const j = job({ mark: 'fit', fit: 85, status: 'reviewed' }); s.jobs[j.key] = j; } });
-  assert.deepEqual(titles(store.loadState(), rule(5)), ['Job 5', 'Job 6', 'Job 7', 'Job 8']);
-  assert.equal(work.buildWorkList(store.loadState(), rule(5), NOW, profile).checkWaits, 4);
+  assert.deepEqual(titles(store.loadState(), rule(2)), ['Job 5', 'Job 6', 'Job 7', 'Job 8'], 'no count: only the jobs of no slice (the post review, J boards read, the watcher)');
+  assert.deepEqual(titles(store.loadState(), rule(2), 2), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2', 'Job 4'], 'the count is for the numbered jobs, the first group comes in addition');
+  assert.deepEqual(titles(store.loadState(), rule(2), 4), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2', 'Job 4', 'Job 1', 'Job 3'], 'then the slice job with no number');
+  assert.equal(work.buildWorkList(store.loadState(), rule(2), NOW, profile).checkWaits, 4);
   assert.equal(store.loadState().jobs['https://example-jobs.test/2'].status, 'new', 'a job that waits stays new');
-  // the need opens again when a fit job leaves the waiting set
-  store.updateState((s) => { const w = Object.values(s.jobs).find((j) => j.mark === 'fit'); w.status = 'submitted'; });
-  assert.deepEqual(titles(store.loadState(), rule(5)), ['Job 5', 'Job 6', 'Job 7', 'Job 8', 'Job 2']);
   const h = tmpHome();
   assert.equal(runJobs(h, ['work', '--check', 'x']).code, 2, '--check is a whole number');
 });
@@ -385,7 +378,7 @@ test('jobs stored through the real paths (a box sweep, a paid listing, a --slice
   const titles = (ov) => work.buildWorkList(store.loadState(), ov, NOW, profile).items.filter((i) => i.reason === 'new_job').map((i) => i.title);
   const five = titles(rule(5));
   assert.deepEqual(five.slice(0, 2).sort(), ['Post Posting', 'Read Posting'], 'the post review job and the pasted link come first');
-  assert.equal(five.length, 7, 'then the top 5 numbered jobs only: the unmarked lines wait');
-  store.updateState((st) => { for (let i = 0; i < 5; i++) { const j = job({ mark: 'fit', fit: 85, status: 'reviewed' }); st.jobs[j.key] = j; } });
-  assert.deepEqual(titles(rule(5)).sort(), ['Post Posting', 'Read Posting'], 'at need 0 only those two are handed out');
+  assert.equal(five.length, 2, 'with no count: only those two; the numbered jobs and the unmarked lines wait');
+  const withCheck = work.buildWorkList(store.loadState(), rule(5), NOW, profile, { check: 5 }).items.filter((i) => i.reason === 'new_job');
+  assert.equal(withCheck.length, 7, 'with --check 5: the top 5 numbered jobs, the unmarked lines still wait');
 });

@@ -35,7 +35,7 @@ const GATES = {
   employer_page: 'Passed review, no employer posting yet (or a re-verify: the item says so). Haiku: find and read the employer\'s own careers page; write {need:"careers_page", jobKey, careersUrl, status:"fulfilled", boardLinks, otherLinks, listings:[{title, url, city, remote}], signIn}; `J ingest <file>`. Code fetches nothing from the page.',
   search_due: 'Run the free web searches (references/search.md, section 3): `J search plan`, one ingest file, `J ingest`. No funded Tenjin is here to run paid searches.',
   search_plan: 'You plan this round (references/search.md): read `J search facts`; check first the jobs that already wait with a finder\'s number of 70 or more (`J work --check <n>`). Then a search wave (Agent `model: "haiku"` subagents, one slice each, each using only `J` commands), then a check wave on the top of the list, then `J search facts` again: search again only while the need is above 0. Then run `J search round --done`.',
-  post_review: 'A batch of up to 100 hiring posts (X, LinkedIn, Hacker News, or a page a paid search found), one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A post or page where a person or an agency offers their own services, and a list page with no single offer, is no_fit. A listing with an apply link on its site is a job; a post that asks for a direct message or an email is a lead. Never make up an employer: when a listing names no client, write the name of the site and the words client not named in one fixed form, for example `Upwork, client not named`. Put in `query` `{"role": "<the role of the person>", "place": "", "remote": false, "since": null}` (or leave `query` out). The hand-in of the post review takes no `--slice`. In a posting, remote is true or false (null is read as false) and salary is null or {min, max, currency, period}. A file with a post that has no outcome is refused.',
+  post_review: 'A batch of up to 100 hiring posts (X, LinkedIn, Hacker News, or a page a paid search found), one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A post or page where a person or an agency offers their own services, and a list page with no single offer, is no_fit. A listing with an apply link on its site is a job; a post that asks for a direct message or an email is a lead. Never make up an employer: when a listing names no client, write the name of the site and the words client not named in one fixed form, for example `Upwork, client not named`. The file is `{"need": "hn_hiring_posts", "status": "fulfilled", "query": ..., "batch": [...], "outcomes": [...], "postings": [...], "leads": []}`: `status` must be `fulfilled`. Put in `query` `{"role": "<the role of the person>", "place": "", "remote": false, "since": null}` (or leave `query` out). The hand-in of the post review takes no `--slice`. In a posting, remote is true or false (null is read as false) and salary is null or {min, max, currency, period}. A file with a post that has no outcome is refused.',
   new_job: 'Review: `J review show <keys>` prints each job\'s text, place, pay, open state and warnings, the person\'s facts and their note. Mark each job fit, possible (one real doubt, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
   review_due: 'Review again: the posting changed, or the job was ranked before marks existed (it has a score and no mark). Same steps as new_job. A job that is already reviewed or further gets only a rank op, never a transition. If it does not fit now, mark it possible and name the reason in line: the person decides.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
@@ -287,6 +287,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   const items = [];
   const inventory = [];
   let withheldNew = 0;
+  let checkHint = null;
   const holdSetup = setupActive(state, profile, now);
   const routed = !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status);
   if (!holdSetup && !itemStillLeft(state, 'search', profile, now)) {
@@ -383,20 +384,21 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   }
   // The check reads the new jobs in the order of the finder's number. A job with no number from a source that gives none (a watched
   // board, a job from `J boards read`, the watcher's own reads, the post review) comes first, and is always handed out. The jobs from the
-  // search of a slice are handed out from the top of the order, and only as many as a count: the parent's (`J work --check <n>`), or the
-  // need of the round. The rest stay new and are counted in `checkWaits`. Code counts, the parent decides how many.
+  // search of a slice (numbered, or a slice line with no number) are handed out from the top of the order, and only with the parent's count
+  // (`J work --check <n>`): with none, none. They stay new and are counted in `checkWaits`. Code counts, the parent decides how many.
   { const at = items.map((i, k) => (i.reason === 'new_job' ? k : -1)).filter((k) => k >= 0);
     if (at.length) {
       const need = needOf(state, profile, overlay, now);
-      // After the round of this period ended (`J search round --done`), a `J work` with no `--check` hands out no numbered job and no slice job with no number:
-      // they wait and `checkWaits` counts them. An explicit `--check <n>` still hands them out.
-      const count = Number.isInteger(opts.check) && opts.check >= 0 ? opts.check : roundOfPeriod(state, periodStart(now, frequencyOf(profile))) ? 0 : need.need;
+      const count = Number.isInteger(opts.check) && opts.check >= 0 ? opts.check : 0;
       const rank = (i) => checkRank(state.jobs[i.key]);
       const sorted = at.map((k) => items[k]).sort((a, b) => rank(b) - rank(a));
       const free = sorted.filter((i) => rank(i) === Infinity);
       const ranked = sorted.filter((i) => rank(i) !== Infinity);
       const keep = [...free, ...ranked.slice(0, count)];
       withheldNew = ranked.length - Math.min(count, ranked.length);
+      // one hint line when the parent gave no count, the need is above 0 and jobs at 70 or more wait
+      const strong = ranked.filter((i) => (state.jobs[i.key].finder || {}).fit >= 70).length;
+      if (!Number.isInteger(opts.check) && need.need > 0 && strong > 0) checkHint = `${strong} job${strong === 1 ? '' : 's'} at 70 or more wait for the check: run J work --commit --check <n> --groups (the count is yours).`;
       const rest = items.filter((i) => i.reason !== 'new_job');
       items.splice(0, items.length, ...rest.slice(0, at[0]), ...keep, ...rest.slice(at[0]));
     } }
@@ -434,6 +436,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     bring,
     heldForPeriod,
     ...(withheldNew ? { checkWaits: withheldNew } : {}),
+    ...(checkHint ? { checkHint } : {}),
     items,
     held: state.held,
     inventory,
