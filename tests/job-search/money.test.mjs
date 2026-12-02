@@ -36,8 +36,8 @@ test('J ask money: one question with $5 once, $10 once and Free for now, each wi
   for (const o of x.options.slice(0, 2)) assert.match(o.description, /About \$\d+\.\d\d a month at your pace, so \$\d+ lasts about \d+ (months|days)\. You add it once; nothing renews\./);
   assert.match(x.question, /more job-board listings.*company job boards.*application page.*hiring managers.*LinkedIn/s, 'one sentence names every addition');
   assert.equal(r.json.install.say, 'I will run the Tenjin installer from tenjin.sh');
-  assert.equal(r.json.install.commands.add5, 'tenjin install --for-skill job-search --fund 5');
-  assert.equal(r.json.install.commands.add10, 'tenjin install --for-skill job-search --fund 10');
+  assert.equal(r.json.install.commands.add5, 'tenjin install --yes --fund 5');
+  assert.equal(r.json.install.commands.add10, 'tenjin install --yes --fund 10');
   assert.doesNotMatch(JSON.stringify(r.json.questions), /limit|\$1 a call|\$5 a day/i, 'a skill install shows no limits');
 });
 
@@ -96,8 +96,8 @@ test('the install command that the money choice prints runs with the chosen amou
     const r = spawnSync('/bin/sh', ['-c', install.commands[key]], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   }
-  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['install --for-skill job-search --fund 5', 'install --for-skill job-search --fund 10']);
-  assert.equal(money.installCommand(5), 'tenjin install --for-skill job-search --fund 5');
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['install --yes --fund 5', 'install --yes --fund 10']);
+  assert.equal(money.installCommand(5), 'tenjin install --yes --fund 5');
 });
 
 test('static: nothing under scripts/ starts curl, sh or tenjin install; the only commands it runs are tenjin --version and tenjin balance --json', () => {
@@ -210,4 +210,15 @@ test('the runway ask: under 14 days, once while low, in an attended turn only, a
   const never = store.emptyState();
   never.tenjin = { status: 'ready', balanceCents: null };
   assert.equal(ask(never), null, 'never only at zero, and never on an unreadable balance');
+});
+
+test('the text after the install pins the funding step, the Terms line, the fee sentence and no limits', () => {
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  const { install } = J('ask', 'money').json;
+  assert.match(install.steps, /follow the funding step it returns \(Pay in the browser\)/);
+  assert.match(install.steps, /relay the Terms and Privacy line as the install output asks/);
+  assert.ok(install.steps.includes('"Tenjin charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately."'), 'the fee sentence, in the same message');
+  assert.equal(money.FEE_SENTENCE.split('. ').length, 2, 'two sentences only; the limits sentence is not carried');
+  assert.doesNotMatch(money.FEE_SENTENCE, /limit/i);
+  assert.match(install.steps, /Never relay the receipt's limits line, and name no limit unless the person asks or a limit stops a call; give the month and the runway in its place/);
 });
