@@ -21,6 +21,7 @@ const ghBoard = (name, jobs) => ({ jobs: jobs.map((j) => ({ id: j.id, title: j.t
 // ---- hints -------------------------------------------------
 test('code computes the hint at its moments from the Tenjin state; nothing stops', () => {
   const s = store.emptyState();
+  s.start = { moneyEligible: true }; // a new install: the money choice is due
   const profile = { search: { role: 'engineer', place: 'Berlin' } };
   const search = () => work.buildWorkList(s, empty, NOW, profile).items.find((i) => i.reason === 'search_due');
   for (const status of ['missing', 'unfunded']) {
@@ -42,21 +43,19 @@ test('code computes the hint at its moments from the Tenjin state; nothing stops
   for (const m of ['employer_posting', 'contacts']) assert.ok(work.tenjinHint({ tenjin: { status: 'missing' } }, m).line.startsWith('With Tenjin, I can'), m);
 });
 
-test('the ask: at most once per session, a recorded no with its date, only a mention in an unattended run', () => {
+test('the money choice is asked once for a new install, never in an unattended run, and a recorded answer ends it', () => {
   reset();
-  store.updateState((s) => { s.tenjin.status = 'missing'; s.lease = { holder: 'sess1', heartbeat: new Date().toISOString() }; });
-  const ask = (o) => work.tenjinAsk(store.loadState(), o);
-  assert.equal(ask({}), true);
-  assert.equal(ask({ unattended: true }), false, 'nobody can answer in an unattended run');
-  assert.equal(runJobs(home, ['tenjin', 'ask-done', 'no']).code, 0);
-  assert.equal(ask({}), false, 'no more asks after a no');
-  const t = store.loadState().tenjin;
-  assert.match(t.declinedAt, /^\d{4}-\d{2}-\d{2}T/);
+  store.updateState((s) => { s.tenjin.status = 'missing'; s.start = { moneyEligible: true }; s.lease = { holder: 'sess1', heartbeat: new Date().toISOString() }; });
+  const due = (o) => work.askDue(store.loadState(), o);
+  assert.equal(due({}), true);
+  assert.equal(due({ unattended: true }), false, 'nobody can answer in an unattended run');
+  assert.equal(runJobs(home, ['money', 'answer', 'free']).code, 0);
+  assert.equal(due({}), false, 'no second setup choice after an answer');
+  assert.match(store.loadState().money.noDay, /^\d{4}-\d{2}-\d{2}$/);
   store.updateState((s) => { s.lease = { holder: 'sess2', heartbeat: new Date().toISOString() }; });
-  assert.equal(ask({}), false, 'a recorded no is honoured: a new watcher lease is not a new session');
-  store.updateState((s) => { s.tenjin.declinedAt = null; s.tenjin.askedAt = new Date(Date.now() - 13 * 3600000).toISOString(); });
-  assert.equal(ask({}), true, 'an ask that was not a no may come once more after twelve hours');
-  assert.equal(work.tenjinAsk({ tenjin: { status: 'ready' } }, {}), false);
+  assert.equal(due({}), false, 'a new watcher lease is not a new session');
+  assert.equal(work.askDue({ tenjin: { status: 'ready' }, start: { moneyEligible: true } }, {}), false);
+  assert.equal(work.askDue({ tenjin: { status: 'missing' }, start: {} }, {}), false, 'a person who set up before is not asked');
 });
 
 test('the start never stops for Tenjin: with none installed, the work-list still runs', () => {

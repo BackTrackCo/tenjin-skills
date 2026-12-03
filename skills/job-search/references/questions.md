@@ -7,7 +7,7 @@ In an attended turn, every choice question goes through Claude Code's AskUserQue
 - Short option labels with one-line descriptions; default first labelled `"(Recommended)"` or `"(from your resume)"`. No question or option text names the tool's own free-text option; code refuses one that does.
 - Group questions for one moment into one call: 1 to 4 questions, 2 to 4 options each.
 - **Start flow:** resume as a plain message (`J start status` `next`), then one `J ask plan` call (the plan with its note and each option's month; `--part` asks one part), then the `/rc` reminder if printed. The referral message is not part of the start: it comes with the first attended approval. Auto modes follow with `J ask auto`.
-- **Other choice calls:** `J ask approve` / `J ask approve-pick` (groups of 12), `J ask resume`, `J ask tenjin`, `J ask optional-writing`, `J ask yes`, `J ask contacts`, `J ask follow_up`, `J ask email` (over 16 drafts: groups of 16 via `--group <n>`), and `J ask acknowledge` (legal terms with text and link).
+- **Other choice calls:** `J ask approve` / `J ask approve-pick` (groups of 12), `J ask resume`, `J ask money`, `J ask optional-writing`, `J ask yes`, `J ask contacts`, `J ask follow_up`, `J ask email` (over 16 drafts: groups of 16 via `--group <n>`), and `J ask acknowledge` (legal terms with text and link).
 
 ## When to use plain text vs choices
 
@@ -20,11 +20,11 @@ In an attended turn, every choice question goes through Claude Code's AskUserQue
 - **Rules from choices:** ask rules as choice calls and record via `J rules add --from-choice "<option label>" --effect <e> --value <v>` (typed custom text uses `--words`).
 - **Voluntary demographic fields (EEO):** never a choice (`J ask eeo` is refused). Ask one plain question via `J eeo question --key <job>`, save text with `J eeo set`, match to future forms via `J eeo answer`, ask missing fields plainly (`J eeo add`), and skip optional fields with `J eeo skip <key> <field>` (required fields cannot be skipped).
 
-## Tenjin hints
+## Tenjin hints and asks: say what `J work` prints
 
-- Code computes `hint` on work items/reports at four moments: search round while Tenjin is missing/outdated/unfunded, job with no free employer posting, job with no free contact, or LinkedIn resume link. Say the hint line once.
-- **Once-per-session ask (`askTenjin`):** built by code (`tenjinOffer`) using `prices` in `graph.json` (provider price plus 15% routing fee for routed queries only, never for catalog tool-id calls; never quote prices yourself). Say it exactly as printed with `J ask tenjin --json '{"line","status"}'` ("Set up Tenjin (Recommended)" / "Not now").
-- On yes, follow "Install Tenjin from tenjin.sh" (`tenjin.sh/skills.md`, including funding; or `tenjin fund` if installed with zero balance). Pick no amount, change no Tenjin setting, name no seller or model. Record `J tenjin ask-done yes|no`. In unattended runs, mention only in the report.
+- Code computes `hint` on work items and reports at four moments (search round while Tenjin is missing/outdated/unfunded, a job with no free employer posting, a job with no free contact, a LinkedIn resume link). Say the hint line once, as printed; never quote prices yourself.
+- The money choice at setup is `J ask money` (references/setup.md, "Money"). After it, ask about Tenjin only when code says so: a work item or command that prints `{ask: "money", kind: "free_path", question}` is asked with the question tool exactly as printed, then `J tenjin ask-done yes|no|never`. A woken turn never asks: the report carries one line.
+- On a yes to a free-path ask, follow the install steps in references/setup.md ("On a yes"). Name no seller or model. In unattended runs, mention only in the report.
 
 ## Referrals
 

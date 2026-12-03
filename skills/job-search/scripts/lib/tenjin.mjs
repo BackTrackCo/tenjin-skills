@@ -46,7 +46,12 @@ export function checkTenjin({ run = defaultRun, bin = findTenjin() } = {}) {
   const v = parseVersion(r.stdout);
   if (r.code !== 0 || !v) return { status: 'missing', tested: TESTED_VERSION, detail: 'tenjin --version did not answer' };
   const version = `${v.core.join('.')}${v.pre ? `-${v.pre.tag}.${v.pre.n}` : ''}`;
-  return { status: compareVersions(version, TESTED_VERSION) < 0 ? 'outdated' : 'present', version, tested: TESTED_VERSION, bin };
+  if (compareVersions(version, TESTED_VERSION) < 0) return { status: 'outdated', version, tested: TESTED_VERSION, bin };
+  // The install path needs `--fund`, which no release before the one that carries it lists. The feature decides, not the number: a CLI whose
+  // `install --help` answers without `--fund` is outdated, so the installer brings the release that has it. A help that does not answer is no evidence.
+  const help = run(bin, ['install', '--help']);
+  if (help.code === 0 && String(help.stdout || '').trim() && !/--fund\b/.test(String(help.stdout))) return { status: 'outdated', version, tested: TESTED_VERSION, bin, detail: 'tenjin install has no --fund' };
+  return { status: 'present', version, tested: TESTED_VERSION, bin };
 }
 
 // ---- the hint state: missing, outdated, unfunded or ready ----------------------
@@ -67,11 +72,27 @@ export function readBalance({ run = defaultRun, bin }) {
   return { ok: false, atomic: null };
 }
 
+// The live daily budget in whole dollars: a number, null when none is set, undefined when `tenjin config get sessionBudget --json` cannot be read.
+// Read-only; nothing here changes a Tenjin setting.
+export function readSessionBudgetUsd({ run = defaultRun, bin = findTenjin() } = {}) {
+  if (!bin) return undefined;
+  const r = run(bin, ['config', 'get', 'sessionBudget', '--json']);
+  try {
+    const j = JSON.parse(r.stdout);
+    if (j.ok !== true) return undefined;
+    const d = j.data || {};
+    const v = d.value !== undefined ? d.value : d.sessionBudget && d.sessionBudget.value;
+    if (v === null || v === 'none') return null;
+    const usd = parseFloat(String(v && v.usd !== undefined ? v.usd : v).replace(/[^0-9.]/g, ''));
+    return Number.isFinite(usd) ? usd : undefined;
+  } catch { return undefined; }
+}
+
 export function hintState({ run = defaultRun, bin = findTenjin() } = {}) {
   const t = checkTenjin({ run, bin });
   if (t.status === 'missing') return { status: 'missing', tested: TESTED_VERSION };
   if (t.status === 'outdated') return { status: 'outdated', version: t.version, tested: TESTED_VERSION };
   const b = readBalance({ run, bin: t.bin });
   // An unreadable balance is not "unfunded": the router answers for itself, so it counts as ready.
-  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION };
+  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null };
 }

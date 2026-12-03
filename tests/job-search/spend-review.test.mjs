@@ -120,11 +120,11 @@ test('34: close waits for tenjin mcp to exit after stdin closes, and kills only 
 // ---- 35 -----------------------------------------------------------------------------------------------------------
 test('35: a recorded Not now is honoured, a new lease is not a new session, and route commands run only with a ready Tenjin', () => {
   reset();
-  store.updateState((s) => { s.tenjin.status = 'missing'; s.lease = { holder: 'a', heartbeat: new Date().toISOString() }; });
-  assert.equal(work.tenjinAsk(store.loadState()), true);
+  store.updateState((s) => { s.tenjin.status = 'missing'; s.start = { moneyEligible: true }; s.lease = { holder: 'a', heartbeat: new Date().toISOString() }; });
+  assert.equal(work.askDue(store.loadState()), true);
   assert.equal(runJobs(home, ['tenjin', 'ask-done', 'no']).code, 0);
   store.updateState((s) => { s.lease = { holder: 'b', heartbeat: new Date().toISOString() }; });
-  assert.equal(work.tenjinAsk(store.loadState()), false);
+  assert.equal(work.askDue(store.loadState()), false);
   // J route and J contacts route do nothing without a ready Tenjin
   runJobs(home, ['profile', 'set', JSON.stringify({ search: { role: 'e', place: 'x' } })]);
   for (const c of [['route'], ['contacts', 'route', 'k']]) {

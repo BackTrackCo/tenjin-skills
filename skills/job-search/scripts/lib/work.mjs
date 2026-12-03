@@ -5,7 +5,7 @@ import { readJson, stateDir } from './paths.mjs';
 import { frequencyOf, periodStart, searchIsDue } from './schedule.mjs';
 import { applyPathOf, consentStatus, periodLimit, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { hintLines, offerItems, outdatedLine, pricesCheckedAt, paceText, searchRoundNote } from './prices.mjs';
+import { dollars, hintLines, outdatedLine } from './prices.mjs';
 import { employerName } from './employer.mjs';
 import { appliedBefore } from './import.mjs';
 import { noteOf } from './prefs.mjs';
@@ -15,7 +15,7 @@ import { checkRank, needOf, roundOfPeriod } from './searchstate.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
 import { postFacts } from './postinfo.mjs';
-import { tenjinAsk as tenjinAskQuestion } from './questions.mjs';
+import { setupDue, freePathAsk, freePathQuestion, installInfo, monthCents } from './money.mjs';
 import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
@@ -237,50 +237,49 @@ export function plannedJobs(state, profile, overlay, now = Date.now()) {
 // Where Tenjin would do better, and what it adds there, with what it costs. Code decides when; the model never does. The figures come
 // from graph.json `prices` (lib/prices.mjs), so a price change flows into the text.
 export const HINT_LINES = { ...hintLines(), outdated: outdatedLine(null) };
-// The ask lists each capability with its own price: this moment's hint line first, then the list, then the pace line. A hint stays one
-// line about its moment. Writing has no line until the Neon switch.
-export function tenjinOffer(moment, state = {}, frequency = 'daily', profile = {}) {
-  const t = state.tenjin || {};
-  const first = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment] || null;
-  const o = offerItems();
-  const list = [`- ${o.sources}`, `- ${o.boards}`, searchRoundNote(), `- ${o.posting}`, `- ${o.contacts}`, `- ${o.linkedin}`, `- ${o.background}`].join('\n');
-  const head = 'Set up Tenjin? It adds these to Job Search. You pay per use from a funded wallet, within your spending limits:';
-  const tail = `${paceText(frequency)}, plus any lookups and contact searches. Prices are estimates, checked on ${pricesCheckedAt()}.`;
-  return `${first ? `${first}\n\n` : ''}${head}\n${list}\n${tail}`;
-}
+// Each hint kind (a moment) shows once: it is recorded in `state.money.hints` when a command prints it (`out` in jobs.mjs), and nothing
+// shows after "Don't ask again". Within one command a kind is returned once, so several items do not repeat it.
+// Only the J command line records (`hintLedger.on`); a library call from a test or the watcher reads the stored ledger and records nothing.
+export const hintLedger = { on: false };
+const pendingHints = new Map(); // kind -> its line, claimed by this command
+export const takeHints = () => { const l = [...pendingHints]; pendingHints.clear(); return l; };
 export function tenjinHint(state, moment, profile = {}) {
   const t = state.tenjin || {};
   if (!t.status || t.status === 'ready') return null;
+  const m = state.money || {};
+  const kind = t.status === 'outdated' ? 'outdated' : moment; // the update line is its own kind
+  if (m.dontAsk || (m.hints || {})[kind] || (hintLedger.on && pendingHints.has(kind))) return null;
   // An outdated Tenjin gets the same hint at every moment, naming the installed version.
   const line = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment];
-  return line ? { moment, status: t.status, line } : null;
+  if (!line) return null;
+  if (hintLedger.on) pendingHints.set(kind, line);
+  return { moment, status: t.status, line };
 }
-// The shared `askDue` state: Tenjin not ready, an attended turn, and the session's one ask not yet answered. Every command
-// that hands out a free path calls askFirst before it, so the ask comes right before the session's first payable moment and
-// never after the free path ran. `J tenjin ask-done yes|no` clears it for the session. An unattended turn never asks: its
-// free path runs and the hint goes in the report.
-export const askDue = (state, { unattended = false } = {}) => tenjinAsk(state, { unattended });
+// The money asks come from one tested place (lib/money.mjs) and its ledger in `state.money`: the setup choice (`J ask money`, once, for a
+// new install), the free-path asks (at most 2, a week apart, only at a moment with the person's own numbers, never on the day of a
+// "Not now"), and the runway ask. An unattended turn never asks: its free path runs and a money line goes in the report. Every command
+// that hands out a free path calls askFirst before it, so the setup choice comes before the first search.
+export function askDue(state, opts = {}) {
+  const { unattended = false, moment = null, profile = {}, overlay = { rules: [] }, now = Date.now() } = opts;
+  if (setupDue(state, { attended: !unattended })) return true;
+  return Boolean(moment && freePathAsk(state, profile, overlay, now, moment, { attended: !unattended }));
+}
 export function askFirst(state, moment, { unattended = false } = {}) {
-  if (!askDue(state, { unattended })) return null;
-  const hint = tenjinHint(state, moment);
-  if (!hint) return null;
-  return { ask: 'tenjin', moment, hint, question: tenjinAskQuestion({ line: tenjinOffer(moment, state, frequencyOf(readJson(path.join(stateDir(), 'profile.json'), {})), readJson(path.join(stateDir(), 'profile.json'), {})), status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no' };
+  const profile = readJson(path.join(stateDir(), 'profile.json'), {});
+  const overlay = loadOverlay();
+  const now = Date.now();
+  // The hint is claimed only when it goes out with an ask: a moment with no ask leaves its kind unclaimed for the caller that prints it.
+  if (setupDue(state, { attended: !unattended })) return { ask: 'money', kind: 'setup', moment, hint: tenjinHint(state, moment), next: 'ask it with J ask money (one choice, once), then record J money answer add5|add10|free' };
+  const ask = freePathAsk(state, profile, overlay, now, moment, { attended: !unattended });
+  if (!ask) return null;
+  const month = monthCents(state, profile, overlay, now);
+  return { ask: 'money', kind: 'free_path', moment, hint: tenjinHint(state, moment), line: ask.line.text, install: installInfo({ profile, overlay, status: (state.tenjin || {}).status, now }), question: freePathQuestion({ line: ask.line, month: `Tenjin's paid sources would cost about ${dollars(month.cents)} a month at your pace.`, status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no|never' };
 }
 // On a yes the moment holds as `tenjin_setup` for this period, until `J tenjin` says ready; then it runs through the router.
 export const setupActive = (state, profile, now = Date.now()) => {
   const r = state.tenjinSetup;
   return Boolean(r && (state.tenjin || {}).status !== 'ready' && r.period === periodStart(now, frequencyOf(profile)));
 };
-
-// At most one ask per session, and none after a recorded no in this session. An unattended run only mentions.
-export function tenjinAsk(state, { unattended = false } = {}) {
-  const t = state.tenjin || {};
-  if (!t.status || t.status === 'ready' || unattended) return false;
-  // A recorded "Not now" is honoured: the ask never comes back after it. Otherwise it is made once; a new watcher lease (a new
-  // holder) is not a new session, so the time of the last ask decides: not again within twelve hours.
-  if (t.declinedAt) return false;
-  return !(t.askedAt && Date.now() - Date.parse(t.askedAt) < 12 * 3600000);
-}
 
 // The places a review's place verdict is judged against: the unattended places when set, else the person's places. The verdict
 // records this list, and an unattended submit counts it only while it equals the unattended places exactly.
@@ -293,7 +292,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   const holdSetup = setupActive(state, profile, now);
   const routed = !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status);
   if (!holdSetup && !itemStillLeft(state, 'search', profile, now)) {
-    const base = { key: 'search', reason: 'search_due', company: '', hint: tenjinHint(state, 'daily_search', profile), askTenjin: tenjinAsk(state, { unattended: opts.unattended === true }), routed };
+    const base = { key: 'search', reason: 'search_due', company: '', hint: tenjinHint(state, 'daily_search', profile), askTenjin: askDue(state, { unattended: opts.unattended === true, moment: 'daily_search', profile, overlay, now }), routed };
     if (routed) {
       // With Tenjin you plan the round (`J search facts`). It is due when the person's number (or the recommended size) is not met by the
       // fit jobs that wait, and no search ran yet in this period of the search frequency.
@@ -420,7 +419,8 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       i.hint = tenjinHint(state, 'employer_posting');
       // the ask comes in place of the free path's task text (attended, Tenjin not ready, the session's ask unanswered)
       const a = askFirst(state, 'employer_posting', { unattended: opts.unattended === true || unattendedBatchOpen() });
-      if (a) { i.ask = { ask: a.ask, moment: a.moment, hint: a.hint }; delete i.gate; }
+      // The setup choice comes in place of the free path's task text; a free-path ask comes with the task text (the free lookup still runs).
+      if (a) { i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, ...(a.kind === 'free_path' ? { line: a.line, question: a.question, install: a.install, next: a.next } : { next: a.next }) }; if (a.kind === 'setup') delete i.gate; }
     }
     if (i.reason === 'contacts_requested') i.hint = tenjinHint(state, 'contacts');
   }
@@ -544,9 +544,39 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
 }
 
 // The work-list command. With commit, the notify line is marked as sent (at most once).
+// The contacts plan the $10 option saved (state.contactsPlan, set when it was chosen): for each week, the best new fit jobs for the person's
+// contact count (5 unless they set their own) are requested through the contacts workflow, the first week from the first review that
+// leaves a fit job. A week with no job to take is not used up. Nothing runs before the plan is saved.
+const WEEK = 7 * 86400000;
+export function weeklyContacts(state, overlay, now = Date.now()) {
+  const plan = state.contactsPlan;
+  if (!plan || !plan.on) return [];
+  if (plan.lastAt && now - Date.parse(plan.lastAt) < WEEK) return [];
+  const rule = (overlay.rules || []).filter((r) => r.effect === 'contact_count').pop();
+  const n = rule ? (rule.value === 'all' ? Infinity : Number(rule.value) || 5) : 5;
+  const asked = new Set(state.contactsRequested || []);
+  const keys = Object.values(state.jobs)
+    .filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && j.mark === 'fit' && !asked.has(j.key) && !j.contactsSearched && !(state.contacts[j.key] || []).length)
+    .sort(byMarkThenScore).slice(0, n).map((j) => j.key);
+  if (!keys.length) return [];
+  state.contactsRequested = [...asked, ...keys];
+  plan.lastAt = new Date(now).toISOString();
+  plan.auto = [...new Set([...(plan.auto || []), ...keys])];
+  return keys;
+}
+// The stop: no more weekly picks, and the automatic ones with no contacts and no search yet leave the queue. Requests the person made stay.
+export function stopWeeklyContacts(state) {
+  const plan = state.contactsPlan;
+  const auto = new Set(plan && plan.auto || []);
+  const drop = (state.contactsRequested || []).filter((k) => auto.has(k) && !(state.contacts[k] || []).length && !(state.jobs[k] || {}).contactsSearched);
+  state.contactsRequested = (state.contactsRequested || []).filter((k) => !drop.includes(k));
+  if (plan) { plan.on = false; plan.auto = [...auto].filter((k) => !drop.includes(k)); }
+  return { stopped: true, weekly: 'off', removed: drop.length, next: 'a later J contacts request still works' };
+}
 export function workList({ now = Date.now(), commit = false, unattended = false, check = null } = {}) {
   const staleBatchClosed = cleanupStale(now);
   const overlay = loadOverlay();
+  if ((loadState().contactsPlan || {}).on) updateState((s) => { weeklyContacts(s, overlay, now); });
   let res;
   const compute = (state) => {
     const wl = buildWorkList(state, overlay, now, readJson(path.join(stateDir(), 'profile.json'), {}), { unattendedOpen: unattendedBatchOpen(), unattended, check });
