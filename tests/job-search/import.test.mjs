@@ -207,3 +207,44 @@ test('two roles at one generic application URL: importing one of them skips only
   });
 });
 const require_dedupe = () => import('../../skills/job-search/scripts/lib/dedupe.mjs');
+
+test('setup order: import first, then one search returns two roles at a generic link, Backend before Frontend: only the imported role is skipped', async () => {
+  const d = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
+  reset();
+  const url = 'https://jobs.acme.test/apply';
+  const r = J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Frontend Engineer', url }]));
+  assert.equal(r.code, 0, r.stdout);
+  store.updateState((s) => {
+    d.mergeJobs(s, [mkJob({ key: url, company: 'Acme', title: 'Backend Engineer', status: 'new' }), mkJob({ key: url, company: 'Acme', title: 'Frontend Engineer', status: 'new' })], new Date().toISOString());
+  });
+  const jobs = Object.values(store.loadState().jobs);
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs.find((j) => j.title === 'Frontend Engineer').status, 'skipped');
+  assert.equal(jobs.find((j) => j.title === 'Backend Engineer').status, 'new', 'not skipped, and not left marked');
+  assert.equal(jobs.find((j) => j.title === 'Backend Engineer').appliedImport, undefined);
+});
+
+test('a later result that shows a link is shared undoes the skip the import caused', async () => {
+  const d = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
+  reset();
+  const url = 'https://jobs.acme.test/apply';
+  J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Frontend Engineer', url }]));
+  store.updateState((s) => { d.mergeJobs(s, [mkJob({ key: url, company: 'Acme', title: 'Backend Engineer', status: 'new' })], new Date().toISOString()); });
+  assert.equal(Object.values(store.loadState().jobs)[0].status, 'skipped', 'alone on the link it looks like the same posting');
+  store.updateState((s) => { d.mergeJobs(s, [mkJob({ key: url, company: 'Acme', title: 'Frontend Engineer', status: 'new' })], new Date().toISOString()); });
+  const jobs = Object.values(store.loadState().jobs);
+  assert.equal(jobs.find((j) => j.title === 'Backend Engineer').status, 'new', 'restored');
+  assert.equal(jobs.find((j) => j.title === 'Frontend Engineer').status, 'skipped');
+});
+
+test('a proven posting keeps its match whatever the title wording: two imports of one Greenhouse job, then a search finds it as another title', async () => {
+  const d = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
+  reset();
+  const url = 'https://boards.greenhouse.io/acme/jobs/777';
+  J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Software Engineer II', url }]));
+  J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Software Engineer 2', url }]));
+  store.updateState((s) => { d.mergeJobs(s, [mkJob({ key: url, company: 'Acme', title: 'Software Engineer L2', status: 'new', board: 'greenhouse:acme', sourceId: '777', ats: 'greenhouse' })], new Date().toISOString()); });
+  const j = Object.values(store.loadState().jobs)[0];
+  assert.equal(j.status, 'skipped');
+  assert.ok(j.appliedImport);
+});
