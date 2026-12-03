@@ -5,7 +5,7 @@ import { isFillOnly } from './fillonly.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hostOf, isNeverAutomated } from './platforms.mjs';
 import { resumeSourceFor, stagedPathFor } from './uploads.mjs';
-import { importedBefore } from './import.mjs';
+import { inLedger } from './import.mjs';
 import { NEEDS_HISTORY } from './sheet.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
 import { companyExcludedBy } from './employer.mjs';
@@ -255,7 +255,7 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (profile.resumeThin && [...(job.sheet.fields || []), ...(job.sheet.unanswered || [])].some((f) => NEEDS_HISTORY.test(f.label))) return 'needs_resume_file';
   if ((job.sheet.fields || []).some((f) => f.tag === 'upload') && profile.resumeSource && !(resumeSourceFor(job, profile) && fs.existsSync(resumeSourceFor(job, profile)))) return 'needs_resume_file';
   if (duplicateWithin(state, job, now, graph().unattendedWindow.duplicateDays)) return 'applied_to_company_title_within_90_days';
-  if (state.applications.some((a) => a.key === job.key) || importedBefore(state, job)) return 'already_applied';
+  if (inLedger(state, job)) return 'already_applied';
   if (companyExcluded(job, profile, overlay)) return 'company_excluded';
   if (mode === 'attended') {
     if (isFillOnly(job, overlay, profile)) return null; // nothing is submitted, so no yes is needed

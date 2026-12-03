@@ -4,10 +4,23 @@ import { bump, companyTitleKey, normLabel } from './store.mjs';
 // gh_jid is kept: on an employer's own page it names the job.
 const TRACKING = /^(utm_.*|gh_src|lever-source|lever-origin|ref|source|src|gclid|fbclid|mc_.*)$/i;
 
-// The import entry (never the skill's own applications) that matches a job by link or by company and title, or null.
+// A link that more than one role uses (a generic application page): the store keeps the later roles under `link#hash` keys. The link
+// is shared when the jobs on it, or the imported applications on it, name more than one company and title. One job and one import on a
+// link with different wording are the same posting, reworded.
+const baseOf = (key) => String(key).split('#')[0];
+export function sharedLink(state, base) {
+  const jobs = new Set();
+  const imports = new Set();
+  for (const j of Object.values(state.jobs || {})) if (baseOf(j.key) === base) jobs.add(companyTitleKey(j));
+  for (const a of state.applications || []) if (a.source === 'import' && baseOf(a.key) === base && a.companyKey) imports.add(a.companyKey);
+  return jobs.size > 1 || imports.size > 1;
+}
+// The import entry (never the skill's own applications) that matches a job, or null. The company and title decide for a link that
+// several roles share; a link that names one posting still matches by itself (a reworded title is the same job).
 export function importedMatch(state, job) {
   const k = companyTitleKey(job);
-  return (state.applications || []).find((a) => a.source === 'import' && (a.key === job.key || a.companyKey === k)) || null;
+  const base = baseOf(job.key);
+  return (state.applications || []).find((a) => a.source === 'import' && (a.companyKey === k || (baseOf(a.key) === base && !String(job.key).includes('#') && !sharedLink(state, base)))) || null;
 }
 // A job that matches an import is marked once, as skipped (applied before), and keeps the status it had for an undo.
 export function markAppliedBefore(job, match) {

@@ -324,3 +324,10 @@ test('busiestDay and monthlyEstimate share one model of the first round: the sam
     assert.equal(day.jobs, oneRound.jobs);
   }
 });
+
+test('a legacy positions rule with perDay shows its number in the plan, not "undefined"', () => {
+  const overlay = { rules: [{ id: 'p', effect: 'period_max', value: { catchUp: 50, perDay: 7 }, words: 'old', date: '2026-11-01' }], lessons: [] };
+  const lines = q.planFacts({ search: { role: 'engineer', place: 'Berlin' } }, overlay).join('\n');
+  assert.match(lines, /50 jobs now, then up to 7 in each round/);
+  assert.doesNotMatch(lines, /undefined/);
+});

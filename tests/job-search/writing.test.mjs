@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, mkJob, tmpHome } from './helpers/env.mjs';
+import { ROOT, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
-tmpHome();
+const homeDir = tmpHome();
 const w = await import('../../skills/job-search/scripts/lib/writing.mjs');
 const paths = await import('../../skills/job-search/scripts/lib/paths.mjs');
 const profile = { facts: { first_name: 'Ada', email: 'ada@example.com' }, resumeText: 'Ada built compilers at Initech.' };
@@ -75,4 +75,34 @@ test('the writing skill ships no default rules and the skill names no seller but
     const text = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', f), 'utf8');
     for (const seller of ['glim', 'Icypeas', 'Apollo', 'BlockRun', 'x402inference']) assert.doesNotMatch(text, new RegExp(seller, 'i'), `${f} names ${seller}`);
   }
+});
+
+test('a writing limit from an import reaches the writer prompt through the writing rules, and the note does not', () => {
+  const LIMIT = 'Use my words only for free text. Do not draft new answers.';
+  fs.rmSync(paths.writingRulesPath(), { force: true });
+  const none = w.buildRoundRequest({ sheets: [{ job, fields: qs }], profile });
+  assert.doesNotMatch(none.prompt, /Use my words only/);
+  const noteFile = path.join(homeDir, 'note.txt'); fs.writeFileSync(noteFile, LIMIT);
+  runJobs(homeDir, ['prefs', 'set', '--file', noteFile]); // the note is read by the matching check only
+  assert.doesNotMatch(w.buildRoundRequest({ sheets: [{ job, fields: qs }], profile }).prompt, /Use my words only/, 'the note never reaches the writer');
+  const added = runJobs(homeDir, ['writing', 'rules', 'add', '--words', LIMIT]);
+  assert.equal(added.code, 0, added.stdout);
+  assert.equal(added.json.added, true);
+  assert.equal(runJobs(homeDir, ['writing', 'rules', 'add', '--words', LIMIT]).json.added, false, 'a repeat adds nothing');
+  assert.equal(runJobs(homeDir, ['writing', 'rules']).json.rules, `- ${LIMIT}`);
+  const req = w.buildRoundRequest({ sheets: [{ job, fields: qs }], profile });
+  assert.match(req.prompt, /The person's own writing rules, follow them:\n- Use my words only for free text\. Do not draft new answers\./);
+  assert.match(w.buildWritingRequest({ job, profile, questions: qs }).prompt, /Use my words only/);
+  fs.rmSync(paths.writingRulesPath(), { force: true });
+});
+
+test('a hand-off to another skill goes under "Not brought over" and never into the note; a writing limit goes to the writing rules', () => {
+  const md = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', 'references', 'setup.md'), 'utf8');
+  const mapping = md.split('\n').find((l) => l.startsWith('- **The mapping goes through commands that exist:**'));
+  assert.match(mapping, /hand-off to another skill/);
+  assert.match(mapping, /\*\*not brought over\*\*/);
+  assert.match(mapping, /never into the note/);
+  assert.doesNotMatch(mapping, /outreach skill, skip the contact step" is a line of the note/);
+  assert.match(mapping, /J writing rules add --words/);
+  assert.match(md, /"Not brought over" list/);
 });

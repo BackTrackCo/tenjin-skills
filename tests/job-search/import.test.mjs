@@ -176,3 +176,34 @@ test('a later import marks a matching reviewed job once: it holds no slot of a p
     assert.equal(store.loadState().jobs[c.key].status, 'new');
   });
 });
+
+test('two roles at one generic application URL: importing one of them skips only that role, and a specific posting still matches by its link', () => {
+  reset();
+  const url = 'https://jobs.acme.test/apply';
+  const backend = mkJob({ key: url, status: 'reviewed', company: 'Acme', title: 'Backend Engineer', fit: 90, mark: 'fit' });
+  store.updateState((s) => { s.jobs[backend.key] = backend; });
+  // the store gives the later role its own key, as a real merge does
+  const dd = require_dedupe();
+  return dd.then((d) => {
+    store.updateState((s) => { d.mergeJobs(s, [{ ...mkJob({ key: url, company: 'Acme', title: 'Frontend Engineer', status: 'new' }), url }], new Date().toISOString()); });
+    const st = store.loadState();
+    assert.equal(Object.keys(st.jobs).length, 2, 'two roles, two keys');
+    const r = J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Frontend Engineer', url }]));
+    assert.equal(r.code, 0, r.stdout);
+    const after = Object.values(store.loadState().jobs);
+    const by = (t) => after.find((j) => j.title === t);
+    assert.equal(by('Frontend Engineer').status, 'skipped');
+    assert.equal(by('Backend Engineer').status, 'reviewed', 'the other role at the same link is untouched');
+    // two rows of one file at the same link, with different titles, both import
+    reset();
+    const two = J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Backend Engineer', url }, { company: 'Acme', title: 'Frontend Engineer', url }]));
+    assert.equal(two.json.added, 2, two.stdout);
+    // a specific posting still matches by its link with a reworded title
+    reset();
+    const specific = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/777', status: 'reviewed', company: 'Acme', title: 'Software Engineer II', fit: 90, mark: 'fit' });
+    store.updateState((s) => { s.jobs[specific.key] = specific; });
+    J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Software Engineer 2', url: 'https://boards.greenhouse.io/acme/jobs/777' }]));
+    assert.equal(store.loadState().jobs[specific.key].status, 'skipped');
+  });
+});
+const require_dedupe = () => import('../../skills/job-search/scripts/lib/dedupe.mjs');

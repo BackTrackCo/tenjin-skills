@@ -39,14 +39,14 @@ export function importApplied(state, rows, { now = Date.now() } = {}) {
     if (url && !/^https?:\/\//i.test(url)) { refused.push({ at: i, company, title, why: 'url must be an https or http link' }); continue; }
     const key = url ? normalizeUrl(url) : `import:${id}:${i}`;
     const companyKey = companyTitleKey({ company, title });
-    if (seen.has(key) || seenTitles.has(companyKey) || (state.applications || []).some((a) => a.companyKey === companyKey)) { skipped.push({ at: i, company, title, why: 'already in your applications' }); continue; }
+    if (seenTitles.has(companyKey) || (state.applications || []).some((a) => a.companyKey === companyKey)) { skipped.push({ at: i, company, title, why: 'already in your applications' }); continue; }
     seen.add(key);
     seenTitles.add(companyKey);
     (state.applications ||= []).push({ key, companyKey, at: appliedAt, source: 'import', importId: id });
     added++;
   }
   // a job already in the store that matches this import is marked once, so it holds no slot and waits for no check
-  for (const j of Object.values(state.jobs || {})) markAppliedBefore(j, (state.applications || []).find((a) => a.importId === id && (a.key === j.key || a.companyKey === companyTitleKey(j))) || null);
+  for (const j of Object.values(state.jobs || {})) markAppliedBefore(j, importedMatch(state, j));
   (state.imports ||= {})[id] = { at, added, skipped: skipped.length, refused: refused.length };
   return { id, added, skipped, refused, undo: `J import undo ${id}` };
 }
@@ -67,7 +67,6 @@ export const listImports = (state) => Object.entries(state.imports || {}).map(([
 // Company-and-title match of any age against what was imported, for a job that arrives under another link.
 // Only the person's imported applications count here: the skill's own submitted jobs keep their follow-up.
 export const appliedBefore = (state, job) => importedMatch(state, job) !== null;
-export const importedBefore = (state, job) => {
-  const k = companyTitleKey(job);
-  return (state.applications || []).some((a) => a.source === 'import' && a.companyKey === k);
-};
+export const importedBefore = (state, job) => importedMatch(state, job) !== null;
+// In the ledger by the skill's own submit (by key), or imported as applied before (by the rule above).
+export const inLedger = (state, job) => (state.applications || []).some((a) => a.source !== 'import' && a.key === job.key) || importedMatch(state, job) !== null;

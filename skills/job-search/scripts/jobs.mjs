@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
-import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib/paths.mjs';
+import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath } from './lib/paths.mjs';
 import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
@@ -26,7 +26,7 @@ import { hintState, findTenjin, readSessionBudgetUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, readWritingRules } from './lib/writing.mjs';
+import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
@@ -628,7 +628,25 @@ const commands = {
   },
   // The person read the draft: approve it as it is or edited. Each new-writing field becomes an earlier answer.
   async writing([sub, key], flags) {
-    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json]' }, 2);
+    if (sub === 'rules') {
+      // The person's own writing rules, the file the writer prompt reads: `rules show`, `rules add --words "<one rule>"`. A writing limit from
+      // an import ("my words only", "do not draft new answers") goes here, not into the note the matching check reads.
+      const file = writingRulesPath();
+      const text = readWritingRules(file);
+      if (key === 'add') {
+        const words = String(flags.words === true ? '' : flags.words || '').replace(/\s+/g, ' ').trim();
+        if (!words) return out({ error: 'writing rules add --words "<one rule>"' }, 2);
+        const line = `- ${words}`;
+        if (text.split('\n').includes(line)) return out({ added: false, rules: text });
+        const next = text ? `${text}\n${line}` : line;
+        if (next.length > MAX_RULES_CHARS) return out({ error: `the writing rules are over ${MAX_RULES_CHARS} characters; drop a rule first` }, 2);
+        ensureDir(path.dirname(file));
+        fs.writeFileSync(file, `${next}\n`, { mode: 0o600 });
+        return out({ added: true, rules: next });
+      }
+      return out({ rules: text });
+    }
+    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json] | writing rules [add --words "<rule>"]' }, 2);
     const profile = readProfile();
     const job = loadState().jobs[key];
     if (!job || !job.sheet) throw new Error('build the sheet first');
