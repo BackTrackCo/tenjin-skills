@@ -250,8 +250,11 @@ const dropStub = () => fs.rmSync(path.join(home, '.local', 'bin', 'tenjin'), { f
 test('only a missing CLI gets limits; an outdated one is refreshed and funded with no limit flag and no budget of Job Search\'s own', () => {
   reset({ ...eligible, tenjin: { status: 'outdated', version: '0.1.0-alpha.20' } });
   const o = J('ask', 'money').json;
-  assert.deepEqual(o.install.commands, { add5: 'tenjin install --refresh && tenjin fund 5', add10: 'tenjin install --refresh && tenjin fund 10' });
+  assert.deepEqual(o.install.commands, { add5: 'tenjin install --refresh --yes && tenjin fund 5', add10: 'tenjin install --refresh --yes && tenjin fund 10' });
   assert.doesNotMatch(JSON.stringify(o.install.commands), /--max-auto-spend|--session-budget/);
+  assert.match(o.install.commands.add5, /--refresh --yes/, '--yes answers the spend question; a refresh writes no limit');
+  assert.match(o.install.steps, /do not relay or follow the funding step the refresh returns/);
+  assert.doesNotMatch(o.install.steps, /follow the funding step it returns/);
   assert.equal(o.budgets, null);
   J('money', 'answer', 'add5');
   assert.equal(store.loadState().money.budget || null, null, 'no Job Search budget on an outdated CLI');
@@ -261,7 +264,8 @@ test('only a missing CLI gets limits; an outdated one is refreshed and funded wi
   assert.equal(store.loadState().money.budget || null, null);
   // a missing CLI: the limits are Job Search's own and are recorded
   reset({ ...eligible, tenjin: { status: 'missing' } });
-  J('ask', 'money'); J('money', 'answer', 'add5');
+  const fresh = J('ask', 'money').json; J('money', 'answer', 'add5');
+  assert.match(fresh.install.steps, /follow the funding step it returns/, 'a fresh install keeps it: --fund names the amount');
   assert.equal(store.loadState().money.budget.setBy, 'job-search');
   reset({ tenjin: { status: 'missing' }, money: { answer: 'free', noDay: '2026-01-01' } });
   J('tenjin', 'ask-done', 'yes');
