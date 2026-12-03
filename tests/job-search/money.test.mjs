@@ -676,7 +676,7 @@ test('J contacts count 0 stops the weekly picks: before the next batch, and with
   const stop2 = J('contacts', 'count', 'off');
   assert.equal(stop2.json.removed, 4);
   assert.deepEqual(items(t0 + 2000), [manual], 'the queued automatic work is gone; the manual request stays');
-  assert.ok(store.loadState().contactsRequested.includes(queued[0]) === false || true);
+  assert.ok(store.loadState().contactsRequested.includes(queued[0]), "the job whose contacts were found stays requested");
   assert.equal(items(t0 + 8 * DAY).length, 1, 'no new weekly batch');
   assert.equal(J('rules').json.find((r) => r.effect === 'contact_count').value, 5, 'the count rule is kept');
 });
