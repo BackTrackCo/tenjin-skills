@@ -4,6 +4,19 @@ import { bump, companyTitleKey, normLabel } from './store.mjs';
 // gh_jid is kept: on an employer's own page it names the job.
 const TRACKING = /^(utm_.*|gh_src|lever-source|lever-origin|ref|source|src|gclid|fbclid|mc_.*)$/i;
 
+// The import entry (never the skill's own applications) that matches a job by link or by company and title, or null.
+export function importedMatch(state, job) {
+  const k = companyTitleKey(job);
+  return (state.applications || []).find((a) => a.source === 'import' && (a.key === job.key || a.companyKey === k)) || null;
+}
+// A job that matches an import is marked once, as skipped (applied before), and keeps the status it had for an undo.
+export function markAppliedBefore(job, match) {
+  if (!match || ['skipped', 'closed', 'submitted', 'confirmed', 'interview', 'offer'].includes(job.status)) return false;
+  job.appliedImport = { importId: match.importId, prevStatus: job.status };
+  job.status = 'skipped';
+  return true;
+}
+
 export function sha(s) {
   return crypto.createHash('sha256').update(s).digest('hex');
 }
@@ -72,6 +85,7 @@ export function mergeJobs(state, swept, nowIso) {
       continue;
     }
     state.jobs[key] = { ...j, v: 1, key, hash: contentHash(j), employerPosting: j.employerPosting !== undefined ? j.employerPosting : derivePosting(j, nowIso), openConfirmed: j.openConfirmed !== undefined ? j.openConfirmed : Boolean(j.sourceId && j.board && ['greenhouse', 'lever', 'ashby'].includes(j.ats)), status: 'new', firstSeen: nowIso, lastSeen: nowIso, verifiedAt: nowIso, warnings: j.warnings || [], parked: null };
+    markAppliedBefore(state.jobs[key], importedMatch(state, state.jobs[key]));
     added.push(key);
   }
   return added;

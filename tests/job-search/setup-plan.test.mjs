@@ -156,6 +156,7 @@ test('monthlyEstimate follows the prices in graph.json, the interval and the num
 
 // ---- J ask plan -----------------------------------------------------------------------------
 test('J ask plan: one question with the plan, the note and each option\'s month; Change something asks one part', () => {
+  for (const x of ov.loadOverlay().rules) J('rules', 'remove', x.id); // a rule kept from an earlier test would be the person's own
   J('profile', 'set', JSON.stringify(profile));
   const r = J('ask', 'plan');
   assert.equal(r.code, 0, r.stdout);
@@ -296,4 +297,30 @@ test('the month model counts the measured 9 paid searches for a round of 10', ()
 test('with Chrome off, the plan question notes Chrome for the attended options', () => {
   const p = q.planQuestion({ profile: {}, overlay: empty, note: '', chromeOff: true });
   assert.match(p.questions[0].question, /Chrome/);
+});
+
+test('months.recommended uses a kept setup rule, as the "Looks good" option does', () => {
+  const overlay = { rules: [{ id: 'p', effect: 'period_max', value: 5, words: 'from my old loop', date: '2026-12-01' }], lessons: [] };
+  const p = q.planQuestion({ profile: { search: { role: 'engineer', place: 'Berlin' } }, overlay, note: '' });
+  const cents = prices.monthlyEstimate({ search: { role: 'engineer', place: 'Berlin' } }, overlay).cents;
+  assert.equal(p.months.recommended.cents, cents);
+  const label = p.questions[0].options[0].description || p.questions[0].options[0].label || '';
+  assert.ok(p.months.recommended.cents < prices.monthlyEstimate({ search: {} }, empty).cents, 'a rule of 5 costs less than the recommended 50 and 10');
+  assert.ok(label === '' || label.includes(prices.dollars(cents)), 'the option and the payload agree');
+});
+
+test('busiestDay and monthlyEstimate share one model of the first round: the same first-round size, a day is never more than the month', () => {
+  for (const [o, f] of [[empty, 'daily'], [prices.planOverlay('all'), 'daily'], [rule(5), 'every_60m'], [prices.planOverlay('all'), 'every_60m']]) {
+    const day = prices.busiestDay({ frequency: f }, o, NOW);
+    const m = prices.monthlyEstimate({ frequency: f }, o, NOW);
+    assert.ok(day.jobs <= m.jobs && day.cents <= m.cents, `${f}: a day is part of the month`);
+  }
+  // one round per day and one per month: both cost exactly the first round, whatever the plan
+  for (const o of [empty, prices.planOverlay('all')]) {
+    const day = prices.busiestDay({ frequency: 'daily' }, o, NOW);
+    const oneRound = prices.monthlyEstimate({ frequency: 'every_43200m' }, o, NOW);
+    assert.equal(oneRound.rounds, 1);
+    assert.equal(day.cents, oneRound.cents, 'the first "As many as possible" round is modelled once');
+    assert.equal(day.jobs, oneRound.jobs);
+  }
 });

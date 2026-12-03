@@ -77,53 +77,48 @@ const roundCents = (jobs) => {
 // The overlay of a plan the person has not chosen yet ("recommended" and "all"), so the options of the plan question show their month.
 export const planOverlay = (kind) => ({ rules: kind === 'all' ? [{ effect: 'period_max', value: 'none' }] : [] });
 
+// One model of a plan, shared by the month and the busiest day: the cost of its first round (the person's catch-up, the recommended first
+// size when no number was set, or at least that size when there is no number at all) and of each later round, with the people and events
+// work that follows from the jobs of a span of rounds.
+function planModel(profile, overlay, now) {
+  const m = model();
+  const rule = ruleValue(overlay, 'period_max');
+  const perRound = periodLimit(overlay, { profile, now, ignoreCatchUp: true });
+  const all = rule !== undefined && rule !== null && perRound === null;
+  const rec = graph().search.recommended;
+  const firstNumber = all ? null : rule && typeof rule === 'object' && Number.isInteger(rule.catchUp) ? rule.catchUp : rule === undefined || rule === null ? rec.first : perRound;
+  const later = all ? null : perRound === null || perRound === undefined ? periodLimit({ rules: [{ effect: 'period_max', value: rec.perRound }] }, { profile, now }) : perRound;
+  const first = roundCents(all ? Math.max(rec.first, m.allJobsPerDay.value) : firstNumber);
+  const next = roundCents(later);
+  return { m, first, next };
+}
+const tenth = (c) => Math.round(c * 10) / 10;
+// The cost of `rounds` rounds, the first one the plan's first round.
+function costOf(profile, overlay, now, rounds) {
+  const { m, first, next } = planModel(profile, overlay, now);
+  const searchesCents = first.searchCents + (rounds - 1) * next.searchCents;
+  const pagesCents = first.pageCents + (rounds - 1) * next.pageCents;
+  const jobs = first.jobs + (rounds - 1) * next.jobs;
+  const contactRule = ruleValue(overlay, 'contact_count');
+  const contactJobs = contactRule === 'all' ? jobs : Math.min(jobs, Number.isInteger(Number(contactRule)) && Number(contactRule) > 0 ? Number(contactRule) : m.defaultContactJobs);
+  const contactsTotal = contactJobs * (price('people_search') + m.companyLookupShare.value * price('company_lookup'));
+  const eventsTotal = profile.events === true ? jobs * m.eventsCompaniesShare.value * (price('board_search') + price('event_posts_x') + price('event_posts_linkedin')) : 0;
+  const parts = { searches: tenth(searchesCents), applicationPages: tenth(pagesCents), contacts: tenth(contactsTotal), events: tenth(eventsTotal) };
+  return { cents: tenth(searchesCents + pagesCents + contactsTotal + eventsTotal), parts, jobs: Math.round(jobs) };
+}
 export function monthlyEstimate(profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const m = model();
   const freq = frequencyOf(profile);
   const roundsInMonth = Math.max(1, Math.round((m.daysInMonth * 24 * 3600000) / intervalMsOf(freq)));
-  const rule = ruleValue(overlay, 'period_max');
-  const perRound = periodLimit(overlay, { profile, now, ignoreCatchUp: true });
-  const all = rule !== undefined && rule !== null && perRound === null;
-  const rec = graph().search.recommended;
-  // The first round can be bigger than the rest: the person's catch-up, or the recommended first size when no number was set.
-  const firstNumber = all ? null : rule && typeof rule === 'object' && Number.isInteger(rule.catchUp) ? rule.catchUp : rule === undefined || rule === null ? rec.first : perRound;
-  const later = all ? null : perRound === null || perRound === undefined ? periodLimit({ rules: [{ effect: 'period_max', value: rec.perRound }] }, { profile, now }) : perRound;
-  const first = roundCents(firstNumber);
-  const next = roundCents(later);
-  const searchesCents = first.searchCents + (roundsInMonth - 1) * next.searchCents;
-  const pagesCents = first.pageCents + (roundsInMonth - 1) * next.pageCents;
-  const jobsInMonth = first.jobs + (roundsInMonth - 1) * next.jobs;
-  const contactRule = ruleValue(overlay, 'contact_count');
-  const contactJobs = contactRule === 'all' ? jobsInMonth : Math.min(jobsInMonth, Number.isInteger(Number(contactRule)) && Number(contactRule) > 0 ? Number(contactRule) : m.defaultContactJobs);
-  const contactsTotal = contactJobs * (price('people_search') + m.companyLookupShare.value * price('company_lookup'));
-  const eventsTotal = profile.events === true ? jobsInMonth * m.eventsCompaniesShare.value * (price('board_search') + price('event_posts_x') + price('event_posts_linkedin')) : 0;
-  const tenth = (c) => Math.round(c * 10) / 10;
-  const parts = { searches: tenth(searchesCents), applicationPages: tenth(pagesCents), contacts: tenth(contactsTotal), events: tenth(eventsTotal) };
-  const cents = tenth(searchesCents + pagesCents + contactsTotal + eventsTotal);
-  return { cents, parts, rounds: roundsInMonth, jobs: Math.round(jobsInMonth), frequency: freq, checkedAt: m.checkedAt, estimate: true };
+  const c = costOf(profile, overlay, now, roundsInMonth);
+  return { cents: c.cents, parts: c.parts, rounds: roundsInMonth, jobs: c.jobs, frequency: freq, checkedAt: m.checkedAt, estimate: true };
 }
-// The busiest day of a plan: the first run plus that day's paid work (the rounds that fit in a day, with the people and events work of their jobs), from the same rates as monthlyEstimate. Used to size a daily budget.
+// The busiest day of a plan: the first run plus that day's paid work (the rounds that fit in a day), from the same model as the month.
+// Used to size a daily budget.
 export function busiestDay(profile = {}, overlay = { rules: [] }, now = Date.now()) {
-  const m = model();
-  const freq = frequencyOf(profile);
-  const perDay = Math.max(1, Math.round(86400000 / intervalMsOf(freq)));
-  const rule = ruleValue(overlay, 'period_max');
-  const perRound = periodLimit(overlay, { profile, now, ignoreCatchUp: true });
-  const all = rule !== undefined && rule !== null && perRound === null;
-  const rec = graph().search.recommended;
-  const firstNumber = all ? null : rule && typeof rule === 'object' && Number.isInteger(rule.catchUp) ? rule.catchUp : rule === undefined || rule === null ? rec.first : perRound;
-  const later = all ? null : perRound === null || perRound === undefined ? periodLimit({ rules: [{ effect: 'period_max', value: rec.perRound }] }, { profile, now }) : perRound;
-  // With no number set the first run is at least the recommended first size.
-  const first = roundCents(all ? Math.max(rec.first, m.allJobsPerDay.value) : firstNumber);
-  const next = roundCents(later);
-  const searches = first.searchCents + (perDay - 1) * next.searchCents;
-  const pages = first.pageCents + (perDay - 1) * next.pageCents;
-  const jobs = first.jobs + (perDay - 1) * next.jobs;
-  const contactRule = ruleValue(overlay, 'contact_count');
-  const contactJobs = contactRule === 'all' ? jobs : Math.min(jobs, Number.isInteger(Number(contactRule)) && Number(contactRule) > 0 ? Number(contactRule) : m.defaultContactJobs);
-  const contacts = contactJobs * (price('people_search') + m.companyLookupShare.value * price('company_lookup'));
-  const events = profile.events === true ? jobs * m.eventsCompaniesShare.value * (price('board_search') + price('event_posts_x') + price('event_posts_linkedin')) : 0;
-  return { cents: Math.round((searches + pages + contacts + events) * 10) / 10, rounds: perDay, jobs: Math.round(jobs) };
+  const perDay = Math.max(1, Math.round(86400000 / intervalMsOf(frequencyOf(profile))));
+  const c = costOf(profile, overlay, now, perDay);
+  return { cents: c.cents, rounds: perDay, jobs: c.jobs };
 }
 // A daily budget in whole dollars: about 2 times the busiest day, rounded up, and at least 1.
 export const dailyBudgetUsd = (profile, overlay, now) => Math.max(1, Math.ceil((2 * busiestDay(profile, overlay, now).cents) / 100));

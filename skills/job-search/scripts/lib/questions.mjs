@@ -107,7 +107,8 @@ export function planFacts(profile = {}, overlay = { rules: [] }) {
 export function planQuestion({ profile = {}, overlay = { rules: [] }, note = '', chromeOff = false } = {}) {
   const asProfile = { ...profile, frequency: PLAN_DEFAULTS.frequency };
   const kept = positionsRuleOf(overlay); // a positions rule that came from the person's setup stays under "Looks good"
-  const month = (kind) => `About ${dollars(monthlyEstimate(asProfile, kind === 'rec' && kept ? overlay : { ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'period_max'), ...planOverlay(kind).rules] }).cents)} a month with Tenjin; nothing without it.`;
+  const estimate = (kind) => monthlyEstimate(asProfile, kind === 'rec' && kept ? overlay : { ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'period_max'), ...planOverlay(kind).rules] });
+  const month = (kind) => `About ${dollars(estimate(kind).cents)} a month with Tenjin; nothing without it.`;
   const block = [...planFacts(profile, overlay), '', note && note.trim() ? `Your first note (the check reads it with each job):\n${note.trim()}` : 'Your first note: not written yet.'].join('\n');
   const ownText = `Here is the plan I read from your resume. One answer confirms it and the note, or corrects them.\n\n${[...planFacts(profile, overlay), '', 'Your first note: not written yet.'].join('\n')}`;
   const out = {
@@ -117,7 +118,7 @@ export function planQuestion({ profile = {}, overlay = { rules: [] }, note = '',
       { label: 'Change something', description: 'Change the apply mode, how often I search, how many jobs, or where to apply. I ask only about that part.' },
     ], { chromeOff, needs: ['Looks good', 'As many as possible'] })],
     plan: planFacts(profile, overlay),
-    months: { recommended: monthlyEstimate(asProfile, planOverlay('rec')), all: monthlyEstimate(asProfile, planOverlay('all')) },
+    months: { recommended: estimate('rec'), all: estimate('all') },
     record: { looksGood: kept ? 'J start record --mode attended --frequency daily --where employer --words "<their words>"' : `J start record --mode attended --frequency daily --catch-up ${PLAN_DEFAULTS.catchUp} --per-round ${PLAN_DEFAULTS.perRound} --where employer --words "<their words>"`, asManyAsPossible: 'J start record --mode attended --frequency daily --no-limit --where employer --words "<their words>"' },
   };
   Object.defineProperty(out.questions[0], 'guardText', { value: ownText, enumerable: false });

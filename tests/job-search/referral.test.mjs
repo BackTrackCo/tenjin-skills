@@ -390,3 +390,18 @@ test('the referral request goes through the email flow only to an address the pe
   assert.equal(h.to, 'person@example.test');
   assert.match(h.text, /refer me/);
 });
+
+test('the referral question also prints on J ask approve and J ask approve-pick, once, whichever comes first', () => {
+  for (const kind of ['approve', 'approve-pick']) {
+    const a = job(1, 'Acme');
+    const b = job(2, 'Globex');
+    reset([a, b], {});
+    store.updateState((s) => { for (const j of [a, b]) s.jobs[j.key].sheet = { hash: `h-${j.key}`, passed: true, fields: [], answers: [] }; });
+    const first = J('ask', kind);
+    assert.equal(first.code, 0, first.stdout);
+    assert.match(first.json.referral, /^Which companies can you get a referral at\?/, kind);
+    assert.ok(store.loadState().start.referralAskedAt, 'recorded');
+    assert.equal(J('ask', kind).json.referral, undefined, 'once');
+    assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, 'and not again on a single sheet');
+  }
+});
