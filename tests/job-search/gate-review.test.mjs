@@ -11,6 +11,7 @@ const ap = await import(`${S}apply.mjs`);
 const approval = await import(`${S}approval.mjs`);
 const sheetLib = await import(`${S}sheet.mjs`);
 const batchLib = await import(`${S}batch.mjs`);
+const up = await import(`${S}uploads.mjs`);
 const J = (...a) => runJobs(home, a);
 const empty = { rules: [], lessons: [] };
 const EEO = 'Decline every voluntary demographic question (test placeholder).';
@@ -240,7 +241,9 @@ test('17: only the resume the person named is uploaded: batch open refuses anoth
   assert.equal(J('batch', 'open', '--upload', '/etc/passwd').code, 4);
   assert.equal(store.loadState().batch, null);
   assert.equal(J('batch', 'open', '--upload', resume).code, 0);
-  assert.equal(J('apply', 'next').json.handout.resume, path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.job-search-upload', 'resume.pdf'));
+  const handed = J('apply', 'next').json.handout;
+  // staged in the job's own folder, under the name of the resume the person named and no other
+  assert.equal(handed.resume, path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.job-search-upload', up.jobStageDirOf(handed.key, process.env.CLAUDE_PROJECT_DIR || process.cwd()).split(path.sep).pop(), 'resume.pdf'));
 });
 
 // ---- 18 -----------------------------------------------------------------------------------------------------------
@@ -304,7 +307,7 @@ test('15: a whole unattended round runs in order and no step is refused', () => 
   step('batch open', ['batch', 'open', '--unattended', '--upload', resume]);
   const next = step('apply next', ['apply', 'next', '--unattended']);
   assert.equal(next.json.handout.submit, true);
-  assert.match(next.json.handout.resume, /\.job-search-upload\/resume-round\.pdf$/);
+  assert.match(next.json.handout.resume, /\.job-search-upload\/[0-9a-f]+\/resume-round\.pdf$/, 'the named resume, in the job\'s own folder');
   const hash = next.json.handout.sheetHash;
   const live = path.join(home, 'round-live.json');
   fs.writeFileSync(live, JSON.stringify([{ label: 'First Name', required: true }, { label: 'Resume/CV', required: true }]));
