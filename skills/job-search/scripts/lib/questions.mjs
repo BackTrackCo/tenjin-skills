@@ -5,7 +5,8 @@
 // usually hold the answer: a typed answer (a place, a phone, pay, an address, a name) is a plain question, `{plain}`, with the
 // guess in its text. Never in an unattended turn: nobody can answer there.
 import { graph } from './graph.mjs';
-import { fmt } from './prices.mjs';
+import { dollars, fmt, monthlyEstimate, planOverlay } from './prices.mjs';
+import { intervalWords } from './schedule.mjs';
 import { REFERRAL_QUESTION } from './referral.mjs';
 const q = (header, question, options, multiSelect = false) => ({ header, question, multiSelect, options });
 
@@ -57,16 +58,17 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
         { label: 'Fill only, I submit', description: 'I fill each application form and stop before submit; you check it and press submit.' },
         { label: 'Just open the pages', description: 'I prepare each application and open its page in your browser; you fill and submit it.' },
       ], { chromeOff, needs: ['Ask me each time', 'Auto apply', 'Fill only'] }),
-      q('Search', 'How often should I search for jobs?', [
+      q('Search', 'How often should I search for jobs? Any interval works, for example every 3 hours.', [
         { label: 'Every day (Recommended)', description: 'One search a day. With Tenjin your session plans it and short helper runs do it, which uses some Claude usage, plus the router\'s price for each paid search; without it, one Haiku run (usage not measured yet).' },
-        { label: 'Twice a day', description: 'Two searches a day. With Tenjin each one looks for half of a day\'s jobs, so the week\'s paid searches stay about the same; without it, about twice the Haiku usage of a daily search.' },
-        { label: 'Once a week', description: 'One search a week, for a week\'s jobs at once. With Tenjin the week\'s paid searches stay about the same as with a daily search; without it, about a seventh of the Haiku usage.' },
+        { label: 'Every few hours', description: 'A search every 3 hours, or the hours you name. Each search is a round with its own number of new jobs, so a shorter interval costs more Claude usage and more paid searches.' },
+        { label: 'Twice a day', description: 'Two searches a day, each a round with its own number of new jobs. Without Tenjin, about twice the Haiku usage of a daily search.' },
+        { label: 'Once a week', description: 'One search a week, a round for a week of postings. Without Tenjin, about a seventh of the Haiku usage of a daily search.' },
       ]),
-      q('Positions', 'How many positions should I make ready to apply to?', [
-        { label: '50 now, 10 daily (Recommended)', description: 'Up to fifty jobs from the last two weeks on the first run, then up to ten a day.' },
-        { label: '100 now, 20 daily', description: 'A big push: up to a hundred jobs from the last two weeks on the first run, then up to twenty a day.' },
-        { label: '20 now, 5 daily', description: 'A light search: up to twenty jobs on the first run, then up to five a day.' },
-        { label: 'No limit', description: 'Every job that fits, on the first run and after, with no number set.' },
+      q('Positions', 'How many new jobs should I make ready in each round?', [
+        { label: '50 now, 10 each round (Recommended)', description: 'Up to fifty jobs from the last two weeks on the first round, then up to ten new jobs in each round after.' },
+        { label: '100 now, 20 each round', description: 'A big push: up to a hundred jobs from the last two weeks on the first round, then up to twenty in each round.' },
+        { label: '20 now, 5 each round', description: 'A light search: up to twenty jobs on the first round, then up to five in each round.' },
+        { label: 'As many as possible', description: 'Every job that fits, in every round, with no number set. Tenjin\'s daily limit stays as the guard.' },
       ]),
       q('Where', 'Where do you prefer to apply?', [
         { label: 'Employer\'s site (Recommended)', description: 'I apply on the employer\'s own application page where I can, in the mode you chose.' },
@@ -76,6 +78,60 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
     ],
     reminder: rcReminder({ rc, pushSent, settings }),
   };
+}
+
+// The plan, in one question: the plan read from the resume and the first note in one block, with each option's month. "Looks good"
+// records the defaults, "As many as possible" records no number, and "Change something" asks only the question for that part
+// (`J ask plan --part mode|frequency|positions|where`, from startQuestions above).
+export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 50, perRound: 10, where: 'employer' };
+// What a stored positions rule says in words, for the plan block (an imported or earlier rule is shown, never replaced by the default).
+const positionsWords = (rule) => {
+  const v = rule && rule.value;
+  if (v === 'none') return 'as many as possible, with no number set';
+  if (v && typeof v === 'object') {
+    const each = v.perRound !== undefined ? v.perRound : v.perDay; // the same fallback as the code that runs the rule (apply.mjs)
+    return `${Number.isInteger(v.catchUp) ? `${v.catchUp} jobs now, then ` : ''}${each === 'none' || each === null || each === undefined ? 'no limit' : `up to ${each}`} in each round`;
+  }
+  return `up to ${v} in each round`;
+};
+const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;
+export function planFacts(profile = {}, overlay = { rules: [] }) {
+  const s = profile.search || {};
+  const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
+  const rec = graph().search.recommended;
+  return [
+    `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
+    'Applying: I ask you before each submit',
+    `Searching: ${intervalWords(PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
+    positionsRuleOf(overlay) ? `New jobs: ${positionsWords(positionsRuleOf(overlay))} (from your setup)` : `New jobs: ${rec.first} jobs now, then up to ${rec.perRound} in each round`,
+    'Where: on the employer\'s own site',
+  ];
+}
+export function planQuestion({ profile = {}, overlay = { rules: [] }, note = '', chromeOff = false } = {}) {
+  const asProfile = { ...profile, frequency: PLAN_DEFAULTS.frequency };
+  const kept = positionsRuleOf(overlay); // a positions rule that came from the person's setup stays under "Looks good"
+  const estimate = (kind) => monthlyEstimate(asProfile, kind === 'rec' && kept ? overlay : { ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'period_max'), ...planOverlay(kind).rules] });
+  const month = (kind) => `About ${dollars(estimate(kind).cents)} a month with Tenjin; nothing without it.`;
+  const block = [...planFacts(profile, overlay), '', note && note.trim() ? `Your first note (the check reads it with each job):\n${note.trim()}` : 'Your first note: not written yet.'].join('\n');
+  const ownText = `Here is the plan I read from your resume. One answer confirms it and the note, or corrects them.\n\n${[...planFacts(profile, overlay), '', 'Your first note: not written yet.'].join('\n')}`;
+  const out = {
+    questions: [chromeQ('Your plan', `Here is the plan I read from your resume. One answer confirms it and the note, or corrects them.\n\n${block}`, [
+      { label: 'Looks good (Recommended)', description: `Use this plan and this note. ${month('rec')}`, },
+      { label: 'As many as possible', description: `Every job that fits, in every round, with no number set. ${month('all')}` },
+      { label: 'Change something', description: 'Change the apply mode, how often I search, how many jobs, or where to apply. I ask only about that part.' },
+    ], { chromeOff, needs: ['Looks good', 'As many as possible'] })],
+    plan: planFacts(profile, overlay),
+    months: { recommended: estimate('rec'), all: estimate('all') },
+    record: { looksGood: kept ? 'J start record --mode attended --frequency daily --where employer --words "<their words>"' : `J start record --mode attended --frequency daily --catch-up ${PLAN_DEFAULTS.catchUp} --per-round ${PLAN_DEFAULTS.perRound} --where employer --words "<their words>"`, asManyAsPossible: 'J start record --mode attended --frequency daily --no-limit --where employer --words "<their words>"' },
+  };
+  Object.defineProperty(out.questions[0], 'guardText', { value: ownText, enumerable: false });
+  return out;
+}
+export function planPartQuestion(part, opts = {}) {
+  const idx = { mode: 0, frequency: 1, positions: 2, where: 3 }[part];
+  if (idx === undefined) return null;
+  const all = startQuestions(opts);
+  return { questions: [all.questions[idx]] };
 }
 
 // After "Auto apply": how new answers are handled. Asked in the auto follow-up call, with the rules and consents.
@@ -316,7 +372,8 @@ export function validateAsk(p) {
     const at = `question ${i}`;
     if (!x.header || x.header.length > 12) bad.push(`${at}: a short header (12 characters at most)`);
     if (!x.question) bad.push(`${at}: no question text`);
-    if (NAMES_OTHER.test(String(x.question || ''))) bad.push(`${at}: the question text names the free-text option`);
+    // The guard reads the plan's own words: a note the person wrote (kept in guardText's absence from it) is theirs, never the skill's.
+    if (NAMES_OTHER.test(String(x.guardText !== undefined ? x.guardText : x.question || ''))) bad.push(`${at}: the question text names the free-text option`);
     if (!Array.isArray(x.options) || x.options.length < 2 || x.options.length > 4) bad.push(`${at}: 2 to 4 options`);
     else {
       for (const o of x.options) {

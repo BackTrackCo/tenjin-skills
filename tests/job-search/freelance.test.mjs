@@ -41,8 +41,13 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
 
   const rec = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
   assert.equal(rec.code, 0);
-  assert.ok(rec.json.askFreelance, 'prompts freelance track when not yet chosen');
-  assert.match(rec.json.next, /J ask freelance/);
+  assert.equal(rec.json.askFreelance, undefined, 'not asked at setup');
+  // it comes at the first post: the post_review item carries it until the person answers
+  store.updateState((s) => { s.posts = [{ url: 'https://news.ycombinator.com/item?id=1', status: 'new', source: 'hn', text: 'Hiring a contract backend engineer' }]; });
+  const w = J('work', '--unattended').json;
+  const postItem = w.items.find((i) => i.reason === 'post_review');
+  assert.ok(postItem && postItem.askFreelance, 'the first post item carries the freelance question');
+  assert.match(postItem.askFreelance.when, /J ask freelance/);
 
   assert.equal(J('freelance', 'set', 'bogus').code, 2);
   assert.equal(J('profile', 'set', JSON.stringify({ freelance: 'bogus' })).code, 2);
@@ -55,6 +60,7 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
   // Once set (or passed via --freelance), start record does not ask again
   const rec2 = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
   assert.equal(rec2.json.askFreelance, undefined);
+  assert.equal(J('work', '--unattended').json.items.find((i) => i.reason === 'post_review').askFreelance, undefined, 'answered: not carried again');
   assert.equal(rec2.json.recorded.freelance, 'also');
 
   const recOnly = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer', '--freelance', 'only');
@@ -179,4 +185,19 @@ test('F3: J review show prints the freelance setting, off by default, and the ch
   assert.match(md, /With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`/);
   assert.match(md, /With `also`, contract and permanent jobs are both fine/);
   assert.match(md, /With `off`, the contract warning below stays as it is/);
+});
+
+test('the freelance question is carried on every post batch until answered: 100 permanent posts, then 1 contract post', () => {
+  fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'profile.json'), { force: true }); // not answered yet
+  J('profile', 'set', JSON.stringify({ search: { role: 'software engineer', place: 'New York', remote: true } }));
+  store.updateState((s) => {
+    s.posts = [];
+    for (let i = 0; i < 100; i++) s.posts.push({ url: `https://news.ycombinator.com/item?id=${1000 + i}`, status: 'new', source: 'hn', text: `Hiring a permanent backend engineer ${i}` });
+    s.posts.push({ url: 'https://news.ycombinator.com/item?id=2000', status: 'new', source: 'hn', text: 'Hiring a contract backend engineer' });
+  });
+  const posts = J('work', '--unattended').json.items.filter((i) => i.reason === 'post_review');
+  assert.equal(posts.length, 2, 'two batches');
+  const last = posts[1];
+  assert.ok(last.posts.some((p) => /contract/.test(p.text || p.excerpt || JSON.stringify(p))), 'the contract post is in the later batch');
+  assert.ok(posts[0].askFreelance && last.askFreelance, 'both batches carry the conditional question');
 });

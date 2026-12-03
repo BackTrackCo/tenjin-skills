@@ -49,7 +49,7 @@ const serve = (table) => { const calls = []; const f = async (url) => { calls.pu
 test('J start status asks for the resume itself, in any form, never "the path"', () => {
   reset();
   const r = J('start', 'status').json;
-  assert.equal(r.next, "Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I'll take your role, location and remote preference from it, then ask four quick choices and one question about referrals, and run the first search.");
+  assert.equal(r.next, "Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I'll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.");
   assert.doesNotMatch(JSON.stringify(r), /path|waiting for your resume|step 1/i);
 });
 
@@ -245,31 +245,30 @@ test('each offer id pays once: two searches fetch two specs, and a used id answe
   assert.notEqual(calls[1].id, calls[3].id);
 });
 
-test('catch-up: the first period takes the catch-up, then the daily number; twice a day splits it; weekly is 7 days', () => {
+test('catch-up: the first round takes the catch-up, then the number counts for each round, whatever the interval', () => {
   const rule = (v) => ({ rules: [{ id: 'r', effect: 'period_max', value: v, words: 'w', date: '2026-11-25' }], lessons: [] });
   const at = new Date(2026, 10, 25, 9, 0).toISOString();
   const lim = (v, profile, when) => ap.periodLimit(rule(v), { profile, now: when.getTime() });
-  const v = { catchUp: 50, perDay: 10, at };
+  const v = { catchUp: 50, perRound: 10, at };
   assert.equal(lim(v, {}, new Date(2026, 10, 25, 14)), 50, 'the first period');
   assert.equal(lim(v, {}, new Date(2026, 10, 26, 9)), 10, 'then the daily number, the catch-up is not carried over');
   assert.equal(lim(v, { frequency: 'twice_daily' }, new Date(2026, 10, 25, 10)), 50, 'twice a day: the catch-up covers the period the rule was recorded in');
-  assert.equal(lim(v, { frequency: 'twice_daily' }, new Date(2026, 10, 26, 8)), 5);
-  assert.equal(lim(v, { frequency: 'twice_daily' }, new Date(2026, 10, 26, 13)), 5);
-  assert.equal(lim({ ...v, perDay: 9 }, { frequency: 'twice_daily' }, new Date(2026, 10, 26, 8)), 5, 'the first round takes the odd one');
-  assert.equal(lim({ ...v, perDay: 9 }, { frequency: 'twice_daily' }, new Date(2026, 10, 26, 13)), 4);
-  assert.equal(lim(v, { frequency: 'weekly' }, new Date(2026, 11, 3)), 70);
-  assert.equal(lim({ catchUp: 50, perDay: 'none', at }, {}, new Date(2026, 10, 26, 9)), null, 'no daily number means no limit after the catch-up');
-  assert.equal(lim({ catchUp: null, perDay: 10, at }, {}, new Date(2026, 10, 25, 14)), 10, '"10 daily" has no catch-up');
+  // the number is for each round: hourly, twice a day, daily and weekly all get 10, with no split and no multiplication
+  for (const f of ['every_60m', 'twice_daily', 'daily', 'weekly', 'every_180m']) assert.equal(lim(v, { frequency: f }, new Date(2026, 11, 3, 13)), 10, `${f}: 10 for each round`);
+  assert.equal(lim({ ...v, perRound: 9 }, { frequency: 'twice_daily' }, new Date(2026, 10, 26, 8)), 9);
+  assert.equal(lim({ catchUp: 50, perDay: 7, at }, { frequency: 'weekly' }, new Date(2026, 11, 3)), 7, 'a rule saved with the older key reads as the number for each round');
+  assert.equal(lim({ catchUp: 50, perRound: 'none', at }, {}, new Date(2026, 10, 26, 9)), null, 'no number for each round means no limit after the catch-up');
+  assert.equal(lim({ catchUp: null, perRound: 10, at }, {}, new Date(2026, 10, 25, 14)), 10, '"10 each round" has no catch-up');
   assert.equal(ap.periodLimit(empty), null, 'no answer is no limit');
   assert.equal(ap.periodLimit(rule(7), { profile: { frequency: 'twice_daily' } }), 7, 'the older numeric rule is a number per period');
 });
 
-test('start record keeps the catch-up and the daily number as one rule with the person\'s words', () => {
+test('start record keeps the catch-up and the number for each round as one rule with the person\'s words', () => {
   reset();
-  const r = J('start', 'record', '--mode', 'auto_no_new', '--frequency', 'daily', '--catch-up', '50', '--per-day', '10', '--words', '50 now, 10 daily');
+  const r = J('start', 'record', '--mode', 'auto_no_new', '--frequency', 'daily', '--catch-up', '50', '--per-round', '10', '--words', '50 now, 10 each round');
   assert.equal(r.code, 0, r.stdout);
   const [rule] = J('rules').json;
-  assert.deepEqual([rule.effect, rule.value.catchUp, rule.value.perDay, rule.words], ['period_max', 50, 10, '50 now, 10 daily']);
+  assert.deepEqual([rule.effect, rule.value.catchUp, rule.value.perRound, rule.words], ['period_max', 50, 10, '50 now, 10 each round']);
   assert.match(rule.value.at, /^\d{4}-\d\d-\d\dT/);
   assert.equal(J('rules', 'add', '--effect', 'period_max', '--value', 'many', '--words', 'x').code, 2);
 });

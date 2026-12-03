@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
-import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './lib/paths.mjs';
+import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath } from './lib/paths.mjs';
 import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
@@ -26,15 +26,16 @@ import { hintState, findTenjin } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, readWritingRules } from './lib/writing.mjs';
+import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
 import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
-import { copyToUploads, removeStage, stageUpload, workingFolder } from './lib/uploads.mjs';
+import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
+import { importApplied, listImports, undoImport } from './lib/import.mjs';
 import * as qs from './lib/questions.mjs';
-import { FREQUENCIES, frequencyOf, periodStart } from './lib/schedule.mjs';
+import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
 import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
@@ -119,6 +120,13 @@ function loadQuestions(file) {
 }
 
 // The routed commands run only when Tenjin is ready; an outdated, missing or unfunded Tenjin pays nothing and gets its hint.
+// The referral question is a plain message at the first attended approval of any kind (one sheet, several sheets, or the pick), once.
+function referralOnce(prof) {
+  const st = loadState();
+  if (referralListAnswered(prof) || (st.start && st.start.referralAskedAt)) return null;
+  updateState((s) => { s.start = { ...(s.start || {}), referralAskedAt: new Date().toISOString() }; });
+  return qs.referralQuestion().plain;
+}
 function tenjinReady() {
   const r = hintState();
   updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString() }; });
@@ -136,6 +144,7 @@ function releaseStage(key) {
     for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS) delete s.staged[k];
     return Object.keys(s.staged || {}).length;
   });
+  if (key) removeJobStage(key);
   return left ? { unstaged: true, kept: 'another job is still uploading' } : { unstaged: true, ...removeStage() };
 }
 
@@ -538,7 +547,25 @@ const commands = {
   },
   // The person read the draft: approve it as it is or edited. Each new-writing field becomes an earlier answer.
   async writing([sub, key], flags) {
-    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json]' }, 2);
+    if (sub === 'rules') {
+      // The person's own writing rules, the file the writer prompt reads: `rules show`, `rules add --words "<one rule>"`. A writing limit from
+      // an import ("my words only", "do not draft new answers") goes here, not into the note the matching check reads.
+      const file = writingRulesPath();
+      const text = readWritingRules(file);
+      if (key === 'add') {
+        const words = String(flags.words === true ? '' : flags.words || '').replace(/\s+/g, ' ').trim();
+        if (!words) return out({ error: 'writing rules add --words "<one rule>"' }, 2);
+        const line = `- ${words}`;
+        if (text.split('\n').includes(line)) return out({ added: false, rules: text });
+        const next = text ? `${text}\n${line}` : line;
+        if (next.length > MAX_RULES_CHARS) return out({ error: `the writing rules are over ${MAX_RULES_CHARS} characters; drop a rule first` }, 2);
+        ensureDir(path.dirname(file));
+        fs.writeFileSync(file, `${next}\n`, { mode: 0o600 });
+        return out({ added: true, rules: next });
+      }
+      return out({ rules: text });
+    }
+    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json] | writing rules [add --words "<rule>"]' }, 2);
     const profile = readProfile();
     const job = loadState().jobs[key];
     if (!job || !job.sheet) throw new Error('build the sheet first');
@@ -911,9 +938,9 @@ const commands = {
       const job = loadState().jobs[key];
       if (!job) return out({ error: `unknown job: ${key}` }, 2);
       const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
-      const source = profile.resumeUploadPath || profile.resumePath || null;
+      const source = resumeSourceFor(job, profile);
       if (!needsFile || !source) return out({ staged: null, note: 'this form takes no file' });
-      const r = stageUpload(source);
+      const r = stageUpload(source, { jobKey: key });
       if (!r.ok) {
         const line = `${job.company}: the resume was not attached (${r.why}); the form is filled without the file, so attach it in the form`;
         updateState((s) => { (s.uploadLines ||= []); if (!s.uploadLines.includes(line)) s.uploadLines.push(line); });
@@ -1163,23 +1190,31 @@ const commands = {
         : ['missing', 'outdated', 'unfunded'].includes(tenjin)
           ? 'before any free search, ask to set up, update or fund Tenjin via J search plan (ask: tenjin) and record J tenjin ask-done yes|no, then run the search and the report, and tell the person whether the loop is running'
           : 'run J tenjin, then run the routed search if ready (or ask to set up/fund Tenjin before free search) and the report, and tell the person whether the loop is running';
-      return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then ask four quick choices and one question about referrals, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask start, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart, start: st.start || null });
+      return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart, start: st.start || null });
     }
-    if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-day n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--words text]' }, 2);
+    if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-round n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--words text]' }, 2);
     if (flags.where !== undefined && !['employer', 'site', 'ask'].includes(flags.where)) return out({ error: 'where must be employer, site or ask' }, 2);
     if (!['attended', 'auto_no_new', 'auto_write', 'fill_only', 'open_only'].includes(flags.mode || 'attended')) return out({ error: 'mode must be attended, auto_no_new, auto_write, fill_only or open_only' }, 2);
-    if (flags.frequency && !FREQUENCIES.includes(flags.frequency)) return out({ error: 'frequency must be daily, twice_daily or weekly' }, 2);
+    // The cadence is any interval the person names (daily, twice_daily, weekly, or for example "every 3 hours"), stored as an interval.
+    const askedEvery = flags.frequency !== undefined ? flags.frequency : flags.every;
+    const parsedEvery = askedEvery === undefined || askedEvery === true ? null : parseInterval(askedEvery);
+    if (askedEvery !== undefined && !parsedEvery) return out({ error: 'frequency must be daily, twice_daily, weekly or an interval from every hour to every 30 days, for example --every "3 hours"' }, 2);
     if (flags.freelance !== undefined && !['off', 'also', 'only'].includes(flags.freelance)) return out({ error: 'freelance must be off, also or only' }, 2);
     const mode = flags.mode || 'attended';
-    const frequency = flags.frequency || 'daily';
-    // No answer to the count means no limit: nothing is recorded. A catch-up and a daily number are one rule.
+    const frequency = parsedEvery || 'daily';
+    // No answer to the count means no limit: nothing is recorded. A catch-up and the number for each round are one rule.
     let positions = 'skip';
-    if (flags['per-day'] !== undefined || flags['catch-up'] !== undefined) {
-      const perDay = flags['per-day'] === undefined ? 'none' : coerce(flags['per-day']);
+    const perRoundFlag = flags['per-round'] !== undefined ? flags['per-round'] : flags['per-day']; // --per-day is the older name of the same number
+    if (perRoundFlag !== undefined || flags['catch-up'] !== undefined) {
+      const perRound = perRoundFlag === undefined ? 'none' : coerce(perRoundFlag);
       const catchUp = flags['catch-up'] === undefined ? null : coerce(flags['catch-up']);
-      positions = `${catchUp === null ? '' : `${catchUp} now, `}${perDay === 'none' ? 'no daily limit' : `${perDay} daily`}`;
-      addRule({ effect: 'period_max', value: { catchUp, perDay, at: new Date().toISOString() }, words: String(flags.words || `positions: ${positions}`) });
-    } else if (flags['no-limit'] === true || flags.positions === undefined || flags.positions === true || flags.positions === 'skip') {
+      positions = `${catchUp === null ? '' : `${catchUp} now, `}${perRound === 'none' ? 'no limit for each round' : `${perRound} each round`}`;
+      addRule({ effect: 'period_max', value: { catchUp, perRound, at: new Date().toISOString() }, words: String(flags.words || `positions: ${positions}`) });
+    } else if (flags['no-limit'] === true) {
+      // "As many as possible": an explicit rule with no number, so the search is sized by what the sources hold (a skipped question records nothing).
+      positions = 'no limit';
+      addRule({ effect: 'period_max', value: 'none', words: String(flags.words || 'As many as possible: no number of positions') });
+    } else if (flags.positions === undefined || flags.positions === true || flags.positions === 'skip') {
       positions = 'skip'; // "No limit" and no answer record nothing
     } else {
       positions = String(flags.positions);
@@ -1190,20 +1225,18 @@ const commands = {
     const nextProfile = { ...profile, applyMode: mode, frequency, frequencySource: 'person', apply: { where, source: 'person' }, ...(flags.freelance !== undefined ? { freelance: flags.freelance } : {}) };
     writeJsonAtomic(profileFile(), nextProfile);
     const now = new Date().toISOString();
-    // The referral question is a plain message, never part of the question call: asked once at the start in every mode, and again only
-    // for an auto mode while the list is still unanswered.
-    const askReferral = !referralListAnswered(nextProfile) && (!(st.start && st.start.referralAskedAt) || mode.startsWith('auto'));
-    const askFreelance = nextProfile.freelance === undefined;
+    // The referral question is a plain message that comes at the first attended approval (J ask approval), and in an auto mode as the
+    // referral_list item before the first unattended submit. The freelance question comes at the first freelance post (the post_review
+    // item carries it). Neither is asked at setup.
     updateState((s) => {
-      s.start = { ...(s.start || {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(askReferral ? { referralAskedAt: now } : {}) };
+      s.start = { ...(s.start || {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);
-    const freelanceStep = askFreelance ? 'ask whether they also want freelance and contract work searched (J ask freelance -> J freelance set off|also|only), ' : '';
     const next = ['attended', 'fill_only', 'open_only'].includes(mode)
-      ? `Do not stop after recording start choices: ${freelanceStep}send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`
-      : `Do not stop after recording start choices: ${freelanceStep}show the unattended rules back for consent, send any referral message, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`;
-    return out({ recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, ...(askFreelance ? { askFreelance: qs.freelanceQuestion() } : {}), ...(askReferral ? { referral: qs.referralQuestion().plain } : {}), reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
+      ? `Do not stop after recording start choices: run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`
+      : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`;
+    return out({ recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
   },
   // The payload for Claude Code's question tool, so the questions are asked as choices, never as a list in prose.
   async ask([kind], flags) {
@@ -1212,7 +1245,16 @@ const commands = {
       const job = loadState().jobs[flags.key];
       if (!job || !job.sheet) return out({ error: 'ask approval --key <job>: prepare its sheet first' }, 2);
       updateState((st) => { markShown(st, [`yes:${flags.key}`]); st.jobs[flags.key].approvalShown = { hash: job.sheet.hash, at: new Date().toISOString() }; }); // the application is shown with this call: no push repeats it
-      { const ap = qs.approvalQuestions(job, applyPathOf(job, readProfile()), { chromeOff: loadState().chrome === 'off', referral: mayBeRecordOf(readProfile(), job.company) }); const bad = ap.questions.length ? qs.validateAsk(ap) : []; return bad.length ? out({ error: bad.join('; ') }, 2) : out(ap); }
+      {
+        const prof = readProfile();
+        const ap = qs.approvalQuestions(job, applyPathOf(job, prof), { chromeOff: loadState().chrome === 'off', referral: mayBeRecordOf(prof, job.company) });
+        const bad = ap.questions.length ? qs.validateAsk(ap) : [];
+        if (bad.length) return out({ error: bad.join('; ') }, 2);
+        // The referral question comes with the first attended approval, as a plain message before the approval question, once.
+        const stNow = loadState();
+        const referral = referralOnce(prof);
+        return out(referral ? { ...ap, referral } : ap);
+      }
     }
     if (kind === 'facts') {
       // Every missing fact of every job prepared in this moment, merged by code: one question per fact, naming its jobs. The model asks
@@ -1238,25 +1280,35 @@ const commands = {
       for (const c of followUps) { const bad = qs.validateAsk({ questions: c.questions }); if (bad.length) return out({ error: bad.join('; ') }, 2); }
       return out({ count: rw.due.length, followUps, next: followUps.length ? 'make each call with the question tool in order; a fact and an approval never share a call. Record each answer: J referral in|notyet|without <id>' : 'no referral follow-up is due: nothing to ask' });
     }
-    if (kind === 'approve-pick') return out({ groups: qs.approvePickQuestions(readySheets(loadState()), { chromeOff: loadState().chrome === 'off' }) });
+    if (kind === 'approve-pick') { const referral = referralOnce(readProfile()); return out({ groups: qs.approvePickQuestions(readySheets(loadState()), { chromeOff: loadState().chrome === 'off' }), ...(referral ? { referral } : {}) }); }
     if (kind === 'applied') {
       const job = loadState().jobs[flags.key];
       if (!job || !job.siteShownAt) return out({ error: 'ask applied --key <job>: its job-site page was not shown yet' }, 2);
       return out(qs.appliedQuestion(job));
     }
     if (kind === 'eeo') return out({ error: 'EEO is never a choice question and never goes through the question tool: ask the plain question J eeo question --key <job> prints, then save the answer with J eeo set' }, 2);
+    if (kind === 'plan') {
+      if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
+      const chromeOff = loadState().chrome === 'off';
+      const p = flags.part !== undefined ? qs.planPartQuestion(String(flags.part), { chromeOff, rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }) : qs.planQuestion({ profile: readProfile(), overlay: loadOverlay(), note: loadPrefs().note || '', chromeOff });
+      if (!p) return out({ error: 'ask plan [--part mode|frequency|positions|where]' }, 2);
+      const bad = qs.validateAsk(p);
+      return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
+    }
     const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), tenjin: () => qs.tenjinAsk(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
-    if (!make) return out({ error: 'ask start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | tenjin --json {line,status} | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
+    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | tenjin --json {line,status} | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
-    if (p.plain) return out(p); // a plain question: ask it in words, with the guess in its text
+    if (p.plain) return out(p);
+    if (kind === 'approve') { const r = referralOnce(readProfile()); if (r) p.referral = r; } // a plain question: ask it in words, with the guess in its text
     const bad = qs.validateAsk(p);
     return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
   },
-  async frequency([sub, f]) {
-    if (sub !== 'set' || !FREQUENCIES.includes(f)) return out({ error: 'frequency set daily|twice_daily|weekly' }, 2);
-    writeJsonAtomic(profileFile(), { ...readProfile(), frequency: f, frequencySource: 'person' });
-    return out({ frequency: f });
+  async frequency([sub, ...rest]) {
+    const every = sub === 'set' ? parseInterval(rest.join(' ')) : null;
+    if (!every) return out({ error: 'frequency set daily|twice_daily|weekly|<an interval from every hour to every 30 days, for example "every 3 hours">' }, 2);
+    writeJsonAtomic(profileFile(), { ...readProfile(), frequency: every, frequencySource: 'person' });
+    return out({ frequency: every, words: intervalWords(every) });
   },
   async freelance([sub, v]) {
     if (!sub || sub === 'get') return out({ freelance: readProfile().freelance || 'off' });
@@ -1747,7 +1799,34 @@ const commands = {
   },
 
   // The resume, in any form: a file, a link or the text. Read once; a link is not read again unless a new one is given.
-  async resume([sub], flags) {
+  // Bring your setup, the one code part: the jobs the person applied to before, put in so none is applied to twice. The model reads the
+  // person's own job skills and writes the note, rules and answers through the commands that exist; the person's yes on the summary
+  // is what lets it write them. `import applied --file <json>` takes [{company, title, url?, appliedAt?}] and prints an import id;
+  // `import undo <id>` removes what that import added.
+  async import([sub, id], flags) {
+    if (sub === 'applied') {
+      if (!flags.file || flags.file === true) return out({ error: 'import applied --file <file>: [{"company", "title", "url", "appliedAt"}]' }, 2);
+      let rows;
+      try { rows = readJsonArg(flags.file); } catch (e) { return out({ error: `import applied: ${e.message}` }, 2); }
+      try { return out(updateState((s) => importApplied(s, rows))); } catch (e) { return out({ error: e.message }, 2); }
+    }
+    if (sub === 'undo') {
+      if (!id) return out({ error: 'import undo <id>' }, 2);
+      try { return out(updateState((s) => undoImport(s, id))); } catch (e) { return out({ error: e.message }, 2); }
+    }
+    if (sub === 'list' || !sub) return out({ imports: listImports(loadState()) });
+    return out({ error: 'import applied --file <file> | undo <id> | list' }, 2);
+  },
+  async resume([sub, jobKey], flags) {
+    // A resume file made for one job by the person's tailoring skill: `resume job <key> --file <path>`. That job's form takes it in
+    // place of the profile's resume; every other job keeps the profile's.
+    if (sub === 'job') {
+      if (!jobKey || !flags.file || flags.file === true) return out({ error: 'resume job <key> --file <path>' }, 2);
+      if (!loadState().jobs[jobKey]) return out({ error: `unknown job: ${jobKey}` }, 2);
+      const r = copyJobResume(String(flags.file), jobKey);
+      if (!r.ok) return out({ error: r.why }, 2);
+      return out(updateState((s) => { s.jobs[jobKey].resumeFile = r.path; return { job: jobKey, resumeFile: r.path }; }));
+    }
     if (sub !== 'set') return out({ error: 'resume set --file <path> | --url <link> | --text (the text on standard input, or --text "...")' }, 2);
     const profile = readProfile();
     let r;

@@ -99,9 +99,9 @@ test('the report shows the object form of period_max in words, and wakes apart f
   const rule = (value) => ({ rules: [{ id: 'r1', effect: 'period_max', value, words: 'my numbers', date: '2026-11-24' }], lessons: [] });
   const text = (v) => report.renderReport(store.loadState(), rule(v), { now: NOW });
   reset();
-  assert.match(text({ catchUp: 100, perDay: 10, at: 'x' }), /\(period_max: 100 now, then 10 a day\) id r1/);
-  assert.match(text({ catchUp: null, perDay: 10 }), /\(period_max: 10 a day\) id r1/);
-  assert.match(text({ catchUp: 50, perDay: 'none' }), /\(period_max: 50 now, then no daily limit\) id r1/);
+  assert.match(text({ catchUp: 100, perRound: 10, at: 'x' }), /\(period_max: 100 now, then 10 each round\) id r1/);
+  assert.match(text({ catchUp: null, perRound: 10 }), /\(period_max: 10 each round\) id r1/);
+  assert.match(text({ catchUp: 50, perRound: 'none' }), /\(period_max: 50 now, then no limit for each round\) id r1/);
   assert.match(text(5), /\(period_max 5\) id r1/, 'the older number form is unchanged');
   assert.doesNotMatch(text({ catchUp: 100, perDay: 10 }), /\[object Object\]/);
   store.updateState((s) => { s.wakes = [{ at: new Date(NOW - 1000).toISOString(), counts: { search_due: 1, post_review: 1, new_job: 13, employer_page: 3 }, notify: false }, { at: new Date(NOW - 2000).toISOString(), counts: {}, notify: true }, { at: new Date(NOW - 3000).toISOString(), counts: {}, notify: false }]; });

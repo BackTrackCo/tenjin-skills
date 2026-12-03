@@ -1,6 +1,7 @@
 import { graph } from './graph.mjs';
 import { noteOf } from './prefs.mjs';
 import { periodLimit } from './apply.mjs';
+import { ruleValue } from './overlay.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { searchCostCents, toolCents } from './prices.mjs';
 import { sweepLimit } from './boardsearch.mjs';
@@ -96,7 +97,7 @@ export const fitWaiting = (state) => Object.values(state.jobs).filter((j) => liv
 export const awaitingCheck = (state) => Object.values(state.jobs).filter(unchecked).length + (state.posts || []).filter((p) => p.status === 'new').length;
 
 // The size of the search when the person set no number: the size of the setup question's recommended answer, 50 in the first
-// period and then 10 a day (graph.json `search.recommended`), scaled to the search frequency as the person's own number is.
+// period and then 10 for each round (graph.json `search.recommended`), the same for any interval, as the person's own number is.
 // The first period is the one with no search before it. It is a size for the search, never a cap on what is prepared or applied to.
 export function recommendedNumber(state, profile, now) {
   const rec = graph().search.recommended;
@@ -107,17 +108,20 @@ export function recommendedNumber(state, profile, now) {
   const startAt = Date.parse((state.start || {}).firstAt || (state.start || {}).positionsAt) || Math.min(...[...se.history.map((h) => Date.parse(h.at)), ...se.rounds.map((r) => Date.parse(r.at)), now]);
   const first = periodStart(startAt, frequencyOf(profile)) >= start;
   if (first) return rec.first;
-  const freq = frequencyOf(profile);
-  if (freq === 'weekly') return rec.perDay * 7;
-  if (freq === 'twice_daily') return new Date(now).getHours() < 12 ? Math.ceil(rec.perDay / 2) : Math.floor(rec.perDay / 2);
-  return rec.perDay;
+  return rec.perRound; // for each round, whatever the interval
 }
 
 // The need of a round: the person's number for the period (or the recommended size when there is none), less the fit jobs that wait.
+// "As many as possible" (an explicit period_max of 'none', or a catch-up with no number for each round once the catch-up period is over) has no
+// number: `sizeFrom: 'all'`, `number: null`, and the need is every job the sources have, so the search stops on the rule of
+// references/search.md ("until new searches find nothing new"). A skipped question records nothing and keeps the recommended size.
 export function needOf(state, profile, overlay, now) {
   const set = periodLimit(overlay, { profile, now });
-  const number = set === null || set === undefined ? recommendedNumber(state, profile, now) : set;
   const waiting = fitWaiting(state);
+  if ((set === null || set === undefined) && ruleValue(overlay, 'period_max') !== undefined && ruleValue(overlay, 'period_max') !== null) {
+    return { number: null, sizeFrom: 'all', fitWaiting: waiting, need: Number.POSITIVE_INFINITY };
+  }
+  const number = set === null || set === undefined ? recommendedNumber(state, profile, now) : set;
   return { number, sizeFrom: set === null || set === undefined ? 'recommended' : 'number', fitWaiting: waiting, need: Math.max(0, number - waiting) };
 }
 
@@ -161,7 +165,7 @@ export function searchFacts(state, profile, overlay, now) {
   return {
     note: noteOf(),
     person: { role: s.role || null, roleWords: s.roleWords || [], places: profile.places || (s.place ? [s.place] : []), remote: s.remote === true, freelance: profile.freelance || 'off' },
-    need: { ...need, period: { start: new Date(start).toISOString(), frequency: freq }, rule: 'the number for the period (or the recommended size when the person set none), less the fit jobs that wait' },
+    need: { ...need, need: Number.isFinite(need.need) ? need.need : null, ...(need.sizeFrom === 'all' ? { until: 'new searches find nothing new (references/search.md)' } : {}), period: { start: new Date(start).toISOString(), frequency: freq }, rule: 'the number for the period (or the recommended size when the person set none, or no number at all for "As many as possible"), less the fit jobs that wait' },
     counts: { jobsSeen: jobs.length, fit: jobs.filter((j) => live(j) && j.mark === 'fit').length, possible: jobs.filter((j) => live(j) && j.mark === 'possible').length, awaitingCheck: checkBacklog(state), withFinderNumber: jobs.filter((j) => live(j) && j.status === 'new' && j.finder).length },
     paid: { tools: Object.entries(tools).map(([id, t]) => ({ id, kind: t.kind, ...(id === 'exa-search' ? { host: `a host name, a list, or "boards" for the Greenhouse, Lever and Ashby hosts` } : {}) })), spentThisPeriod: { searches: entries.filter((h) => h.paid && Date.parse(h.at) >= start).length, cents: searchCostCents(entries.filter((h) => Date.parse(h.at) >= start)) }, price: Object.fromEntries(Object.keys(tools).map((id) => [id, `${toolCents(id)}¢`])) },
     free: { boards: se.boards.length, sweepLimit: sweepLimit(), hn: { off: profile.hn === false ? 'Hacker News is off for this person' : undefined, lastAt: (state.hn || {}).lastAt || null, waiting: (state.posts || []).filter((p) => p.source === 'hn' && p.status === 'new').length }, yc: { lastAt: (state.yc || {}).lastAt || null } },

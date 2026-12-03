@@ -1,3 +1,4 @@
+import { isFrequency } from './schedule.mjs';
 // The shape of profile.json, checked when it is set, so a bad shape never reaches the sweep.
 // YC's role pages, by their own slugs: `search.ycRole` names the one the model judged fits the role, or none.
 export const YC_ROLES = ['software-engineer', 'science', 'designer', 'product-manager', 'recruiting-hr', 'sales-manager', 'marketing', 'support', 'operations'];
@@ -35,7 +36,7 @@ export function validateProfile(p) {
   const has = (k) => p[k] !== undefined;
   if (has('places')) need(strList(p.places), 'places must be a list of strings, for example ["San Francisco"]');
   for (const k of ['remote', 'includeOld', 'updates', 'hn', 'yc', 'events']) if (has(k)) need(typeof p[k] === 'boolean', `${k} must be true or false`);
-  if (has('frequency')) need(['daily', 'twice_daily', 'weekly'].includes(p.frequency), 'frequency must be daily, twice_daily or weekly');
+  if (has('frequency')) need(isFrequency(p.frequency), 'frequency must be daily, twice_daily, weekly or an interval from every hour to every 30 days (every_<minutes>m, for example every_180m)');
   if (has('freelance')) need(['off', 'also', 'only'].includes(p.freelance), 'freelance must be off, also or only');
   if (has('applyMode')) need(['attended', 'auto_no_new', 'auto_write', 'fill_only', 'open_only'].includes(p.applyMode), 'applyMode must be attended, auto_no_new, auto_write, fill_only or open_only');
   if (has('apply')) need(p.apply && typeof p.apply === 'object' && ['employer', 'site', 'ask'].includes(p.apply.where) && p.apply.source === 'person', 'apply must be {"where": "employer"|"site"|"ask", "source": "person"}');

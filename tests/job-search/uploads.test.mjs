@@ -91,11 +91,11 @@ test('the staged copy keeps the original name, sits in a hidden folder of the wo
     const before = snapshot(dir);
     const r = J('uploads', 'stage', job.key);
     assert.equal(r.code, 0, r.stdout);
-    assert.equal(r.json.staged, path.join(dir, '.job-search-upload', 'Ada Lovelace Resume.pdf'));
+    assert.equal(r.json.staged, path.join(dir, '.job-search-upload', up.jobStageDirOf(job.key, dir).split(path.sep).pop(), 'Ada Lovelace Resume.pdf'));
     assert.equal(r.json.name, 'Ada Lovelace Resume.pdf');
     assert.equal(fs.readFileSync(r.json.staged, 'utf8'), '%PDF-1.4 ada');
     assert.equal(fs.statSync(r.json.staged).mode & 0o777, 0o600);
-    assert.deepEqual(snapshot(dir), [...before, '.job-search-upload', '.job-search-upload/.gitignore', '.job-search-upload/Ada Lovelace Resume.pdf'].sort());
+    assert.deepEqual(snapshot(dir), [...before, '.job-search-upload', '.job-search-upload/.gitignore', `.job-search-upload/${up.jobStageDirOf(job.key, dir).split(path.sep).pop()}`, `.job-search-upload/${up.jobStageDirOf(job.key, dir).split(path.sep).pop()}/Ada Lovelace Resume.pdf`].sort());
     assert.equal(fs.readFileSync(path.join(dir, '.job-search-upload', '.gitignore'), 'utf8'), '*\n');
     assert.equal(J('uploads', 'unstage', job.key).code, 0);
     assert.deepEqual(snapshot(dir), before, 'nothing else in the working folder changed');
@@ -110,7 +110,9 @@ test('the handout names the staged path and the steps; a stop, the read-back, ma
   try {
     J('batch', 'open');
     const h = J('apply', 'next').json.handout;
-    assert.equal(h.resume, path.join(dir, '.job-search-upload', 'Ada Lovelace Resume.pdf'));
+    assert.equal(h.resume, path.join(dir, '.job-search-upload', up.jobStageDirOf(job.key, dir).split(path.sep).pop(), 'Ada Lovelace Resume.pdf'), 'the handout path is the one J uploads stage writes');
+    assert.equal(J('uploads', 'stage', job.key).json.staged, h.resume);
+    J('uploads', 'unstage', job.key);
     assert.equal(h.stage, `J uploads stage ${job.key}`);
     assert.equal(h.unstage, `J uploads unstage ${job.key}`);
     for (const later of [['may-submit', job.key, 'h'], ['stop', job.key, '--kind', 'unknown_field'], ['submitted', job.key], ['ops', JSON.stringify([{ op: 'transition', key: job.key, to: 'submitted' }])], ['sheet', 'readback', job.key, '--read', '[]']]) {

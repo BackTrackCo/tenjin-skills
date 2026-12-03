@@ -50,8 +50,8 @@ export function addRule({ effect, value = null, words, date }) {
   if (effect === 'contact_count' && !(value === 'all' || (Number.isInteger(Number(value)) && Number(value) > 0))) throw new Error('contact_count is a whole number of jobs, or "all"');
   if (effect === 'period_max') {
     const whole = (n) => Number.isInteger(Number(n)) && Number(n) > 0;
-    const ok = value === 'none' || whole(value) || (value && typeof value === 'object' && (value.catchUp === undefined || value.catchUp === null || whole(value.catchUp)) && (value.perDay === 'none' || whole(value.perDay)));
-    if (!ok) throw new Error('period_max is a whole number of positions, "none" for no limit, or {catchUp, perDay}');
+    const ok = value === 'none' || whole(value) || (value && typeof value === 'object' && (value.catchUp === undefined || value.catchUp === null || whole(value.catchUp)) && ((value.perRound === undefined && value.perDay === undefined) || [value.perRound, value.perDay].every((x) => x === undefined || x === 'none' || whole(x))));
+    if (!ok) throw new Error('period_max is a whole number of positions, "none" for no limit, or {catchUp, perRound}, the number for each round');
   }
   const today = date || new Date().toISOString().slice(0, 10);
   return mutate((o) => {
