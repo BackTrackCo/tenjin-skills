@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { importedMatch, markAppliedBefore, normalizeUrl } from './dedupe.mjs';
+import { importedMatch, normalizeUrl, reconcileImports } from './dedupe.mjs';
 import { companyTitleKey } from './store.mjs';
 
 // Bring your setup: the jobs the person already applied to with their own loop, put into the store so the same job is never applied to
@@ -46,7 +46,7 @@ export function importApplied(state, rows, { now = Date.now() } = {}) {
     added++;
   }
   // a job already in the store that matches this import is marked once, so it holds no slot and waits for no check
-  for (const j of Object.values(state.jobs || {})) markAppliedBefore(j, importedMatch(state, j));
+  reconcileImports(state);
   (state.imports ||= {})[id] = { at, added, skipped: skipped.length, refused: refused.length };
   return { id, added, skipped, refused, undo: `J import undo ${id}` };
 }
@@ -57,8 +57,8 @@ export function undoImport(state, id) {
   if (!rec) throw new Error(`no import ${id}`);
   const before = (state.applications || []).length;
   state.applications = (state.applications || []).filter((a) => a.importId !== id);
-  for (const j of Object.values(state.jobs || {})) if (j.appliedImport && j.appliedImport.importId === id) { j.status = j.appliedImport.prevStatus; delete j.appliedImport; }
   delete state.imports[id];
+  reconcileImports(state);
   return { undone: id, removed: before - state.applications.length };
 }
 

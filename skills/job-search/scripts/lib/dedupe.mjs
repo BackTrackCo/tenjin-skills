@@ -1,26 +1,31 @@
 import crypto from 'node:crypto';
 import { bump, companyTitleKey, normLabel } from './store.mjs';
+import { parseBoardUrl } from './boards.mjs';
 
 // gh_jid is kept: on an employer's own page it names the job.
 const TRACKING = /^(utm_.*|gh_src|lever-source|lever-origin|ref|source|src|gclid|fbclid|mc_.*)$/i;
 
+// A link that names one posting by its own id (a board link with a job id) is proven: it keeps its identity whatever the title wording.
+const proven = (base) => { try { return Boolean(parseBoardUrl(base) && parseBoardUrl(base).jobId); } catch { return false; } };
 // A link that more than one role uses (a generic application page): the store keeps the later roles under `link#hash` keys. The link
 // is shared when the jobs on it, or the imported applications on it, name more than one company and title. One job and one import on a
-// link with different wording are the same posting, reworded.
+// link with different wording are the same posting, reworded. A proven posting link is never shared.
 const baseOf = (key) => String(key).split('#')[0];
 export function sharedLink(state, base) {
+  if (proven(base)) return false;
   const jobs = new Set();
   const imports = new Set();
   for (const j of Object.values(state.jobs || {})) if (baseOf(j.key) === base) jobs.add(companyTitleKey(j));
   for (const a of state.applications || []) if (a.source === 'import' && baseOf(a.key) === base && a.companyKey) imports.add(a.companyKey);
   return jobs.size > 1 || imports.size > 1;
 }
-// The import entry (never the skill's own applications) that matches a job, or null. The company and title decide for a link that
-// several roles share; a link that names one posting still matches by itself (a reworded title is the same job).
+// The import entry (never the skill's own applications) that matches a job, or null. The company and title always match; the link matches
+// for a proven posting, and for a link no other role shares.
 export function importedMatch(state, job) {
   const k = companyTitleKey(job);
   const base = baseOf(job.key);
-  return (state.applications || []).find((a) => a.source === 'import' && (a.companyKey === k || (baseOf(a.key) === base && !String(job.key).includes('#') && !sharedLink(state, base)))) || null;
+  const byLink = proven(base) || (!String(job.key).includes('#') && !sharedLink(state, base));
+  return (state.applications || []).find((a) => a.source === 'import' && (a.companyKey === k || (byLink && baseOf(a.key) === base))) || null;
 }
 // A job that matches an import is marked once, as skipped (applied before), and keeps the status it had for an undo.
 export function markAppliedBefore(job, match) {
@@ -28,6 +33,16 @@ export function markAppliedBefore(job, match) {
   job.appliedImport = { importId: match.importId, prevStatus: job.status };
   job.status = 'skipped';
   return true;
+}
+// Marks are decided for the whole set of jobs, after a batch is in and after an import lands: the identity of a link is only known once
+// every role on it is. A job the import skipped that no longer matches (a later result showed the link is shared) is restored.
+export function reconcileImports(state) {
+  for (const j of Object.values(state.jobs || {})) {
+    const m = importedMatch(state, j);
+    if (m) markAppliedBefore(j, m);
+    else if (j.appliedImport && j.status === 'skipped') { j.status = j.appliedImport.prevStatus; delete j.appliedImport; }
+    else if (j.appliedImport && j.status !== 'skipped') delete j.appliedImport;
+  }
 }
 
 export function sha(s) {
@@ -98,9 +113,9 @@ export function mergeJobs(state, swept, nowIso) {
       continue;
     }
     state.jobs[key] = { ...j, v: 1, key, hash: contentHash(j), employerPosting: j.employerPosting !== undefined ? j.employerPosting : derivePosting(j, nowIso), openConfirmed: j.openConfirmed !== undefined ? j.openConfirmed : Boolean(j.sourceId && j.board && ['greenhouse', 'lever', 'ashby'].includes(j.ats)), status: 'new', firstSeen: nowIso, lastSeen: nowIso, verifiedAt: nowIso, warnings: j.warnings || [], parked: null };
-    markAppliedBefore(state.jobs[key], importedMatch(state, state.jobs[key]));
     added.push(key);
   }
+  reconcileImports(state);
   return added;
 }
 
