@@ -36,8 +36,8 @@ test('J ask money: one question with $5 once, $10 once and Free for now, each wi
   for (const o of x.options.slice(0, 2)) assert.match(o.description, /About \$\d+\.\d\d a month at your pace, so \$\d+ lasts about \d+ (months|days)\. You add it once; nothing renews\./);
   assert.match(x.question, /more job-board listings.*company job boards.*application page.*hiring managers.*LinkedIn/s, 'one sentence names every addition');
   assert.equal(r.json.install.say, 'I will run the Tenjin installer from tenjin.sh');
-  assert.match(r.json.install.commands.add5, /^tenjin install --max-auto-spend 1 --session-budget [1-9]\d* --fund 5$/);
-  assert.match(r.json.install.commands.add10, /^tenjin install --max-auto-spend 1 --session-budget [1-9]\d* --fund 10$/);
+  assert.match(r.json.install.commands.add5, /^curl -fsSL https:\/\/tenjin\.sh\/install\.sh \| sh -s -- --max-auto-spend 1 --session-budget [1-9]\d* --fund 5$/);
+  assert.match(r.json.install.commands.add10, /^curl -fsSL https:\/\/tenjin\.sh\/install\.sh \| sh -s -- --max-auto-spend 1 --session-budget [1-9]\d* --fund 10$/);
   assert.deepEqual(r.json.install.commands, { add5: money.installCommand(5, r.json.budgets.add5), add10: money.installCommand(10, r.json.budgets.add10) });
   assert.doesNotMatch(JSON.stringify(r.json.questions), /limit|\$1 a call|\$5 a day/i, 'a skill install shows no limits');
 });
@@ -90,7 +90,8 @@ test('the person\'s yes holds the round until Tenjin is ready; Free for now reco
 test('the install command that the money choice prints runs with the chosen amount (stub tenjin)', () => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'stub-bin-'));
   const log = path.join(bin, 'args.txt');
-  fs.writeFileSync(path.join(bin, 'tenjin'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`, { mode: 0o755 });
+  // a stand-in for curl serves an installer that, like the real one, passes its arguments to `tenjin install`: no network
+  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/sh\nprintf '%s\\n' 'printf "install %s\\\\n" "$*" >> "${log}"'\n`, { mode: 0o755 });
   reset({ ...eligible, tenjin: { status: 'missing' } });
   const { install } = J('ask', 'money').json;
   for (const key of ['add5', 'add10']) {
@@ -98,8 +99,9 @@ test('the install command that the money choice prints runs with the chosen amou
     assert.equal(r.status, 0, r.stderr);
   }
   const { budgets } = J('ask', 'money').json;
-  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [`install --max-auto-spend 1 --session-budget ${budgets.add5} --fund 5`, `install --max-auto-spend 1 --session-budget ${budgets.add10} --fund 10`]);
-  assert.equal(money.installCommand(5, 3), 'tenjin install --max-auto-spend 1 --session-budget 3 --fund 5');
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [`install --max-auto-spend 1 --session-budget ${budgets.add5} --fund 5`, `install --max-auto-spend 1 --session-budget ${budgets.add10} --fund 10`], 'the installer got the flags once');
+  assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5');
+  assert.equal(money.installCommand(5, 3, 'win32'), '& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1))) --max-auto-spend 1 --session-budget 3 --fund 5');
   assert.equal(money.budgetCommand(4), 'tenjin config set sessionBudget 4');
 });
 
@@ -250,7 +252,7 @@ const dropStub = () => fs.rmSync(path.join(home, '.local', 'bin', 'tenjin'), { f
 test('only a missing CLI gets limits; an outdated one is refreshed and funded with no limit flag and no budget of Job Search\'s own', () => {
   reset({ ...eligible, tenjin: { status: 'outdated', version: '0.1.0-alpha.20' } });
   const o = J('ask', 'money').json;
-  assert.deepEqual(o.install.commands, { add5: 'tenjin install --refresh --yes && tenjin fund 5', add10: 'tenjin install --refresh --yes && tenjin fund 10' });
+  assert.deepEqual(o.install.commands, { add5: 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --refresh --yes && tenjin fund 5', add10: 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --refresh --yes && tenjin fund 10' });
   assert.doesNotMatch(JSON.stringify(o.install.commands), /--max-auto-spend|--session-budget/);
   assert.match(o.install.commands.add5, /--refresh --yes/, '--yes answers the spend question; a refresh writes no limit');
   assert.match(o.install.steps, /do not relay or follow the funding step the refresh returns/);
@@ -456,7 +458,7 @@ test('the paying options name the installer, and a free-path ask carries the sam
   const q = money.freePathQuestion({ line: ask.line, month: 'x', status: 'missing' });
   assert.match(q.questions[0].options[0].description, /installer from tenjin\.sh/);
   const info = money.installInfo({ profile, overlay: empty, status: 'missing', now: NOW });
-  assert.match(info.commands.add5, /^tenjin install --max-auto-spend 1 --session-budget \d+ --fund 5$/);
+  assert.match(info.commands.add5, /^curl -fsSL https:\/\/tenjin\.sh\/install\.sh \| sh -s -- --max-auto-spend 1 --session-budget \d+ --fund 5$/);
   assert.match(money.freePathQuestion({ line: ask.line, month: 'x', status: 'unfunded' }).questions[0].options[0].description, /I add the funds after your yes\./);
 });
 
@@ -489,4 +491,27 @@ test('the balance a routed command reads is kept, so the runway line is current'
   J('route', 'bogus');
   fs.rmSync(path.join(home, '.local', 'bin', 'tenjin'), { force: true });
   assert.ok(store.loadState().tenjin.balanceCents !== 999);
+});
+
+test('one install, one command: no command runs a bare installer or a bare tenjin install, and the steps never ask for a separate one', () => {
+  const info = (status, platform) => money.installInfo({ profile: { frequency: 'daily' }, overlay: { rules: [] }, status, now: NOW, platform });
+  for (const platform of ['darwin', 'linux', 'win32']) {
+    const missing = info('missing', platform);
+    const outdated = info('outdated', platform);
+    const runner = platform === 'win32' ? '& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1)))' : 'curl -fsSL https://tenjin.sh/install.sh | sh -s --';
+    for (const [k, usd] of [['add5', 5], ['add10', 10]]) {
+      assert.match(missing.commands[k], new RegExp(`^${runner.replace(/[$()|&[\]\\.]/g, '\\$&')} --max-auto-spend 1 --session-budget [1-9]\\d* --fund ${usd}$`), `${platform} missing`);
+      assert.equal(outdated.commands[k], `${runner} --refresh --yes && tenjin fund ${usd}`, `${platform} outdated`);
+      assert.doesNotMatch(outdated.commands[k], /--max-auto-spend|--session-budget|--fund/);
+      assert.equal(info('unfunded', platform).commands[k], `tenjin fund ${usd}`);
+    }
+    for (const c of [...Object.values(missing.commands), ...Object.values(outdated.commands)]) {
+      for (const part of c.split(' && ')) assert.doesNotMatch(part, /(?:^|\s)tenjin install|(?:sh|install\.ps1\)\))\s*$/, `no bare install: ${part}`);
+    }
+    for (const x of [missing, outdated]) {
+      assert.match(x.steps, /whole install/);
+      assert.match(x.steps, /Run no separate installer and no second `tenjin install`/);
+    }
+    assert.equal(missing.say, 'I will run the Tenjin installer from tenjin.sh');
+  }
 });

@@ -114,8 +114,16 @@ export function setupDue(state, { attended = true } = {}) {
 // The install Job Search runs sets two limits sized from the plan: $1 a call, and a daily budget of about 2 times the plan's busiest day
 // (whole dollars, at least 1), shared by all Tenjin use on the machine. The person sees no limit; they see the month and the runway.
 export const MAX_AUTO_SPEND = 1;
-export const installCommand = (usd, budgetUsd) => `tenjin install --max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}`;
-export const REFRESH_COMMAND = 'tenjin install --refresh --yes'; // --yes only answers the spend question: a refresh writes no limit
+// The installer from tenjin.sh ends in `tenjin install "$@"`, so the installer run is itself the install: one command carries the flags.
+// sh takes them after `sh -s --`; the PowerShell installer ends in `@args`, so a script block made from it takes them directly.
+export const INSTALLER = {
+  sh: (args) => `curl -fsSL https://tenjin.sh/install.sh | sh -s -- ${args}`,
+  win32: (args) => `& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1))) ${args}`,
+};
+const installer = (args, platform = process.platform) => (platform === 'win32' ? INSTALLER.win32 : INSTALLER.sh)(args);
+export const installCommand = (usd, budgetUsd, platform = process.platform) => installer(`--max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}`, platform);
+// --yes only answers the spend question: a refresh writes no limit
+export const refreshCommand = (platform = process.platform) => installer('--refresh --yes', platform);
 export const budgetCommand = (budgetUsd) => `tenjin config set sessionBudget ${budgetUsd}`;
 const withContacts = (overlay) => ({ rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: 'all' }] });
 // The daily budget of each money option, from the same rates as the month.
@@ -142,19 +150,19 @@ export const ADDITIONS = 'Tenjin adds paid sources to Job Search: more job-board
 // What the parent needs for a yes: the sentence that names the installer, whether the CLI needs installing, the command for each amount
 // and the steps. Built in one place so the setup choice and a free-path ask carry the same object.
 // Limits are set only for a CLI that is missing (a fresh install). An outdated CLI is brought up to date without writing a limit
-// (`tenjin install --refresh --yes`), then funded like an unfunded one: the person's own limits stay.
-export function installInfo({ profile = {}, overlay = { rules: [] }, status, now = Date.now() } = {}) {
+// (the installer with `--refresh --yes`), then funded like an unfunded one: the person's own limits stay.
+export function installInfo({ profile = {}, overlay = { rules: [] }, status, now = Date.now(), platform = process.platform } = {}) {
   const missing = status === 'missing';
   const outdated = status === 'outdated';
   const needsInstall = missing || outdated;
   const budgets = budgetsFor(profile, overlay, now);
-  const refreshThenFund = (usd) => `${REFRESH_COMMAND} && tenjin fund ${usd}`;
+  const refreshThenFund = (usd) => `${refreshCommand(platform)} && tenjin fund ${usd}`;
   return {
     say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : 'I will add funds to your Tenjin balance',
     needsInstall,
-    commands: missing ? { add5: installCommand(5, budgets.add5), add10: installCommand(10, budgets.add10) } : outdated ? { add5: refreshThenFund(5), add10: refreshThenFund(10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
+    commands: missing ? { add5: installCommand(5, budgets.add5, platform), add10: installCommand(10, budgets.add10, platform) } : outdated ? { add5: refreshThenFund(5), add10: refreshThenFund(10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
     steps: needsInstall
-      ? 'On a yes: say the sentence above, install or update the Tenjin CLI from tenjin.sh, run the command for the chosen option with your own Bash call in this attended turn. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J money answer add5|add10 (J tenjin ask-done yes for a free-path ask) and J tenjin. Never in a woken turn.'
+      ? 'On a yes: say the sentence above, then run the command for the chosen option with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J money answer add5|add10 (J tenjin ask-done yes for a free-path ask) and J tenjin. Never in a woken turn.'
       : 'On a yes: run the command for the chosen option (the browser opens the Pay step), then J money answer add5|add10 (J tenjin ask-done yes for a free-path ask) and J tenjin. Name no limit unless the person asks or a limit stops a call.',
     budgets: missing ? budgets : null, // only a fresh install sets limits, so only it has a budget of its own
   };
