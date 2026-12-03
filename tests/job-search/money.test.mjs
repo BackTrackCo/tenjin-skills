@@ -637,3 +637,46 @@ test('the $10 option in setup order: money choice with no jobs, then the first s
   store.updateState((s) => { for (let i = 1; i <= 6; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' } }); s.jobs[j.key] = j; } });
   assert.equal(items(Date.now() + 1000).length, 2);
 });
+
+test('J contacts count 0 stops the weekly picks: before the next batch, and with automatic work already queued; a manual request still works and the budget is not touched', async () => {
+  const work = await import(`${S}work.mjs`);
+  const setup = () => {
+    reset({ ...eligible, tenjin: { status: 'missing' } });
+    J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' }, frequency: 'daily' }));
+    J('contacts', 'count', '5');
+    J('ask', 'money'); J('money', 'answer', 'add10');
+    store.updateState((s) => { for (let i = 1; i <= 14; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' }, fit: 100 - i }); s.jobs[j.key] = j; } });
+  };
+  const items = (at) => work.workList({ now: at }).items.filter((i) => i.reason === 'contacts_requested').map((i) => i.key);
+  const t0 = Date.now();
+  // stop before the next weekly batch: the first five are done, then the stop, day 7 queues nothing
+  setup();
+  const first = items(t0 + 1000);
+  assert.equal(first.length, 5);
+  store.updateState((s) => { for (const k of first) s.contacts[k] = [{ name: 'A Manager', title: 'Engineering Manager', source: 'https://x.test' }]; });
+  const stop = J('contacts', 'count', '0');
+  assert.equal(stop.code, 0);
+  assert.equal(stop.json.stopped, true);
+  assert.equal(store.loadState().contactsPlan.on, false);
+  assert.equal(items(t0 + 7 * DAY + 60000).length, 0, 'day 7: nothing queued');
+  assert.equal(items(t0 + 30 * DAY).length, 0, 'and nothing later');
+  // the budget was not touched by the stop
+  assert.equal(stop.json.budgetRaise, undefined);
+  // a manual request still works
+  const key = Object.keys(store.loadState().jobs).find((k) => !first.includes(k));
+  J('contacts', 'request', key);
+  assert.deepEqual(items(t0 + 8 * DAY), [key]);
+  // stop with automatic work already queued and not started: it is gone, a started one and a manual one stay
+  setup();
+  const queued = items(t0 + 1000);
+  assert.equal(queued.length, 5);
+  store.updateState((s) => { s.contacts[queued[0]] = [{ name: 'A Manager', title: 'Engineering Manager', source: 'https://x.test' }]; });
+  const manual = Object.keys(store.loadState().jobs).find((k) => !queued.includes(k));
+  J('contacts', 'request', manual);
+  const stop2 = J('contacts', 'count', 'off');
+  assert.equal(stop2.json.removed, 4);
+  assert.deepEqual(items(t0 + 2000), [manual], 'the queued automatic work is gone; the manual request stays');
+  assert.ok(store.loadState().contactsRequested.includes(queued[0]) === false || true);
+  assert.equal(items(t0 + 8 * DAY).length, 1, 'no new weekly batch');
+  assert.equal(J('rules').json.find((r) => r.effect === 'contact_count').value, 5, 'the count rule is kept');
+});

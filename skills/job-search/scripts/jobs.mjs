@@ -10,7 +10,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList } from './lib/work.mjs';
+import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, stopWeeklyContacts } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -738,8 +738,10 @@ const commands = {
   async contacts([sub, ...keys], flags) {
     if (sub === 'count') {
       // The person's answer, kept as their contact_count rule with their words and the date. 'all' is every job that passed review.
+      // 0 or off is the stop: it ends the weekly hiring-manager picks and drops the automatic ones not started. The count rule and the budget are left alone, and a manual `contacts request` still works.
+      if (String(keys[0]) === '0' || keys[0] === 'off') return out(updateState((s) => stopWeeklyContacts(s)));
       const v = keys[0] === 'all' ? 'all' : Number(keys[0]);
-      if (v !== 'all' && !(Number.isInteger(v) && v > 0)) return out({ error: 'contacts count <number>|all [--words text]' }, 2);
+      if (v !== 'all' && !(Number.isInteger(v) && v > 0)) return out({ error: 'contacts count <number>|all|0 [--words text]' }, 2);
       return out({ ...addRule({ effect: 'contact_count', value: v, words: String(flags.words || `contacts for ${v} jobs`) }), ...budgetNote() });
     }
     if (sub === 'warm') {

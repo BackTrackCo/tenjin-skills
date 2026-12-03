@@ -2,6 +2,8 @@
 
 First time requested, ask how many jobs via `J ask contacts` ("5 jobs (Recommended)", "10 jobs", "Every job that passed review", or Other; no answer defaults to 5). Save as `contact_count` via `J contacts count <n|all> --words "<their words>"`; later requests reuse it. Never ask in an unattended turn.
 
+To stop the weekly hiring managers from the $10 option ("stop finding hiring managers"), run `J contacts count 0`: no more weekly picks, and the automatic ones not started leave the queue. The count and the budget stay as they are, and a later `J contacts request` still works.
+
 ## Finding contacts
 
 1. **Code first:** a hiring post's author (X handle or email in post text) is already a contact. With Tenjin, `J contacts route` runs company lookup and people search in code (no subagent), for the titles that the review gave for that job's own team (`contactTitles`), filtered by the job's city. A job ranked with no titles is not searched (`notSearched` names it): run `J review show <key>`, then `J ops` with a `rank` op for it (same mark and score, with `contactTitles`); a rank is accepted at any status. Never open `profileUrl` yourself.

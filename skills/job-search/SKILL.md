@@ -45,7 +45,7 @@ On wake or user request, run `J work --commit` (`--unattended` on wake), handle 
 | `apply_ready`, `fill_ready` | Approve (`J ask approval --key <job>` or `J ask approve`, `J approve <key> [--fill-only\|--submit-now\|--via employer\|site]`), then browser subagents fill/submit, one job per host at a time (`J apply next --all`). Fill-only: `J fill done <key>` -> `J submitted <key>`. | `references/apply.md` |
 | `open_ready`, `site_ready`, `site_applied` | Attended: `J open <key...>` or `J site show <key>` -> `J submitted <key>`. `site_applied`: `J ask applied --key <key>` -> `J site applied <key> yes\|not_yet\|skip`. Woken: open nothing. | `references/apply.md` |
 | `referral_pending`, `referral_list` | `J ask referral` (attended). | `references/questions.md` |
-| `contacts_requested`, `events_due` | First time: `J ask contacts` (`J contacts count <n\|all>`). With Tenjin `J contacts route` first; Agent `model: "haiku"` runs free ways (`J leave contacts:<key> --reason none_found` if none). | `references/contacts.md`, `references/events.md` |
+| `contacts_requested`, `events_due` | First: `J ask contacts` (`J contacts count <n\|all\|0>`). With Tenjin `J contacts route` first; Agent `model: "haiku"` runs free ways (`J leave contacts:<key> --reason none_found` if none). | `references/contacts.md`, `references/events.md` |
 | `email_due` | Published addresses only; send only what `J email next` handed out via Gmail connector (or draft/`mailto:`), then `J email sent <id>`. | `references/contacts.md` |
 | `follow_up_due` | Attended only: `J ask follow_up --json '{"company","title"}'`, then `J outcome <key> --status reply\|interview\|rejected\|offer\|no_reply`. | `references/track.md` |
 

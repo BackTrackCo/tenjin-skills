@@ -561,7 +561,17 @@ export function weeklyContacts(state, overlay, now = Date.now()) {
   if (!keys.length) return [];
   state.contactsRequested = [...asked, ...keys];
   plan.lastAt = new Date(now).toISOString();
+  plan.auto = [...new Set([...(plan.auto || []), ...keys])];
   return keys;
+}
+// The stop: no more weekly picks, and the automatic ones with no contacts and no search yet leave the queue. Requests the person made stay.
+export function stopWeeklyContacts(state) {
+  const plan = state.contactsPlan;
+  const auto = new Set(plan && plan.auto || []);
+  const drop = (state.contactsRequested || []).filter((k) => auto.has(k) && !(state.contacts[k] || []).length && !(state.jobs[k] || {}).contactsSearched);
+  state.contactsRequested = (state.contactsRequested || []).filter((k) => !drop.includes(k));
+  if (plan) { plan.on = false; plan.auto = [...auto].filter((k) => !drop.includes(k)); }
+  return { stopped: true, weekly: 'off', removed: drop.length, next: 'a later J contacts request still works' };
 }
 export function workList({ now = Date.now(), commit = false, unattended = false, check = null } = {}) {
   const staleBatchClosed = cleanupStale(now);
