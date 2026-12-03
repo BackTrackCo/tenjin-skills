@@ -125,7 +125,9 @@ export const installCommand = (usd, budgetUsd, platform = process.platform) => i
 // --yes only answers the spend question: a refresh writes no limit
 export const refreshCommand = (platform = process.platform) => installer('--refresh --yes', platform);
 export const budgetCommand = (budgetUsd) => `tenjin config set sessionBudget ${budgetUsd}`;
-const withContacts = (overlay) => ({ rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: 'all' }] });
+// The $10 option: a hiring manager for the 5 best jobs each week, through the contacts workflow's own rule.
+export const WEEKLY_CONTACTS = 5;
+const withContacts = (overlay) => ({ rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: WEEKLY_CONTACTS }] });
 // The daily budget of each money option, from the same rates as the month.
 export const budgetsFor = (profile, overlay, now = Date.now()) => ({ add5: dailyBudgetUsd(profile, overlay, now), add10: dailyBudgetUsd(profile, withContacts(overlay), now) });
 // Later, when the person picks a plan that spends more, raise the limit Job Search set. Never lower it, and never touch a limit Job Search did not set.
@@ -137,15 +139,17 @@ export function budgetRaise(state, profile, overlay, now = Date.now(), live = un
   if (!b || b.setBy !== 'job-search') return null;
   if (live === undefined) return null; // unreadable: change nothing
   if (live !== b.usd) return { release: true };
-  const eff = moneyOf(state).answer === 'add10' ? withContacts(overlay) : overlay;
+  // the $10 option's rule is in the overlay once chosen, so a later pick of "every job" is a higher pick; an overlay without one is sized as the option
+  const eff = moneyOf(state).answer === 'add10' && ruleValue(overlay, 'contact_count') === undefined ? withContacts(overlay) : overlay;
   const usd = dailyBudgetUsd(profile, eff, now);
   return usd > live ? { usd, command: budgetCommand(usd), from: live } : null;
 }
 // Matches the first two sentences of tenjin-agent's ROUTING_FEE_TERMS, without its limits sentence: the person sees no limits.
 export const FEE_SENTENCE = 'Tenjin charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately.';
 // An outdated CLI is refreshed, then funded by `tenjin fund <usd>`, which opens the Pay page at the chosen amount: the refresh's own funding step is not relayed or followed.
-const AFTER_INSTALL = `After the install: follow the funding step it returns (Pay in the browser); relay the Terms and Privacy line as the install output asks and, in the same message, say this sentence as written: "${FEE_SENTENCE}" Never relay the receipt's limits line, and name no limit unless the person asks or a limit stops a call; give the month and the runway in its place.`;
-const AFTER_REFRESH = AFTER_INSTALL.replace('follow the funding step it returns (Pay in the browser)', 'do not relay or follow the funding step the refresh returns, because `tenjin fund <usd>` opens the Pay page at the chosen amount (Pay in the browser)');
+const FUND_PHRASE = `the person already chose this amount, so do not ask the funding question the install returns ("Add funds to your balance now?") and do not relay "Not now"; run the funding step's own command (\`tenjin fund <usd>\`) yourself, then follow that command's own next step (Pay in the browser)`;
+const AFTER_INSTALL = `After the install: ${FUND_PHRASE}; relay the Terms and Privacy line as the install output asks and, in the same message, say this sentence as written: "${FEE_SENTENCE}" Never relay the receipt's limits line, and name no limit unless the person asks or a limit stops a call; give the month and the runway in its place.`;
+const AFTER_REFRESH = AFTER_INSTALL.replace(FUND_PHRASE, 'do not relay or follow the funding step the refresh returns, because `tenjin fund <usd>` opens the Pay page at the chosen amount (Pay in the browser)');
 export const ADDITIONS = 'Tenjin adds paid sources to Job Search: more job-board listings, a direct search of company job boards, the employer\'s own application page for a job you saw on another site, hiring managers to write to, and your LinkedIn profile read as a resume. You add money to a balance once and nothing renews.';
 // What the parent needs for a yes: the sentence that names the installer, whether the CLI needs installing, the command for each amount
 // and the steps. Built in one place so the setup choice and a free-path ask carry the same object.
@@ -170,15 +174,14 @@ export function installInfo({ profile = {}, overlay = { rules: [] }, status, now
 const INSTALLER_TEXT = ' I run the Tenjin installer from tenjin.sh after your yes.';
 export function moneyQuestion({ profile = {}, overlay = { rules: [] }, status, version = null, now = Date.now() } = {}) {
   const all = ruleValue(overlay, 'period_max') === 'none';
-  const withContacts = { rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: 'all' }] };
   const base = monthlyEstimate(profile, overlay, now);
   const month5 = Math.round((base.cents - base.parts.contacts) * 10) / 10;
-  const month10 = monthlyEstimate(profile, withContacts, now).cents;
+  const month10 = monthlyEstimate(profile, withContacts(overlay), now).cents;
   const line = (usd, cents, what) => `${what}. About ${dollars(cents)} a month at your pace, so $${usd} lasts ${runwayWords(usd * 100 / Math.max(cents, 1) )}. You add it once; nothing renews.`;
   const needsInstallNow = status === 'missing' || status === 'outdated';
   const tail = needsInstallNow ? INSTALLER_TEXT : ' I add the funds after your yes.';
   const o5 = { label: 'Add Tenjin, $5 once', description: line(5, month5, 'More job sources and the employer\'s application page') + tail };
-  const o10 = { label: 'Tenjin and hiring managers, $10 once', description: line(10, month10, 'Everything in the $5 option plus a hiring manager for each fit job') + tail };
+  const o10 = { label: 'Tenjin and hiring managers, $10 once', description: line(10, month10, 'Everything in the $5 option. Also finds a hiring manager for your 5 best jobs each week') + tail };
   const free = { label: 'Free for now', description: 'Everything free keeps working. I ask again only when your own numbers show Tenjin would add jobs.' };
   const [first, second] = all ? [o10, o5] : [o5, o10];
   first.label = `${first.label} (Recommended)`;
@@ -278,6 +281,12 @@ const SEARCH_KINDS = ['board_search', 'job_postings', 'job_posts_x', 'job_posts_
 export function recordPaidCall(state, need, now = Date.now()) {
   const e = graph().prices.needs[need];
   if (!e || SEARCH_KINDS.includes(need)) return;
-  (state.paidCalls ||= []).push({ need, cents: e.estimateCents, at: new Date(now).toISOString() });
-  if (state.paidCalls.length > 500) state.paidCalls = state.paidCalls.slice(-500);
+  // One entry for each need and day: the day's calls add up (`cents`, `n`), so the whole report window stays whatever the volume. Reports,
+  // the runway and the 7-day measured mode read these sums; entries older than the window plus a day are dropped.
+  const calls = (state.paidCalls ||= []);
+  const day = dayOf(now);
+  const same = calls.find((c) => c.need === need && dayOf(Date.parse(c.at)) === day);
+  if (same) { same.cents = (same.cents || 0) + e.estimateCents; same.n = (same.n || 1) + 1; }
+  else calls.push({ need, cents: e.estimateCents, n: 1, at: new Date(now).toISOString() });
+  state.paidCalls = calls.filter((c) => Date.parse(c.at) >= now - 31 * DAY);
 }

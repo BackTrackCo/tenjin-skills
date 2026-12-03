@@ -10,6 +10,7 @@ const home = tmpHome();
 const S = '../../skills/job-search/scripts/lib/';
 const store = await import(`${S}store.mjs`);
 const money = await import(`${S}money.mjs`);
+const prices = await import(`${S}prices.mjs`);
 const qs = await import(`${S}questions.mjs`);
 const report = await import(`${S}report.mjs`);
 const tenjinLib = await import(`${S}tenjin.mjs`);
@@ -219,7 +220,7 @@ test('the runway ask: under 14 days, once while low, in an attended turn only, a
 test('the text after the install pins the funding step, the Terms line, the fee sentence and no limits', () => {
   reset({ ...eligible, tenjin: { status: 'missing' } });
   const { install } = J('ask', 'money').json;
-  assert.match(install.steps, /follow the funding step it returns \(Pay in the browser\)/);
+  assert.match(install.steps, /run the funding step.s own command .*then follow that command.s own next step \(Pay in the browser\)/);
   assert.match(install.steps, /relay the Terms and Privacy line as the install output asks/);
   assert.ok(install.steps.includes('"Tenjin charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately."'), 'the fee sentence, in the same message');
   assert.equal(money.FEE_SENTENCE.split('. ').length, 2, 'two sentences only; the limits sentence is not carried');
@@ -267,7 +268,7 @@ test('only a missing CLI gets limits; an outdated one is refreshed and funded wi
   // a missing CLI: the limits are Job Search's own and are recorded
   reset({ ...eligible, tenjin: { status: 'missing' } });
   const fresh = J('ask', 'money').json; J('money', 'answer', 'add5');
-  assert.match(fresh.install.steps, /follow the funding step it returns/, 'a fresh install keeps it: --fund names the amount');
+  assert.match(fresh.install.steps, /do not ask the funding question the install returns/, 'a fresh install: --fund names the amount, so the question is not asked again');
   assert.equal(store.loadState().money.budget.setBy, 'job-search');
   reset({ tenjin: { status: 'missing' }, money: { answer: 'free', noDay: '2026-01-01' } });
   J('tenjin', 'ask-done', 'yes');
@@ -514,4 +515,94 @@ test('one install, one command: no command runs a bare installer or a bare tenji
     }
     assert.equal(missing.say, 'I will run the Tenjin installer from tenjin.sh');
   }
+});
+
+test('the $10 option is hiring managers for the 5 best jobs each week: the text, the rule and the first request come with the answer, no second contacts question follows, and "every job" is a higher pick', () => {
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  for (let i = 1; i <= 7; i++) store.updateState((s) => { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' } }); s.jobs[j.key] = j; });
+  const asked = J('ask', 'money').json;
+  const o10 = asked.questions[0].options.find((o) => /^Tenjin and hiring managers, \$10 once/.test(o.label));
+  assert.match(o10.description, /^Everything in the \$5 option\. Also finds a hiring manager for your 5 best jobs each week\./);
+  assert.doesNotMatch(o10.description, /each fit job/);
+  const before = money.budgetsFor({ frequency: 'daily' }, { rules: [] }, NOW);
+  assert.ok(before.add10 >= before.add5);
+  J('money', 'answer', 'add10');
+  const rule = J('rules').json.find((r) => r.effect === 'contact_count');
+  assert.equal(rule.value, 5);
+  assert.equal(store.loadState().contactsRequested.length, 5, 'the contacts workflow has its first request');
+  assert.notEqual(J('contacts', 'request').json.ask, 'contacts', 'no second contacts question');
+  // the month and the sizing use 5 a week, not every fit job
+  const five = { rules: [{ effect: 'contact_count', value: 5 }] };
+  const everyJob = { rules: [{ effect: 'contact_count', value: 'all' }] };
+  const p = { frequency: 'every_60m' };
+  assert.ok(prices.monthlyEstimate(p, five, NOW).parts.contacts < prices.monthlyEstimate(p, everyJob, NOW).parts.contacts);
+  assert.ok(prices.monthlyEstimate(p, five, NOW).parts.contacts > 0);
+  // a later pick of every fit job stays a higher pick for the budget raise
+  const st = store.loadState();
+  st.money = { ...st.money, budget: { usd: 3, setBy: 'job-search', at: 'x' } };
+  const mid = money.budgetRaise(st, p, five, NOW, 3);
+  const hi = money.budgetRaise(st, p, everyJob, NOW, 3);
+  assert.ok(hi && (!mid || hi.usd >= mid.usd), 'every fit job asks for at least what 5 a week asks for');
+});
+
+test('an explicit "add Tenjin" returns the funding choice and the install steps at once, after two old declines', () => {
+  reset({ ...eligible, tenjin: { status: 'missing' }, money: { answer: 'free', noDay: '2026-01-01', notNow: 2, dontAsk: true, asks: [{ at: '2026-11-01T00:00:00.000Z', kind: 'free_path', answer: 'no' }, { at: '2026-11-10T00:00:00.000Z', kind: 'free_path', answer: 'no' }] } });
+  for (let i = 1; i <= 3; i++) store.updateState((s) => { const j = fit(i); s.jobs[j.key] = j; });
+  assert.equal(J('ask', 'money').json.asked, false, 'the unasked asks stay closed');
+  const r = J('money', 'add-tenjin').json;
+  assert.equal(r.reset, true);
+  assert.equal(r.questions[0].options.length, 3);
+  assert.match(r.install.commands.add5, /--session-budget [1-9]\d* --fund 5$/);
+  assert.match(r.install.steps, /Run no separate installer/);
+  assert.ok(r.budgets && r.budgets.add5);
+  // and when Tenjin is ready there is nothing to add
+  reset({ tenjin: { status: 'ready', balanceCents: 500 } });
+  assert.equal(J('money', 'add-tenjin').json.ready, true);
+});
+
+test('the paid-call log keeps the whole report window: 600 calls on one day cost 720 cents, and older days still count for the measured mode', () => {
+  const s = store.emptyState();
+  for (let i = 0; i < 600; i++) money.recordPaidCall(s, 'people_search', NOW);
+  assert.equal(Math.round(money.spendCents(s, NOW).cents), 720, 'nothing is dropped');
+  assert.ok(s.paidCalls.length <= 2, 'one entry for the need and day');
+  // eight days of use: the oldest day is still there, so the 7-day measured mode reads it
+  for (let d = 8; d >= 1; d--) for (let i = 0; i < 100; i++) money.recordPaidCall(s, 'people_search', NOW - d * DAY);
+  const spend = money.spendCents(s, NOW);
+  assert.equal(Math.round(spend.cents), 720 + 8 * 120);
+  assert.ok(Math.round((NOW - spend.firstAt) / DAY) >= 7, 'the first call is still on record');
+  // a day past the window is dropped
+  money.recordPaidCall(s, 'people_search', NOW - 40 * DAY);
+  money.recordPaidCall(s, 'people_search', NOW);
+  assert.ok(s.paidCalls.every((c) => Date.parse(c.at) >= NOW - 31 * DAY));
+});
+
+test('the install procedure lives once, in the printed steps; hard gate 9 names the parent as the only one who runs the printed commands', () => {
+  const read = (...p) => fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', ...p), 'utf8');
+  const skill = read('SKILL.md');
+  const gate = skill.split('\n').find((l) => l.startsWith('9. '));
+  assert.match(gate, /Only the parent, in an attended turn, runs the install and budget commands Job Search prints; subagents never change Tenjin settings/);
+  assert.doesNotMatch(skill, /Never change Tenjin settings/);
+  assert.doesNotMatch(read('references', 'questions.md'), /Change no Tenjin setting/);
+  const setup = read('references', 'setup.md');
+  const yes = setup.split('\n').find((l) => l.startsWith('- **On a yes:**'));
+  assert.match(yes, /Follow `install\.steps`|follow `install\.steps`/);
+  assert.match(yes, /run the selected `install\.commands` exactly once/);
+  for (const copied of [/install or update the Tenjin CLI/, /Follow the funding step the install returns/, /Terms and Privacy/, /--max-auto-spend/]) assert.doesNotMatch(yes, copied);
+  // the one place the sequence is told
+  const steps = money.installInfo({ profile: {}, overlay: { rules: [] }, status: 'missing', now: NOW, platform: 'darwin' }).steps;
+  assert.match(steps, /Run no separate installer and no second `tenjin install`/);
+});
+
+test('the missing steps tell the agent not to ask the funding question again and to run the funding step\'s command, and keep the Terms line, the fee sentence and the no-limits rule', () => {
+  const steps = money.installInfo({ profile: {}, overlay: { rules: [] }, status: 'missing', now: NOW, platform: 'darwin' }).steps;
+  assert.match(steps, /the person already chose this amount, so do not ask the funding question the install returns/);
+  assert.match(steps, /do not relay "Not now"/);
+  assert.match(steps, /run the funding step's own command \(`tenjin fund <usd>`\) yourself, then follow that command's own next step/);
+  assert.doesNotMatch(steps, /follow the funding step it returns|after the limits question/);
+  assert.match(steps, /Terms and Privacy line/);
+  assert.match(steps, new RegExp(money.FEE_SENTENCE.replace(/[.]/g, '\\.')));
+  assert.match(steps, /name no limit unless/);
+  const outdated = money.installInfo({ profile: {}, overlay: { rules: [] }, status: 'outdated', now: NOW, platform: 'darwin' }).steps;
+  assert.doesNotMatch(outdated, /run the funding step's own command/);
+  assert.match(outdated, /do not relay or follow the funding step the refresh returns/);
 });

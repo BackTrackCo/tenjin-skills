@@ -94,13 +94,15 @@ function planModel(profile, overlay, now) {
 }
 const tenth = (c) => Math.round(c * 10) / 10;
 // The cost of `rounds` rounds, the first one the plan's first round.
-function costOf(profile, overlay, now, rounds) {
+function costOf(profile, overlay, now, rounds, spanDays) {
   const { m, first, next } = planModel(profile, overlay, now);
   const searchesCents = first.searchCents + (rounds - 1) * next.searchCents;
   const pagesCents = first.pageCents + (rounds - 1) * next.pageCents;
   const jobs = first.jobs + (rounds - 1) * next.jobs;
   const contactRule = ruleValue(overlay, 'contact_count');
-  const contactJobs = contactRule === 'all' ? jobs : Math.min(jobs, Number.isInteger(Number(contactRule)) && Number(contactRule) > 0 ? Number(contactRule) : m.defaultContactJobs);
+  // a number the person set is the best jobs for each week, so a span of days carries that many weeks of it; with none set, the default is a one-time five
+  const weekly = Number.isInteger(Number(contactRule)) && Number(contactRule) > 0 ? Number(contactRule) * Math.max(1, spanDays / 7) : null;
+  const contactJobs = contactRule === 'all' ? jobs : Math.min(jobs, weekly !== null ? weekly : m.defaultContactJobs);
   const contactsTotal = contactJobs * (price('people_search') + m.companyLookupShare.value * price('company_lookup'));
   const eventsTotal = profile.events === true ? jobs * m.eventsCompaniesShare.value * (price('board_search') + price('event_posts_x') + price('event_posts_linkedin')) : 0;
   const parts = { searches: tenth(searchesCents), applicationPages: tenth(pagesCents), contacts: tenth(contactsTotal), events: tenth(eventsTotal) };
@@ -110,14 +112,14 @@ export function monthlyEstimate(profile = {}, overlay = { rules: [] }, now = Dat
   const m = model();
   const freq = frequencyOf(profile);
   const roundsInMonth = Math.max(1, Math.round((m.daysInMonth * 24 * 3600000) / intervalMsOf(freq)));
-  const c = costOf(profile, overlay, now, roundsInMonth);
+  const c = costOf(profile, overlay, now, roundsInMonth, m.daysInMonth);
   return { cents: c.cents, parts: c.parts, rounds: roundsInMonth, jobs: c.jobs, frequency: freq, checkedAt: m.checkedAt, estimate: true };
 }
 // The busiest day of a plan: the first run plus that day's paid work (the rounds that fit in a day), from the same model as the month.
 // Used to size a daily budget.
 export function busiestDay(profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const perDay = Math.max(1, Math.round(86400000 / intervalMsOf(frequencyOf(profile))));
-  const c = costOf(profile, overlay, now, perDay);
+  const c = costOf(profile, overlay, now, perDay, 7); // the busiest day can carry a whole week's contacts
   return { cents: c.cents, rounds: perDay, jobs: c.jobs };
 }
 // A daily budget in whole dollars: about 2 times the busiest day, rounded up, and at least 1.

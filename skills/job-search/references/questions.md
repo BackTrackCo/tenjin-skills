@@ -24,7 +24,7 @@ In an attended turn, every choice question goes through Claude Code's AskUserQue
 
 - Code computes `hint` on work items and reports at four moments (search round while Tenjin is missing/outdated/unfunded, a job with no free employer posting, a job with no free contact, a LinkedIn resume link). Say the hint line once, as printed; never quote prices yourself.
 - The money choice at setup is `J ask money` (references/setup.md, "Money"). After it, ask about Tenjin only when code says so: a work item or command that prints `{ask: "money", kind: "free_path", question}` is asked with the question tool exactly as printed, then `J tenjin ask-done yes|no|never`. A woken turn never asks: the report carries one line.
-- On a yes to a free-path ask, follow the install steps in references/setup.md ("On a yes"). Change no Tenjin setting, name no seller or model. In unattended runs, mention only in the report.
+- On a yes to a free-path ask, follow the install steps in references/setup.md ("On a yes"). Name no seller or model. In unattended runs, mention only in the report.
 
 ## Referrals
 

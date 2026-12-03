@@ -163,8 +163,8 @@ export function resumeChoiceQuestion({ header, question, guess, next, source = '
 export function contactsCountQuestion() {
   const cost = `The free ways are a Haiku step; the router\'s people search runs in code at the router\'s price for each job the free ways left without a contact, plus a company lookup (about ${fmt(graph().prices.needs.company_lookup.estimateCents)}) for a job whose website is not known.`;
   return { questions: [q('Contacts', 'For how many jobs should I find someone to write to?', [
-    { label: '5 jobs (Recommended)', description: `The 5 best-fitting jobs. ${cost}` },
-    { label: '10 jobs', description: `The 10 best-fitting jobs, about twice the work and router price. ${cost}` },
+    { label: '5 jobs (Recommended)', description: `The 5 best-fitting jobs each week. ${cost}` },
+    { label: '10 jobs', description: `The 10 best-fitting jobs each week, about twice the work and router price. ${cost}` },
     { label: 'Every job that passed review', description: `One round of contacts per job that passed review, the most work. ${cost}` },
   ])] };
 }

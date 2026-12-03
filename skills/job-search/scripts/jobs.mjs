@@ -147,6 +147,11 @@ function referralOnce(prof) {
   updateState((s) => { s.start = { ...(s.start || {}), referralAskedAt: new Date().toISOString() }; });
   return qs.referralQuestion().plain;
 }
+// The contacts workflow's request for the best jobs now: the same jobs `J contacts request` takes for a contact count n.
+function requestBestContacts(n) {
+  const keys = Object.values(loadState().jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)).sort(byMarkThenScore).slice(0, n).map((j) => j.key);
+  return updateState((s) => { s.contactsRequested = [...new Set([...(s.contactsRequested || []), ...keys])]; return s.contactsRequested.length; });
+}
 function tenjinReady() {
   const r = hintState();
   updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null }; });
@@ -239,7 +244,7 @@ const commands = {
   async money([sub, answer], flags = {}) {
     if (sub === 'answer') {
       if (!['add5', 'add10', 'free'].includes(answer)) return out({ error: 'money answer add5|add10|free' }, 2);
-      return out(updateState((s) => {
+      const res = updateState((s) => {
         const now = Date.now();
         const m = moneyOf(s);
         s.money = { ...m, answer, answeredAt: new Date(now).toISOString(), ...(answer === 'free' ? { noDay: dayOf(now) } : {}), amount: AMOUNTS[answer] || null };
@@ -252,7 +257,16 @@ const commands = {
           if (!s.held.some((h) => h.reason === 'tenjin_setup')) s.held.push({ reason: 'tenjin_setup', detail: 'waiting for Tenjin to be ready' });
         }
         return { recorded: answer, ...(AMOUNTS[answer] ? { amount: AMOUNTS[answer], next: 'run J tenjin once the funding step is done' } : { next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' }) };
-      }));
+      });
+      // The $10 option turns on the contact search through the existing contacts workflow: the rule (5 best jobs each week) and the first request,
+      // so no second contacts question follows. A contact count the person already set stays theirs.
+      if (answer === 'add10') {
+        const have = loadOverlay().rules.some((r) => r.effect === 'contact_count');
+        if (!have) addRule({ effect: 'contact_count', value: 5, words: 'hiring managers for the 5 best jobs each week (the $10 option)' });
+        const cur = loadOverlay().rules.filter((r) => r.effect === 'contact_count').pop();
+        requestBestContacts(cur.value === 'all' ? Infinity : Number(cur.value) || 5);
+      }
+      return out(res);
     }
     if (sub === 'budget') {
       // After the person picks a plan that spends more: print the raise (if any) for the parent to run in this attended turn.
@@ -269,8 +283,17 @@ const commands = {
       }));
     }
     if (sub === 'add-tenjin') {
-      // "add Tenjin": the person asks for it themselves, so the asks and the weekly line start again
-      return out(updateState((s) => { s.money = { ...moneyOf(s), dontAsk: false, notNow: 0 }; return { reset: true }; }));
+      // "add Tenjin": the person asks for it themselves, so the asks and the weekly line start again, and the funding choice with its install steps
+      // comes back right here: an explicit request is outside the cap and the cooldown that limit the asks nobody made.
+      if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer' }, 4);
+      updateState((s) => { s.money = { ...moneyOf(s), dontAsk: false, notNow: 0 }; });
+      const st = loadState();
+      const status = (st.tenjin || {}).status;
+      if (status === 'ready') return out({ reset: true, ready: true, why: 'Tenjin is already set up and funded' });
+      const p = moneyQuestion({ profile: readProfile(), overlay: loadOverlay(), status, version: (st.tenjin || {}).version, now: Date.now() });
+      updateState((s) => { s.money = { ...moneyOf(s), pendingBudgets: p.budgets || null }; });
+      const bad = qs.validateAsk(p);
+      return bad.length ? out({ error: bad.join('; ') }, 2) : out({ reset: true, ...p });
     }
     if (sub === 'status' || !sub) {
       const st = loadState();
