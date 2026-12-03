@@ -529,7 +529,7 @@ test('the $10 option is hiring managers for the 5 best jobs each week: the text,
   J('money', 'answer', 'add10');
   const rule = J('rules').json.find((r) => r.effect === 'contact_count');
   assert.equal(rule.value, 5);
-  assert.equal(store.loadState().contactsRequested.length, 5, 'the contacts workflow has its first request');
+  assert.ok(store.loadState().contactsPlan.on, 'the plan is saved');
   assert.notEqual(J('contacts', 'request').json.ask, 'contacts', 'no second contacts question');
   // the month and the sizing use 5 a week, not every fit job
   const five = { rules: [{ effect: 'contact_count', value: 5 }] };
@@ -605,4 +605,35 @@ test('the missing steps tell the agent not to ask the funding question again and
   const outdated = money.installInfo({ profile: {}, overlay: { rules: [] }, status: 'outdated', now: NOW, platform: 'darwin' }).steps;
   assert.doesNotMatch(outdated, /run the funding step's own command/);
   assert.match(outdated, /do not relay or follow the funding step the refresh returns/);
+});
+
+test('the $10 option in setup order: money choice with no jobs, then the first search and review, then the weekly picks through the work list', async () => {
+  const work = await import(`${S}work.mjs`);
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' }, frequency: 'daily' }));
+  J('ask', 'money');
+  J('money', 'answer', 'add10');
+  assert.deepEqual(store.loadState().contactsRequested, [], 'no jobs yet, nothing requested');
+  assert.equal(J('rules').json.find((r) => r.effect === 'contact_count').value, 5);
+  const t0 = Date.now();
+  const items = (at) => work.workList({ now: at }).items.filter((i) => i.reason === 'contacts_requested').map((i) => i.key);
+  assert.equal(items(t0).length, 0, 'before the first review there is nothing to take, and the week is not used up');
+  // the first search and review leave twelve fit jobs
+  store.updateState((s) => { for (let i = 1; i <= 12; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' }, fit: 100 - i }); s.jobs[j.key] = j; } });
+  const first = items(t0 + 1000);
+  assert.equal(first.length, 5, 'the 5 best jobs, without anyone asking again');
+  // day 3: no new five (the first five still wait or are done)
+  store.updateState((s) => { for (const k of first) s.contacts[k] = [{ name: 'A Manager', title: 'Engineering Manager', source: 'https://x.test' }]; });
+  assert.equal(items(t0 + 3 * DAY).length, 0, 'day 3: no other jobs are picked');
+  // day 7: the next 5
+  const next = items(t0 + 7 * DAY + 60000);
+  assert.equal(next.length, 5, 'day 7: the next 5');
+  assert.ok(next.every((k) => !first.includes(k)));
+  // a count the person set before stays theirs
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  J('rules', 'add', '--effect', 'contact_count', '--value', '2', '--words', 'two');
+  J('ask', 'money'); J('money', 'answer', 'add10');
+  assert.equal(J('rules').json.find((r) => r.effect === 'contact_count').value, 2);
+  store.updateState((s) => { for (let i = 1; i <= 6; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' } }); s.jobs[j.key] = j; } });
+  assert.equal(items(Date.now() + 1000).length, 2);
 });

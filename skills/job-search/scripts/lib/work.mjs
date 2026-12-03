@@ -544,9 +544,29 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
 }
 
 // The work-list command. With commit, the notify line is marked as sent (at most once).
+// The contacts plan the $10 option saved (state.contactsPlan, set when it was chosen): for each week, the best new fit jobs for the person's
+// contact count (5 unless they set their own) are requested through the contacts workflow, the first week from the first review that
+// leaves a fit job. A week with no job to take is not used up. Nothing runs before the plan is saved.
+const WEEK = 7 * 86400000;
+export function weeklyContacts(state, overlay, now = Date.now()) {
+  const plan = state.contactsPlan;
+  if (!plan || !plan.on) return [];
+  if (plan.lastAt && now - Date.parse(plan.lastAt) < WEEK) return [];
+  const rule = (overlay.rules || []).filter((r) => r.effect === 'contact_count').pop();
+  const n = rule ? (rule.value === 'all' ? Infinity : Number(rule.value) || 5) : 5;
+  const asked = new Set(state.contactsRequested || []);
+  const keys = Object.values(state.jobs)
+    .filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && j.mark === 'fit' && !asked.has(j.key) && !j.contactsSearched && !(state.contacts[j.key] || []).length)
+    .sort(byMarkThenScore).slice(0, n).map((j) => j.key);
+  if (!keys.length) return [];
+  state.contactsRequested = [...asked, ...keys];
+  plan.lastAt = new Date(now).toISOString();
+  return keys;
+}
 export function workList({ now = Date.now(), commit = false, unattended = false, check = null } = {}) {
   const staleBatchClosed = cleanupStale(now);
   const overlay = loadOverlay();
+  if ((loadState().contactsPlan || {}).on) updateState((s) => { weeklyContacts(s, overlay, now); });
   let res;
   const compute = (state) => {
     const wl = buildWorkList(state, overlay, now, readJson(path.join(stateDir(), 'profile.json'), {}), { unattendedOpen: unattendedBatchOpen(), unattended, check });

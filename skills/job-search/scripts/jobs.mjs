@@ -147,11 +147,6 @@ function referralOnce(prof) {
   updateState((s) => { s.start = { ...(s.start || {}), referralAskedAt: new Date().toISOString() }; });
   return qs.referralQuestion().plain;
 }
-// The contacts workflow's request for the best jobs now: the same jobs `J contacts request` takes for a contact count n.
-function requestBestContacts(n) {
-  const keys = Object.values(loadState().jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)).sort(byMarkThenScore).slice(0, n).map((j) => j.key);
-  return updateState((s) => { s.contactsRequested = [...new Set([...(s.contactsRequested || []), ...keys])]; return s.contactsRequested.length; });
-}
 function tenjinReady() {
   const r = hintState();
   updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null }; });
@@ -258,13 +253,11 @@ const commands = {
         }
         return { recorded: answer, ...(AMOUNTS[answer] ? { amount: AMOUNTS[answer], next: 'run J tenjin once the funding step is done' } : { next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' }) };
       });
-      // The $10 option turns on the contact search through the existing contacts workflow: the rule (5 best jobs each week) and the first request,
-      // so no second contacts question follows. A contact count the person already set stays theirs.
+      // The $10 option saves its contacts plan: the best new fit jobs each week through the contacts workflow (`J work` selects the due ones after
+      // review, from the first review on). A contact count the person already set stays theirs and sets the weekly number.
       if (answer === 'add10') {
-        const have = loadOverlay().rules.some((r) => r.effect === 'contact_count');
-        if (!have) addRule({ effect: 'contact_count', value: 5, words: 'hiring managers for the 5 best jobs each week (the $10 option)' });
-        const cur = loadOverlay().rules.filter((r) => r.effect === 'contact_count').pop();
-        requestBestContacts(cur.value === 'all' ? Infinity : Number(cur.value) || 5);
+        if (!loadOverlay().rules.some((r) => r.effect === 'contact_count')) addRule({ effect: 'contact_count', value: 5, words: 'hiring managers for the 5 best jobs each week (the $10 option)' });
+        updateState((s) => { s.contactsPlan = { on: true, since: new Date().toISOString(), lastAt: null }; });
       }
       return out(res);
     }
