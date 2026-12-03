@@ -103,7 +103,7 @@ test('the install command that the money choice prints runs with the chosen amou
   assert.equal(money.budgetCommand(4), 'tenjin config set sessionBudget 4');
 });
 
-test('static: nothing under scripts/ starts curl, sh or tenjin install; the only commands it runs are tenjin --version and tenjin balance --json', () => {
+test('static: nothing under scripts/ starts curl, sh or tenjin install; the only commands it runs are tenjin --version, tenjin balance --json and tenjin config get sessionBudget --json', () => {
   const root = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts');
   const files = fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => path.join(root, f));
   const sites = [];
@@ -116,7 +116,7 @@ test('static: nothing under scripts/ starts curl, sh or tenjin install; the only
   }
   for (const s of sites) assert.doesNotMatch(s, /install|curl|\bsh\b/, s);
   const tj = fs.readFileSync(path.join(root, 'lib', 'tenjin.mjs'), 'utf8');
-  assert.deepEqual([...tj.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1]), ["'--version'", "'balance', '--json'"]);
+  assert.deepEqual([...tj.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1]), ["'--version'", "'balance', '--json'", "'config', 'get', 'sessionBudget', '--json'"]);
   assert.doesNotMatch(tj, /'install'|'fund'/);
 });
 
@@ -134,8 +134,7 @@ test('the counts take fit jobs only, never the raw pile, and say how many jobs T
 
 test('a number that is not known is left out, and an estimate says "about"', () => {
   const s = store.emptyState();
-  put(s, fit(1, { employerPosting: { url: 'https://x', confidence: 'exact' } }));
-  s.search.rounds = [{ at: new Date(NOW - DAY).toISOString() }];
+  put(s, fit(1, { employerPosting: { url: 'https://x', confidence: 'exact' }, firstSeen: new Date(NOW - DAY).toISOString() }));
   const noRate = money.countLines(money.moneyCounts(s, profile, empty, NOW)).find((l) => l.kind === 'shortfall');
   assert.equal(noRate.count, null, 'no paid search yet, so no rate');
   assert.doesNotMatch(noRate.text, /about|more/, 'no invented count');
@@ -238,46 +237,129 @@ test('the installed-CLI path passes no limit, and the person sees no limit in th
   assert.doesNotMatch(m.install.steps, /session-budget|max-auto-spend/, 'the steps name no limit flag');
 });
 
-test('the daily budget Job Search set follows the plan: a raise on a higher pick, none on a lower pick, none for the person\'s own limits', () => {
+// A stub CLI whose live daily budget is a file the test can change, so ownership is decided from the live value.
+const liveStub = (live, usd = 5) => {
+  const dir = path.join(home, '.local', 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'live-budget'), String(live));
+  fs.writeFileSync(path.join(dir, 'tenjin'), `#!/bin/sh\ncase "$1" in --version) echo "9.9.9";; balance) echo '{"ok":true,"data":{"balance":{"atomic":"${usd * 1e6}","usd":"${usd}"}}}';; config) echo "{\\"ok\\":true,\\"data\\":{\\"value\\":{\\"atomic\\":\\"0\\",\\"usd\\":\\"$(cat "${dir}/live-budget")\\"},\\"source\\":\\"file\\"}}";; *) exit 1;; esac\n`, { mode: 0o755 });
+  return (v) => fs.writeFileSync(path.join(dir, 'live-budget'), String(v));
+};
+const dropStub = () => fs.rmSync(path.join(home, '.local', 'bin', 'tenjin'), { force: true });
+
+test('only a missing CLI gets limits; an outdated one is refreshed and funded with no limit flag and no budget of Job Search\'s own', () => {
+  reset({ ...eligible, tenjin: { status: 'outdated', version: '0.1.0-alpha.20' } });
+  const o = J('ask', 'money').json;
+  assert.deepEqual(o.install.commands, { add5: 'tenjin install --refresh && tenjin fund 5', add10: 'tenjin install --refresh && tenjin fund 10' });
+  assert.doesNotMatch(JSON.stringify(o.install.commands), /--max-auto-spend|--session-budget/);
+  assert.equal(o.budgets, null);
+  J('money', 'answer', 'add5');
+  assert.equal(store.loadState().money.budget || null, null, 'no Job Search budget on an outdated CLI');
+  // a free-path yes on an outdated CLI records none either
+  reset({ tenjin: { status: 'outdated' }, money: { answer: 'free', noDay: '2026-01-01' } });
+  J('tenjin', 'ask-done', 'yes');
+  assert.equal(store.loadState().money.budget || null, null);
+  // a missing CLI: the limits are Job Search's own and are recorded
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  J('ask', 'money'); J('money', 'answer', 'add5');
+  assert.equal(store.loadState().money.budget.setBy, 'job-search');
+  reset({ tenjin: { status: 'missing' }, money: { answer: 'free', noDay: '2026-01-01' } });
+  J('tenjin', 'ask-done', 'yes');
+  assert.equal(store.loadState().money.budget.setBy, 'job-search');
+});
+
+test('the daily budget Job Search set is raised on a higher pick from the live value, never lowered, and never touched once the person owns it', () => {
   const run = (...a) => J(...a).json;
-  // Job Search installs: the budget of the chosen option is recorded as its own
   reset({ ...eligible, tenjin: { status: 'missing' } });
   const asked = run('ask', 'money');
   run('money', 'answer', 'add5');
   const rec = store.loadState().money.budget;
   assert.deepEqual([rec.usd, rec.setBy], [asked.budgets.add5, 'job-search']);
-  assert.deepEqual(run('money', 'budget'), { raise: false }, 'the same plan: no change');
+  const set = liveStub(rec.usd);
+  store.updateState((s) => { s.tenjin = { status: 'ready', balanceCents: 500 }; });
+  assert.equal(run('money', 'budget').budgetRaise, undefined, 'the same plan: no change');
   // a higher pick: a shorter interval raises it
   J('profile', 'set', JSON.stringify({ frequency: 'every_60m' }));
-  const up = run('money', 'budget');
-  assert.equal(up.raise, true);
+  const up = run('money', 'budget').budgetRaise;
   assert.ok(up.usd > rec.usd);
   assert.equal(up.command, `tenjin config set sessionBudget ${up.usd}`);
-  assert.doesNotMatch(up.next, /\$\d/, 'nothing about a limit for the person');
   assert.deepEqual(run('money', 'budget-set', String(up.usd)), { recorded: true, usd: up.usd });
-  assert.equal(store.loadState().money.budget.usd, up.usd);
+  set(up.usd);
   // a lower pick never lowers it
   J('profile', 'set', JSON.stringify({ frequency: 'daily' }));
-  assert.deepEqual(run('money', 'budget'), { raise: false });
+  assert.equal(run('money', 'budget').budgetRaise, undefined);
   assert.deepEqual(run('money', 'budget-set', '1'), { recorded: false });
   assert.equal(store.loadState().money.budget.usd, up.usd);
-  // a person whose own limits came first: Tenjin was ready, Job Search set nothing
+  // the person raised their own budget after a stop: the live value differs, so it is theirs and never lowered or raised again
+  set(40);
+  J('profile', 'set', JSON.stringify({ frequency: 'every_60m' }));
+  assert.equal(run('money', 'budget').budgetRaise, undefined);
+  assert.equal(store.loadState().money.budget.setBy, null, 'ownership released');
+  set(up.usd);
+  assert.equal(run('money', 'budget').budgetRaise, undefined, 'never touched again, even when the values meet');
+  // a person whose own limits came first
   reset({ ...eligible, tenjin: { status: 'ready' } });
   run('money', 'answer', 'add5');
   assert.equal(store.loadState().money.budget || null, null);
-  J('profile', 'set', JSON.stringify({ frequency: 'every_60m' }));
-  assert.deepEqual(run('money', 'budget'), { raise: false });
+  assert.equal(run('money', 'budget').budgetRaise, undefined);
   assert.deepEqual(run('money', 'budget-set', '9'), { recorded: false });
+  dropStub();
   J('profile', 'set', JSON.stringify({ frequency: 'daily' }));
+});
+
+test('the raise is printed on output the parent reads: hiring managers for every fit job on the default daily plan prints $3, and J tenjin prints a due raise', () => {
+  reset({ ...eligible, tenjin: { status: 'missing' } });
+  J('ask', 'money'); J('money', 'answer', 'add5');
+  const rec = store.loadState().money.budget;
+  liveStub(rec.usd);
+  store.updateState((s) => { s.tenjin = { status: 'ready', balanceCents: 500 }; });
+  const c = J('contacts', 'count', 'all').json;
+  assert.equal(c.budgetRaise.usd, 3);
+  assert.equal(c.budgetRaise.command, 'tenjin config set sessionBudget 3');
+  assert.equal(J('tenjin').json.budgetRaise.usd, 3, 'J tenjin carries it too');
+  J('rules', 'remove', c.id || 'x');
+  dropStub();
+});
+
+test('a yes to the runway ask does not push the tenjin_setup hold', () => {
+  reset({ tenjin: { status: 'ready', balanceCents: 5 } });
+  assert.equal(J('tenjin', 'ask-done', 'yes', '--kind', 'runway').code, 0);
+  const s = store.loadState();
+  assert.equal(s.held.some((h) => h.reason === 'tenjin_setup'), false);
+  assert.equal(s.tenjinSetup || null, null);
+});
+
+test('a hint kind is recorded only where its line goes into the printed output', () => {
+  const profileJson = JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' }, frequency: 'daily' });
+  // J work with the free search not due prints no search hint, so nothing is recorded
+  reset({ tenjin: { status: 'missing' }, money: { answer: 'free', noDay: '2026-01-01' } });
+  J('profile', 'set', profileJson);
+  store.updateState((s) => { s.search.lastAt = new Date().toISOString(); s.routed = { ...(s.routed || {}), lastSearchAt: Date.now() }; s.search.rounds = [{ at: new Date().toISOString() }]; });
+  const w = J('work').json;
+  assert.equal((w.items || []).some((i) => i.hint && /^With Tenjin, each search/.test(i.hint.line)), false);
+  assert.equal(((store.loadState().money || {}).hints || {}).daily_search, undefined, 'not printed, not recorded');
+  // J search plan with no ask due prints the plan without a hint line: nothing is recorded
+  reset({ tenjin: { status: 'missing' }, money: { answer: 'free', noDay: '2026-01-01' } });
+  J('profile', 'set', profileJson);
+  J('search', 'plan');
+  assert.equal(((store.loadState().money || {}).hints || {}).daily_search, undefined);
+  // J resume set --url on a LinkedIn link prints the hint and records it
+  reset({ tenjin: { status: 'missing' }, money: { answer: 'free', noDay: '2026-01-01' } });
+  const r = J('resume', 'set', '--url', 'https://www.linkedin.com/in/pat');
+  assert.match(JSON.stringify(r.json.hint || {}), /read your LinkedIn profile/);
+  assert.ok(store.loadState().money.hints.linkedin_resume, 'printed, so recorded');
 });
 
 test('no limit change in an unattended turn', () => {
   reset({ ...eligible, tenjin: { status: 'missing' } });
   J('ask', 'money'); J('money', 'answer', 'add5');
+  liveStub(store.loadState().money.budget.usd);
+  store.updateState((s) => { s.tenjin = { status: 'ready', balanceCents: 500 }; });
   J('profile', 'set', JSON.stringify({ frequency: 'every_60m' }));
   store.updateState((s) => { s.batch = { mode: 'unattended', openedAt: new Date().toISOString(), touchedAt: new Date().toISOString(), denied: [] }; });
-  assert.equal(J('money', 'budget').json.raise, false);
+  assert.equal(J('money', 'budget').json.budgetRaise, undefined);
   store.updateState((s) => { s.batch = null; });
+  dropStub();
   J('profile', 'set', JSON.stringify({ frequency: 'daily' }));
 });
 
@@ -331,18 +413,33 @@ test('the application-page ask can be asked: the J work item carries its kind, q
   }
 });
 
-test('the shortfall counts the fit jobs the free sources found in the last round, submitted ones included', () => {
+test('the shortfall is measured from the free path\'s own record: the previous round, jobs found in it, submitted ones included', () => {
   const s = store.emptyState();
   s.tenjin = { status: 'missing' };
-  const at = new Date(NOW - DAY).toISOString();
-  s.search.rounds = [{ at }];
-  for (let i = 1; i <= 10; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' }, foundBy: 'greenhouse', firstSeen: new Date(NOW - 3600000).toISOString(), status: i <= 9 ? 'submitted' : 'reviewed' }); s.jobs[j.key] = j; }
-  const ov = { rules: [{ id: 'p', effect: 'period_max', value: 10, words: 'ten', date: '2026-12-01' }], lessons: [] };
-  const c = money.moneyCounts(s, { search: { role: 'e', place: 'Berlin' }, frequency: 'daily' }, ov, NOW);
-  assert.equal(c.shortfall, null, '10 found of 10 set: no shortfall');
-  const fewer = { ...ov, rules: [{ ...ov.rules[0], value: 12 }] };
-  const c2 = money.moneyCounts(s, { search: { role: 'e', place: 'Berlin' }, frequency: 'daily' }, fewer, NOW);
+  const prof = { search: { role: 'e', place: 'Berlin' }, frequency: 'daily' };
+  const ov = (n) => ({ rules: [{ id: 'p', effect: 'period_max', value: n, words: 'n', date: '2026-12-01' }], lessons: [] });
+  const yesterday = new Date(NOW - DAY).toISOString();
+  for (let i = 1; i <= 10; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' }, foundBy: 'greenhouse', firstSeen: yesterday, status: i <= 9 ? 'submitted' : 'reviewed' }); s.jobs[j.key] = j; }
+  assert.equal(money.moneyCounts(s, prof, ov(10), NOW).shortfall, null, '10 found of 10 set: no shortfall');
+  const c2 = money.moneyCounts(s, prof, ov(12), NOW);
   assert.deepEqual([c2.shortfall.have, c2.shortfall.number], [10, 12]);
+  // jobs found after the round (today) are not that round's
+  const later = store.emptyState();
+  for (let i = 1; i <= 2; i++) { const j = fit(i, { foundBy: 'greenhouse', firstSeen: new Date(NOW - 3600000).toISOString() }); later.jobs[j.key] = j; }
+  assert.equal(money.moneyCounts(later, prof, ov(10), NOW).shortfall, null, 'no previous round, no claim');
+});
+
+test('a "Free for now" person with 2 fit jobs from yesterday\'s free search and a number of 10 gets the shortfall, the search-moment ask and the report line', () => {
+  reset({ tenjin: { status: 'missing' }, start: { moneyEligible: true }, money: { answer: 'free', noDay: '2026-01-01' } });
+  const yesterday = new Date(Date.now() - DAY).toISOString();
+  store.updateState((s) => { for (let i = 1; i <= 2; i++) { const j = fit(i, { employerPosting: { url: 'https://x', confidence: 'exact' }, foundBy: 'greenhouse', firstSeen: yesterday }); s.jobs[j.key] = j; } });
+  J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' }, frequency: 'daily' }));
+  J('rules', 'add', '--effect', 'period_max', '--value', '10', '--words', 'ten');
+  assert.deepEqual(J('money', 'status').json.counts.shortfall && [J('money', 'status').json.counts.shortfall.have, J('money', 'status').json.counts.shortfall.number], [2, 10]);
+  const plan = J('search', 'plan').json;
+  assert.deepEqual([plan.ask, plan.kind, plan.moment], ['money', 'free_path', 'daily_search']);
+  assert.match(plan.line, /^The free sources found 2 of the 10 fit jobs you set for a round\./);
+  assert.match(J('report').stdout, /The free sources found 2 of the 10 fit jobs you set for a round\./);
 });
 
 test('the paying options name the installer, and a free-path ask carries the same install object', () => {

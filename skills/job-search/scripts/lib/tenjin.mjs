@@ -67,6 +67,22 @@ export function readBalance({ run = defaultRun, bin }) {
   return { ok: false, atomic: null };
 }
 
+// The live daily budget in whole dollars: a number, null when none is set, undefined when `tenjin config get sessionBudget --json` cannot be read.
+// Read-only; nothing here changes a Tenjin setting.
+export function readSessionBudgetUsd({ run = defaultRun, bin = findTenjin() } = {}) {
+  if (!bin) return undefined;
+  const r = run(bin, ['config', 'get', 'sessionBudget', '--json']);
+  try {
+    const j = JSON.parse(r.stdout);
+    if (j.ok !== true) return undefined;
+    const d = j.data || {};
+    const v = d.value !== undefined ? d.value : d.sessionBudget && d.sessionBudget.value;
+    if (v === null || v === 'none') return null;
+    const usd = parseFloat(String(v && v.usd !== undefined ? v.usd : v).replace(/[^0-9.]/g, ''));
+    return Number.isFinite(usd) ? usd : undefined;
+  } catch { return undefined; }
+}
+
 export function hintState({ run = defaultRun, bin = findTenjin() } = {}) {
   const t = checkTenjin({ run, bin });
   if (t.status === 'missing') return { status: 'missing', tested: TESTED_VERSION };

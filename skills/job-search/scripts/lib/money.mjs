@@ -2,6 +2,7 @@ import { graph } from './graph.mjs';
 import { dollars, fmt, monthlyEstimate, planOverlay, searchCostCents, contactsCents, dailyBudgetUsd } from './prices.mjs';
 import { needOf } from './searchstate.mjs';
 import { ruleValue } from './overlay.mjs';
+import { frequencyOf, periodStart } from './schedule.mjs';
 
 // Money: the one money choice at setup, the asks on the free path, the report lines and the runway. One tested place decides every
 // money ask and every money line, from the ask ledger in `state.money`. Nothing here installs or funds anything: the install is a
@@ -36,14 +37,18 @@ export function moneyCounts(state, profile = {}, overlay = { rules: [] }, now = 
   const requested = new Set(state.contactsRequested || []);
   const noContact = jobs.filter((j) => requested.has(j.key) && !((state.contacts || {})[j.key] || []).length).length;
   let shortfall = null;
-  if (((state.search || {}).rounds || []).length) {
-    const n = needOf(state, profile, overlay, now);
-    // What the free sources found in the last round, fit jobs only and submitted ones included (not only the jobs still waiting).
-    const rounds = state.search.rounds;
-    const lastAt = Date.parse(rounds[rounds.length - 1].at);
+  {
+    // What the free sources found in the previous round (the period before this one, for a free path that writes no round record): fit
+    // jobs only, submitted ones included, found in that round and not after it. Nothing found in it means no round ran, so no claim.
+    const freq = frequencyOf(profile);
+    const thisStart = periodStart(now, freq);
+    const prevStart = periodStart(thisStart - 1, freq);
     const ids = paidIds(state);
-    const have = jobs.filter((j) => Date.parse(j.firstSeen || 0) >= lastAt && !ids.has(j.foundBy)).length;
-    if (n.number !== null && n.number > have) shortfall = { number: n.number, have, missing: n.number - have };
+    const inRound = jobs.filter((j) => { const t = Date.parse(j.firstSeen || 0); return t >= prevStart && t < thisStart && !ids.has(j.foundBy); });
+    if (inRound.length) {
+      const n = needOf(state, profile, overlay, now);
+      if (n.number !== null && n.number > inRound.length) shortfall = { number: n.number, have: inRound.length, missing: n.number - inRound.length };
+    }
   }
   return { fit: jobs.length, noPage, noContact, shortfall, rate: paidRate(state) };
 }
@@ -110,17 +115,23 @@ export function setupDue(state, { attended = true } = {}) {
 // (whole dollars, at least 1), shared by all Tenjin use on the machine. The person sees no limit; they see the month and the runway.
 export const MAX_AUTO_SPEND = 1;
 export const installCommand = (usd, budgetUsd) => `tenjin install --max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}`;
+export const REFRESH_COMMAND = 'tenjin install --refresh';
 export const budgetCommand = (budgetUsd) => `tenjin config set sessionBudget ${budgetUsd}`;
 const withContacts = (overlay) => ({ rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { effect: 'contact_count', value: 'all' }] });
 // The daily budget of each money option, from the same rates as the month.
 export const budgetsFor = (profile, overlay, now = Date.now()) => ({ add5: dailyBudgetUsd(profile, overlay, now), add10: dailyBudgetUsd(profile, withContacts(overlay), now) });
 // Later, when the person picks a plan that spends more, raise the limit Job Search set. Never lower it, and never touch a limit Job Search did not set.
-export function budgetRaise(state, profile, overlay, now = Date.now()) {
+// Whose limit it is is decided from Tenjin's live config, not from the ledger: `live` is the live daily budget in whole dollars (null when
+// none is set, undefined when it cannot be read). Job Search raises only a budget it set that still has the value it recorded; a live
+// value that differs means the person owns it now (`release`), and Job Search never touches it again. It never lowers a budget.
+export function budgetRaise(state, profile, overlay, now = Date.now(), live = undefined) {
   const b = moneyOf(state).budget;
   if (!b || b.setBy !== 'job-search') return null;
+  if (live === undefined) return null; // unreadable: change nothing
+  if (live !== b.usd) return { release: true };
   const eff = moneyOf(state).answer === 'add10' ? withContacts(overlay) : overlay;
   const usd = dailyBudgetUsd(profile, eff, now);
-  return usd > b.usd ? { usd, command: budgetCommand(usd), from: b.usd } : null;
+  return usd > live ? { usd, command: budgetCommand(usd), from: live } : null;
 }
 // Matches the first two sentences of tenjin-agent's ROUTING_FEE_TERMS, without its limits sentence: the person sees no limits.
 export const FEE_SENTENCE = 'Tenjin charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately.';
@@ -128,17 +139,22 @@ const AFTER_INSTALL = `After the install: follow the funding step it returns (Pa
 export const ADDITIONS = 'Tenjin adds paid sources to Job Search: more job-board listings, a direct search of company job boards, the employer\'s own application page for a job you saw on another site, hiring managers to write to, and your LinkedIn profile read as a resume. You add money to a balance once and nothing renews.';
 // What the parent needs for a yes: the sentence that names the installer, whether the CLI needs installing, the command for each amount
 // and the steps. Built in one place so the setup choice and a free-path ask carry the same object.
+// Limits are set only for a CLI that is missing (a fresh install). An outdated CLI is brought up to date without writing a limit
+// (`tenjin install --refresh`), then funded like an unfunded one: the person's own limits stay.
 export function installInfo({ profile = {}, overlay = { rules: [] }, status, now = Date.now() } = {}) {
-  const needsInstall = status === 'missing' || status === 'outdated';
+  const missing = status === 'missing';
+  const outdated = status === 'outdated';
+  const needsInstall = missing || outdated;
   const budgets = budgetsFor(profile, overlay, now);
+  const refreshThenFund = (usd) => `${REFRESH_COMMAND} && tenjin fund ${usd}`;
   return {
     say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : 'I will add funds to your Tenjin balance',
     needsInstall,
-    commands: needsInstall ? { add5: installCommand(5, budgets.add5), add10: installCommand(10, budgets.add10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
+    commands: missing ? { add5: installCommand(5, budgets.add5), add10: installCommand(10, budgets.add10) } : outdated ? { add5: refreshThenFund(5), add10: refreshThenFund(10) } : { add5: 'tenjin fund 5', add10: 'tenjin fund 10' },
     steps: needsInstall
       ? 'On a yes: say the sentence above, install or update the Tenjin CLI from tenjin.sh, run the command for the chosen option with your own Bash call in this attended turn. ' + AFTER_INSTALL + ' Then J money answer add5|add10 (J tenjin ask-done yes for a free-path ask) and J tenjin. Never in a woken turn.'
       : 'On a yes: run the command for the chosen option (the browser opens the Pay step), then J money answer add5|add10 (J tenjin ask-done yes for a free-path ask) and J tenjin. Name no limit unless the person asks or a limit stops a call.',
-    budgets: needsInstall ? budgets : null,
+    budgets: missing ? budgets : null, // only a fresh install sets limits, so only it has a budget of its own
   };
 }
 const INSTALLER_TEXT = ' I run the Tenjin installer from tenjin.sh after your yes.';

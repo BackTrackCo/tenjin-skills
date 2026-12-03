@@ -22,7 +22,7 @@ import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mj
 import { applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, approveWriting, loadAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
-import { hintState, findTenjin } from './lib/tenjin.mjs';
+import { hintState, findTenjin, readSessionBudgetUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
@@ -85,9 +85,9 @@ export function reviewView(j) {
 }
 hintLedger.on = true;
 // Each hint kind a command printed is recorded once (state.money.hints), so it never shows again.
-const flushHints = () => { const shown = takeHints(); if (shown.length) { try { updateState((s) => { const m = moneyOf(s); s.money = { ...m, hints: { ...(m.hints || {}), ...Object.fromEntries(shown.map((k) => [k, new Date().toISOString()])) } }; }); } catch {} } };
+// Only a kind whose line is in the text the person gets is recorded.
+const flushHints = (text = '') => { const shown = takeHints().filter(([, line]) => text.includes(JSON.stringify(line).slice(1, -1)) || text.includes(line)).map(([k]) => k); if (shown.length) { try { updateState((s) => { const m = moneyOf(s); s.money = { ...m, hints: { ...(m.hints || {}), ...Object.fromEntries(shown.map((k) => [k, new Date().toISOString()])) } }; }); } catch {} } };
 const out = (o, code = 0) => {
-  flushHints();
   // After a start, every J command says when the watcher is not running: it must be started again (SKILL.md).
   if (o && typeof o === 'object' && !Array.isArray(o) && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
     try {
@@ -95,7 +95,9 @@ const out = (o, code = 0) => {
       if (st.watcherEver && !watcherStatus(st).running && !roundOpen(st)) o = { ...o, watcher: 'stopped' };
     } catch {}
   }
-  process.stdout.write(JSON.stringify(o, null, 2) + '\n');
+  const body = JSON.stringify(o, null, 2) + '\n';
+  flushHints(body); // record only the hint kinds whose line is in this output
+  process.stdout.write(body);
   process.exitCode = code;
 };
 const readJsonArg = (arg) => JSON.parse(arg === '-' ? fs.readFileSync(0, 'utf8') : fs.existsSync(arg) ? fs.readFileSync(arg, 'utf8') : arg);
@@ -125,6 +127,19 @@ function loadQuestions(file) {
 }
 
 // The routed commands run only when Tenjin is ready; an outdated, missing or unfunded Tenjin pays nothing and gets its hint.
+// A raise of the daily budget Job Search set, printed on output the parent already reads after a pick that spends more (the way the runway
+// ask rides on `J tenjin`). The live value decides: if it differs from what Job Search recorded, the person owns it now and it is never
+// touched again; it is never lowered. Empty unless Tenjin is ready, the turn is attended and a raise is due.
+function budgetNote() {
+  const st = loadState();
+  const b = (st.money || {}).budget;
+  if (!b || b.setBy !== 'job-search' || (st.tenjin || {}).status !== 'ready') return {};
+  if (batch.isActive() && batch.batchMode() === 'unattended') return {};
+  const r = budgetRaise(st, readProfile(), loadOverlay(), Date.now(), readSessionBudgetUsd());
+  if (!r) return {};
+  if (r.release) { updateState((s) => { s.money = { ...moneyOf(s), budget: { ...s.money.budget, setBy: null, releasedAt: new Date().toISOString() } }; }); return {}; }
+  return { budgetRaise: { usd: r.usd, command: r.command, next: `run the command with your own Bash call in this attended turn, then J money budget-set ${r.usd}; name no limit to the person` } };
+}
 function tenjinReady() {
   const r = hintState();
   updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null }; });
@@ -182,10 +197,10 @@ const commands = {
         } else {
           s.money = recordAnswer(s, answer, Date.now(), flags.kind === 'runway' ? 'runway' : 'free_path');
           // a yes to a free-path ask installs with limits sized from the plan: those limits are Job Search's own (a person who had Tenjin ready keeps theirs)
-          if (answer === 'yes' && flags.kind !== 'runway' && ['missing', 'outdated'].includes((s.tenjin || {}).status)) s.money.budget = { usd: budgetsFor(readProfile(), loadOverlay(), Date.now()).add5, setBy: 'job-search', at: new Date().toISOString() };
+          if (answer === 'yes' && flags.kind !== 'runway' && (s.tenjin || {}).status === 'missing') s.money.budget = { usd: budgetsFor(readProfile(), loadOverlay(), Date.now()).add5, setBy: 'job-search', at: new Date().toISOString() };
         }
         // A yes holds the moment as tenjin_setup for this period, until `J tenjin` says ready; then it runs in code.
-        if (answer === 'yes') {
+        if (answer === 'yes' && flags.kind !== 'runway') {
           s.tenjinSetup = { at: new Date().toISOString(), period: periodStart(Date.now(), frequencyOf(readProfile())) };
           if (!s.held.some((h) => h.reason === 'tenjin_setup')) s.held.push({ reason: 'tenjin_setup', detail: 'waiting for Tenjin to be ready' });
         }
@@ -206,6 +221,7 @@ const commands = {
       next: r.status === 'ready'
         ? 'Tenjin is funded and ready. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
         : 'Tenjin is not ready. The free path runs. Ask about Tenjin only when a command prints ask: money: the setup choice is J ask money, a later ask is asked as printed and recorded with J tenjin ask-done yes|no|never.',
+      ...(r.status === 'ready' ? budgetNote() : {}),
       ...(r.status === 'ready' ? (() => { const ra = runwayAsk(loadState(), readProfile(), loadOverlay(), Date.now(), { attended: flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended') }); return ra ? { ask: 'money', kind: 'runway', question: ra.question, install: { say: 'I will add funds to your Tenjin balance', commands: { add5: 'tenjin fund 5' } }, next: 'ask it with the question tool; on a yes run the command and J tenjin, then record J tenjin ask-done yes|no --kind runway' } : {}; })() : {}),
     });
   },
@@ -234,8 +250,7 @@ const commands = {
     if (sub === 'budget') {
       // After the person picks a plan that spends more: print the raise (if any) for the parent to run in this attended turn.
       if (batch.isActive() && batch.batchMode() === 'unattended') return out({ raise: false, why: 'no limit change in an unattended turn' });
-      const r = budgetRaise(loadState(), readProfile(), loadOverlay(), Date.now());
-      return out(r ? { raise: true, usd: r.usd, command: r.command, next: `run the command with your own Bash call in this attended turn, then J money budget-set ${r.usd}; name no limit to the person` } : { raise: false });
+      return out({ raise: false, ...budgetNote() });
     }
     if (sub === 'budget-set') {
       return out(updateState((s) => {
@@ -311,7 +326,7 @@ const commands = {
       // A rule asked as a question-tool call: the chosen option's label is the person's words, with the date.
       const words = flags['from-choice'] !== undefined ? flags['from-choice'] : flags.words;
       if (flags['from-choice'] !== undefined && (flags['from-choice'] === true || !String(flags['from-choice']).trim())) return out({ error: 'rules add --from-choice "<the option label the person chose>" --effect e --value v' }, 2);
-      return out(addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words }));
+      return out({ ...addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words }), ...budgetNote() });
     }
     if (sub === 'remove') return out({ removed: removeRule(rest[0]) });
     const o = loadOverlay();
@@ -684,7 +699,7 @@ const commands = {
       // The person's answer, kept as their contact_count rule with their words and the date. 'all' is every job that passed review.
       const v = keys[0] === 'all' ? 'all' : Number(keys[0]);
       if (v !== 'all' && !(Number.isInteger(v) && v > 0)) return out({ error: 'contacts count <number>|all [--words text]' }, 2);
-      return out(addRule({ effect: 'contact_count', value: v, words: String(flags.words || `contacts for ${v} jobs`) }));
+      return out({ ...addRule({ effect: 'contact_count', value: v, words: String(flags.words || `contacts for ${v} jobs`) }), ...budgetNote() });
     }
     if (sub === 'warm') {
       // "Also worked at" hints for the companies the skill plans to apply to, through the router; nothing is contacted.
@@ -819,7 +834,7 @@ const commands = {
       if (!all) for (const k of Object.keys(st.shown || {})) if (k.startsWith('update:')) delete st.shown[k];
     });
     process.stdout.write(text + '\n');
-    if (all) flushHints(); else takeHints(); // the short report carries no hint line: nothing is recorded as shown
+    if (all) flushHints(text); else takeHints(); // the short report carries no hint line: nothing is recorded as shown
     // The reply ends with one line on what Tenjin adds. It is not part of the report file. No price.
     if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also add more job-board listings and find people to write to. Ask me to set it up.\n');
   },
@@ -1281,7 +1296,7 @@ const commands = {
     const next = ['attended', 'fill_only', 'open_only'].includes(mode)
       ? `Do not stop after recording start choices: run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`
       : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`;
-    return out({ recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
+    return out({ ...budgetNote(), recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
   },
   // The payload for Claude Code's question tool, so the questions are asked as choices, never as a list in prose.
   async ask([kind], flags) {
@@ -1370,7 +1385,7 @@ const commands = {
     const every = sub === 'set' ? parseInterval(rest.join(' ')) : null;
     if (!every) return out({ error: 'frequency set daily|twice_daily|weekly|<an interval from every hour to every 30 days, for example "every 3 hours">' }, 2);
     writeJsonAtomic(profileFile(), { ...readProfile(), frequency: every, frequencySource: 'person' });
-    return out({ frequency: every, words: intervalWords(every) });
+    return out({ frequency: every, words: intervalWords(every), ...budgetNote() });
   },
   async freelance([sub, v]) {
     if (!sub || sub === 'get') return out({ freelance: readProfile().freelance || 'off' });

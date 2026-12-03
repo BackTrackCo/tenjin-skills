@@ -62,13 +62,13 @@ test('the balance is read in both known shapes, and an unreadable one is not cal
   assert.equal(t.hintState({ bin: '/x/tenjin', run: fakeRun([['--version', () => ({ code: 0, stdout: '0.1.0-alpha.35' })]]) }).status, 'ready');
 });
 
-test('the skill reads Tenjin with --version and balance --json only, and runs nothing that changes a setting', () => {
+test('the skill reads Tenjin with --version, balance --json and config get sessionBudget --json only, and runs nothing that changes a setting', () => {
   const calls = [];
   const run = (cmd, args) => { calls.push(args.join(' ')); return args[0] === '--version' ? { code: 0, stdout: '0.1.0-alpha.35' } : balance(1, '$0.000001'); };
   t.hintState({ bin: '/x/tenjin', run });
   assert.deepEqual(calls, ['--version', 'balance --json']);
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'lib', 'tenjin.mjs'), 'utf8');
   const cmds = [...src.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1].replace(/['\s]/g, ''));
-  assert.deepEqual(cmds.sort(), ['--version', 'balance,--json'].sort());
-  assert.doesNotMatch(src, /config|subagents|deepseek/i);
+  assert.deepEqual(cmds.sort(), ['--version', 'balance,--json', 'config,get,sessionBudget,--json'].sort());
+  assert.doesNotMatch(src, /config set|'set'|install|subagents|deepseek/i);
 });

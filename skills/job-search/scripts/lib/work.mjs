@@ -240,7 +240,7 @@ export const HINT_LINES = { ...hintLines(), outdated: outdatedLine(null) };
 // shows after "Don't ask again". Within one command a kind is returned once, so several items do not repeat it.
 // Only the J command line records (`hintLedger.on`); a library call from a test or the watcher reads the stored ledger and records nothing.
 export const hintLedger = { on: false };
-const pendingHints = new Set();
+const pendingHints = new Map(); // kind -> its line, claimed by this command
 export const takeHints = () => { const l = [...pendingHints]; pendingHints.clear(); return l; };
 export function tenjinHint(state, moment, profile = {}) {
   const t = state.tenjin || {};
@@ -251,7 +251,7 @@ export function tenjinHint(state, moment, profile = {}) {
   // An outdated Tenjin gets the same hint at every moment, naming the installed version.
   const line = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment];
   if (!line) return null;
-  if (hintLedger.on) pendingHints.add(kind);
+  if (hintLedger.on) pendingHints.set(kind, line);
   return { moment, status: t.status, line };
 }
 // The money asks come from one tested place (lib/money.mjs) and its ledger in `state.money`: the setup choice (`J ask money`, once, for a
@@ -267,12 +267,12 @@ export function askFirst(state, moment, { unattended = false } = {}) {
   const profile = readJson(path.join(stateDir(), 'profile.json'), {});
   const overlay = loadOverlay();
   const now = Date.now();
-  const hint = tenjinHint(state, moment);
-  if (setupDue(state, { attended: !unattended })) return { ask: 'money', kind: 'setup', moment, hint, next: 'ask it with J ask money (one choice, once), then record J money answer add5|add10|free' };
+  // The hint is claimed only when it goes out with an ask: a moment with no ask leaves its kind unclaimed for the caller that prints it.
+  if (setupDue(state, { attended: !unattended })) return { ask: 'money', kind: 'setup', moment, hint: tenjinHint(state, moment), next: 'ask it with J ask money (one choice, once), then record J money answer add5|add10|free' };
   const ask = freePathAsk(state, profile, overlay, now, moment, { attended: !unattended });
   if (!ask) return null;
   const month = monthCents(state, profile, overlay, now);
-  return { ask: 'money', kind: 'free_path', moment, hint, line: ask.line.text, install: installInfo({ profile, overlay, status: (state.tenjin || {}).status, now }), question: freePathQuestion({ line: ask.line, month: `Tenjin's paid sources would cost about ${dollars(month.cents)} a month at your pace.`, status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no|never' };
+  return { ask: 'money', kind: 'free_path', moment, hint: tenjinHint(state, moment), line: ask.line.text, install: installInfo({ profile, overlay, status: (state.tenjin || {}).status, now }), question: freePathQuestion({ line: ask.line, month: `Tenjin's paid sources would cost about ${dollars(month.cents)} a month at your pace.`, status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no|never' };
 }
 // On a yes the moment holds as `tenjin_setup` for this period, until `J tenjin` says ready; then it runs through the router.
 export const setupActive = (state, profile, now = Date.now()) => {
