@@ -118,8 +118,8 @@ test('static: nothing under scripts/ starts curl, sh or tenjin install; the only
   }
   for (const s of sites) assert.doesNotMatch(s, /install|curl|\bsh\b/, s);
   const tj = fs.readFileSync(path.join(root, 'lib', 'tenjin.mjs'), 'utf8');
-  assert.deepEqual([...tj.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1]), ["'--version'", "'balance', '--json'", "'config', 'get', 'sessionBudget', '--json'"]);
-  assert.doesNotMatch(tj, /'install'|'fund'/);
+  assert.deepEqual([...tj.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1]), ["'--version'", "'install', '--help'", "'balance', '--json'", "'config', 'get', 'sessionBudget', '--json'"]);
+  assert.doesNotMatch(tj, /'install'(?!, '--help')|'fund'/);
 });
 
 // ---- counts: the person's own data, fit jobs only -----------------------------------------------------------------------------
@@ -191,10 +191,10 @@ test('the report with Tenjin ready: the proof counts fit jobs found only by paid
 });
 
 test('the balance is read in cents by the Tenjin check', () => {
-  const run = (cmd, args) => (args[0] === '--version' ? { code: 0, stdout: '0.1.0-alpha.40' } : { code: 0, stdout: JSON.stringify({ ok: true, data: { balance: { atomic: '3500000', usd: '3.50' } } }) });
+  const run = (cmd, args) => (args[0] === '--version' ? { code: 0, stdout: '0.1.0-alpha.40' } : args[0] === 'install' ? { code: 0, stdout: '--fund <usd>' } : { code: 0, stdout: JSON.stringify({ ok: true, data: { balance: { atomic: '3500000', usd: '3.50' } } }) });
   const h = tenjinLib.hintState({ run, bin: 'tenjin' });
   assert.deepEqual([h.status, h.balanceCents], ['ready', 350]);
-  const unreadable = (cmd, args) => (args[0] === '--version' ? { code: 0, stdout: '0.1.0-alpha.40' } : { code: 1, stdout: 'x' });
+  const unreadable = (cmd, args) => (args[0] === '--version' ? { code: 0, stdout: '0.1.0-alpha.40' } : args[0] === 'install' ? { code: 0, stdout: '--fund <usd>' } : { code: 1, stdout: 'x' });
   assert.equal(tenjinLib.hintState({ run: unreadable, bin: 'tenjin' }).balanceCents, null);
 });
 

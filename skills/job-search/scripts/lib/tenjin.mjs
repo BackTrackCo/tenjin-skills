@@ -46,7 +46,12 @@ export function checkTenjin({ run = defaultRun, bin = findTenjin() } = {}) {
   const v = parseVersion(r.stdout);
   if (r.code !== 0 || !v) return { status: 'missing', tested: TESTED_VERSION, detail: 'tenjin --version did not answer' };
   const version = `${v.core.join('.')}${v.pre ? `-${v.pre.tag}.${v.pre.n}` : ''}`;
-  return { status: compareVersions(version, TESTED_VERSION) < 0 ? 'outdated' : 'present', version, tested: TESTED_VERSION, bin };
+  if (compareVersions(version, TESTED_VERSION) < 0) return { status: 'outdated', version, tested: TESTED_VERSION, bin };
+  // The install path needs `--fund`, which no release before the one that carries it lists. The feature decides, not the number: a CLI whose
+  // `install --help` answers without `--fund` is outdated, so the installer brings the release that has it. A help that does not answer is no evidence.
+  const help = run(bin, ['install', '--help']);
+  if (help.code === 0 && String(help.stdout || '').trim() && !/--fund\b/.test(String(help.stdout))) return { status: 'outdated', version, tested: TESTED_VERSION, bin, detail: 'tenjin install has no --fund' };
+  return { status: 'present', version, tested: TESTED_VERSION, bin };
 }
 
 // ---- the hint state: missing, outdated, unfunded or ready ----------------------

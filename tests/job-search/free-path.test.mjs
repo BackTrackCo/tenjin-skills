@@ -66,7 +66,9 @@ test('an ask needs a moment with the person\'s own numbers, in fit jobs only; ev
   // the free sources fell short of the person's number
   const short = person();
   short.jobs = {};
-  short.jobs[fit(1, { employerPosting: { url: 'https://x', confidence: 'exact' } }).key] = fit(1, { employerPosting: { url: 'https://x', confidence: 'exact' } });
+  // found in the previous round, at a fixed time (the window is the period before the ask, so it must not follow the wall clock)
+  const found = { employerPosting: { url: 'https://x', confidence: 'exact' }, firstSeen: new Date(now - DAY).toISOString() };
+  short.jobs[fit(1, found).key] = fit(1, found);
   const a = money.freePathAsk(short, profile, empty, now, 'daily_search', { attended: true });
   assert.equal(a.line.kind, 'shortfall');
   assert.match(a.line.text, /found 1 of the 50 fit jobs you set for a round|found 1 of the \d+ fit jobs/);

@@ -20,6 +20,13 @@ const fakeRun = (script) => {
 };
 const json = (data) => ({ code: 0, stdout: JSON.stringify({ schemaVersion: 1, ok: true, data }) });
 
+test('a CLI whose install help lacks --fund is outdated whatever its version; one that lists it, or whose help does not answer, is present', () => {
+  const v = (help) => t.checkTenjin({ bin: '/x/tenjin', run: fakeRun([['--version', () => ({ code: 0, stdout: '0.1.0-alpha.36' })], ...(help ? [['install --help', () => help]] : [])]) });
+  assert.equal(v({ code: 0, stdout: 'Usage: tenjin install [options]\n  --yes\n  --refresh' }).status, 'outdated');
+  assert.equal(v({ code: 0, stdout: 'Usage: tenjin install [options]\n  --fund <usd>  the amount' }).status, 'present');
+  assert.equal(v(null).status, 'present', 'no answer is no evidence');
+});
+
 test('versions compare, alpha builds included', () => {
   assert.ok(t.compareVersions('0.1.0-alpha.36', '0.1.0-alpha.35') > 0);
   assert.ok(t.compareVersions('0.1.0-alpha.9', '0.1.0-alpha.35') < 0);
@@ -64,11 +71,12 @@ test('the balance is read in both known shapes, and an unreadable one is not cal
 
 test('the skill reads Tenjin with --version, balance --json and config get sessionBudget --json only, and runs nothing that changes a setting', () => {
   const calls = [];
-  const run = (cmd, args) => { calls.push(args.join(' ')); return args[0] === '--version' ? { code: 0, stdout: '0.1.0-alpha.35' } : balance(1, '$0.000001'); };
+  const run = (cmd, args) => { calls.push(args.join(' ')); return args[0] === '--version' ? { code: 0, stdout: '0.1.0-alpha.35' } : args[0] === 'install' ? { code: 0, stdout: '--fund <usd>' } : balance(1, '$0.000001'); };
   t.hintState({ bin: '/x/tenjin', run });
-  assert.deepEqual(calls, ['--version', 'balance --json']);
+  assert.deepEqual(calls, ['--version', 'install --help', 'balance --json']);
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'lib', 'tenjin.mjs'), 'utf8');
   const cmds = [...src.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1].replace(/['\s]/g, ''));
-  assert.deepEqual(cmds.sort(), ['--version', 'balance,--json', 'config,get,sessionBudget,--json'].sort());
-  assert.doesNotMatch(src, /config set|'set'|install|subagents|deepseek/i);
+  assert.deepEqual(cmds.sort(), ['--version', 'balance,--json', 'config,get,sessionBudget,--json', 'install,--help'].sort());
+  assert.doesNotMatch(src, /config set|'set'|subagents|deepseek/i);
+  assert.doesNotMatch(src, /'install'(?!, '--help')/, 'only the help of install is read');
 });
