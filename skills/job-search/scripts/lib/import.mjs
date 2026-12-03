@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { normalizeUrl } from './dedupe.mjs';
+import { importedMatch, markAppliedBefore, normalizeUrl } from './dedupe.mjs';
 import { companyTitleKey } from './store.mjs';
 
 // Bring your setup: the jobs the person already applied to with their own loop, put into the store so the same job is never applied to
@@ -45,6 +45,8 @@ export function importApplied(state, rows, { now = Date.now() } = {}) {
     (state.applications ||= []).push({ key, companyKey, at: appliedAt, source: 'import', importId: id });
     added++;
   }
+  // a job already in the store that matches this import is marked once, so it holds no slot and waits for no check
+  for (const j of Object.values(state.jobs || {})) markAppliedBefore(j, (state.applications || []).find((a) => a.importId === id && (a.key === j.key || a.companyKey === companyTitleKey(j))) || null);
   (state.imports ||= {})[id] = { at, added, skipped: skipped.length, refused: refused.length };
   return { id, added, skipped, refused, undo: `J import undo ${id}` };
 }
@@ -55,6 +57,7 @@ export function undoImport(state, id) {
   if (!rec) throw new Error(`no import ${id}`);
   const before = (state.applications || []).length;
   state.applications = (state.applications || []).filter((a) => a.importId !== id);
+  for (const j of Object.values(state.jobs || {})) if (j.appliedImport && j.appliedImport.importId === id) { j.status = j.appliedImport.prevStatus; delete j.appliedImport; }
   delete state.imports[id];
   return { undone: id, removed: before - state.applications.length };
 }
@@ -62,7 +65,8 @@ export function undoImport(state, id) {
 export const listImports = (state) => Object.entries(state.imports || {}).map(([id, r]) => ({ id, ...r }));
 
 // Company-and-title match of any age against what was imported, for a job that arrives under another link.
-export const appliedBefore = (state, job) => (state.applications || []).some((a) => a.key === job.key) || importedBefore(state, job);
+// Only the person's imported applications count here: the skill's own submitted jobs keep their follow-up.
+export const appliedBefore = (state, job) => importedMatch(state, job) !== null;
 export const importedBefore = (state, job) => {
   const k = companyTitleKey(job);
   return (state.applications || []).some((a) => a.source === 'import' && a.companyKey === k);

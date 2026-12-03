@@ -139,3 +139,40 @@ test('a job resume must be a document of the job, never a key, an env file or a 
   assert.equal(J('resume', 'job', j.key).code, 2);
   assert.equal(store.loadState().jobs[j.key].resumeFile, undefined);
 });
+
+const wl = async () => (await import('../../skills/job-search/scripts/lib/work.mjs'));
+const imported = (companyKey) => ({ key: 'https://x.test/other', companyKey, at: '2026-10-01T00:00:00.000Z', source: 'import', importId: 'imp1' });
+
+test('a submitted job of the skill\'s own keeps its follow-up question even though it has a ledger entry; an imported match does not get one', async () => {
+  const work = await wl();
+  const NOW = Date.parse('2026-11-24T12:00:00Z');
+  reset();
+  const own = mkJob({ status: 'submitted', statusAt: new Date(NOW - 20 * 86400000).toISOString(), company: 'Initech', title: 'Platform Engineer', v: 1 });
+  store.updateState((s) => { s.jobs[own.key] = own; s.applications.push({ key: own.key, companyKey: store.companyTitleKey(own), at: own.statusAt }); });
+  assert.ok(work.workList({ now: NOW }).items.some((i) => i.reason === 'follow_up_due' && i.key === own.key), 'the ledger entry of its own submit does not hide the question');
+  reset();
+  const mine = mkJob({ status: 'submitted', statusAt: new Date(NOW - 20 * 86400000).toISOString(), company: 'Hooli', title: 'SRE', v: 1 });
+  store.updateState((s) => { s.jobs[mine.key] = mine; s.applications.push(imported(store.companyTitleKey(mine))); });
+  assert.equal(work.workList({ now: NOW }).items.some((i) => i.key === mine.key), false, 'imported match: applied before');
+});
+
+test('a later import marks a matching reviewed job once: it holds no slot of a positions rule and does not wait for a check; undo restores it', () => {
+  reset();
+  const a = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/111', status: 'reviewed', company: 'Acme', title: 'Software Engineer', fit: 90, mark: 'fit' });
+  const b = mkJob({ key: 'https://boards.greenhouse.io/zeta/jobs/222', status: 'reviewed', company: 'Zeta', title: 'Backend Engineer', fit: 80, mark: 'fit' });
+  const c = mkJob({ key: 'https://boards.greenhouse.io/new/jobs/333', status: 'new', company: 'Globex', title: 'Backend Engineer' });
+  store.updateState((s) => { for (const j of [a, b, c]) s.jobs[j.key] = j; });
+  const r = J('import', 'applied', '--file', write([{ company: 'Acme', title: 'Software Engineer' }, { company: 'Globex', title: 'Backend Engineer' }]));
+  assert.equal(r.code, 0, r.stdout);
+  const st = store.loadState();
+  assert.equal(st.jobs[a.key].status, 'skipped');
+  assert.equal(st.jobs[c.key].status, 'skipped', 'a new job is not left unchecked');
+  assert.equal(st.jobs[b.key].status, 'reviewed');
+  return import('../../skills/job-search/scripts/lib/work.mjs').then((work) => {
+    assert.deepEqual(work.plannedJobs(st, {}, { rules: [{ id: 'p', effect: 'period_max', value: 1, words: 'one', date: '2026-12-01' }], lessons: [] }).map((j) => j.key), [b.key], 'the next fit job takes the only slot');
+    const undo = J('import', 'undo', r.json.id);
+    assert.equal(undo.code, 0, undo.stdout);
+    assert.equal(store.loadState().jobs[a.key].status, 'reviewed');
+    assert.equal(store.loadState().jobs[c.key].status, 'new');
+  });
+});

@@ -120,6 +120,13 @@ function loadQuestions(file) {
 }
 
 // The routed commands run only when Tenjin is ready; an outdated, missing or unfunded Tenjin pays nothing and gets its hint.
+// The referral question is a plain message at the first attended approval of any kind (one sheet, several sheets, or the pick), once.
+function referralOnce(prof) {
+  const st = loadState();
+  if (referralListAnswered(prof) || (st.start && st.start.referralAskedAt)) return null;
+  updateState((s) => { s.start = { ...(s.start || {}), referralAskedAt: new Date().toISOString() }; });
+  return qs.referralQuestion().plain;
+}
 function tenjinReady() {
   const r = hintState();
   updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString() }; });
@@ -1227,8 +1234,7 @@ const commands = {
         if (bad.length) return out({ error: bad.join('; ') }, 2);
         // The referral question comes with the first attended approval, as a plain message before the approval question, once.
         const stNow = loadState();
-        const referral = !referralListAnswered(prof) && !(stNow.start && stNow.start.referralAskedAt) ? qs.referralQuestion().plain : null;
-        if (referral) updateState((s) => { s.start = { ...(s.start || {}), referralAskedAt: new Date().toISOString() }; });
+        const referral = referralOnce(prof);
         return out(referral ? { ...ap, referral } : ap);
       }
     }
@@ -1256,7 +1262,7 @@ const commands = {
       for (const c of followUps) { const bad = qs.validateAsk({ questions: c.questions }); if (bad.length) return out({ error: bad.join('; ') }, 2); }
       return out({ count: rw.due.length, followUps, next: followUps.length ? 'make each call with the question tool in order; a fact and an approval never share a call. Record each answer: J referral in|notyet|without <id>' : 'no referral follow-up is due: nothing to ask' });
     }
-    if (kind === 'approve-pick') return out({ groups: qs.approvePickQuestions(readySheets(loadState()), { chromeOff: loadState().chrome === 'off' }) });
+    if (kind === 'approve-pick') { const referral = referralOnce(readProfile()); return out({ groups: qs.approvePickQuestions(readySheets(loadState()), { chromeOff: loadState().chrome === 'off' }), ...(referral ? { referral } : {}) }); }
     if (kind === 'applied') {
       const job = loadState().jobs[flags.key];
       if (!job || !job.siteShownAt) return out({ error: 'ask applied --key <job>: its job-site page was not shown yet' }, 2);
@@ -1275,7 +1281,8 @@ const commands = {
     if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | tenjin --json {line,status} | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
-    if (p.plain) return out(p); // a plain question: ask it in words, with the guess in its text
+    if (p.plain) return out(p);
+    if (kind === 'approve') { const r = referralOnce(readProfile()); if (r) p.referral = r; } // a plain question: ask it in words, with the guess in its text
     const bad = qs.validateAsk(p);
     return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
   },

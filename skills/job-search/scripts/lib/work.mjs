@@ -222,10 +222,11 @@ export function inPeriodSet(state, job, profile, overlay, now = Date.now()) {
 // jobs by rank). No limit means every one that fits. These are prepared with no question and no shortlist step.
 const PLAN_STATES = ['reviewed', 'shortlisted', 'prepared', 'apply_ready'];
 export function plannedJobs(state, profile, overlay, now = Date.now()) {
+  // (a job that matches an import holds no slot)
   const floor = (profile.unattended || {}).minScore;
   // A job the person applies to on a job site is planned too: its page is opened with the prepared answers.
   const ok = (j) => ((j.employerPosting && ['exact', 'confirmed'].includes(j.employerPosting.confidence) && j.openConfirmed === true) || ((j.siteLinks || []).length && applyPathOf(j, profile) === 'site')) && !j.left && !(typeof floor === 'number' && !(typeof j.fit === 'number' && j.fit >= floor));
-  const all = Object.values(state.jobs).filter((j) => PLAN_STATES.includes(j.status) && ok(j)).sort(byMarkThenScore);
+  const all = Object.values(state.jobs).filter((j) => PLAN_STATES.includes(j.status) && ok(j) && !appliedBefore(state, j)).sort(byMarkThenScore);
   const limit = periodLimit(overlay, { profile, now });
   if (limit === null) return all;
   const began = (j) => j.status !== 'reviewed' || Boolean(j.siteShownAt);
@@ -324,7 +325,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   const add = (j, reason) => items.push({ key: j.key, reason, title: j.title, company: j.company, gate: GATES[reason] });
   for (const j of Object.values(state.jobs)) {
     if (graph().terminal.includes(j.status)) continue;
-    // A job the person applied to before (by link, or by company and title from an import) is treated as applied on every path.
+    // A job that matches an import is treated as applied on every path (it is also marked once where it enters the store).
     if (appliedBefore(state, j)) continue;
     if (stillLeft(state, j, overlay, profile)) {
       inventory.push({ key: j.key, title: j.title, company: j.company, left: j.left.reason });

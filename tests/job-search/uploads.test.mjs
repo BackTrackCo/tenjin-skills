@@ -110,7 +110,9 @@ test('the handout names the staged path and the steps; a stop, the read-back, ma
   try {
     J('batch', 'open');
     const h = J('apply', 'next').json.handout;
-    assert.equal(h.resume, path.join(dir, '.job-search-upload', 'Ada Lovelace Resume.pdf'));
+    assert.equal(h.resume, path.join(dir, '.job-search-upload', up.jobStageDirOf(job.key, dir).split(path.sep).pop(), 'Ada Lovelace Resume.pdf'), 'the handout path is the one J uploads stage writes');
+    assert.equal(J('uploads', 'stage', job.key).json.staged, h.resume);
+    J('uploads', 'unstage', job.key);
     assert.equal(h.stage, `J uploads stage ${job.key}`);
     assert.equal(h.unstage, `J uploads unstage ${job.key}`);
     for (const later of [['may-submit', job.key, 'h'], ['stop', job.key, '--kind', 'unknown_field'], ['submitted', job.key], ['ops', JSON.stringify([{ op: 'transition', key: job.key, to: 'submitted' }])], ['sheet', 'readback', job.key, '--read', '[]']]) {
