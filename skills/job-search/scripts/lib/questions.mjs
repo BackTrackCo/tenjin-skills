@@ -88,7 +88,10 @@ export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 50
 const positionsWords = (rule) => {
   const v = rule && rule.value;
   if (v === 'none') return 'as many as possible, with no number set';
-  if (v && typeof v === 'object') return `${Number.isInteger(v.catchUp) ? `${v.catchUp} jobs now, then ` : ''}${v.perRound === 'none' || v.perRound === null ? 'no limit' : `up to ${v.perRound}`} in each round`;
+  if (v && typeof v === 'object') {
+    const each = v.perRound !== undefined ? v.perRound : v.perDay; // the same fallback as the code that runs the rule (apply.mjs)
+    return `${Number.isInteger(v.catchUp) ? `${v.catchUp} jobs now, then ` : ''}${each === 'none' || each === null || each === undefined ? 'no limit' : `up to ${each}`} in each round`;
+  }
   return `up to ${v} in each round`;
 };
 const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;

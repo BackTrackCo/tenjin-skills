@@ -319,7 +319,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     const batch = fresh.slice(i, i + POST_BATCH);
     // The freelance question comes at the first post that is freelance or contract work, not at setup (until the person has answered it).
     const item = { key: `posts:${batch[0].url}`, reason: 'post_review', title: `${batch.length} hiring posts`, company: '', posts: batch.map(postFacts), gate: GATES.post_review };
-    if (profile.freelance === undefined && i === 0) item.askFreelance = { when: 'a post in this batch is freelance or contract work: ask once with J ask freelance, then J freelance set off|also|only', question: 'J ask freelance' };
+    if (profile.freelance === undefined) item.askFreelance = { when: 'a post in this batch is freelance or contract work: ask once with J ask freelance, then J freelance set off|also|only', question: 'J ask freelance' };
     items.push(item);
   }
   const add = (j, reason) => items.push({ key: j.key, reason, title: j.title, company: j.company, gate: GATES[reason] });

@@ -1,7 +1,7 @@
 import { isFillOnly } from './fillonly.mjs';
 import { AUTO_MODES, companyExcluded, consentStatus, dryRunDone, periodLimit, writingConsentCurrent } from './apply.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
-import { importedBefore } from './import.mjs';
+import { inLedger } from './import.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
 
 // What the person is told after every approval, from code and as given: what was and was not submitted. It names companies
@@ -28,7 +28,7 @@ export function maySubmit(state, profile, overlay, key, sheetHash, batchActive, 
   const job = state.jobs[key];
   if (!job) return { ok: false, why: 'unknown_job' };
   if (!batchActive) return { ok: false, why: 'batch_closed' };
-  if (!['prepared', 'apply_ready'].includes(job.status) || (state.applications || []).some((a) => a.key === key) || importedBefore(state, job)) return { ok: false, why: 'already_applied' };
+  if (!['prepared', 'apply_ready'].includes(job.status) || inLedger(state, job)) return { ok: false, why: 'already_applied' };
   if (profile.applyMode === 'open_only') return { ok: false, why: 'open_only_mode' };
   if (isFillOnly(job, overlay, profile)) return { ok: false, why: 'fill_only' };
   if (job.parked || job.noChromeTools) return { ok: false, why: 'stopped' };
