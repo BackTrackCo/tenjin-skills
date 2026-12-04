@@ -35,7 +35,7 @@ import { pushSettings } from './lib/pushsettings.mjs';
 import { dollars, writerJobCents } from './lib/prices.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
-import { FALLBACK_REASONS, FEATURES, NOT_READY, costChange, partMonths, runningMonth, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
+import { FALLBACK_REASONS, FEATURES, NOT_READY, costChange, partMonths, runningMonth, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, hasChoice, paidSourcesReady, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
 import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
@@ -445,10 +445,16 @@ const commands = {
       // a runway ask is made once while the balance is low; it is allowed again after the runway recovers
       if (s.money && s.money.runwayLow && r.status === 'ready') { const rw = runwayOf(s, readProfile(), loadOverlay(), Date.now()); if (rw && rw.days >= 14) s.money = { ...s.money, runwayLow: false }; }
     });
+    const stNow = loadState();
+    const readyNext = paidSourcesReady(stNow)
+      ? 'Tenjin is funded and ready, with paid job sources on. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
+      : !hasChoice(stNow)
+        ? 'Tenjin is funded and ready, with no feature pick yet. Make the money choice once (J ask money, then J money pick <features>) before paid features run; until then the free search runs (J search plan and J work).'
+        : 'Tenjin is funded and ready, and paid job sources are off. Run free search (J search plan and J work); J contacts route runs requested contact searches.';
     return out({
       ...r,
       next: r.status === 'ready'
-        ? 'Tenjin is funded and ready. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
+        ? readyNext
         : 'Tenjin is not ready. The free path runs. Follow printed asks: the setup choice is J ask money, later money asks are recorded with J tenjin ask-done yes|no|never, and a LinkedIn resume install offer is handled in references/setup.md.',
       ...(r.status === 'ready' ? budgetNote() : {}),
       ...(r.status === 'ready' ? (laterAskPayload(flags.unattended !== true) || {}) : {}),
@@ -1494,8 +1500,8 @@ const commands = {
     }) || { submitted: key });
   },
 
-  // The search. With Tenjin the parent plans the round from `facts` and hands in what the subagents find; without a funded Tenjin,
-  // `plan` hands out the free web searches.
+  // The search. With Tenjin ready and paid sources on, the parent plans the round from `facts` and hands in what the subagents find;
+  // otherwise `plan` hands out the free web searches.
   async search([sub, kind], flags) {
     const profile = readProfile();
     if (sub === 'plan') {
@@ -1505,7 +1511,7 @@ const commands = {
       const ask = askFirst(st, 'daily_search', { unattended: flags.unattended === true || batch.isActive() && batch.batchMode() === 'unattended' });
       if (ask) return out(ask);
       const plan = webPlan(profile, st.routed.lastSearchAt);
-      if ((st.tenjin || {}).status === 'ready') return out({ ...plan, tenjinReady: true, note: 'Tenjin is funded and ready. You plan the search round from J search facts; use the free web searches only when the person explicitly asked for free-only.' });
+      if (paidSourcesReady(st)) return out({ ...plan, tenjinReady: true, note: 'Tenjin is funded and paid sources are on. You plan the search round from J search facts; use the free web searches only when the person explicitly asked for free-only.' });
       return out(plan);
     }
     if (sub === 'facts') {
@@ -1579,11 +1585,13 @@ const commands = {
       if (!profile.applyMode || !profile.frequency || !(st.start && st.start.positionsAt) || !(profile.apply && profile.apply.where)) missing.push('start_questions');
       const tenjin = (st.tenjin || {}).status || 'unknown';
       const loop = loopStatus(st, missing);
-      const afterStart = tenjin === 'ready'
-        ? 'plan the search round (J search facts) and the report (Tenjin is funded and ready; do not offer a free-only search first), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
-        : ['missing', 'outdated', 'unfunded'].includes(tenjin)
-          ? 'before any free search, make the money choice once (J ask money, then J money pick <features>), then run the search and the report, and tell the person whether the loop is running'
-          : 'run J tenjin, then run the routed search if ready (or ask to set up/fund Tenjin before free search) and the report, and tell the person whether the loop is running';
+      const afterStart = paidSourcesReady(st)
+        ? 'plan the search round (J search facts) and the report (Tenjin is funded and paid sources are on; do not offer a free-only search first), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
+        : tenjin === 'ready' && hasChoice(st)
+          ? 'run the free search (J search plan) and the report (paid job sources are off), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
+          : ['ready', 'missing', 'outdated', 'unfunded'].includes(tenjin)
+            ? 'before any search, make the money choice once (J ask money, then J money pick <features>), then run the search (J search facts if paid sources are on, else J search plan) and the report, and tell the person whether the loop is running'
+            : 'run J tenjin, make the money choice once if unanswered, then plan the search round (J search facts) if ready with paid sources on (else run free search via J search plan) and the report, and tell the person whether the loop is running';
       return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart, start: st.start || null });
     }
     if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-round n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--words text]' }, 2);

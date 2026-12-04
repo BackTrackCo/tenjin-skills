@@ -34,8 +34,10 @@ export function featuresOf(state) {
 }
 // Whether the person has made a choice about the features: a money pick (also none), or any feature switch. Funding Tenjin elsewhere is not one.
 export const hasChoice = (state) => Boolean(moneyOf(state).answer) || Array.isArray(moneyOf(state).features);
-// The paid sources are off when the person chose and sources are not among their features. With no choice they are not off.
+// Paid sources are off whenever 'sources' is not in runningFeatures (no choice yet, none, writing/contacts only, or J sources off).
 export const sourcesOff = (state) => !runningFeatures(state).includes('sources');
+// Whether paid job sources can run: Tenjin is funded and ready, and the person has 'sources' running.
+export const paidSourcesReady = (state) => statusOf(state) === 'ready' && !sourcesOff(state);
 // What the parent heard for the money question, as words: an empty answer, "none" or "free" is the free path. Text that names a feature maps to it.
 export function parseFeatures(words) {
   const text = (Array.isArray(words) ? words : [words]).filter((w) => w !== undefined && w !== true).join(' ').toLowerCase();
@@ -358,7 +360,6 @@ export function freePathQuestion({ line, month, status, feature = 'sources', amo
     { label: 'Don\'t ask again', description: 'No more asks and no weekly line, until you say "add Tenjin".' },
   ] }] };
 }
-// The features that run: the picked ones, or for a person who had Tenjin ready before any pick, the sources (and the weekly hiring managers when that plan is on).
 // The one list of the features that run. Dispatch, the month line, the runway, the top-up ask and the budget ask all read it. A saved choice wins
 // (a pick, J sources on|off, another feature switch); with no choice at all nothing paid runs, whatever the state of Tenjin or the weekly plan,
 // until the person answers the money question.
