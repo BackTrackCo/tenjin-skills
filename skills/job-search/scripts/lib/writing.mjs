@@ -161,6 +161,11 @@ export function buildLeadIntroRequest({ leads, profile, rulesText = readWritingR
 // stored value for the key it names.
 const MAP_RULE = `map: for each field under map, say what fills it: a profile fact key (${FACT_KEYS.join(', ')}) only when the field asks for that fact about the person themselves; "resume" for a resume or CV file; "referral" for who referred them; "heard_about" for where they heard of the job; "sensitive" for an ID number, birth date, bank detail, password, legal agreement or demographic question; "none" for anything else. A field about someone else (a referrer's email, an emergency contact's phone) or a different question near a fact (a relocation to a given office, a school district) is none, because code fills a fact key with the person's own stored value as it is. For a heard_about or referral field with options, give {"source": "...", "option": "<one option word for word>"} that fits heardFrom and referrer. Write an answer under answers for each field you map to none that has no options, as for the fields under fields.`;
 
+// A field the writer maps to "none" is free text it writes in the same call, unless the field has options (a dropdown left for the person to
+// pick). The prompt shows a field's options exactly when it needs no answer, and the check of a result asks for an answer exactly when it
+// needs one: both read this one function.
+export const mapNoneNeedsAnswer = (q) => !(q.options && q.options.length);
+
 // One writer call per round: the field mapping and the answers for every sheet that needs them, the intros for the round's new leads
 // and the intros for contacts that can be messaged. Everything it needs is inline. Never sent.
 export function buildRoundRequest({ sheets = [], leads = [], intros = [], profile, rulesText = readWritingRules(), resumeText = '' }) {
@@ -168,7 +173,7 @@ export function buildRoundRequest({ sheets = [], leads = [], intros = [], profil
   if (!sheets.length && !leads.length && !intros.length) throw new Error('nothing to write this round');
   const mapping = sheets.some((x) => (x.map || []).length);
   const data = {
-    answers: sheets.map(({ job, fields = [], map = [], context, mapContext }) => ({ job: job.key, title: job.title, company: job.company, posting: String(job.desc || '').slice(0, 2500), ...(context ? { companyContext: context } : {}), fields: fields.map((q) => ({ field: q.label, limit: q.maxLength || null })), ...(map.length ? { map: map.map((q) => ({ field: q.label, type: q.type || 'input_text', required: q.required === true, ...(q.options && q.options.length ? { options: q.options } : {}), limit: q.maxLength || null })), heardFrom: (mapContext || {}).heard || null, referrer: (mapContext || {}).referrer || null } : {}) })),
+    answers: sheets.map(({ job, fields = [], map = [], context, mapContext }) => ({ job: job.key, title: job.title, company: job.company, posting: String(job.desc || '').slice(0, 2500), ...(context ? { companyContext: context } : {}), fields: fields.map((q) => ({ field: q.label, limit: q.maxLength || null })), ...(map.length ? { map: map.map((q) => ({ field: q.label, type: q.type || 'input_text', required: q.required === true, ...(!mapNoneNeedsAnswer(q) ? { options: q.options } : {}), limit: q.maxLength || null })), heardFrom: (mapContext || {}).heard || null, referrer: (mapContext || {}).referrer || null } : {}) })),
     leads: leads.map((l) => ({ url: l.url, channel: l.channel, author: l.author, employer: l.employer, role: l.role, post: l.excerpt })),
     intros: intros.map(({ job, contacts }) => ({ job: job.key, title: job.title, company: job.company, contacts: contacts.map((c) => ({ name: c.name, title: c.title, channel: c.channel, cares: c.cares, source: c.sourceUrl })) })),
   };

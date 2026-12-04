@@ -461,3 +461,61 @@ test('with no choice at all a ready Tenjin runs nothing paid, whatever the weekl
   assert.equal(money.hasChoice({ ...s, money: { features: [] } }), true);
   assert.deepEqual(money.runningFeatures({ ...s, money: { features: [] } }), []);
 });
+
+// ---- review round 3: a part is checked against its own saved work; a dropdown left for the person needs no answer ----------------------------
+test('three one-job parts: three complete results saved in order are all accepted, and a part that misses its own work still goes to Opus', async () => {
+  const j1 = await fresh('ready', ['writing']);
+  const j2 = await round(2);
+  const j3 = await round(3);
+  // a limit where one job fits a part and two do not
+  let call = null;
+  for (let c = 0.24; c < 1; c += 0.005) {
+    const w = writing.splitRound(await roundWorkOf(), writing.roundLimitCents(c));
+    if (w.length === 3 && w.every((x) => x.sheets.length === 1 && x.estimateCents <= writing.roundLimitCents(c))) { call = c; break; }
+  }
+  assert.ok(call, 'a limit that makes three one-job parts exists');
+  limitStubCall(call);
+  const p = J('write-prompt', '--round').json;
+  assert.equal(p.writer, 'neon');
+  assert.equal(p.parts.length, 3);
+  // part 2 and part 3 each miss their own work first: Opus gets the whole part and nothing is recorded
+  const empty = path.join(home, 'p-empty.json');
+  fs.writeFileSync(empty, JSON.stringify({ map: {}, answers: {} }));
+  assert.equal(J('write-result', '--round', '--result', empty, '--writer', 'neon', '--part', '2').code, 4, 'a part that misses its own work goes to Opus');
+  // the complete results go through in order: saving part 1 does not change what part 2 and part 3 are checked against
+  const order = [j1, j2, j3];
+  const jobsOfPart = p.parts.map((x) => x.part);
+  assert.deepEqual(jobsOfPart, [1, 2, 3]);
+  const saved = store.loadState().roundParts.parts;
+  for (let i = 0; i < 3; i++) {
+    const key = saved[i].sheets[0].key;
+    const job = order.find((x) => x.key === key);
+    const r = J('write-result', '--round', '--result', result(job, `part${i + 1}.json`), '--writer', 'neon', '--part', String(i + 1), '--spent', '80000');
+    assert.equal(r.code, 0, `part ${i + 1}: ${r.stdout}`);
+  }
+  assert.equal(store.loadState().writing.rounds.length, 3);
+  dropLimitStub();
+});
+
+async function roundWorkOf() {
+  const st = store.loadState();
+  const sheets = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).map((j) => ({ job: j, fields: j.questions.filter((q) => (j.sheet.unanswered || []).some((u) => u.label === q.label)), map: [] }));
+  return { sheets, leads: [], intros: [] };
+}
+
+test('a required dropdown mapped to none needs no answer; a required free-text field mapped to none still does (one function for the prompt and the check)', async () => {
+  const dropdown = { label: 'Which office would you prefer?', required: true, type: 'select', options: ['Berlin', 'London'] };
+  const j = await fresh('ready', ['writing']);
+  assert.equal(writing.mapNoneNeedsAnswer(dropdown), false);
+  assert.equal(writing.mapNoneNeedsAnswer(text('Why this team?', { type: 'textarea' })), true);
+  const k = await round(7, { questions: [text('First name'), dropdown, text('Why this team?', { type: 'textarea', maxLength: 300 })] });
+  const prompt = J('write-prompt', '--round').json;
+  const body = JSON.stringify(prompt.parts ? prompt.parts : prompt);
+  const full = prompt.parts && prompt.parts[0].prompt ? prompt.parts[0].prompt : prompt.prompt;
+  assert.match(full, /Which office would you prefer\?/);
+  const file = path.join(home, 'map-only.json');
+  fs.writeFileSync(file, JSON.stringify({ map: { [k.key]: { 'Which office would you prefer?': 'none', 'Why this team?': 'none' }, [j.key]: { 'Why this team?': 'none' } }, answers: { [k.key]: { 'Why this team?': 'I like compilers.' }, [j.key]: { 'Why this team?': 'I like compilers.' } } }));
+  const r = J('write-result', '--round', '--result', file, '--writer', 'neon', '--spent', '244059');
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(body.length > 0);
+});

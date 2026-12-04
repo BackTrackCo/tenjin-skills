@@ -369,7 +369,7 @@ test('the daily budget Job Search set is raised on a feature that spends more fr
 test('the raise is printed on output the parent reads: a hiring-manager count for every fit job prints its sized budget, and J tenjin prints a due raise', () => {
   reset({ ...eligible, tenjin: { status: 'missing' } });
   plain();
-  J('money', 'pick', 'sources');
+  J('money', 'pick', 'sources,contacts');
   const rec = store.loadState().money.budget;
   liveStub(rec.usd);
   store.updateState((s) => { s.tenjin = { status: 'ready', balanceCents: 500 }; });
@@ -1274,4 +1274,24 @@ test('a ready person who picks features gets no install, the limit ask when the 
   assert.equal(o.install.covered, false);
   assert.equal(o.install.command, `tenjin fund ${o.amount}`);
   assert.equal(store.loadState().money.budget, undefined, 'no budget of its own for a ready Tenjin');
+});
+
+test('stopped weekly contacts leave the recurring estimates: the month drops, and no top-up is asked with $0.75 left', () => {
+  dailyOwn(['sources'], { balance: 75 });
+  limitStub(500, 1, 0.75);
+  const on = J('contacts', 'on').json;
+  assert.ok(on.cost.to > on.cost.from, 'weekly contacts add their month');
+  const withContacts = money.runningMonth(store.loadState(), { frequency: 'daily' }, ovl.loadOverlay(), Date.now());
+  const stop = J('contacts', 'count', '0').json;
+  assert.ok(stop.cost && stop.cost.to < stop.cost.from, 'the month goes down when the count goes to 0');
+  assert.match(stop.cost.line, /^With this change Tenjin's cost goes from about \$1\.83 to about \$1\.43 a month for what is running\.$/);
+  assert.equal(stop.moneyAsk, undefined, 'a lower month asks nothing');
+  const s = store.loadState();
+  assert.deepEqual(money.runningFeatures(s), ['sources']);
+  assert.equal(Math.round(money.runningMonth(s, { frequency: 'daily' }, ovl.loadOverlay(), Date.now())), 143);
+  assert.ok(withContacts > money.runningMonth(s, { frequency: 'daily' }, ovl.loadOverlay(), Date.now()));
+  assert.equal(money.runwayAsk(s, { frequency: 'daily' }, ovl.loadOverlay(), Date.now(), { attended: true }), null, 'no $5 top-up');
+  assert.equal(J('tenjin').json.kind, undefined);
+  assert.ok((ovl.loadOverlay().rules || []).some((r) => r.effect === 'contact_count'), 'the saved count stays for manual lookups');
+  dropStub();
 });

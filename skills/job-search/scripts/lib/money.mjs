@@ -179,9 +179,10 @@ export function budgetRaise(state, profile, overlay, now = Date.now(), live = un
 }
 // The features whose spend the limits must cover: the running ones, and hiring managers when the person set a contact count (a spend of
 // that kind whether or not the weekly plan is on).
-function neededFeatures(state, overlay) {
-  const running = runningFeatures(state);
-  return ruleValue(overlay, 'contact_count') !== undefined && !running.includes('contacts') ? [...running, 'contacts'] : running;
+// The features the recurring estimates (the month, the runway, the top-up and the budget asks) are about: the ones that run. A saved contact
+// count that is not running (stopped with J contacts count 0) stays for manual lookups and costs nothing here.
+function neededFeatures(state) {
+  return runningFeatures(state);
 }
 // What the running paid features cost in a month at the person's pace (cents, an estimate); 0 when none runs.
 export function runningMonth(state, profile, overlay, now = Date.now()) {

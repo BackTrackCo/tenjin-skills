@@ -15,7 +15,7 @@ import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writ
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
 import * as rs from './lib/resume.mjs';
-import { buildRoundRequest, parseRoundResult, roundLimitCents, splitRound } from './lib/writing.mjs';
+import { buildRoundRequest, mapNoneNeedsAnswer, parseRoundResult, roundLimitCents, splitRound } from './lib/writing.mjs';
 import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
@@ -184,28 +184,45 @@ function roundWork(st, profile) {
 // part, a one-part round is checked whole, and a larger round only for the jobs, leads and contacts that the result names. An explicit null for a
 // required field is the writer saying it cannot answer (kept as before); a missing key, or an empty string, is a gap. Optional fields are skipped.
 function roundGaps(st, r, part) {
-  const all = roundWork(st, readProfile());
-  const parts = splitRound(all, liveRoundLimit());
-  let work = all;
-  if (part !== undefined && parts[part - 1]) work = parts[part - 1];
-  else if (parts.length > 1) {
-    const named = new Set([...Object.keys(r.answers), ...Object.keys(r.map), ...Object.keys(r.intros), ...Object.keys(r.leads)]);
-    work = { sheets: all.sheets.filter((x) => named.has(x.job.key)), leads: all.leads.filter((l) => named.has(l.url)), intros: all.intros.filter((x) => named.has(x.job.key)) };
-    if (!work.sheets.length && !work.leads.length && !work.intros.length) work = all;
+  const saved = ((st.roundParts || {}).parts || [])[(part || 0) - 1];
+  let work;
+  if (part !== undefined && saved) work = saved;
+  else {
+    // no record of the parts (a round made before it was kept, or no part named): the work as it stands now
+    const all = roundWork(st, readProfile());
+    const parts = splitRound(all, liveRoundLimit());
+    let cur = all;
+    if (part !== undefined && parts[part - 1]) cur = parts[part - 1];
+    else if (parts.length > 1) {
+      const named = new Set([...Object.keys(r.answers), ...Object.keys(r.map), ...Object.keys(r.intros), ...Object.keys(r.leads)]);
+      cur = { sheets: all.sheets.filter((x) => named.has(x.job.key)), leads: all.leads.filter((l) => named.has(l.url)), intros: all.intros.filter((x) => named.has(x.job.key)) };
+      if (!cur.sheets.length && !cur.leads.length && !cur.intros.length) cur = all;
+    }
+    work = partRecord(cur);
   }
   const empty = (v) => v === undefined || (typeof v === 'string' && !v.trim());
+  const name = (k) => (st.jobs[k] || {}).company || k;
   const gaps = [];
   for (const x of work.sheets) {
-    const ans = r.answers[x.job.key] && typeof r.answers[x.job.key] === 'object' ? r.answers[x.job.key] : {};
-    for (const q of x.fields) if (q.required !== false && (!Object.hasOwn(ans, q.label) || empty(ans[q.label]))) gaps.push(`${x.job.company}: no answer for "${q.label}"`);
-    const mp = r.map[x.job.key] && typeof r.map[x.job.key] === 'object' ? r.map[x.job.key] : {};
-    for (const q of x.map) if (!Object.hasOwn(mp, q.label)) gaps.push(`${x.job.company}: "${q.label}" is not mapped`);
-    // a field the writer mapped to `none` is free text it was to write in the same call: it needs its answer (null says it cannot answer)
-    for (const q of x.map) if (mp[q.label] === 'none' && q.required !== false && !Object.hasOwn(ans, q.label)) gaps.push(`${x.job.company}: no answer for "${q.label}"`);
+    const ans = r.answers[x.key] && typeof r.answers[x.key] === 'object' ? r.answers[x.key] : {};
+    for (const q of x.fields) if (q.required && (!Object.hasOwn(ans, q.label) || empty(ans[q.label]))) gaps.push(`${name(x.key)}: no answer for "${q.label}"`);
+    const mp = r.map[x.key] && typeof r.map[x.key] === 'object' ? r.map[x.key] : {};
+    for (const q of x.map) if (!Object.hasOwn(mp, q.label)) gaps.push(`${name(x.key)}: "${q.label}" is not mapped`);
+    // a field mapped to `none` that the prompt asked to write as free text needs its answer (null says it cannot answer); a dropdown left for the person needs none
+    for (const q of x.map) if (mp[q.label] === 'none' && q.required && q.needsAnswer && !Object.hasOwn(ans, q.label)) gaps.push(`${name(x.key)}: no answer for "${q.label}"`);
   }
-  for (const l of work.leads) if (!r.leads[l.url]) gaps.push(`no intro for the lead ${l.url}`);
-  for (const x of work.intros) for (const c of x.contacts) if (!(r.intros[x.job.key] && r.intros[x.job.key][c.name])) gaps.push(`${x.job.company}: no intro for ${c.name}`);
+  for (const url of work.leads) if (!r.leads[url]) gaps.push(`no intro for the lead ${url}`);
+  for (const x of work.intros) for (const n of x.names) if (!(r.intros[x.key] && r.intros[x.key][n])) gaps.push(`${name(x.key)}: no intro for ${n}`);
   return gaps;
+}
+// What one part of a round asks of its writer, as plain data: kept when the prompts are made, so a result is checked against the work its own
+// part was sent, not against the pending list that gets shorter as parts are saved.
+function partRecord(w) {
+  return {
+    sheets: w.sheets.map((x) => ({ key: x.job.key, fields: x.fields.map((q) => ({ label: q.label, required: q.required !== false })), map: x.map.map((q) => ({ label: q.label, required: q.required !== false, needsAnswer: mapNoneNeedsAnswer(q) })) })),
+    leads: w.leads.map((l) => l.url),
+    intros: w.intros.map((x) => ({ key: x.job.key, names: x.contacts.map((c) => c.name) })),
+  };
 }
 const unreadWriterResult = (wf) => ({ ok: false, fallback: 'parse', next: `send this to the Opus call, then record it with --writer opus --fallback parse${wf.cents ? ` --spent ${wf.spent}` : ''}` });
 function noteWriter(s, wf, { answers = 0, applications = 0, intros = 0 } = {}) {
@@ -980,6 +997,7 @@ const commands = {
         const limit = liveRoundLimit();
         const split = splitRound({ sheets, leads, intros }, limit);
         if (split.some((w) => w.estimateCents > limit)) return out({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
+        updateState((s) => { s.roundParts = { at: new Date().toISOString(), parts: split.map(partRecord) }; });
         const parts = split.map((w, i) => { const r = buildRoundRequest({ sheets: w.sheets, leads: w.leads, intros: w.intros, profile }); return { part: i + 1, of: split.length, description: split.length > 1 ? `${r.description} (part ${i + 1} of ${split.length})` : r.description, prompt: r.prompt, counts: r.counts, estimateCents: w.estimateCents }; });
         return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part <n> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
       } catch (e) {
