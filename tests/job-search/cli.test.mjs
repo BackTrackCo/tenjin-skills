@@ -24,10 +24,10 @@ esac
 `, { mode: 0o755 });
 const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
 
-test('`J tenjin` only sets the hint state, from --version and balance --json; it never stops or changes anything', () => {
+test('`J tenjin` only sets the hint state, from --version and balance --json (and, for the limit ask, two read-only limit reads); it never stops or changes anything', () => {
   fs.rmSync(log, { force: true });
   assert.equal(runJobs(home, ['tenjin']).json.status, 'ready');
-  assert.deepEqual(calls(), ['--version', 'install --help', 'balance --json']);
+  assert.deepEqual(calls(), ['--version', 'install --help', 'balance --json', 'config get sessionBudget --json', 'config get maxAutoSpend --json'], 'the two limit reads are read-only');
   assert.equal(store.loadState().tenjin.status, 'ready');
   fs.writeFileSync(balFile, '0');
   assert.equal(runJobs(home, ['tenjin']).json.status, 'unfunded');
@@ -35,7 +35,7 @@ test('`J tenjin` only sets the hint state, from --version and balance --json; it
   runJobs(home, ['tenjin']);
   assert.equal(store.loadState().tenjin.status, 'ready');
   assert.equal(store.loadState().setup, undefined, 'no setup state, no DeepSeek question, no DeepSeek read');
-  assert.ok(calls().every((x) => ['--version', 'install --help', 'balance --json'].includes(x)), 'no Tenjin setting is read for DeepSeek or changed');
+  assert.ok(calls().every((x) => ['--version', 'install --help', 'balance --json', 'config get sessionBudget --json', 'config get maxAutoSpend --json'].includes(x)), 'no setting is read but the two limits, and none is changed');
 });
 
 test('the guard, DeepSeek, setup and other removed commands do not exist', () => {

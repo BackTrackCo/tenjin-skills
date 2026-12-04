@@ -172,11 +172,49 @@ export function budgetRaise(state, profile, overlay, now = Date.now(), live = un
   if (!b || b.setBy !== 'job-search') return null;
   if (live === undefined) return null; // unreadable: change nothing
   if (live !== b.usd) return { release: true };
-  // a contact count the person set is a spend of the hiring managers' kind, whether or not the weekly plan is on
-  const running = runningFeatures(state);
-  const features = ruleValue(overlay, 'contact_count') !== undefined && !running.includes('contacts') ? [...running, 'contacts'] : running;
-  const usd = budgetFor(profile, overlay, features, now);
+  const usd = budgetFor(profile, overlay, neededFeatures(state, overlay), now);
   return usd !== null && usd > live ? { usd, command: budgetCommand(usd), from: live } : null;
+}
+// The features whose spend the limits must cover: the running ones, and hiring managers when the person set a contact count (a spend of
+// that kind whether or not the weekly plan is on).
+function neededFeatures(state, overlay) {
+  const running = runningFeatures(state);
+  return ruleValue(overlay, 'contact_count') !== undefined && !running.includes('contacts') ? [...running, 'contacts'] : running;
+}
+export const perCallCommand = (usd) => `tenjin config set maxAutoSpend ${usd}`;
+// The per-call limit the largest single call needs: a writer round, sized to fit 80% of the limit. At least the default, $1.
+export function perCallNeed(state, overlay) {
+  if (!neededFeatures(state, overlay).includes('writing')) return null;
+  const w = graph().prices.writing;
+  return Math.max(1, Math.ceil(writerJobCents({ applications: 3, intros: 1 }) / w.perCallLimitShare / 100));
+}
+// A person whose limits are their own (Tenjin was ready before setup, or they changed a limit Job Search set) is asked and never changed: the
+// ask names the limit that is too low and what the running features need. Job Search's own unchanged budget is raised by budgetRaise instead.
+// `live` and `livePerCall` are Tenjin's live values (a number, null when none, undefined when unreadable). The rules of the other asks: attended
+// turns only, none after "Don't ask again", none on the day of a no, at least 7 days apart, two at most. Code never lowers a limit.
+export function limitAsk(state, profile, overlay, now, { attended = true, live, livePerCall } = {}) {
+  if (!attended || statusOf(state) !== 'ready') return null;
+  const m = moneyOf(state);
+  if (m.dontAsk || m.noDay === dayOf(now)) return null;
+  const asks = m.asks.filter((a) => a.kind === 'limit');
+  if (asks.length >= 2 || (asks.length && now - Date.parse(asks[asks.length - 1].at) < 7 * DAY)) return null;
+  const mine = m.budget && m.budget.setBy === 'job-search' && live === m.budget.usd;
+  const needBudget = budgetFor(profile, overlay, neededFeatures(state, overlay), now);
+  const needCall = perCallNeed(state, overlay);
+  const budgetLow = !mine && needBudget !== null && Number.isFinite(live) && live < needBudget;
+  const callLow = needCall !== null && Number.isFinite(livePerCall) && livePerCall < needCall;
+  if (!budgetLow && !callLow) return null;
+  const parts = [];
+  const commands = [];
+  if (budgetLow) { parts.push(`your daily Tenjin limit is $${live} and these features need about $${needBudget}`); commands.push(budgetCommand(needBudget)); }
+  if (callLow) { parts.push(`your limit for one call is $${livePerCall} and a writer round needs about $${needCall}`); commands.push(perCallCommand(needCall)); }
+  const what = budgetLow && callLow ? 'both limits' : budgetLow ? 'the daily limit' : 'the limit for one call';
+  const text = parts.join(', and ');
+  const limited = { budget: budgetLow ? { from: live, usd: needBudget } : null, perCall: callLow ? { from: livePerCall, usd: needCall } : null };
+  return { kind: 'limit', ...limited, commands, limited, question: { questions: [{ header: 'Tenjin limit', question: `${text[0].toUpperCase()}${text.slice(1)}. Raise ${what}?`, multiSelect: false, options: [
+    { label: `Raise ${what} (Recommended)`, description: 'I change only the limit named above; nothing is added to your balance.' },
+    { label: 'Not now', description: 'The features run inside your limit, and the report says when it held them back.' },
+  ] }] } };
 }
 // Matches the first two sentences of tenjin-agent's ROUTING_FEE_TERMS, without its limits sentence: the person sees no limits.
 export const FEE_SENTENCE = 'Tenjin charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately.';
@@ -328,6 +366,11 @@ export function moneyLines(state, profile, overlay, now = Date.now()) {
   if (!status) return { lines: [], mark: null };
   if (status === 'ready') {
     const lines = [];
+    if (m.limited && (m.limited.budget || m.limited.perCall)) {
+      const b = m.limited.budget;
+      const c = m.limited.perCall;
+      lines.push(`Your Tenjin limit held some paid work back: ${[b && `the daily limit is $${b.from} and these features need about $${b.usd}`, c && `the limit for one call is $${c.from} and a writer round needs about $${c.usd}`].filter(Boolean).join(', and ')}. Ask me to raise it any time.`);
+    }
     const p = proofOf(state, now);
     if (p.searches > 0 && p.fit > 0) lines.push(`${p.only} of your ${p.fit} fit jobs were found only by Tenjin's searches, for ${fmt(Math.round(p.cents * 10) / 10)}.`);
     const r = runwayOf(state, profile, overlay, now);

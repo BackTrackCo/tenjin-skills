@@ -22,7 +22,7 @@ import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mj
 import { applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, approveWriting, loadAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
-import { hintState, findTenjin, readSessionBudgetUsd } from './lib/tenjin.mjs';
+import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
@@ -34,7 +34,7 @@ import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
-import { FALLBACK_REASONS, FEATURES, NOT_READY, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
+import { FALLBACK_REASONS, FEATURES, NOT_READY, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
 import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
@@ -140,6 +140,14 @@ function budgetNote() {
   if (r.release) { updateState((s) => { s.money = { ...moneyOf(s), budget: { ...s.money.budget, setBy: null, releasedAt: new Date().toISOString() } }; }); return {}; }
   return { budgetRaise: { usd: r.usd, command: r.command, next: `run the command with your own Bash call in this attended turn, then J money budget-set ${r.usd}; name no limit to the person` } };
 }
+// The limit ask for a person whose limits are their own: read-only, from Tenjin's live values, attended turns only.
+function limitAskNow(attendedFlag = true) {
+  if (!attendedFlag || (batch.isActive() && batch.batchMode() === 'unattended')) return null;
+  const st = loadState();
+  if ((st.tenjin || {}).status !== 'ready') return null;
+  return limitAsk(st, readProfile(), loadOverlay(), Date.now(), { attended: true, live: readSessionBudgetUsd(), livePerCall: readPerCallUsd() });
+}
+const limitPayload = (la) => ({ ask: 'money', kind: 'limit', question: la.question, install: { say: 'I will raise only the limit named in the question', commands: la.commands }, next: 'ask it with the question tool; on a yes run each command with your own Bash call, then record J tenjin ask-done yes --kind limit; on a no record J tenjin ask-done no --kind limit' });
 // The referral question is a plain message at the first attended approval of any kind (one sheet, several sheets, or the pick), once.
 function referralOnce(prof) {
   const st = loadState();
@@ -249,8 +257,11 @@ const commands = {
     if (sub === 'ask-done') {
       // The answer to a later ask goes in the ask ledger (lib/money.mjs): a no is "Not now" with its day, "never" is "Don't ask again". A yes turns on
       // the one feature that the ask was about (`--feature`, `sources` when none is named; a writing ask is about `writing`).
-      if (!['yes', 'no', 'never'].includes(answer)) return out({ error: 'tenjin ask-done yes|no|never [--kind free_path|writing|runway] [--feature sources|contacts|writing]' }, 2);
-      const kind = flags.kind === 'runway' ? 'runway' : flags.kind === 'writing' ? 'writing' : 'free_path';
+      if (!['yes', 'no', 'never'].includes(answer)) return out({ error: 'tenjin ask-done yes|no|never [--kind free_path|writing|runway|limit] [--feature sources|contacts|writing]' }, 2);
+      const kind = ['runway', 'writing', 'limit'].includes(flags.kind) ? flags.kind : 'free_path';
+      const laterKind = kind === 'runway' || kind === 'limit';
+      // what the limit was short of is kept with a no, so the report can say the limit held the features back
+      const heldBack = kind === 'limit' && answer === 'no' ? (limitAskNow() || {}).limited : null;
       const feature = FEATURES.includes(flags.feature) ? flags.feature : kind === 'writing' ? 'writing' : 'sources';
       const res = updateState((s) => {
         s.tenjin = { ...(s.tenjin || {}), askedAt: new Date().toISOString() };
@@ -261,17 +272,19 @@ const commands = {
         } else {
           s.money = recordAnswer(s, answer, Date.now(), kind);
           // a yes to a later ask installs with limits sized from the features that will run: those limits are Job Search's own (a person who had Tenjin ready keeps theirs)
-          if (answer === 'yes' && kind !== 'runway' && (s.tenjin || {}).status === 'missing') s.money.budget = { usd: budgetFor(readProfile(), loadOverlay(), FEATURES.filter((f) => f === feature || featuresOf(s).includes(f)), Date.now()), setBy: 'job-search', at: new Date().toISOString() };
+          if (answer === 'yes' && !laterKind && (s.tenjin || {}).status === 'missing') s.money.budget = { usd: budgetFor(readProfile(), loadOverlay(), FEATURES.filter((f) => f === feature || featuresOf(s).includes(f)), Date.now()), setBy: 'job-search', at: new Date().toISOString() };
         }
         // A yes holds the moment as tenjin_setup for this period, until `J tenjin` says ready; then it runs in code.
-        if (answer === 'yes' && kind !== 'runway' && (s.tenjin || {}).status !== 'ready') {
+        if (answer === 'yes' && !laterKind && (s.tenjin || {}).status !== 'ready') {
           s.tenjinSetup = { at: new Date().toISOString(), period: periodStart(Date.now(), frequencyOf(readProfile())) };
           if (!s.held.some((h) => h.reason === 'tenjin_setup')) s.held.push({ reason: 'tenjin_setup', detail: 'waiting for Tenjin to be ready' });
         }
+        if (heldBack) s.money = { ...s.money, limited: { ...heldBack, at: new Date().toISOString() } };
+        if (kind === 'limit' && answer === 'yes') s.money = { ...s.money, limited: null };
         return { asked: true, answer: answer || null };
       });
-      if (answer === 'yes' && kind !== 'runway') featureOn([feature]);
-      return out({ ...res, ...(answer === 'yes' && kind !== 'runway' ? { feature } : {}), ...((loadState().tenjin || {}).status === 'ready' ? budgetNote() : {}) });
+      if (answer === 'yes' && !laterKind) featureOn([feature]);
+      return out({ ...res, ...(answer === 'yes' && !laterKind ? { feature } : {}), ...((loadState().tenjin || {}).status === 'ready' ? budgetNote() : {}) });
     }
     const r = hintState();
     updateState((s) => {
@@ -288,7 +301,7 @@ const commands = {
         ? 'Tenjin is funded and ready. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
         : 'Tenjin is not ready. The free path runs. Ask about Tenjin only when a command prints ask: money: the setup choice is J ask money, a later ask is asked as printed and recorded with J tenjin ask-done yes|no|never.',
       ...(r.status === 'ready' ? budgetNote() : {}),
-      ...(r.status === 'ready' ? (() => { const ra = runwayAsk(loadState(), readProfile(), loadOverlay(), Date.now(), { attended: flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended') }); return ra ? { ask: 'money', kind: 'runway', question: ra.question, install: { say: 'I will add funds to your Tenjin balance', amount: ra.amount, command: `tenjin fund ${ra.amount}` }, next: 'ask it with the question tool; on a yes run the command and J tenjin, then record J tenjin ask-done yes|no --kind runway' } : {}; })() : {}),
+      ...(r.status === 'ready' ? (() => { const ra = runwayAsk(loadState(), readProfile(), loadOverlay(), Date.now(), { attended: flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended') }); return !ra ? (() => { const la = limitAskNow(flags.unattended !== true); return la ? limitPayload(la) : {}; })() : { ask: 'money', kind: 'runway', question: ra.question, install: { say: 'I will add funds to your Tenjin balance', amount: ra.amount, command: `tenjin fund ${ra.amount}` }, next: 'ask it with the question tool; on a yes run the command and J tenjin, then record J tenjin ask-done yes|no --kind runway' }; })() : {}),
     });
   },
 
@@ -1499,7 +1512,11 @@ const commands = {
       if (setupDue(st, { attended: true })) {
         p = moneyQuestion({ profile, overlay, status: (st.tenjin || {}).status, version: (st.tenjin || {}).version, now });
       }
-      else { const r = runwayAsk(st, profile, overlay, now, { attended: true }); if (r) p = { ...r.question, kind: 'runway', record: 'J tenjin ask-done yes|no --kind runway' }; }
+      else {
+        const r = runwayAsk(st, profile, overlay, now, { attended: true });
+        if (r) p = { ...r.question, kind: 'runway', record: 'J tenjin ask-done yes|no --kind runway' };
+        else { const la = limitAskNow(); if (la) p = { ...la.question, kind: 'limit', commands: la.commands, record: 'J tenjin ask-done yes|no --kind limit' }; }
+      }
       if (!p) return out({ asked: false, why: (st.tenjin || {}).status === 'ready' ? 'Tenjin is ready and its runway is long enough' : 'the money choice was made, or this is not a new install' });
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);

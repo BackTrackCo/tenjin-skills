@@ -147,7 +147,7 @@ test('the install command that the pick prints runs with the computed amount and
   assert.equal(money.budgetCommand(4), 'tenjin config set sessionBudget 4');
 });
 
-test('static: nothing under scripts/ starts curl, sh or tenjin install; the only commands it runs are tenjin --version, tenjin balance --json and tenjin config get sessionBudget --json', () => {
+test('static: nothing under scripts/ starts curl, sh or tenjin install; the only commands it runs are tenjin --version, tenjin balance --json and tenjin config get <limit> --json', () => {
   const root = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts');
   const files = fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => path.join(root, f));
   const sites = [];
@@ -160,7 +160,7 @@ test('static: nothing under scripts/ starts curl, sh or tenjin install; the only
   }
   for (const s of sites) assert.doesNotMatch(s, /install|curl|\bsh\b/, s);
   const tj = fs.readFileSync(path.join(root, 'lib', 'tenjin.mjs'), 'utf8');
-  assert.deepEqual([...tj.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1]), ["'--version'", "'install', '--help'", "'balance', '--json'", "'config', 'get', 'sessionBudget', '--json'"]);
+  assert.deepEqual([...tj.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1]), ["'--version'", "'install', '--help'", "'balance', '--json'", "'config', 'get', key, '--json'"]);
   assert.doesNotMatch(tj, /'install'(?!, '--help')|'fund'/);
 });
 
@@ -905,4 +905,127 @@ test('static: nothing under scripts/ calls the subagent tool or names its door; 
     assert.doesNotMatch(text, /mcp__plugin_tenjin_router|mcp__x402|tools\/call.*subagent/, f);
     assert.doesNotMatch(text, /createSubagent|spawn\w*\([^)]*neon/i, f);
   }
+});
+
+// ---- limits the person owns: an ask in place of a change -------------------------------------------------------------------------------
+// A stub CLI with a live daily budget and a live per-call limit, each a file the test can change.
+const limitStub = (budget, call = 1, usd = 500) => {
+  const dir = path.join(home, '.local', 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'live-budget'), String(budget));
+  fs.writeFileSync(path.join(dir, 'live-call'), String(call));
+  fs.writeFileSync(path.join(dir, 'tenjin'), `#!/bin/sh\ncase "$1" in --version) echo "9.9.9";; balance) echo '{"ok":true,"data":{"balance":{"atomic":"${usd * 1e6}","usd":"${usd}"}}}';; config) case "$3" in maxAutoSpend) f=live-call;; *) f=live-budget;; esac; echo "{\\"ok\\":true,\\"data\\":{\\"value\\":{\\"atomic\\":\\"0\\",\\"usd\\":\\"$(cat "${dir}/$f")\\"},\\"source\\":\\"file\\"}}";; *) exit 1;; esac\n`, { mode: 0o755 });
+};
+const HOURLY = { frequency: 'every_60m' };
+const readyOwn = (features, money = {}) => {
+  reset({ ...eligible, tenjin: { status: 'ready', balanceCents: 50000 }, money: features ? { answer: 'pick', features, noDay: '2026-01-01', ...money } : { noDay: '2026-01-01' } });
+  plain();
+  J('profile', 'set', JSON.stringify(HOURLY));
+};
+
+test('a ready install with a low budget of its own gets one ask with the current and the needed value; a yes names the config command, a no changes nothing', () => {
+  readyOwn(['sources', 'writing']);
+  const need = money.budgetFor(HOURLY, ovl.loadOverlay(), ['sources', 'writing'], Date.now());
+  assert.ok(need > 2);
+  limitStub(2);
+  const t = J('tenjin').json;
+  assert.deepEqual([t.ask, t.kind], ['money', 'limit']);
+  assert.equal(t.budgetRaise, undefined, 'Job Search never changes a limit it did not set');
+  assert.match(t.question.questions[0].question, new RegExp(`^Your daily Tenjin limit is \\$2 and these features need about \\$${need}\\. Raise the daily limit\\?$`));
+  assert.deepEqual(t.install.commands, [`tenjin config set sessionBudget ${need}`]);
+  assert.equal(qs.validateAsk(t.question).length, 0);
+  // the same ask comes from J ask money
+  assert.equal(J('ask', 'money').json.kind, 'limit');
+  // a yes: the parent runs the command; the ledger keeps the ask, and no feature changes
+  assert.equal(J('tenjin', 'ask-done', 'yes', '--kind', 'limit').code, 0);
+  const s = store.loadState();
+  assert.deepEqual([s.money.asks.at(-1).kind, s.money.asks.at(-1).answer], ['limit', 'yes']);
+  assert.deepEqual(s.money.features, ['sources', 'writing']);
+  assert.equal(s.money.budget, undefined, 'no budget of Job Search\'s own is recorded');
+  assert.equal(J('tenjin').json.ask, undefined, 'not asked again');
+  // a no on a fresh state: nothing changes, the report says the limit held the features back, and there is no ask on that day or after
+  readyOwn(['sources', 'writing']);
+  limitStub(2);
+  assert.equal(J('tenjin').json.kind, 'limit');
+  assert.equal(J('tenjin', 'ask-done', 'no', '--kind', 'limit').code, 0);
+  const after = store.loadState();
+  assert.equal(after.money.noDay, money.dayOf(Date.now()));
+  assert.deepEqual(after.money.features, ['sources', 'writing']);
+  assert.deepEqual(after.money.limited.budget, { from: 2, usd: need }, 'kept for the report');
+  assert.equal(J('tenjin').json.ask, undefined, 'none on the day of a no');
+  assert.match(J('report', '--all').stdout, new RegExp(`Your Tenjin limit held some paid work back: the daily limit is \\$2 and these features need about \\$${need}\\.`));
+  dropStub();
+});
+
+test('a daily limit that covers the features asks nothing, and a limit set to none is not asked about', () => {
+  readyOwn(['sources']);
+  const need = money.budgetFor(HOURLY, ovl.loadOverlay(), ['sources'], Date.now());
+  limitStub(need);
+  assert.equal(J('tenjin').json.ask, undefined);
+  limitStub(need + 10);
+  assert.equal(J('tenjin').json.ask, undefined);
+  readyOwn(null);
+  limitStub(1);
+  assert.equal(J('tenjin').json.kind, 'limit', 'a ready install that never picked runs the sources, so it is asked too');
+  dropStub();
+});
+
+test('a budget Job Search recorded and nobody changed is raised with no ask, as before', () => {
+  readyOwn(['sources', 'writing'], { budget: { usd: 2, setBy: 'job-search', at: 'x' } });
+  limitStub(2);
+  const t = J('tenjin').json;
+  assert.equal(t.ask, undefined);
+  assert.equal(t.budgetRaise.usd, money.budgetFor(HOURLY, ovl.loadOverlay(), ['sources', 'writing'], Date.now()));
+  // the person changed it since: it is theirs now, so they are asked and nothing is raised on their behalf
+  limitStub(3);
+  readyOwn(['sources', 'writing'], { budget: { usd: 2, setBy: 'job-search', at: 'x' } });
+  const own = J('tenjin').json;
+  assert.equal(own.budgetRaise, undefined);
+  assert.equal(own.kind, 'limit');
+  dropStub();
+});
+
+test('a per-call limit below what a writer round needs is named in the same ask, with its own command; none without the writing feature', () => {
+  readyOwn(['writing']);
+  const need = money.budgetFor(HOURLY, ovl.loadOverlay(), ['writing'], Date.now());
+  limitStub(need + 5, 0.1);
+  const t = J('tenjin').json;
+  assert.equal(t.kind, 'limit');
+  assert.match(t.question.questions[0].question, /^Your limit for one call is \$0\.1 and a writer round needs about \$1\. Raise the limit for one call\?$/);
+  assert.deepEqual(t.install.commands, ['tenjin config set maxAutoSpend 1']);
+  // both low: one question, two commands
+  limitStub(1, 0.1);
+  readyOwn(['writing']);
+  const both = J('tenjin').json;
+  assert.match(both.question.questions[0].question, /Raise both limits\?$/);
+  assert.equal(both.install.commands.length, 2);
+  // without writing, a low per-call limit is not this feature's concern
+  readyOwn(['sources']);
+  limitStub(need + 5, 0.1);
+  assert.equal(J('tenjin').json.ask, undefined);
+  dropStub();
+});
+
+test('no limit ask in a woken (unattended) turn, after "Don\'t ask again", or when the limit cannot be read; code never lowers a limit', () => {
+  readyOwn(['sources', 'writing']);
+  limitStub(2);
+  assert.equal(J('tenjin', '--unattended').json.ask, undefined, 'a woken turn');
+  store.updateState((s) => { s.money = { ...s.money, dontAsk: true }; });
+  assert.equal(J('tenjin').json.ask, undefined, 'Don\'t ask again');
+  readyOwn(['sources', 'writing']);
+  dropStub();
+  assert.equal(J('tenjin').json.ask, undefined, 'no CLI to read: nothing is asked');
+  // the pure function: a limit above the need is never answered with a lower one
+  const s = { ...store.emptyState(), tenjin: { status: 'ready' }, money: { answer: 'pick', features: ['sources'], asks: [] } };
+  assert.equal(money.limitAsk(s, { frequency: 'daily' }, empty, NOW, { attended: true, live: 50, livePerCall: 5 }), null);
+  assert.equal(money.limitAsk(s, { frequency: 'daily' }, empty, NOW, { attended: false, live: 1, livePerCall: 1 }), null);
+  assert.equal(money.limitAsk(s, { frequency: 'daily' }, empty, NOW, { attended: true, live: undefined, livePerCall: undefined }), null);
+  // two asks at most, a week apart
+  const asked = (n, at) => ({ ...s, money: { ...s.money, asks: Array.from({ length: n }, () => ({ at: new Date(at).toISOString(), kind: 'limit', answer: 'no' })) } });
+  const low = { attended: true, live: 1, livePerCall: 1 };
+  const p = HOURLY;
+  assert.ok(money.limitAsk(s, p, empty, NOW, low));
+  assert.equal(money.limitAsk(asked(1, NOW - 2 * 86400000), p, empty, NOW, low), null, 'under a week');
+  assert.ok(money.limitAsk(asked(1, NOW - 8 * 86400000), p, empty, NOW, low), 'a week on');
+  assert.equal(money.limitAsk(asked(2, NOW - 30 * 86400000), p, empty, NOW, low), null, 'two at most');
 });
