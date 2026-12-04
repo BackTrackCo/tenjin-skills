@@ -196,7 +196,8 @@ export function parseRoundResult(text) {
 // With the writing feature on and Tenjin ready, the round's writer call goes through the Tenjin subagent tool's `neon` door: the same prompt and
 // the same JSON result as the Opus call, so only the model changes. One call carries the work whose estimate fits 80% of the per-call limit; a
 // larger round splits by job into parts, one call each. The estimate is the price rule in graph.json.
-export const roundLimitCents = () => { const w = graph().prices.writing; return w.perCallLimitUsd * 100 * w.perCallLimitShare; };
+// 80% of the per-call limit: the person's live limit when it is known (`liveUsd`, a number), else the default the installer sets.
+export const roundLimitCents = (liveUsd) => { const w = graph().prices.writing; const usd = Number.isFinite(liveUsd) ? liveUsd : w.perCallLimitUsd; return usd * 100 * w.perCallLimitShare; };
 export function splitRound({ sheets = [], leads = [], intros = [] }, limitCents = roundLimitCents()) {
   const units = [
     ...sheets.map((x) => ({ kind: 'sheets', x, apps: 1, msgs: 0 })),

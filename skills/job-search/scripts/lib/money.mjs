@@ -109,12 +109,13 @@ export function monthCents(state, profile, overlay, now = Date.now()) {
     const days = Math.min(30, (now - s.firstAt) / DAY);
     return { cents: Math.round((s.cents / days) * 30 * 10) / 10, measured: true };
   }
-  const writing = featuresOf(state).includes('writing') ? featureMonths(profile, overlay, now).writing : 0;
-  return { cents: Math.round((monthlyEstimate(profile, overlay, now).cents + writing) * 10) / 10, measured: false };
+  // projected from the features that run; with none on, nothing is projected
+  return { cents: Math.round(runningMonth(state, profile, overlay, now) * 10) / 10, measured: false };
 }
 export function runwayOf(state, profile, overlay, now = Date.now()) {
   const bal = (state.tenjin || {}).balanceCents;
   if (!Number.isFinite(bal)) return null; // the balance cannot be read: no runway line
+  if (!runningFeatures(state).length) return null; // no paid feature on: no spend to run out of
   const m = monthCents(state, profile, overlay, now);
   if (!(m.cents > 0)) return null;
   const days = bal / (m.cents / 30);
@@ -359,7 +360,7 @@ export function runningFeatures(state) {
   return statusOf(state) === 'ready' ? ['sources', ...((state.contactsPlan || {}).on ? ['contacts'] : [])] : [];
 }
 export function runwayAsk(state, profile, overlay, now, { attended = true } = {}) {
-  if (!attended || statusOf(state) !== 'ready') return null;
+  if (!attended || statusOf(state) !== 'ready' || !runningFeatures(state).length) return null;
   const r = runwayOf(state, profile, overlay, now);
   if (!r) return null;
   const m = moneyOf(state);

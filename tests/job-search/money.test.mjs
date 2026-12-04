@@ -194,6 +194,8 @@ test('a number that is not known is left out, and an estimate says "about"', () 
 // ---- the measured figure, the proof and the runway ----------------------------------------------------------------------------
 test('the measured 30-day figure replaces the estimate after 7 days of use', () => {
   const s = store.emptyState();
+  s.tenjin = { status: 'ready' };
+  s.money = { answer: 'pick', features: ['sources'], asks: [] };
   const est = money.monthCents(s, profile, empty, NOW);
   assert.deepEqual([est.measured, est.cents > 0], [false, true]);
   const paid = (daysAgo) => ({ id: `s${daysAgo}`, kind: 'paid', paid: true, tool: 'exa-search', at: new Date(NOW - daysAgo * DAY).toISOString() });

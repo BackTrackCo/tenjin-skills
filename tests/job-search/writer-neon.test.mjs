@@ -290,3 +290,86 @@ test('the writing month counts the hiring-manager intros that ride in the round 
   assert.equal(money.fundAmount(p, e, ['writing'], Date.now()), Math.max(5, Math.ceil((3 * plain) / 100)), 'the amount follows the writing month');
   assert.equal(money.fundAmount(p, e, ['writing', 'contacts'], Date.now()), Math.max(5, Math.ceil((3 * (withManagers + prices.featureMonths(p, prices.withContacts(e), Date.now()).contacts)) / 100)));
 });
+
+// ---- review findings: a failed paid result, the live per-call limit, and no top-up with no paid feature on ---------------------------------
+const limitStubCall = (call) => {
+  const dir = path.join(home, '.local', 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tenjin'), `#!/bin/sh\ncase "$1" in --version) echo "9.9.9";; balance) echo '{"ok":true,"data":{"balance":{"atomic":"500000000","usd":"500"}}}';; config) echo '{"ok":true,"data":{"value":{"atomic":"0","usd":"${call}"},"source":"file"}}';; install) echo '--fund <usd>';; *) exit 1;; esac\n`, { mode: 0o755 });
+};
+const dropLimitStub = () => fs.rmSync(path.join(home, '.local', 'bin', 'tenjin'), { force: true });
+
+test('a paid result that is not JSON, or has no usable work, goes to Opus before any job changes state, on every path', async () => {
+  const j = await fresh('ready', ['writing']);
+  const qf = path.join(home, 'qs.json');
+  fs.writeFileSync(qf, JSON.stringify(QS));
+  const bad = path.join(home, 'bad2.json');
+  for (const body of ['this is not json', '{"error":"the call failed"}', '{}']) {
+    fs.writeFileSync(bad, body);
+    // the single-job path: the job is not stopped and nothing is recorded
+    const one = J('write-result', j.key, '--questions', qf, '--result', bad, '--writer', 'neon', '--spent', '244059');
+    assert.equal(one.code, 4, body);
+    assert.equal(one.json.fallback, 'parse');
+    assert.match(one.json.next, /--writer opus --fallback parse --spent 244059/, 'the settled spend is carried into the Opus retry');
+    const st = store.loadState();
+    assert.equal(st.jobs[j.key].status, 'shortlisted', `${body}: the job is not stopped`);
+    assert.equal(st.jobs[j.key].needsWriting, true);
+    assert.deepEqual(st.held.filter((h) => h.reason === 'stopped'), []);
+    // the round path: an error object or an empty result is not a success with zero work
+    const round = J('write-result', '--round', '--result', bad, '--writer', 'neon', '--spent', '244059');
+    assert.equal(round.code, 4, body);
+    assert.equal(round.json.fallback, 'parse');
+    assert.equal((store.loadState().writing || { rounds: [] }).rounds.length, 0, 'not counted as a success');
+    // intros and leads
+    assert.equal(J('intros', 'save', j.key, '--result', bad, '--writer', 'neon', '--spent', '244059').code, 4);
+    assert.equal(J('leads', 'save', '--result', bad, '--writer', 'neon', '--spent', '244059').code, 4);
+  }
+  // the Opus retry records the carried spend once, and the job then moves on
+  const good = result(j, 'good2.json');
+  const retry = J('write-result', '--round', '--result', good, '--writer', 'opus', '--fallback', 'parse', '--spent', '244059');
+  assert.equal(retry.code, 0, retry.stdout);
+  const s = store.loadState();
+  assert.deepEqual([s.writing.rounds[0].writer, s.writing.rounds[0].fallback, s.writing.rounds[0].cents], ['opus', 'parse', 24.4059]);
+  assert.deepEqual(s.paidCalls.map((c) => c.cents), [24.4059], 'the spend is in the record exactly once');
+});
+
+test('parts are sized from the live per-call limit: work that cannot fit one part goes straight to Opus, and a limit the person kept is never changed', async () => {
+  await fresh('ready', ['writing']);
+  limitStubCall(1);
+  assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $1 limit takes the part');
+  limitStubCall(0.2);
+  const r = J('write-prompt', '--round').json;
+  assert.deepEqual([r.writer, r.fallback], ['opus', 'needs_approval'], 'the smallest part is 21.2 cents, over 80% of $0.20');
+  assert.match(r.next, /--writer opus --fallback needs_approval/);
+  assert.ok(r.prompt, 'the Opus call is printed');
+  // the single-prompt paths use the same live limit
+  const j = Object.values(store.loadState().jobs)[0];
+  store.updateState((s) => { s.contacts[j.key] = [{ name: 'Person A', title: 'CTO', sourceUrl: 'https://example.test/a', how: 'DM', cares: 'speed', channel: 'x' }]; });
+  const intros = J('write-prompt', '--intros', j.key).json;
+  assert.deepEqual([intros.writer, intros.fallback], ['opus', 'needs_approval']);
+  // a larger limit is read live too
+  limitStubCall(0.5);
+  assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $0.50 limit holds a 21.2 cent part');
+  // splitRound takes the limit it is given
+  const sheets = Array.from({ length: 30 }, (_, i) => ({ job: mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${i}` }), fields: [], map: [] }));
+  assert.ok(writing.splitRound({ sheets }, writing.roundLimitCents(0.5)).length > writing.splitRound({ sheets }, writing.roundLimitCents(1)).length);
+  assert.equal(writing.roundLimitCents(0.2), 16);
+  assert.equal(writing.roundLimitCents(undefined), 80, 'unreadable: the default limit');
+  dropLimitStub();
+});
+
+test('with no paid feature on there is no runway, no top-up ask and no runway line, whatever the balance', () => {
+  const none = { ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 50 }, money: { answer: 'pick', features: [], asks: [] } };
+  const p = { frequency: 'daily' };
+  const e = { rules: [], lessons: [] };
+  assert.equal(money.runwayOf(none, p, e, Date.now()), null);
+  assert.equal(money.runwayAsk(none, p, e, Date.now(), { attended: true }), null);
+  assert.deepEqual(money.moneyLines(none, p, e, Date.now()).lines.filter((l) => /left|days/.test(l)), []);
+  assert.equal(money.monthCents(none, p, e, Date.now()).cents, 0, 'nothing is projected');
+  // with a paid feature on, the same balance asks
+  const on = { ...none, money: { ...none.money, features: ['sources'] } };
+  assert.equal(money.runwayAsk(on, p, e, Date.now(), { attended: true }).kind, 'runway');
+  assert.equal(money.runwayAsk(on, p, e, Date.now(), { attended: true }).amount, 5);
+  // the projected spend follows the features that run
+  assert.ok(money.monthCents({ ...on, money: { ...on.money, features: ['writing'] } }, p, e, Date.now()).cents > money.monthCents(on, p, e, Date.now()).cents);
+});

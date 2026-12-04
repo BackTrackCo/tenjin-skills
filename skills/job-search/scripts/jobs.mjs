@@ -149,13 +149,15 @@ function budgetNote() {
 // ---- one writer chooser for every prompt a writer or the parent writes ---------------------------------------------------------------------
 // With writing off the request is printed as it was. With writing on and Tenjin ready it is one part for the Tenjin subagent tool's paid-writer
 // door (the same prompt and the same result); anything else is the Opus call, with the cause for the report line.
+// 80% of the person's live per-call limit, read each time; never changed here.
+const liveRoundLimit = () => roundLimitCents(readPerCallUsd());
 function chooseWriter(req, counts = {}, partial = false) {
   const st = loadState();
   if (!featuresOf(st).includes('writing')) return partial ? {} : req;
   const body = partial ? {} : req;
   if ((st.tenjin || {}).status !== 'ready') return { writer: 'opus', fallback: 'not_ready', ...body, next: 'make the Opus call as printed, then record it with --writer opus --fallback not_ready on the result command' };
   const estimateCents = writerJobCents(counts);
-  if (estimateCents > roundLimitCents()) return { writer: 'opus', fallback: 'needs_approval', ...body, next: 'this one call is over the paid writer\'s per-call share: make the Opus call as printed, then record it with --writer opus --fallback needs_approval' };
+  if (estimateCents > liveRoundLimit()) return { writer: 'opus', fallback: 'needs_approval', ...body, next: 'this one call is over the paid writer\'s per-call share: make the Opus call as printed, then record it with --writer opus --fallback needs_approval' };
   return { writer: 'neon', parts: [{ part: 1, of: 1, description: req.description, ...(partial ? {} : { prompt: req.prompt }), estimateCents }], opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool with {neon: {prompt, description}} and no other field (the prompt printed here, or for a referral request the prompt in this output); write its result to a file and record it with --writer neon --spent <atomic USDC from the call> on the result command; if the call is refused, needs approval, stops, or its answer does not read, make the Opus call and record it with --writer opus --fallback <cause> (--spent for money that was spent)' };
 }
 // The result commands take the writer, the spend and the fallback cause the way `J write-result --round` does.
@@ -165,6 +167,13 @@ function writerFlags(flags) {
   if (flags.fallback !== undefined && (writer !== 'opus' || !FALLBACK_REASONS[flags.fallback])) return { error: `--fallback goes with --writer opus and names one cause: ${Object.keys(FALLBACK_REASONS).join('|')}` };
   if (flags.spent !== undefined && !(Number.isFinite(Number(flags.spent)) && Number(flags.spent) >= 0)) return { error: '--spent is the settled amount in atomic USDC units (6 decimals)' };
   return { writer, fallback: flags.fallback || null, spent: flags.spent, cents: flags.spent === undefined ? null : Number(flags.spent) / 10000 };
+}
+// The work a round asks of its writer, by the same filters J write-prompt --round uses: sheets that need writing, new leads, contacts to message.
+function roundAsked(st) {
+  const sheets = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).length;
+  const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro).length;
+  const intros = Object.values(st.jobs).filter((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)).length;
+  return sheets + leads + intros;
 }
 const unreadWriterResult = (wf) => ({ ok: false, fallback: 'parse', next: `send this to the Opus call, then record it with --writer opus --fallback parse${wf.cents ? ` --spent ${wf.spent}` : ''}` });
 function noteWriter(s, wf, { answers = 0, applications = 0, intros = 0 } = {}) {
@@ -942,7 +951,9 @@ const commands = {
         // limit, with the same prompt and the same JSON result; Opus is the fallback for any part that does not come back written.
         if (!featuresOf(st).includes('writing')) return out({ writer: 'opus', ...req });
         if ((st.tenjin || {}).status !== 'ready') return out({ writer: 'opus', fallback: 'not_ready', ...req, next: 'make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback not_ready' });
-        const split = splitRound({ sheets, leads, intros });
+        const limit = liveRoundLimit();
+        const split = splitRound({ sheets, leads, intros }, limit);
+        if (split.some((w) => w.estimateCents > limit)) return out({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
         const parts = split.map((w, i) => { const r = buildRoundRequest({ sheets: w.sheets, leads: w.leads, intros: w.intros, profile }); return { part: i + 1, of: split.length, description: split.length > 1 ? `${r.description} (part ${i + 1} of ${split.length})` : r.description, prompt: r.prompt, counts: r.counts, estimateCents: w.estimateCents }; });
         return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
       } catch (e) {
@@ -986,6 +997,8 @@ const commands = {
         if (writer === 'neon') return out({ ok: false, fallback: 'parse', next: 'send this part to the Opus call, then J write-result --round --result <file> --writer opus --fallback parse' + (cents ? ` --spent ${flags.spent}` : '') }, 4);
         throw e;
       }
+      // A paid writer's result with no usable work (an error object, or nothing written where work was asked) is not recorded: it goes to the Opus call.
+      if (writer === 'neon' && roundAsked(loadState()) > 0 && !(Object.keys(r.answers).length + Object.keys(r.map).length + Object.keys(r.leads).length + Object.keys(r.intros).length)) return out(unreadWriterResult({ cents, spent: flags.spent }), 4);
       return out(updateState((s) => {
         const sheets = applyRoundDrafts(s, r.answers, profile, r.map);
         const leads = saveLeadIntros(s, r.leads, { strict: false });
@@ -1013,7 +1026,10 @@ const commands = {
     const wf = writerFlags(flags);
     if (wf.error) return out({ error: wf.error }, 2);
     let r;
-    try { r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), loadQuestions(flags.questions), profile); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
+    const asked = loadQuestions(flags.questions);
+    try { r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), asked, profile); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
+    // a paid writer's result that is not JSON, or has no draft at all, goes to Opus before any job changes state
+    if (wf.writer === 'neon' && (r.problems._ || (asked.length && !Object.keys(r.drafts).length))) return out(unreadWriterResult(wf), 4);
     updateState((s) => {
       logRun(s, 'writer', 1);
       noteWriter(s, wf, { answers: Object.values(r.drafts || {}).filter((v) => typeof v === 'string' && v.trim()).length, applications: 1 });
@@ -1104,6 +1120,7 @@ const commands = {
       if (wf.error) return out({ error: wf.error }, 2);
       let r;
       try { r = parseIntroResult(fs.readFileSync(flags.result, 'utf8')); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
+      if (wf.writer === 'neon' && !Object.keys(r).length) return out(unreadWriterResult(wf), 4);
       return out(updateState((s) => {
         const n = saveLeadIntros(s, r);
         logRun(s, 'writer', n);
@@ -1868,6 +1885,7 @@ const commands = {
     const wf = writerFlags(flags);
     if (wf.error) return out({ error: wf.error }, 2);
     const text = String(fs.readFileSync(flags.text, 'utf8')).trim();
+    if (wf.writer === 'neon' && (!text || /^\{[\s\S]*\}$/.test(text))) return out(unreadWriterResult(wf), 4);
     const wordCount = text.split(/\s+/).filter(Boolean).length;
     if (!text || wordCount > 120 || /\[[^\]]*\]|\bTODO\b|lorem ipsum|\{\{/i.test(text)) return out({ error: 'the draft must be plain text of at most 120 words, with no placeholder' }, 2);
     save((p) => { p.referrals[key] = { ...p.referrals[key], draft: { text, at: nowIso } }; });
@@ -2015,6 +2033,7 @@ const commands = {
     if (wf.error) return out({ error: wf.error }, 2);
     let r;
     try { r = parseIntroResult(fs.readFileSync(flags.result, 'utf8')); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
+    if (wf.writer === 'neon' && !Object.keys(r).length) return out(unreadWriterResult(wf), 4);
     const ops = Object.entries(r).map(([name, v]) => ({ op: 'intro', key, name, subject: v.subject, text: v.text }));
     updateState((s) => { logRun(s, 'writer', ops.length); noteWriter(s, wf, { intros: ops.length }); });
     return out(applyOps(ops));
