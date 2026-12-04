@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT, fakeFetch, fixture } from './helpers/env.mjs';
+import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl } from '../../skills/job-search/scripts/lib/boards.mjs';
+import { normalizeUrl } from '../../skills/job-search/scripts/lib/dedupe.mjs';
+import { ALLOWED_HOSTS, guardedFetch } from '../../skills/job-search/scripts/lib/net.mjs';
+
+test('board URLs parse for each host, including gh_jid pages', () => {
+  assert.deepEqual(parseBoardUrl('https://boards.greenhouse.io/figma/jobs/123?gh_src=x'), { ats: 'greenhouse', region: 'us', token: 'figma', jobId: '123' });
+  assert.deepEqual(parseBoardUrl('https://job-boards.eu.greenhouse.io/acme/jobs/9'), { ats: 'greenhouse', region: 'eu', token: 'acme', jobId: '9' });
+  assert.deepEqual(parseBoardUrl('https://www.example.com/careers/role?gh_jid=555'), { ats: 'greenhouse', region: 'us', token: null, jobId: '555' });
+  assert.deepEqual(parseBoardUrl('https://jobs.lever.co/1inch/abc-123/apply'), { ats: 'lever', region: 'us', token: '1inch', jobId: 'abc-123' });
+  assert.deepEqual(parseBoardUrl('https://jobs.ashbyhq.com/Linear/uuid/application'), { ats: 'ashby', region: 'us', token: 'Linear', jobId: 'uuid' });
+  assert.equal(parseBoardUrl('https://example.com/jobs/1'), null);
+  assert.equal(hostedUrl({ ats: 'greenhouse', token: 'figma', jobId: '123' }), 'https://boards.greenhouse.io/figma/jobs/123');
+});
+
+test('tracking parameters and fragments never change the job key', () => {
+  assert.equal(normalizeUrl('https://boards.greenhouse.io/figma/jobs/1?gh_src=a&utm_source=b#top'), 'https://boards.greenhouse.io/figma/jobs/1');
+  assert.equal(normalizeUrl('https://jobs.lever.co/x/1/?lever-source=li'), 'https://jobs.lever.co/x/1');
+});
+
+test('recorded fixtures normalize to postings with the fields the sweep needs', () => {
+  const gh = normalizeGreenhouse(fixture('greenhouse-figma.json'), { token: 'figma', name: 'Figma', region: 'us' });
+  const lv = normalizeLever(fixture('lever-1inch.json'), { token: '1inch', name: '1inch', region: 'us' });
+  const ab = normalizeAshby(fixture('ashby-linear.json'), { token: 'Linear', name: 'Linear' });
+  for (const list of [gh, lv, ab]) {
+    assert.ok(list.length > 0);
+    for (const j of list) { assert.ok(j.title && j.url && j.company); assert.ok(Array.isArray(j.applyLinks) && j.applyLinks.length); assert.equal(typeof j.remote, 'boolean'); }
+  }
+  assert.match(gh[0].url, /^https:\/\/boards\.greenhouse\.io\/figma\/jobs\/\d+$/);
+  assert.match(lv[0].url, /^https:\/\/jobs\.lever\.co\/1inch\//);
+  assert.match(ab[0].applyLinks[0], /^https:\/\/jobs\.ashbyhq\.com\/linear/i);
+});
+
+test('fetchBoard: ok, 429 and empty answers become holds, never throws', async () => {
+  const entry = { ats: 'greenhouse', token: 'figma', name: 'Figma', region: 'us' };
+  const ok = await fetchBoard(entry, fakeFetch({ 'https://boards-api.greenhouse.io/': fixture('greenhouse-figma.json') }));
+  assert.equal(ok.ok, true);
+  assert.equal((await fetchBoard(entry, fakeFetch({ 'https://boards-api.greenhouse.io/': 429 }))).reason, 'rate limited (429)');
+  assert.equal((await fetchBoard(entry, fakeFetch({ 'https://boards-api.greenhouse.io/': { jobs: [] } }))).reason, 'no postings returned');
+  assert.throws(() => boardApiUrl({ ats: 'greenhouse', token: '../evil' }), /bad board token/);
+});
+
+test('the network door refuses every host outside the list', async () => {
+  await assert.rejects(guardedFetch('https://www.linkedin.com/jobs', {}, async () => ({})), /never-automated host refused/);
+  await assert.rejects(guardedFetch('https://example.com/', {}, async () => ({})), /host not allowed/);
+});
+
+test('network host check: scripts name no host beyond the allowed list and documented pages', () => {
+  const dir = path.join(ROOT, 'skills', 'job-search', 'scripts');
+  const docs = ['tenjin.sh', 'github.com', 'creativecommons.org', 'x.com', 'www.linkedin.com', 'luma.com', 'www.ycombinator.com']; // x.com: only the profile link code gives the person, never fetched
+  const files = [path.join(dir, 'jobs.mjs'), ...fs.readdirSync(path.join(dir, 'lib'), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => path.join(dir, 'lib', f))];
+  for (const f of files) {
+    for (const m of fs.readFileSync(f, 'utf8').matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) {
+      const host = m[1].toLowerCase();
+      const ok = ALLOWED_HOSTS.includes(host) || docs.includes(host) || /greenhouse\.io$|lever\.co$|ashbyhq\.com$/.test(host);
+      assert.ok(ok, `${path.basename(f)} names ${host}`);
+    }
+  }
+});
+
+test('careers URLs: every documented pattern gives the system and the token', () => {
+  const cases = [
+    ['https://boards.greenhouse.io/acme', 'greenhouse', 'acme', 'us'],
+    ['https://job-boards.greenhouse.io/acme/jobs/123', 'greenhouse', 'acme', 'us'],
+    ['https://job-boards.eu.greenhouse.io/acme', 'greenhouse', 'acme', 'eu'],
+    ['https://boards.greenhouse.io/embed/job_app?for=acme&token=999', 'greenhouse', 'acme', 'us'],
+    ['https://jobs.lever.co/acme', 'lever', 'acme', 'us'],
+    ['https://jobs.lever.co/acme/0b0b0b0b-1111-2222-3333-444444444444/apply', 'lever', 'acme', 'us'],
+    ['https://jobs.eu.lever.co/acme', 'lever', 'acme', 'eu'],
+    ['https://jobs.ashbyhq.com/Acme', 'ashby', 'Acme', 'us'],
+    ['https://jobs.ashbyhq.com/Acme/uuid-1/application', 'ashby', 'Acme', 'us'],
+  ];
+  for (const [url, ats, token, region] of cases) {
+    const p = parseCareersUrl(url);
+    assert.deepEqual([p.ats, p.token, p.region], [ats, token, region], url);
+  }
+  assert.equal(parseCareersUrl('https://www.example.com/careers'), null);
+});
+
+test('a page with only ?gh_jid= has no token: the report asks for the board link', async () => {
+  const p = parseCareersUrl('https://www.acme.test/careers/role?gh_jid=555');
+  assert.deepEqual(p, { needsBoard: true, ats: 'greenhouse', jobId: '555' });
+  const { resolveWatchList, runSweep } = await import('../../skills/job-search/scripts/lib/sweep.mjs');
+  const r = resolveWatchList({ watch: [{ url: 'https://www.acme.test/careers/role?gh_jid=555', name: 'Acme' }] });
+  assert.deepEqual(r.entries, []);
+  assert.deepEqual(r.unresolved, ['Acme']);
+  const { emptyState } = await import('../../skills/job-search/scripts/lib/store.mjs');
+  const p2 = await runSweep({ state: emptyState(), profile: { watch: [{ url: 'https://www.acme.test/x?gh_jid=5', name: 'Acme' }] }, overlay: { rules: [], lessons: [] }, fetch: fakeFetch({}), now: Date.now() });
+  assert.match(p2.held[0].detail, /Acme: no board link found, paste the board link/);
+});
+
+test('no cap: every watched company is read, in turn', async () => {
+  const { resolveWatchList } = await import('../../skills/job-search/scripts/lib/sweep.mjs');
+  const watch = Array.from({ length: 120 }, (_, i) => ({ url: `https://boards.greenhouse.io/co${i}` }));
+  assert.equal(resolveWatchList({ watch }).entries.length, 120);
+  assert.equal(resolveWatchList({ watch: [...watch, { url: 'https://boards.greenhouse.io/co0/jobs/1' }] }).entries.length, 120, 'the same board twice is read once');
+});
+
+test('the EU API hosts are allowed, and the comments say what is known', () => {
+  assert.match(boardApiUrl({ ats: 'greenhouse', region: 'eu', token: 'acme' }), /^https:\/\/boards-api\.eu\.greenhouse\.io\//);
+  assert.match(boardApiUrl({ ats: 'lever', region: 'eu', token: 'acme' }), /^https:\/\/api\.eu\.lever\.co\//);
+  const src = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', 'scripts', 'lib', 'net.mjs'), 'utf8');
+  assert.match(src, /boards-api\.eu\.greenhouse\.io', \/\/ does not resolve/);
+  assert.match(src, /api\.eu\.lever\.co', \/\/ verified/);
+});
+
+test('board text keeps the start and the end of the posting, about 2,000 characters, in place of the first 600', () => {
+  const intro = `START-OF-POSTING ${'intro words '.repeat(250)}`;
+  const reqs = `<li>${'requirement words '.repeat(250)}</li>`;
+  const raw = [{ id: 'a-1', text: 'Backend Engineer', categories: { location: 'Toronto, ON', commitment: 'Full-time' }, descriptionPlain: intro, lists: [{ text: 'Requirements', content: reqs }], additionalPlain: 'Pay range $190K - $240K. Remote in Canada. END-OF-POSTING', workplaceType: 'onsite' }];
+  const [j] = normalizeLever(raw, { token: 'acme', name: 'Acme', region: 'us' });
+  assert.ok(j.desc.length <= 2010, `kept ${j.desc.length}`);
+  assert.ok(j.desc.length > 1900);
+  assert.ok(j.desc.startsWith('START-OF-POSTING'));
+  assert.ok(j.desc.endsWith('END-OF-POSTING'));
+  assert.match(j.desc, /Pay range \$190K - \$240K\. Remote in Canada\./, 'the end holds the pay and the place terms from additionalPlain');
+  assert.match(j.desc, /requirement words/, 'the requirements from the lists are in the text');
+  assert.equal(normalizeLever([{ id: 'b', text: 'Short', categories: {}, descriptionPlain: 'a short posting' }], { token: 'acme', name: 'Acme', region: 'us' })[0].desc, 'a short posting', 'a short text is kept whole');
+});
+
+test('a Greenhouse answer carries its HTML entity-escaped: the text is decoded once and the tags are removed', () => {
+  const [j] = normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content: '&lt;p&gt;Build &amp; ship things.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pay: 120k&lt;/li&gt;&lt;/ul&gt;' }] }, { token: 'acme', name: 'Acme', region: 'us' });
+  assert.equal(j.desc, 'Build & ship things. Pay: 120k');
+});
+
+test('Ashby is asked for the pay, and a posting gives it as salary', () => {
+  assert.match(boardApiUrl({ ats: 'ashby', token: 'Linear' }), /posting-api\/job-board\/Linear\?includeCompensation=true$/);
+  const mk = (compensation) => normalizeAshby({ jobs: [{ id: 'u1', title: 'Engineer', location: 'Remote', isListed: true, descriptionPlain: 'x', compensation }] }, { token: 'acme', name: 'Acme' })[0];
+  assert.equal(mk({ scrapeableCompensationSalarySummary: '$200K - $280K', compensationTierSummary: '$200K to $280K plus equity' }).salary, '$200K - $280K');
+  assert.equal(mk({ compensationTierSummary: '$150K to $190K plus equity' }).salary, '$150K to $190K plus equity');
+  assert.equal(mk({ summaryComponents: [{ compensationType: 'Salary', minValue: 150000, maxValue: 190000, currencyCode: 'USD', interval: '1 YEAR' }] }).salary, '150000-190000 USD/1 year');
+  assert.equal(mk(undefined).salary, null, 'no compensation: no pay, never a guess');
+});

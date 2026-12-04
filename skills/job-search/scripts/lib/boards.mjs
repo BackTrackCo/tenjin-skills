@@ -1,0 +1,181 @@
+import { guardedFetch } from './net.mjs';
+import { normalizeUrl } from './dedupe.mjs';
+
+// URL parsing -----------------------------------------------------------
+// A job id that is cut (a link that ends with an ellipsis, a Greenhouse id that is not a number, or the start of a UUID that is not whole) is not
+// the id of a job: the link is not a board link.
+const UUID_PART = /^[0-9a-f]{8}(-[0-9a-f]{1,4}){0,4}$/i;
+const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const cutId = (ats, id) => id != null && id !== '' && (ats === 'greenhouse' ? !/^\d+$/.test(id) : UUID_PART.test(id) && !FULL_UUID.test(id));
+export function parseBoardUrl(raw) {
+  const p = parseBoardUrlRaw(raw);
+  return p && !(/(\.\.\.|\u2026)$/.test(String(raw)) || cutId(p.ats, p.jobId)) ? p : null;
+}
+function parseBoardUrlRaw(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase();
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (/(^|\.)greenhouse\.io$/.test(host)) {
+    const region = host.includes('.eu.') ? 'eu' : 'us';
+    if (parts[0] === 'embed') return { ats: 'greenhouse', region, token: u.searchParams.get('for'), jobId: u.searchParams.get('token') };
+    if (parts[1] === 'jobs') return { ats: 'greenhouse', region, token: parts[0], jobId: parts[2] || u.searchParams.get('gh_jid') };
+    return { ats: 'greenhouse', region, token: parts[0] || null, jobId: u.searchParams.get('gh_jid') };
+  }
+  if (/(^|\.)lever\.co$/.test(host)) {
+    return { ats: 'lever', region: host.includes('.eu.') ? 'eu' : 'us', token: parts[0] || null, jobId: parts[1] || null };
+  }
+  if (host === 'jobs.ashbyhq.com') return { ats: 'ashby', region: 'us', token: parts[0] || null, jobId: parts[1] || null };
+  // a company's own page that carries a Greenhouse job id
+  if (u.searchParams.get('gh_jid')) return { ats: 'greenhouse', region: 'us', token: null, jobId: u.searchParams.get('gh_jid') };
+  return null;
+}
+
+export function hostedUrl({ ats, region = 'us', token, jobId }) {
+  if (!token || !jobId) return null;
+  if (ats === 'greenhouse') return `https://${region === 'eu' ? 'job-boards.eu.greenhouse.io' : 'boards.greenhouse.io'}/${token}/jobs/${jobId}`;
+  if (ats === 'lever') return `https://${region === 'eu' ? 'jobs.eu.lever.co' : 'jobs.lever.co'}/${token}/${jobId}`;
+  if (ats === 'ashby') return `https://jobs.ashbyhq.com/${token}/${jobId}`;
+  return null;
+}
+
+export function boardApiUrl({ ats, region = 'us', token }) {
+  if (!/^[A-Za-z0-9._-]+$/.test(token || '')) throw new Error('bad board token');
+  // An EU Lever board answers only on api.eu.lever.co (checked 2026-12-01). boards-api.eu.greenhouse.io does not resolve: Greenhouse is always read on the US API host, which answers for EU boards (see `apiRegion` in boardsearch.mjs).
+  if (ats === 'greenhouse') return `https://${region === 'eu' ? 'boards-api.eu.greenhouse.io' : 'boards-api.greenhouse.io'}/v1/boards/${token}/jobs?content=true`;
+  if (ats === 'lever') return `https://${region === 'eu' ? 'api.eu.lever.co' : 'api.lever.co'}/v0/postings/${token}?mode=json`;
+  if (ats === 'ashby') return `https://api.ashbyhq.com/posting-api/job-board/${token}?includeCompensation=true`;
+  throw new Error(`unsupported ats: ${ats}`);
+}
+
+// Where does an apply link lead? Only a Greenhouse, Lever or Ashby link with a token and a job id counts.
+export function boardTarget(links, hosts = ['greenhouse', 'lever', 'ashby']) {
+  for (const l of links) {
+    const p = parseBoardUrl(l.url);
+    if (p && hosts.includes(p.ats) && p.token && p.jobId && /^[A-Za-z0-9._-]+$/.test(p.token)) return { ...p, url: hostedUrl(p) };
+  }
+  return null;
+}
+
+// A watched company is a careers link the person pastes, or a company they name (the employer resolution finds its board). Code reads the system and the token.
+// Returns {ats, region, token, jobId} or {needsBoard: true} (a page with only ?gh_jid=) or null.
+export function parseCareersUrl(raw) {
+  const p = parseBoardUrl(raw);
+  if (!p) return null;
+  if (!p.token || !/^[A-Za-z0-9._-]+$/.test(p.token)) return { needsBoard: true, ats: p.ats, jobId: p.jobId };
+  return p;
+}
+
+// Normalizers -----------------------------------------------------------
+// The board text the state keeps: the start and the end of the posting, about 2,000 characters. The start names the work and the end
+// holds the pay range and the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, so it is decoded once first.
+export const TEXT_KEEP = 2000;
+const decode = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&amp;/g, '&');
+// The same rule for any text a job record keeps: the start and the end, with a gap between them.
+export const cutEnds = (t) => (t.length <= TEXT_KEEP ? t : `${t.slice(0, TEXT_KEEP / 2).trimEnd()} ... ${t.slice(-(TEXT_KEEP / 2)).trimStart()}`);
+export const strip = (h, full = false) => {
+  const t = decode(String(h || '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return full ? t : cutEnds(t);
+};
+// With `entry.keepFull` a read also returns each posting's whole stripped text as `fullText`, for a word filter that runs before the cut.
+// The caller deletes it after the filter: it never goes into the state.
+// With `entry.keepLocation` a job also carries the whole place text of the board as `rawLocation`, for the box's country rule. It is
+// dropped after the filter and never stored.
+const withLoc = (entry, loc) => (entry.keepLocation ? { rawLocation: String(loc || '') } : {});
+const withFull = (entry, raw) => (entry.keepFull ? { fullText: strip(raw, true) } : {});
+function splitPlace(loc) {
+  const first = String(loc || '').split(/[•|;]/)[0].trim();
+  const [city = '', region = ''] = first.split(',').map((s) => s.trim());
+  return { city, region };
+}
+const isRemote = (...xs) => xs.some((x) => /remote/i.test(String(x || '')));
+
+export function normalizeGreenhouse(json, entry) {
+  return (json.jobs || []).map((j) => {
+    const place = splitPlace(j.location && j.location.name);
+    const url = hostedUrl({ ats: 'greenhouse', region: entry.region, token: entry.token, jobId: j.id });
+    return {
+      url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
+      city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
+      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content), ...withLoc(entry, j.location && j.location.name),
+      place: `${place.city}|${place.region}`, sourceId: String(j.id),
+    };
+  });
+}
+
+// A Lever posting is in parts: the intro, then lists (each with a heading `text` and an HTML `content`: the requirements), then the
+// closing text (pay, place and work terms). Joined in that order, so the kept start and end are the real start and end.
+const leverText = (j) => [j.descriptionPlain || j.openingPlain || j.description, ...(Array.isArray(j.lists) ? j.lists.flatMap((l) => [l && l.text, l && l.content]) : []), j.additionalPlain || j.additional].filter(Boolean).join(' ');
+
+export function normalizeLever(json, entry) {
+  return (Array.isArray(json) ? json : []).map((j) => {
+    const c = j.categories || {};
+    const place = splitPlace(c.location);
+    const url = hostedUrl({ ats: 'lever', region: entry.region, token: entry.token, jobId: j.id });
+    const sr = j.salaryRange;
+    return {
+      url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
+      city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
+      posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(entry, c.location),
+      place: `${place.city}|${place.region}`, sourceId: String(j.id),
+    };
+  });
+}
+
+// Ashby gives the pay only when asked (`includeCompensation=true`): its own summary text, else the salary component.
+function ashbyPay(c) {
+  if (!c || typeof c !== 'object') return null;
+  const text = c.scrapeableCompensationSalarySummary || c.compensationTierSummary;
+  if (typeof text === 'string' && text.trim()) return text.trim().slice(0, 120);
+  const s = (Array.isArray(c.summaryComponents) ? c.summaryComponents : []).find((x) => x && x.compensationType === 'Salary' && (x.minValue || x.maxValue));
+  return s ? `${s.minValue ?? ''}-${s.maxValue ?? ''} ${s.currencyCode || ''}${s.interval ? `/${String(s.interval).toLowerCase()}` : ''}`.trim() : null;
+}
+
+export function normalizeAshby(json, entry) {
+  return (json.jobs || []).filter((j) => j.isListed !== false).map((j) => {
+    const place = splitPlace(j.location);
+    const url = hostedUrl({ ats: 'ashby', token: entry.token, jobId: j.id });
+    return {
+      url, ats: 'ashby', board: `ashby:${entry.token}`, title: j.title, company: entry.name || entry.token,
+      city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
+      remote: j.isRemote === true || j.workplaceType === 'Remote', posted: j.publishedAt || null, type: j.employmentType || '',
+      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(entry, j.location),
+      place: `${place.city}|${place.region}`, sourceId: String(j.id),
+    };
+  });
+}
+
+export function normalizeBoard(ats, json, entry) {
+  if (ats === 'greenhouse') return normalizeGreenhouse(json, entry);
+  if (ats === 'lever') return normalizeLever(json, entry);
+  if (ats === 'ashby') return normalizeAshby(json, entry);
+  throw new Error(`unsupported ats: ${ats}`);
+}
+
+// Fetch one board. Returns {ok, jobs} or {ok:false, reason}.
+export async function fetchBoard(entry, fetchImpl) {
+  let res;
+  try {
+    res = await guardedFetch(boardApiUrl(entry), {}, fetchImpl);
+  } catch (e) {
+    return { ok: false, reason: `request failed: ${e.message}` };
+  }
+  if (res.status === 429) return { ok: false, reason: 'rate limited (429)' };
+  if (!res.ok) return { ok: false, reason: `http ${res.status}` };
+  let json;
+  try {
+    json = await res.json();
+  } catch {
+    return { ok: false, reason: 'not json' };
+  }
+  const jobs = normalizeBoard(entry.ats, json, entry);
+  if (!jobs.length) return { ok: false, reason: 'no postings returned' };
+  return { ok: true, jobs };
+}
+
+export { normalizeUrl };
