@@ -139,7 +139,7 @@ export function setupDue(state, { attended = true } = {}) {
 // The amount a pick adds: about 3 months of the picked features, rounded up to a whole dollar, never below $5 (Apple Pay and Google Pay
 // take $5 at least). Any whole-dollar amount works on the Pay page and in the CLI, so nothing rounds to a chip.
 export function fundAmount(profile, overlay, features, now = Date.now()) {
-  const months = featureMonths(profile, overlay, now);
+  const months = featureMonths(profile, features.includes('contacts') ? withContacts(overlay) : overlay, now);
   const sum = features.reduce((n, f) => n + (months[f] || 0), 0);
   return Math.max(MIN_FUND, Math.ceil(Math.round(sum * AMOUNT_MONTHS * 10) / 10 / 100));
 }
@@ -149,7 +149,7 @@ export function fundAmount(profile, overlay, features, now = Date.now()) {
 export const MAX_AUTO_SPEND = 1;
 export function budgetFor(profile, overlay, features, now = Date.now()) {
   if (!features.length) return null;
-  const days = featureDays(profile, overlay, now);
+  const days = featureDays(profile, features.includes('contacts') ? withContacts(overlay) : overlay, now);
   return Math.max(1, Math.ceil((2 * features.reduce((n, f) => n + (days[f] || 0), 0)) / 100));
 }
 // The installer from tenjin.sh ends in `tenjin install "$@"`, so the installer run is itself the install: one command carries the flags.
@@ -183,8 +183,9 @@ function neededFeatures(state, overlay) {
 }
 // What the running paid features cost in a month at the person's pace (cents, an estimate); 0 when none runs.
 export function runningMonth(state, profile, overlay, now = Date.now()) {
-  const m = featureMonths(profile, overlay, now);
-  return neededFeatures(state, overlay).reduce((n, f) => n + (m[f] || 0), 0);
+  const needed = neededFeatures(state, overlay);
+  const m = featureMonths(profile, needed.includes('contacts') ? withContacts(overlay) : overlay, now);
+  return needed.reduce((n, f) => n + (m[f] || 0), 0);
 }
 // One line for a change that moves that cost. `before` is runningMonth taken before the change. None when nothing paid runs or the cost
 // did not move; a decrease gets the line too (`up` false), and the asks are only for an increase.

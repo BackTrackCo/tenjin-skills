@@ -189,3 +189,104 @@ test('the writing ledger keeps the week: who wrote it, what it cost, and Opus ro
   for (let i = 0; i < 400; i++) store.recordWriting(s, { writer: 'opus', answers: 1, applications: 1 }, NOW);
   assert.ok(s.writing.rounds.length <= 300, 'the ledger stays small');
 });
+
+// ---- every other writer path goes through the same chooser ---------------------------------------------------------------------------------
+const LEAD = { url: 'https://x.com/someone/status/1', key: 'x:1', channel: 'x', author: 'someone', employer: 'Acme', role: 'Engineer', excerpt: 'hiring', status: 'new', intro: null };
+async function pathsSetup(status, features) {
+  const j = await fresh(status, features);
+  store.updateState((s) => { s.leads = [{ ...LEAD }]; s.contacts[j.key] = [{ name: 'Person A', title: 'CTO', sourceUrl: 'https://example.test/a', how: 'DM', cares: 'speed', channel: 'x' }]; });
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
+  J('referral', 'name', 'acme placeholder', 'Pat Placeholder');
+  return j;
+}
+const qfile = () => { const f = path.join(home, 'questions.json'); fs.writeFileSync(f, JSON.stringify(QS)); return f; };
+const promptPaths = (j) => [
+  ['answers', ['write-prompt', j.key, '--questions', qfile()], { applications: 1 }],
+  ['intros', ['write-prompt', '--intros', j.key], { intros: 1 }],
+  ['contacts', ['write-prompt', '--contacts', j.key], { intros: 1 }],
+  ['leads', ['write-prompt', '--leads'], { intros: 1 }],
+  ['referral', ['referral', 'draft', 'acme placeholder'], { intros: 1 }],
+];
+
+test('writing off: every writer path prints its prompt as it was, with no writer key', async () => {
+  const j = await pathsSetup('ready', []);
+  for (const [name, args] of promptPaths(j)) {
+    const r = J(...args);
+    assert.equal(r.code, 0, `${name}: ${r.stdout}`);
+    assert.equal(r.json.writer, undefined, name);
+    assert.equal(r.json.parts, undefined, name);
+    assert.ok(r.json.prompt, name);
+  }
+});
+
+test('writing on and Tenjin ready: every writer path prints the paid writer\'s call with one part, and the estimate is the cost model\'s', async () => {
+  const j = await pathsSetup('ready', ['writing']);
+  for (const [name, args, counts] of promptPaths(j)) {
+    const r = J(...args).json;
+    assert.equal(r.writer, 'neon', name);
+    assert.equal(r.parts.length, 1, name);
+    assert.equal(r.parts[0].estimateCents, prices.writerJobCents(counts), name);
+    assert.ok(r.parts[0].estimateCents <= writing.roundLimitCents(), name);
+    assert.equal(r.opus.model, 'opus', name);
+    assert.match(r.next, /\{neon: \{prompt, description\}\} and no other field/, name);
+    if (name === 'referral') assert.match(r.prompt, /at most 90 words/, 'the referral prompt stays in the output');
+    else assert.ok(r.parts[0].prompt, name);
+  }
+});
+
+test('writing on, Tenjin not ready: every writer path prints the Opus call with the not_ready cause', async () => {
+  const j = await pathsSetup('unfunded', ['writing']);
+  for (const [name, args] of promptPaths(j)) {
+    const r = J(...args).json;
+    assert.deepEqual([r.writer, r.fallback], ['opus', 'not_ready'], name);
+    assert.match(r.next, /--writer opus --fallback not_ready/, name);
+    assert.ok(r.prompt, name);
+  }
+});
+
+test('each result command records the writer, the spend and the fallback like the round does', async () => {
+  const j = await pathsSetup('ready', ['writing']);
+  const file = path.join(home, 'x.json');
+  const intro = JSON.stringify({ 'Person A': { text: 'Hello Person A.' } });
+  // a paid result on the intros path: the ledger and the spend
+  fs.writeFileSync(file, intro);
+  assert.equal(J('intros', 'save', j.key, '--result', file, '--writer', 'neon', '--spent', '200000').code, 0);
+  let s = store.loadState();
+  assert.deepEqual([s.writing.rounds.at(-1).writer, s.writing.rounds.at(-1).intros, s.writing.rounds.at(-1).cents], ['neon', 1, 20]);
+  assert.deepEqual(s.paidCalls.map((c) => [c.need, c.cents]), [['writing', 20]]);
+  // a paid result that does not read is not recorded and goes to Opus
+  fs.writeFileSync(file, 'not json');
+  const bad = J('intros', 'save', j.key, '--result', file, '--writer', 'neon', '--spent', '10000');
+  assert.equal(bad.code, 4);
+  assert.deepEqual([bad.json.ok, bad.json.fallback], [false, 'parse']);
+  assert.equal(store.loadState().writing.rounds.length, 1, 'nothing recorded for the unread result');
+  // the Opus fallback on the leads path, and on the referral draft
+  fs.writeFileSync(file, JSON.stringify({ 'https://x.com/someone/status/1': { text: 'Hi, I saw your post.' } }));
+  assert.equal(J('leads', 'save', '--result', file, '--writer', 'opus', '--fallback', 'payment').code, 0);
+  s = store.loadState();
+  assert.deepEqual([s.writing.rounds.at(-1).writer, s.writing.rounds.at(-1).fallback], ['opus', 'payment']);
+  assert.match(money.writingLines(s).join(' '), /Opus wrote this round's answers, because the Tenjin balance ran out\./);
+  const text = path.join(home, 'ref.txt');
+  fs.writeFileSync(text, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', text, '--writer', 'neon', '--spent', '190000').code, 0);
+  assert.equal(store.loadState().writing.rounds.at(-1).writer, 'neon');
+  // bad flags are refused
+  assert.equal(J('intros', 'save', j.key, '--result', file, '--writer', 'gpt').code, 2);
+  assert.equal(J('leads', 'save', '--result', file, '--writer', 'neon', '--fallback', 'parse').code, 2);
+});
+
+test('the writing month counts the hiring-manager intros that ride in the round and the referral requests, each with its own fixed part', () => {
+  const p = { frequency: 'daily' };
+  const e = { rules: [], lessons: [] };
+  const plain = prices.featureMonths(p, e, Date.now()).writing;
+  const withManagers = prices.featureMonths(p, prices.withContacts(e), Date.now()).writing;
+  assert.ok(withManagers > plain, 'weekly hiring-manager intros add to the writer jobs');
+  const more = prices.featureMonths(p, { rules: [{ effect: 'contact_count', value: 40 }] }, Date.now()).writing;
+  assert.ok(more > withManagers, 'a bigger count adds more');
+  const rounds = 30; // a daily plan in a 30-day month
+  const noReferrals = plain - 2 * prices.writerJobCents({ intros: 1 });
+  assert.ok(noReferrals > 0 && noReferrals < plain, 'two referral requests a month, each a writer job with its fixed part');
+  assert.ok(rounds > 0);
+  assert.equal(money.fundAmount(p, e, ['writing'], Date.now()), Math.max(5, Math.ceil((3 * plain) / 100)), 'the amount follows the writing month');
+  assert.equal(money.fundAmount(p, e, ['writing', 'contacts'], Date.now()), Math.max(5, Math.ceil((3 * (withManagers + prices.featureMonths(p, prices.withContacts(e), Date.now()).contacts)) / 100)));
+});

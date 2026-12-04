@@ -139,20 +139,31 @@ export const writerJobCents = ({ applications = 0, intros = 0 } = {}) => {
   const w = writer();
   return tenth(tokenCents(w.job.inTokens, w.job.reasoningTokens) + applications * tokenCents(w.application.inTokens, w.application.outTokens) + intros * tokenCents(w.intro.inTokens, w.intro.outTokens));
 };
-const writingRound = (jobs) => writerJobCents({ applications: jobs * writer().newWritingShare.value, intros: writer().introsPerRound.value });
+// The hiring-manager intros ride in the round's writer call (the round carries the contacts that can be messaged), at the person's weekly
+// contact count spread over the rounds of a week; a referral request is its own writer job with the fixed part.
+const weeklyIntros = (overlay, jobsPerRound, rounds, days) => {
+  const v = ruleValue(overlay, 'contact_count');
+  if (v === undefined || v === null) return 0;
+  const perWeek = v === 'all' ? jobsPerRound * ((rounds * 7) / days) : Number(v);
+  return Number.isFinite(perWeek) && perWeek > 0 ? (perWeek * writer().introsPerContactJob.value * days) / 7 / rounds : 0;
+};
+const writingRound = (jobs, extraIntros = 0) => writerJobCents({ applications: jobs * writer().newWritingShare.value, intros: writer().introsPerRound.value + extraIntros });
+const referralMonth = () => writer().referralsPerMonth.value * writerJobCents({ intros: 1 });
 export function featureMonths(profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const m = model();
   const rounds = Math.max(1, Math.round((m.daysInMonth * 24 * 3600000) / intervalMsOf(frequencyOf(profile))));
   const base = monthlyEstimate(profile, overlay, now);
   const contacts = monthlyEstimate(profile, withContacts(overlay), now).parts.contacts;
   const { next } = planModel(profile, overlay, now);
-  return { sources: tenth(base.cents - base.parts.contacts), contacts, writing: tenth(rounds * writingRound(next.jobs)) };
+  const intros = weeklyIntros(overlay, next.jobs, rounds, m.daysInMonth);
+  return { sources: tenth(base.cents - base.parts.contacts), contacts, writing: tenth(rounds * writingRound(next.jobs, intros) + referralMonth()) };
 }
 export function featureDays(profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const day = busiestDay(profile, overlay, now);
   const withC = busiestDay(profile, withContacts(overlay), now);
   const { first, next } = planModel(profile, overlay, now);
-  return { sources: tenth(day.parts.searches + day.parts.applicationPages + day.parts.events), contacts: withC.parts.contacts, writing: tenth(writingRound(first.jobs) + (day.rounds - 1) * writingRound(next.jobs)) };
+  const intros = weeklyIntros(overlay, next.jobs, day.rounds, 1);
+  return { sources: tenth(day.parts.searches + day.parts.applicationPages + day.parts.events), contacts: withC.parts.contacts, writing: tenth(writingRound(first.jobs, 0) + (day.rounds - 1) * writingRound(next.jobs, intros) + writerJobCents({ intros: 1 })) };
 }
 export const dollars = (cents) => `$${(Math.round(cents) / 100).toFixed(2)}`;
 export const monthText = (est) => `about ${dollars(est.cents)} a month with Tenjin`;

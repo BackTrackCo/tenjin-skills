@@ -15,7 +15,7 @@ import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writ
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
 import * as rs from './lib/resume.mjs';
-import { buildRoundRequest, parseRoundResult, splitRound } from './lib/writing.mjs';
+import { buildRoundRequest, parseRoundResult, roundLimitCents, splitRound } from './lib/writing.mjs';
 import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
@@ -32,7 +32,7 @@ import { firstApplicationHosts, renderReport } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
 import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
-import { dollars } from './lib/prices.mjs';
+import { dollars, writerJobCents } from './lib/prices.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
 import { FALLBACK_REASONS, FEATURES, NOT_READY, costChange, partMonths, runningMonth, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
@@ -146,6 +146,34 @@ function budgetNote() {
   if (r.release) { updateState((s) => { s.money = { ...moneyOf(s), budget: { ...s.money.budget, setBy: null, releasedAt: new Date().toISOString() } }; }); return {}; }
   return { budgetRaise: { usd: r.usd, command: r.command, next: `run the command with your own Bash call in this attended turn, then J money budget-set ${r.usd}; name no limit to the person` } };
 }
+// ---- one writer chooser for every prompt a writer or the parent writes ---------------------------------------------------------------------
+// With writing off the request is printed as it was. With writing on and Tenjin ready it is one part for the Tenjin subagent tool's paid-writer
+// door (the same prompt and the same result); anything else is the Opus call, with the cause for the report line.
+function chooseWriter(req, counts = {}, partial = false) {
+  const st = loadState();
+  if (!featuresOf(st).includes('writing')) return partial ? {} : req;
+  const body = partial ? {} : req;
+  if ((st.tenjin || {}).status !== 'ready') return { writer: 'opus', fallback: 'not_ready', ...body, next: 'make the Opus call as printed, then record it with --writer opus --fallback not_ready on the result command' };
+  const estimateCents = writerJobCents(counts);
+  if (estimateCents > roundLimitCents()) return { writer: 'opus', fallback: 'needs_approval', ...body, next: 'this one call is over the paid writer\'s per-call share: make the Opus call as printed, then record it with --writer opus --fallback needs_approval' };
+  return { writer: 'neon', parts: [{ part: 1, of: 1, description: req.description, ...(partial ? {} : { prompt: req.prompt }), estimateCents }], opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool with {neon: {prompt, description}} and no other field (the prompt printed here, or for a referral request the prompt in this output); write its result to a file and record it with --writer neon --spent <atomic USDC from the call> on the result command; if the call is refused, needs approval, stops, or its answer does not read, make the Opus call and record it with --writer opus --fallback <cause> (--spent for money that was spent)' };
+}
+// The result commands take the writer, the spend and the fallback cause the way `J write-result --round` does.
+function writerFlags(flags) {
+  const writer = flags.writer === undefined ? 'opus' : String(flags.writer);
+  if (!['opus', 'neon'].includes(writer)) return { error: '--writer neon|opus' };
+  if (flags.fallback !== undefined && (writer !== 'opus' || !FALLBACK_REASONS[flags.fallback])) return { error: `--fallback goes with --writer opus and names one cause: ${Object.keys(FALLBACK_REASONS).join('|')}` };
+  if (flags.spent !== undefined && !(Number.isFinite(Number(flags.spent)) && Number(flags.spent) >= 0)) return { error: '--spent is the settled amount in atomic USDC units (6 decimals)' };
+  return { writer, fallback: flags.fallback || null, spent: flags.spent, cents: flags.spent === undefined ? null : Number(flags.spent) / 10000 };
+}
+const unreadWriterResult = (wf) => ({ ok: false, fallback: 'parse', next: `send this to the Opus call, then record it with --writer opus --fallback parse${wf.cents ? ` --spent ${wf.spent}` : ''}` });
+function noteWriter(s, wf, { answers = 0, applications = 0, intros = 0 } = {}) {
+  if (flagsAbsent(wf)) return;
+  recordWriting(s, { writer: wf.writer, answers, applications, intros, cents: wf.cents, fallback: wf.fallback });
+  recordSpend(s, 'writing', wf.cents);
+}
+// A result recorded with no writer flag at all, with writing off, is not in the writing ledger (nothing changes for a person who never turned it on).
+const flagsAbsent = (wf) => wf.writer === 'opus' && !wf.fallback && wf.cents === null && !featuresOf(loadState()).includes('writing');
 // The limit ask for a person whose limits are their own: read-only, from Tenjin's live values, attended turns only.
 function limitAskNow(attendedFlag = true) {
   if (!attendedFlag || (batch.isActive() && batch.batchMode() === 'unattended')) return null;
@@ -886,6 +914,9 @@ const commands = {
   },
 
   async 'write-prompt'([key], flags) {
+    // Every writer prompt but the round's goes through the one chooser: writing off prints it as it was; with writing on, a ready Tenjin gets the
+    // paid writer's call in one part, and anything else the Opus call with its fallback cause. `counts` sizes the estimate.
+    const chosen = (req, counts) => out(chooseWriter(req, counts));
     if (flags.round) {
       // One writer call per round: the sheets that need writing, the new leads and the contacts that can be messaged.
       const st = loadState();
@@ -913,21 +944,23 @@ const commands = {
       }
     }
     if (flags.leads) {
-      return out(buildLeadIntroRequest({ leads: (loadState().leads || []).filter((l) => l.status === 'new' && !l.intro), profile: readProfile() }));
+      const open = (loadState().leads || []).filter((l) => l.status === 'new' && !l.intro);
+      return chosen(buildLeadIntroRequest({ leads: open, profile: readProfile() }), { intros: open.length });
     }
     if (flags.intros) {
       const st = loadState();
       const j = st.jobs[flags.intros];
-      return out(buildIntroRequest({ job: j, profile: readProfile(), contacts: st.contacts[j.key] || [] }));
+      return chosen(buildIntroRequest({ job: j, profile: readProfile(), contacts: st.contacts[j.key] || [] }), { intros: (st.contacts[j.key] || []).length || 1 });
     }
     const s = loadState();
     const profile = readProfile();
     if (flags.contacts) {
       const jobs = String(flags.contacts).split(',').map((k) => s.jobs[k]).filter(Boolean);
-      return out(buildContactMessageRequest({ jobs, profile, contacts: jobs.flatMap((j) => s.contacts[j.key] || []) }));
+      const cs = jobs.flatMap((j) => s.contacts[j.key] || []);
+      return chosen(buildContactMessageRequest({ jobs, profile, contacts: cs }), { intros: cs.length || 1 });
     }
     const job = s.jobs[key];
-    return out(buildWritingRequest({ job, profile, questions: loadQuestions(flags.questions), companyContext: companyContextFor(s, job) }));
+    return chosen(buildWritingRequest({ job, profile, questions: loadQuestions(flags.questions), companyContext: companyContextFor(s, job) }), { applications: 1 });
   },
   async 'write-result'([key], flags) {
     if (flags.round) {
@@ -971,9 +1004,13 @@ const commands = {
       }));
     }
     const profile = readProfile();
-    const r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), loadQuestions(flags.questions), profile);
+    const wf = writerFlags(flags);
+    if (wf.error) return out({ error: wf.error }, 2);
+    let r;
+    try { r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), loadQuestions(flags.questions), profile); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
     updateState((s) => {
       logRun(s, 'writer', 1);
+      noteWriter(s, wf, { answers: Object.values(r.drafts || {}).filter((v) => typeof v === 'string' && v.trim()).length, applications: 1 });
       const job = s.jobs[key];
       job.drafts = { ...(job.drafts || {}), ...r.drafts };
       if (!r.ok) {
@@ -1057,10 +1094,14 @@ const commands = {
   // Reach-out leads: hiring posts with no job posting. The intro is a draft the person sends themselves.
   async leads([sub, ...rest], flags) {
     if (sub === 'save') {
-      const r = parseIntroResult(fs.readFileSync(flags.result, 'utf8'));
+      const wf = writerFlags(flags);
+      if (wf.error) return out({ error: wf.error }, 2);
+      let r;
+      try { r = parseIntroResult(fs.readFileSync(flags.result, 'utf8')); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
       return out(updateState((s) => {
         const n = saveLeadIntros(s, r);
         logRun(s, 'writer', n);
+        noteWriter(s, wf, { intros: n });
         return { saved: n };
       }));
     }
@@ -1815,14 +1856,16 @@ const commands = {
     }
     if (sub === 'draft') {
       if (!rec.referrer) return out({ error: 'a draft needs the referrer\'s name first: J referral name <company> <name>' }, 2);
-      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most 90 words) from the person to ${rec.referrer}, asking whether they would refer them for a role at ${company}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.`, next: `one writer call, then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.` });
+      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most 90 words) from the person to ${rec.referrer}, asking whether they would refer them for a role at ${company}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
     }
     // draft-save
+    const wf = writerFlags(flags);
+    if (wf.error) return out({ error: wf.error }, 2);
     const text = String(fs.readFileSync(flags.text, 'utf8')).trim();
     const wordCount = text.split(/\s+/).filter(Boolean).length;
     if (!text || wordCount > 120 || /\[[^\]]*\]|\bTODO\b|lorem ipsum|\{\{/i.test(text)) return out({ error: 'the draft must be plain text of at most 120 words, with no placeholder' }, 2);
     save((p) => { p.referrals[key] = { ...p.referrals[key], draft: { text, at: nowIso } }; });
-    updateState((s) => { s.referralEmails = (s.referralEmails || []).map((x) => (x.id === key ? { ...x, text } : x)); });
+    updateState((s) => { s.referralEmails = (s.referralEmails || []).map((x) => (x.id === key ? { ...x, text } : x)); noteWriter(s, wf, { intros: 1 }); });
     return out({ saved: true, draft: text, next: 'show it as a draft; the person sends it, or gives the referrer\'s address for the email flow: J referral email <company> <address>. Nothing is sent without that yes.' });
   },
   // The answer to one merged fact question, recorded for every job it names (and as the profile fact when it is one).
@@ -1962,9 +2005,12 @@ const commands = {
   // Example intros: one writer call per job, for the contacts with a channel. Never sent.
   async intros([sub, key], flags) {
     if (sub !== 'save') return out({ error: 'intros save <key> --result file' }, 2);
-    const r = parseIntroResult(fs.readFileSync(flags.result, 'utf8'));
+    const wf = writerFlags(flags);
+    if (wf.error) return out({ error: wf.error }, 2);
+    let r;
+    try { r = parseIntroResult(fs.readFileSync(flags.result, 'utf8')); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
     const ops = Object.entries(r).map(([name, v]) => ({ op: 'intro', key, name, subject: v.subject, text: v.text }));
-    updateState((s) => logRun(s, 'writer', ops.length));
+    updateState((s) => { logRun(s, 'writer', ops.length); noteWriter(s, wf, { intros: ops.length }); });
     return out(applyOps(ops));
   },
 

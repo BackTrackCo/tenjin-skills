@@ -743,13 +743,13 @@ test('J contacts count 0 stops the weekly picks: before the next batch, and with
 // ---- the amount: about 3 months of the picked features, in whole dollars, at least $5 ---------------------------------------------------
 test('fundAmount: 3 months of the picked features rounded up to a whole dollar, never below $5, for each pick', () => {
   const p = { frequency: 'daily' };
-  const m = prices.featureMonths(p, empty, NOW);
-  const want = (list) => Math.max(5, Math.ceil(Math.round(list.reduce((n, f) => n + m[f], 0) * 3 * 10) / 10 / 100));
+  const months = (list) => prices.featureMonths(p, list.includes('contacts') ? prices.withContacts(empty) : empty, NOW);
+  const want = (list) => Math.max(5, Math.ceil(Math.round(list.reduce((n, f) => n + months(list)[f], 0) * 3 * 10) / 10 / 100));
   const picks = [[], ['sources'], ['contacts'], ['writing'], ['sources', 'contacts'], ['sources', 'writing'], ['contacts', 'writing'], FEATURE_LIST];
   for (const list of picks) assert.equal(money.fundAmount(p, empty, list, NOW), want(list), list.join(','));
   // the default plan, from this code's own months: sources and hiring managers are under $5 alone, writing is the large part
-  assert.deepEqual(picks.map((l) => money.fundAmount(p, empty, l, NOW)), [5, 5, 5, 22, 6, 26, 23, 27]);
-  assert.equal(money.fundAmount(p, empty, ['writing'], NOW), Math.ceil((3 * m.writing) / 100), 'whole dollars, rounded up: never a chip');
+  assert.deepEqual(picks.map((l) => money.fundAmount(p, empty, l, NOW)), [5, 5, 5, 23, 6, 27, 24, 29]);
+  assert.equal(money.fundAmount(p, empty, ['writing'], NOW), Math.ceil((3 * months(['writing']).writing) / 100), 'whole dollars, rounded up: never a chip');
   // the floor: a small plan (a weekly interval with one position) is still $5, and a larger one is above it
   const small = { rules: [{ id: 'p', effect: 'period_max', value: 1, words: 'one', date: '2026-12-01' }] };
   assert.equal(money.fundAmount({ frequency: 'weekly' }, small, ['sources'], NOW), 5);
@@ -758,7 +758,7 @@ test('fundAmount: 3 months of the picked features rounded up to a whole dollar, 
   for (const freq of ['every_60m', 'twice_daily', 'daily', 'weekly']) {
     for (const ov of [empty, prices.planOverlay('all')]) {
       for (const list of picks) {
-        const cents = Math.round(list.reduce((n, f) => n + prices.featureMonths({ frequency: freq }, ov, NOW)[f], 0) * 30) / 10;
+        const cents = Math.round(list.reduce((n, f) => n + prices.featureMonths({ frequency: freq }, list.includes('contacts') ? prices.withContacts(ov) : ov, NOW)[f], 0) * 30) / 10;
         const usd = money.fundAmount({ frequency: freq }, ov, list, NOW);
         assert.ok(usd >= 5 && Number.isInteger(usd) && usd * 100 >= cents, `${freq} ${list}`);
         assert.ok(usd === 5 || (usd - 1) * 100 < cents, `${freq} ${list}: ${usd} is the smallest whole dollar`);
@@ -891,8 +891,8 @@ test('the runway ask takes its amount from the features that run', () => {
   assert.equal(amount(state(FEATURE_LIST)), money.fundAmount(p, empty, FEATURE_LIST, NOW));
   assert.ok(amount(state(FEATURE_LIST)) > amount(state(['sources'])));
   const q = money.runwayAsk(state(['writing']), p, empty, NOW, { attended: true }).question.questions[0];
-  assert.match(q.question, /Add \$22 once\?$/);
-  assert.equal(q.options[0].label, 'Add $22 once (Recommended)');
+  assert.match(q.question, /Add \$23 once\?$/);
+  assert.equal(q.options[0].label, 'Add $23 once (Recommended)');
   // a person who had Tenjin ready before any pick runs the sources
   assert.equal(amount({ ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 5 } }), 5);
 });
