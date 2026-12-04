@@ -389,7 +389,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     if (profile.events === true && (eventsDue(state, profile, now) || cand.length || pages.length)) items.push({ key: 'events', reason: 'events_due', title: 'Events by your target companies', company: '', gate: GATES.events_due, rv: `${(state.events || {}).lastAt || 'new'}:${cand.map((c) => c.event.id).sort().join(',').length}:${cand.length}:${pages.length}`, candidates: cand.map((c) => ({ id: c.event.id, name: c.event.name, url: c.event.url, start: c.event.start, place: c.event.place, organizers: c.event.organizers, companies: c.matches.map((m) => m.company), quote: c.event.quote || null })), ...(pages.length ? { pages } : {}), hint: tenjinHint(state, 'events') }); }
   const mail = pendingEmails(state);
   if (mail.length && !itemStillLeft(state, 'email', profile, now)) items.push({ key: 'email', reason: 'email_due', title: `${mail.length} intro email${mail.length > 1 ? 's' : ''} to published addresses`, company: '', gate: GATES.email_due, count: mail.length });
-  for (const key of state.contactsRequested || []) {
+  for (const key of lookupKeys(state)) {
     const cj = state.jobs[key];
     if (!cj || (state.contacts[key] || []).length || itemStillLeft(state, `contacts:${key}`, profile, now)) continue;
     items.push({ key, leaveKey: `contacts:${key}`, reason: 'contacts_requested', title: cj.title, company: cj.company, gate: GATES.contacts_requested });
@@ -576,6 +576,18 @@ export function weeklyContacts(state, overlay, now = Date.now()) {
   plan.lastAt = new Date(now).toISOString();
   plan.auto = [...new Set([...(plan.auto || []), ...keys])];
   return keys;
+}
+// The contact lookups that may go out: every requested one while hiring managers run; with them off (a pick without them, or the stop), only the
+// manual requests, so a lookup the weekly plan queued before is not offered or routed, whatever state it was queued in.
+export function lookupKeys(state) {
+  const asked = state.contactsRequested || [];
+  if (runningFeatures(state).includes('contacts')) return asked;
+  const auto = new Set((state.contactsPlan || {}).auto || []);
+  return asked.filter((k) => !auto.has(k));
+}
+// Clears the unstarted automatic lookups when hiring managers are not running; the manual ones stay.
+export function clearQueuedLookups(state) {
+  return runningFeatures(state).includes('contacts') ? null : stopWeeklyContacts(state);
 }
 // The stop: no more weekly picks, and the automatic ones with no contacts and no search yet leave the queue. Requests the person made stay.
 export function stopWeeklyContacts(state) {

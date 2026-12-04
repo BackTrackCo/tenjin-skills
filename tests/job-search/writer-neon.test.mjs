@@ -26,7 +26,7 @@ async function round(i = 1, over = {}) {
   return j;
 }
 const fresh = async (status, features) => {
-  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status, balanceCents: 500 }, ...(features ? { money: { answer: 'pick', features } } : {}) }); });
+  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing', 'roundParts']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status, balanceCents: 500 }, ...(features ? { money: { answer: 'pick', features } } : {}) }); });
   noReferrals();
   J('profile', 'set', JSON.stringify(profile));
   return round();
@@ -481,16 +481,17 @@ test('three one-job parts: three complete results saved in order are all accepte
   // part 2 and part 3 each miss their own work first: Opus gets the whole part and nothing is recorded
   const empty = path.join(home, 'p-empty.json');
   fs.writeFileSync(empty, JSON.stringify({ map: {}, answers: {} }));
-  assert.equal(J('write-result', '--round', '--result', empty, '--writer', 'neon', '--part', '2').code, 4, 'a part that misses its own work goes to Opus');
+  assert.equal(J('write-result', '--round', '--result', empty, '--writer', 'neon', '--part-id', p.parts[1].id).code, 4, 'a part that misses its own work goes to Opus');
   // the complete results go through in order: saving part 1 does not change what part 2 and part 3 are checked against
   const order = [j1, j2, j3];
   const jobsOfPart = p.parts.map((x) => x.part);
   assert.deepEqual(jobsOfPart, [1, 2, 3]);
-  const saved = store.loadState().roundParts.parts;
+  const saved = store.loadState().roundParts.issued;
+  assert.deepEqual(saved.map((x) => x.id), p.parts.map((x) => x.id), 'each issued part has a stable id');
   for (let i = 0; i < 3; i++) {
-    const key = saved[i].sheets[0].key;
+    const key = saved[i].work.sheets[0].key;
     const job = order.find((x) => x.key === key);
-    const r = J('write-result', '--round', '--result', result(job, `part${i + 1}.json`), '--writer', 'neon', '--part', String(i + 1), '--spent', '80000');
+    const r = J('write-result', '--round', '--result', result(job, `part${i + 1}.json`), '--writer', 'neon', '--part-id', saved[i].id, '--spent', '80000');
     assert.equal(r.code, 0, `part ${i + 1}: ${r.stdout}`);
   }
   assert.equal(store.loadState().writing.rounds.length, 3);
@@ -518,4 +519,61 @@ test('a required dropdown mapped to none needs no answer; a required free-text f
   const r = J('write-result', '--round', '--result', file, '--writer', 'neon', '--spent', '244059');
   assert.equal(r.code, 0, r.stdout);
   assert.ok(body.length > 0);
+});
+
+// ---- review round 4: issued parts keep their id and their work across a refresh and a replay ----------------------------------------------
+async function threeParts() {
+  const j1 = await fresh('ready', ['writing']);
+  const j2 = await round(2);
+  const j3 = await round(3);
+  let call = null;
+  for (let c = 0.24; c < 1; c += 0.005) {
+    const w = writing.splitRound(await roundWorkOf(), writing.roundLimitCents(c));
+    if (w.length === 3 && w.every((x) => x.sheets.length === 1 && x.estimateCents <= writing.roundLimitCents(c))) { call = c; break; }
+  }
+  limitStubCall(call);
+  const p = J('write-prompt', '--round').json;
+  const byKey = { [j1.key]: j1, [j2.key]: j2, [j3.key]: j3 };
+  const issued = store.loadState().roundParts.issued.map((x) => ({ id: x.id, job: byKey[x.work.sheets[0].key] }));
+  return { p, issued };
+}
+const save = (job, id, extra = []) => J('write-result', '--round', '--result', result(job, `r-${id}.json`), '--writer', 'neon', '--part-id', id, '--spent', '80000', ...extra);
+
+test('a refreshed prompt adds new parts and leaves the issued ones valid: part 2 saved after part 1 and a refresh is checked against its own job', async () => {
+  const { issued } = await threeParts();
+  assert.equal(save(issued[0].job, issued[0].id).code, 0);
+  const refreshed = J('write-prompt', '--round').json;
+  assert.equal(refreshed.parts.length, 2, 'the new issue covers the two jobs still waiting');
+  assert.ok(refreshed.parts.every((x) => !issued.some((o) => o.id === x.id)), 'new ids, none reused');
+  const all = store.loadState().roundParts.issued;
+  assert.ok(issued.every((o) => all.some((x) => x.id === o.id)), 'the issued parts are kept');
+  assert.equal(save(issued[1].job, issued[1].id).code, 0, 'the original part 2 is still valid');
+  assert.equal(save(issued[2].job, issued[2].id).code, 0, 'and so is part 3');
+  dropLimitStub();
+});
+
+test('an old part id after a refresh is checked against the work it was issued for, not the part with the same number', async () => {
+  const { issued } = await threeParts();
+  assert.equal(save(issued[0].job, issued[0].id).code, 0);
+  J('write-prompt', '--round');
+  // the latest issue's part 2 is job 3; the old part 2 (job 2) must not be checked against it
+  const wrong = J('write-result', '--round', '--result', result(issued[1].job, 'num.json'), '--writer', 'neon', '--part', '2', '--spent', '80000');
+  assert.equal(wrong.code, 4, 'by number it is the latest issue: job 3 is missing');
+  assert.equal(save(issued[1].job, issued[1].id).code, 0, 'by its own id the old part 2 is complete');
+  dropLimitStub();
+});
+
+test('a replay of a saved part changes nothing and adds no spend, and says it was already saved', async () => {
+  const { issued } = await threeParts();
+  assert.equal(save(issued[0].job, issued[0].id).code, 0);
+  const before = store.loadState();
+  const again = save(issued[0].job, issued[0].id);
+  assert.equal(again.code, 0, again.stdout);
+  assert.equal(again.json.alreadySaved, true);
+  assert.match(again.json.next, /already saved/);
+  const after = store.loadState();
+  assert.deepEqual(after.paidCalls.map((c) => c.cents), before.paidCalls.map((c) => c.cents), 'the spend is recorded once');
+  assert.equal(after.writing.rounds.length, before.writing.rounds.length);
+  assert.equal(after.roundParts.issued.find((x) => x.id === issued[0].id).done, true);
+  dropLimitStub();
 });

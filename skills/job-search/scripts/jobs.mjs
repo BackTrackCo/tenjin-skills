@@ -10,7 +10,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, stopWeeklyContacts } from './lib/work.mjs';
+import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -183,10 +183,9 @@ function roundWork(st, profile) {
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
 // part, a one-part round is checked whole, and a larger round only for the jobs, leads and contacts that the result names. An explicit null for a
 // required field is the writer saying it cannot answer (kept as before); a missing key, or an empty string, is a gap. Optional fields are skipped.
-function roundGaps(st, r, part) {
-  const saved = ((st.roundParts || {}).parts || [])[(part || 0) - 1];
+function roundGaps(st, r, part, rec = null) {
   let work;
-  if (part !== undefined && saved) work = saved;
+  if (rec) work = rec.work;
   else {
     // no record of the parts (a round made before it was kept, or no part named): the work as it stands now
     const all = roundWork(st, readProfile());
@@ -223,6 +222,29 @@ function partRecord(w) {
     leads: w.leads.map((l) => l.url),
     intros: w.intros.map((x) => ({ key: x.job.key, names: x.contacts.map((c) => c.name) })),
   };
+}
+// Every part a prompt issues gets a stable id, kept with the work it was sent for, and stays valid until its result is saved: a refreshed prompt adds
+// new parts and never rewrites the ones already issued. `--part-id <id>` names one; `--part <n>` is the nth part of the latest issue.
+function issueParts(split) {
+  return updateState((s) => {
+    const rp = s.roundParts && Array.isArray(s.roundParts.issued) ? s.roundParts : { seq: 0, issued: [] };
+    rp.seq += 1;
+    const at = new Date().toISOString();
+    const ids = split.map((w, i) => `r${rp.seq}p${i + 1}`);
+    split.forEach((w, i) => rp.issued.push({ id: ids[i], issue: rp.seq, n: i + 1, at, done: false, work: partRecord(w) }));
+    rp.issued = rp.issued.filter((p) => !p.done || p.issue > rp.seq - 5).slice(-60);
+    s.roundParts = rp;
+    return ids;
+  });
+}
+function issuedPart(st, flags) {
+  const list = (st.roundParts || {}).issued || [];
+  if (flags['part-id'] !== undefined) return list.find((p) => p.id === String(flags['part-id'])) || null;
+  if (flags.part !== undefined) {
+    const last = Math.max(0, ...list.map((p) => p.issue));
+    return list.find((p) => p.issue === last && p.n === Number(flags.part)) || null;
+  }
+  return null;
 }
 const unreadWriterResult = (wf) => ({ ok: false, fallback: 'parse', next: `send this to the Opus call, then record it with --writer opus --fallback parse${wf.cents ? ` --spent ${wf.spent}` : ''}` });
 function noteWriter(s, wf, { answers = 0, applications = 0, intros = 0 } = {}) {
@@ -434,10 +456,11 @@ const commands = {
       const profile = readProfile();
       const overlay = loadOverlay();
       if (!features.length) {
-        updateState((s) => { s.money = { ...moneyOf(s), answer: 'free', answeredAt: new Date(now).toISOString(), noDay: dayOf(now), features: [], sourcesOff: false, amount: null }; });
+        updateState((s) => { s.money = { ...moneyOf(s), answer: 'free', answeredAt: new Date(now).toISOString(), noDay: dayOf(now), features: [], sourcesOff: false, amount: null }; clearQueuedLookups(s); });
         return out({ recorded: 'none', features: [], ...(unrecognized ? { note: 'the answer named no feature, so it is recorded as none: say so in one line' } : {}), next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' });
       }
       featureOn(features, { replace: true });
+      updateState((s) => { clearQueuedLookups(s); });
       const status = (loadState().tenjin || {}).status;
       const install = installInfo({ profile, overlay: loadOverlay(), features, status, balanceCents: (loadState().tenjin || {}).balanceCents, now });
       // a yes holds the round until Tenjin is ready, as a yes to any ask does; the limits a fresh install sets are Job Search's own
@@ -957,7 +980,8 @@ const commands = {
       const gate = tenjinReady('contacts');
       if (gate) return out(gate, 4);
       const st = loadState();
-      const log = await routeContacts({ keys: keys.length ? keys : st.contactsRequested || [], profile: readProfile(), fetch: globalThis.fetch });
+      const ok = new Set(lookupKeys(st));
+      const log = await routeContacts({ keys: (keys.length ? keys : st.contactsRequested || []).filter((k) => ok.has(k) || !(st.contactsRequested || []).includes(k)), profile: readProfile(), fetch: globalThis.fetch });
       return out({ routed: log, notSearched: log.filter((l) => l.status === 'not_searched').map((l) => ({ job: l.job, reason: l.reason })) });
     }
     if (sub !== 'request') return out({ error: 'contacts request [key...] | count <n|all> | route [key...]' }, 2);
@@ -997,9 +1021,9 @@ const commands = {
         const limit = liveRoundLimit();
         const split = splitRound({ sheets, leads, intros }, limit);
         if (split.some((w) => w.estimateCents > limit)) return out({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
-        updateState((s) => { s.roundParts = { at: new Date().toISOString(), parts: split.map(partRecord) }; });
-        const parts = split.map((w, i) => { const r = buildRoundRequest({ sheets: w.sheets, leads: w.leads, intros: w.intros, profile }); return { part: i + 1, of: split.length, description: split.length > 1 ? `${r.description} (part ${i + 1} of ${split.length})` : r.description, prompt: r.prompt, counts: r.counts, estimateCents: w.estimateCents }; });
-        return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part <n> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
+        const ids = issueParts(split);
+        const parts = split.map((w, i) => { const r = buildRoundRequest({ sheets: w.sheets, leads: w.leads, intros: w.intros, profile }); return { part: i + 1, id: ids[i], of: split.length, description: split.length > 1 ? `${r.description} (part ${i + 1} of ${split.length})` : r.description, prompt: r.prompt, counts: r.counts, estimateCents: w.estimateCents }; });
+        return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part-id <id of that part> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --part-id <id of that part> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
       } catch (e) {
         return out({ nothing: true, note: e.message });
       }
@@ -1033,6 +1057,9 @@ const commands = {
       if (flags.fallback !== undefined && (writer !== 'opus' || !FALLBACK_REASONS[flags.fallback])) return out({ error: `--fallback goes with --writer opus and names one cause: ${Object.keys(FALLBACK_REASONS).join('|')}` }, 2);
       if (flags.spent !== undefined && !(Number.isFinite(Number(flags.spent)) && Number(flags.spent) >= 0)) return out({ error: '--spent is the settled amount in atomic USDC units (6 decimals)' }, 2);
       const cents = flags.spent === undefined ? null : Number(flags.spent) / 10000;
+      // A part that is already saved changes nothing: no second write and no second spend.
+      const rec = issuedPart(loadState(), flags);
+      if (rec && rec.done) return out({ ok: true, alreadySaved: true, part: rec.id, next: 'this part was already saved; nothing changed and no spend was added' });
       let r;
       try {
         r = parseRoundResult(fs.readFileSync(flags.result, 'utf8'));
@@ -1045,11 +1072,14 @@ const commands = {
       // object for a requested job, a missing required field, intro or lead sends the WHOLE part to the Opus call (a part is not split: the jobs stay
       // as they were, so the Opus call covers all of it). An optional field left empty is not a failure.
       if (writer === 'neon') {
-        const gaps = roundGaps(loadState(), r, flags.part === undefined ? undefined : Number(flags.part));
+        const gaps = roundGaps(loadState(), r, flags.part === undefined ? undefined : Number(flags.part), rec);
         if (gaps.length) return out({ ...unreadWriterResult({ cents, spent: flags.spent }), incomplete: gaps.slice(0, 10) }, 4);
       }
       return out(updateState((s) => {
         const sheets = applyRoundDrafts(s, r.answers, profile, r.map);
+        // the part is marked complete in this same update, with its result and its spend
+        const issued = ((s.roundParts || {}).issued || []).find((p) => rec && p.id === rec.id);
+        if (issued) issued.done = true;
         const leads = saveLeadIntros(s, r.leads, { strict: false });
         let refused = s.__refusedLeadIntros || 0;
         delete s.__refusedLeadIntros;

@@ -1295,3 +1295,35 @@ test('stopped weekly contacts leave the recurring estimates: the month drops, an
   assert.ok((ovl.loadOverlay().rules || []).some((r) => r.effect === 'contact_count'), 'the saved count stays for manual lookups');
   dropStub();
 });
+
+test('a pick that leaves hiring managers out clears the queued automatic lookups, keeps the manual ones, and a lookup queued before is never offered or routed', async () => {
+  const work = await import(`${S}work.mjs`);
+  dailyOwn(['sources', 'contacts'], { balance: 50000 });
+  store.updateState((s) => {
+    s.contactsPlan = { on: true, since: '2026-12-01T00:00:00Z', lastAt: '2026-12-02T00:00:00Z', auto: [fit(1).key, fit(2).key] };
+    s.contactsRequested = [fit(1).key, fit(2).key, fit(3).key]; // 1 and 2 queued by the weekly plan, 3 asked for by the person
+    put(s, fit(1), fit(2), fit(3));
+  });
+  const keysOf = () => store.loadState().contactsRequested;
+  // state queued before the fix: contacts are off already, the automatic lookups are still in the queue
+  store.updateState((s) => { s.money = { ...s.money, features: ['sources'] }; });
+  const items = () => J('work').json.items.filter((i) => i.reason === 'contacts_requested').map((i) => i.key);
+  assert.deepEqual(items(), [fit(3).key], 'the automatic lookups are not offered while hiring managers are off');
+  assert.deepEqual(work.lookupKeys(store.loadState()), [fit(3).key]);
+  // the new pick that excludes contacts clears them
+  store.updateState((s) => { s.money = { ...s.money, features: ['sources', 'contacts'] }; });
+  assert.equal(J('money', 'pick', 'sources').code, 0);
+  assert.deepEqual(keysOf(), [fit(3).key], 'the unstarted automatic lookups are gone, the manual one stays');
+  assert.equal(store.loadState().contactsPlan.on, false);
+  // none does the same
+  dailyOwn(['sources', 'contacts']);
+  store.updateState((s) => { s.contactsPlan = { on: true, auto: [fit(1).key] }; s.contactsRequested = [fit(1).key, fit(3).key]; put(s, fit(1), fit(3)); });
+  assert.equal(J('money', 'pick', 'none').code, 0);
+  assert.deepEqual(keysOf(), [fit(3).key]);
+  // with the balance restored, the route command still refuses an automatic lookup while hiring managers are off
+  store.updateState((s) => { s.tenjin = { status: 'ready', balanceCents: 50000 }; s.contactsRequested = [fit(1).key, fit(3).key]; s.contactsPlan = { on: false, auto: [fit(1).key] }; });
+  stubTenjin(500);
+  const r = J('contacts', 'route', fit(1).key);
+  assert.ok(!(r.json.routed || []).some((l) => l.job === fit(1).key && l.status !== 'not_searched'), 'the automatic lookup is not sent to the router');
+  dropStub();
+});
