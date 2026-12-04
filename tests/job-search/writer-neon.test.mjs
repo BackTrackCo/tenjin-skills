@@ -87,19 +87,19 @@ test('a round that is too large splits by job into parts that each fit the limit
   const one = writing.splitRound({ sheets: sheets.slice(0, 3), leads: [], intros: [{ job: mkJob(), contacts: [{ name: 'A' }] }] });
   assert.equal(one.length, 1);
   assert.equal(one[0].estimateCents, prices.writerJobCents({ applications: 3, intros: 1 }));
-  assert.ok(Math.abs(one[0].estimateCents - 23.7) < 0.1, 'about 24 cents a round');
+  assert.ok(Math.abs(one[0].estimateCents - 24.4) < 0.05, 'the measured live round: 24.4 cents');
 });
 
 test('graph.json carries the paid writer\'s price rule, its tokens and what is assumed', () => {
   const w = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).prices.writing;
   assert.deepEqual([w.inPerMillionUsd, w.outPerMillionUsd, w.tool], [3.15, 15.75, 'x402inference-gemini-4-neon']);
-  assert.deepEqual([w.job.inTokens, w.job.reasoningTokens], [16300, 8800]);
+  assert.deepEqual([w.job.inTokens, w.job.reasoningTokens], [17714, 8953]);
   assert.deepEqual([w.application.inTokens, w.application.outTokens], [1800, 600]);
   assert.equal(w.newWritingShare.value, 0.3);
   assert.match(w.newWritingShare.basis, /^assumed/);
   assert.match(w.priceCheckedAt, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(prices.writerJobCents({}), 19, 'the fixed part of a job, about 19 cents');
-  assert.equal(prices.writerJobCents({ applications: 1 }) - 19, 1.5, 'about 1.5 cents for each application');
+  assert.equal(prices.writerJobCents({}), 19.7, 'the fixed part of a job, fitted to the live round');
+  assert.equal(Math.round((prices.writerJobCents({ applications: 1 }) - 19.7) * 10) / 10, 1.5, 'about 1.5 cents for each application');
 });
 
 test('a paid writer result goes through J write-result as the Opus result does, and its spend is recorded', async () => {
