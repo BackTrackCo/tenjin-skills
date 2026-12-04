@@ -168,12 +168,44 @@ function writerFlags(flags) {
   if (flags.spent !== undefined && !(Number.isFinite(Number(flags.spent)) && Number(flags.spent) >= 0)) return { error: '--spent is the settled amount in atomic USDC units (6 decimals)' };
   return { writer, fallback: flags.fallback || null, spent: flags.spent, cents: flags.spent === undefined ? null : Number(flags.spent) / 10000 };
 }
-// The work a round asks of its writer, by the same filters J write-prompt --round uses: sheets that need writing, new leads, contacts to message.
-function roundAsked(st) {
-  const sheets = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).length;
-  const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro).length;
-  const intros = Object.values(st.jobs).filter((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)).length;
-  return sheets + leads + intros;
+// The work a round asks of its writer: the sheets that need writing (their free-text fields and unmapped fields), the new leads, and the
+// contacts that can be messaged. One place, so the prompt and the check of the result read the same work.
+function roundWork(st, profile) {
+  const sheets = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).map((j) => {
+    const want = new Set(writableFields(j.sheet).map((u) => u.label));
+    const unmapped = new Set(j.sheet.unmapped || []);
+    return { job: j, fields: j.questions.filter((q) => want.has(q.label)), map: j.questions.filter((q) => unmapped.has(q.label)), mapContext: mapContext(j, profile), context: companyContextFor(st, j) };
+  }).filter((x) => x.fields.length || x.map.length);
+  const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro);
+  const intros = Object.values(st.jobs).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length);
+  return { sheets, leads, intros };
+}
+// What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
+// part, a one-part round is checked whole, and a larger round only for the jobs, leads and contacts that the result names. An explicit null for a
+// required field is the writer saying it cannot answer (kept as before); a missing key, or an empty string, is a gap. Optional fields are skipped.
+function roundGaps(st, r, part) {
+  const all = roundWork(st, readProfile());
+  const parts = splitRound(all, liveRoundLimit());
+  let work = all;
+  if (part !== undefined && parts[part - 1]) work = parts[part - 1];
+  else if (parts.length > 1) {
+    const named = new Set([...Object.keys(r.answers), ...Object.keys(r.map), ...Object.keys(r.intros), ...Object.keys(r.leads)]);
+    work = { sheets: all.sheets.filter((x) => named.has(x.job.key)), leads: all.leads.filter((l) => named.has(l.url)), intros: all.intros.filter((x) => named.has(x.job.key)) };
+    if (!work.sheets.length && !work.leads.length && !work.intros.length) work = all;
+  }
+  const empty = (v) => v === undefined || (typeof v === 'string' && !v.trim());
+  const gaps = [];
+  for (const x of work.sheets) {
+    const ans = r.answers[x.job.key] && typeof r.answers[x.job.key] === 'object' ? r.answers[x.job.key] : {};
+    for (const q of x.fields) if (q.required !== false && (!Object.hasOwn(ans, q.label) || empty(ans[q.label]))) gaps.push(`${x.job.company}: no answer for "${q.label}"`);
+    const mp = r.map[x.job.key] && typeof r.map[x.job.key] === 'object' ? r.map[x.job.key] : {};
+    for (const q of x.map) if (!Object.hasOwn(mp, q.label)) gaps.push(`${x.job.company}: "${q.label}" is not mapped`);
+    // a field the writer mapped to `none` is free text it was to write in the same call: it needs its answer (null says it cannot answer)
+    for (const q of x.map) if (mp[q.label] === 'none' && q.required !== false && !Object.hasOwn(ans, q.label)) gaps.push(`${x.job.company}: no answer for "${q.label}"`);
+  }
+  for (const l of work.leads) if (!r.leads[l.url]) gaps.push(`no intro for the lead ${l.url}`);
+  for (const x of work.intros) for (const c of x.contacts) if (!(r.intros[x.job.key] && r.intros[x.job.key][c.name])) gaps.push(`${x.job.company}: no intro for ${c.name}`);
+  return gaps;
 }
 const unreadWriterResult = (wf) => ({ ok: false, fallback: 'parse', next: `send this to the Opus call, then record it with --writer opus --fallback parse${wf.cents ? ` --spent ${wf.spent}` : ''}` });
 function noteWriter(s, wf, { answers = 0, applications = 0, intros = 0 } = {}) {
@@ -227,10 +259,9 @@ function referralOnce(prof) {
 function tenjinReady(feature = 'sources') {
   // The paid sources run only while that feature is on: with it off the free paths run, also with Tenjin ready. The hiring managers' and the other
   // calls the person asked for have their own switches.
-  if (feature === 'sources' && sourcesOff(loadState())) return { ran: false, tenjin: 'sources_off', hint: null, next: 'the paid sources are off; the free path runs. They come back with J sources on' };
   const r = hintState();
   updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null }; });
-  if (r.status === 'ready') return null;
+  if (r.status === 'ready') return feature === 'sources' && sourcesOff(loadState()) ? { ran: false, tenjin: 'sources_off', hint: null, next: 'the paid sources are off; the free path runs. They come back with J sources on' } : null;
   const hint = tenjinHint(loadState(), 'daily_search', readProfile());
   return { ran: false, tenjin: r.status, hint: hint ? hint.line : null, next: 'nothing was sent to the router; the free path runs. Ask about Tenjin only when a command prints ask: money (the setup choice comes from J ask money; a later ask is asked as printed and recorded with J tenjin ask-done yes|no|never)' };
 }
@@ -936,15 +967,10 @@ const commands = {
       // One writer call per round: the sheets that need writing, the new leads and the contacts that can be messaged.
       const st = loadState();
       const profile = readProfile();
-      const sheets = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).map((j) => {
-        const want = new Set(writableFields(j.sheet).map((u) => u.label));
-        const unmapped = new Set(j.sheet.unmapped || []);
-        return { job: j, fields: j.questions.filter((q) => want.has(q.label)), map: j.questions.filter((q) => unmapped.has(q.label)), mapContext: mapContext(j, profile), context: companyContextFor(st, j) };
-      }).filter((x) => x.fields.length || x.map.length);
+      const { sheets } = roundWork(st, profile);
       // The context a mapped choice rests on is kept as it was shown, so the result is checked against what the writer saw.
       if (sheets.some((x) => x.map.length)) updateState((s) => { for (const x of sheets) if (x.map.length && s.jobs[x.job.key]) s.jobs[x.job.key].mapContext = x.mapContext; });
-      const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro);
-      const intros = Object.values(st.jobs).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length);
+      const { leads, intros } = roundWork(st, profile);
       try {
         const req = buildRoundRequest({ sheets, leads, intros, profile });
         // Writing off: today's Opus call. Writing on with Tenjin ready: the Tenjin subagent tool's `neon` door, in parts that each fit 80% of the per-call
@@ -955,7 +981,7 @@ const commands = {
         const split = splitRound({ sheets, leads, intros }, limit);
         if (split.some((w) => w.estimateCents > limit)) return out({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
         const parts = split.map((w, i) => { const r = buildRoundRequest({ sheets: w.sheets, leads: w.leads, intros: w.intros, profile }); return { part: i + 1, of: split.length, description: split.length > 1 ? `${r.description} (part ${i + 1} of ${split.length})` : r.description, prompt: r.prompt, counts: r.counts, estimateCents: w.estimateCents }; });
-        return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
+        return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part <n> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
       } catch (e) {
         return out({ nothing: true, note: e.message });
       }
@@ -997,8 +1023,13 @@ const commands = {
         if (writer === 'neon') return out({ ok: false, fallback: 'parse', next: 'send this part to the Opus call, then J write-result --round --result <file> --writer opus --fallback parse' + (cents ? ` --spent ${flags.spent}` : '') }, 4);
         throw e;
       }
-      // A paid writer's result with no usable work (an error object, or nothing written where work was asked) is not recorded: it goes to the Opus call.
-      if (writer === 'neon' && roundAsked(loadState()) > 0 && !(Object.keys(r.answers).length + Object.keys(r.map).length + Object.keys(r.leads).length + Object.keys(r.intros).length)) return out(unreadWriterResult({ cents, spent: flags.spent }), 4);
+      // A paid writer's result is checked against the work its part asked for before any job changes state: an error object, an empty answer
+      // object for a requested job, a missing required field, intro or lead sends the WHOLE part to the Opus call (a part is not split: the jobs stay
+      // as they were, so the Opus call covers all of it). An optional field left empty is not a failure.
+      if (writer === 'neon') {
+        const gaps = roundGaps(loadState(), r, flags.part === undefined ? undefined : Number(flags.part));
+        if (gaps.length) return out({ ...unreadWriterResult({ cents, spent: flags.spent }), incomplete: gaps.slice(0, 10) }, 4);
+      }
       return out(updateState((s) => {
         const sheets = applyRoundDrafts(s, r.answers, profile, r.map);
         const leads = saveLeadIntros(s, r.leads, { strict: false });
@@ -1029,7 +1060,7 @@ const commands = {
     const asked = loadQuestions(flags.questions);
     try { r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), asked, profile); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
     // a paid writer's result that is not JSON, or has no draft at all, goes to Opus before any job changes state
-    if (wf.writer === 'neon' && (r.problems._ || (asked.length && !Object.keys(r.drafts).length))) return out(unreadWriterResult(wf), 4);
+    if (wf.writer === 'neon' && !r.ok) return out({ ...unreadWriterResult(wf), incomplete: Object.entries(r.problems).map(([label, p]) => `${label}: ${p.join(', ')}`).slice(0, 10) }, 4);
     updateState((s) => {
       logRun(s, 'writer', 1);
       noteWriter(s, wf, { answers: Object.values(r.drafts || {}).filter((v) => typeof v === 'string' && v.trim()).length, applications: 1 });

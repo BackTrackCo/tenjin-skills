@@ -373,3 +373,93 @@ test('with no paid feature on there is no runway, no top-up ask and no runway li
   // the projected spend follows the features that run
   assert.ok(money.monthCents({ ...on, money: { ...on.money, features: ['writing'] } }, p, e, Date.now()).cents > money.monthCents(on, p, e, Date.now()).cents);
 });
+
+// ---- review round 2: results checked against the requested work, and one source of truth for the features ---------------------------------
+test('a paid round result is checked against the work asked: an empty answer object or a missing required field goes to Opus whole, an optional field may be empty', async () => {
+  const j = await fresh('ready', ['writing']);
+  const bad = path.join(home, 'gap.json');
+  // an empty answer object for a requested job: not a success, the job is not stopped, nothing is recorded
+  fs.writeFileSync(bad, JSON.stringify({ map: { [j.key]: {} }, answers: { [j.key]: {} } }));
+  const r = J('write-result', '--round', '--result', bad, '--writer', 'neon', '--spent', '244059');
+  assert.equal(r.code, 4, r.stdout);
+  assert.equal(r.json.fallback, 'parse');
+  assert.ok(r.json.incomplete.length > 0, 'the gaps are named');
+  assert.match(r.json.next, /--writer opus --fallback parse --spent 244059/, 'the settled spend is carried into the retry');
+  let s = store.loadState();
+  assert.equal(s.jobs[j.key].status, 'shortlisted', 'the job is not stopped');
+  assert.equal((s.writing || { rounds: [] }).rounds.length, 0);
+  assert.deepEqual(s.paidCalls || [], []);
+  // a required answer that is missing from an otherwise written job
+  fs.writeFileSync(bad, JSON.stringify({ map: { [j.key]: { 'Why this team?': 'none' } }, answers: { [j.key]: { 'Something else': 'x' } } }));
+  assert.equal(J('write-result', '--round', '--result', bad, '--writer', 'neon', '--spent', '244059').code, 4);
+  // the complete result goes through; an explicit null for a field the writer cannot answer is its answer, not a gap
+  assert.equal(J('write-result', '--round', '--result', result(j, 'full.json'), '--writer', 'neon', '--spent', '244059').code, 0);
+  assert.equal(store.loadState().writing.rounds.length, 1);
+  // an optional field left empty is not a failure
+  const opt = await round(5, { questions: [text('First name'), text('Why this team?', { type: 'textarea', maxLength: 300 }), text('Anything else?', { type: 'textarea', required: false })] });
+  const okFile = path.join(home, 'opt.json');
+  fs.writeFileSync(okFile, JSON.stringify({ map: { [opt.key]: { 'Why this team?': 'none', 'Anything else?': 'none' } }, answers: { [opt.key]: { 'Why this team?': 'I like compilers.' } } }));
+  const o = J('write-result', '--round', '--result', okFile, '--writer', 'neon', '--spent', '244059');
+  assert.equal(o.code, 0, o.stdout);
+});
+
+test('a paid single-job result with one answer and a required one missing goes to Opus, and the job is not stopped', async () => {
+  const j = await fresh('ready', ['writing']);
+  const qf = path.join(home, 'qs2.json');
+  const two = [text('Why this team?', { type: 'textarea', maxLength: 300 }), text('What excites you?', { type: 'textarea', maxLength: 300 })];
+  fs.writeFileSync(qf, JSON.stringify(two));
+  const part = path.join(home, 'part.json');
+  fs.writeFileSync(part, JSON.stringify({ 'Why this team?': 'I like compilers.' }));
+  const r = J('write-result', j.key, '--questions', qf, '--result', part, '--writer', 'neon', '--spent', '244059');
+  assert.equal(r.code, 4, r.stdout);
+  assert.equal(r.json.fallback, 'parse');
+  assert.match(r.json.next, /--writer opus --fallback parse --spent 244059/);
+  const s = store.loadState();
+  assert.equal(s.jobs[j.key].status, 'shortlisted');
+  assert.deepEqual(s.held.filter((h) => h.reason === 'stopped'), []);
+  assert.equal((s.writing || { rounds: [] }).rounds.length, 0);
+});
+
+test('J sources off for a person who already had funded Tenjin leaves no paid feature on: no runway ask and no top-up with $0.50 left', () => {
+  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status: 'ready', balanceCents: 50 } }); });
+  assert.deepEqual(money.runningFeatures(store.loadState()), ['sources'], 'no choice: sources run');
+  assert.equal(money.runwayAsk(store.loadState(), { frequency: 'daily' }, { rules: [], lessons: [] }, Date.now(), { attended: true }).kind, 'runway');
+  J('sources', 'off');
+  const s = store.loadState();
+  assert.deepEqual(money.runningFeatures(s), [], 'the saved choice wins over the default');
+  assert.equal(money.sourcesOff(s), true);
+  assert.equal(money.runwayAsk(s, { frequency: 'daily' }, { rules: [], lessons: [] }, Date.now(), { attended: true }), null);
+  assert.equal(J('tenjin').json.kind, undefined, 'no top-up ask');
+  assert.equal(money.monthCents(s, { frequency: 'daily' }, { rules: [], lessons: [] }, Date.now()).cents, 0);
+  J('sources', 'on');
+  assert.deepEqual(money.runningFeatures(store.loadState()), ['sources'], 'back on');
+});
+
+test('a free choice stays free when the shared balance is funded elsewhere: no paid search path, no routed round', async () => {
+  const work = await import(`${S}work.mjs`);
+  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status: 'missing' }, start: { moneyEligible: true } }); });
+  assert.equal(J('money', 'pick', 'none').code, 0);
+  // the balance is funded elsewhere: Tenjin is ready now
+  store.updateState((s) => { s.tenjin = { status: 'ready', balanceCents: 5000 }; });
+  const s = store.loadState();
+  assert.deepEqual(money.runningFeatures(s), []);
+  assert.equal(money.sourcesOff(s), true, 'the saved free choice, not the balance, decides');
+  const item = work.buildWorkList(s, { rules: [], lessons: [] }, Date.now(), profile).items.find((i) => i.reason === 'search_due');
+  assert.equal(item.routed, false);
+  assert.equal(money.runwayAsk(s, { frequency: 'daily' }, { rules: [], lessons: [] }, Date.now(), { attended: true }), null);
+});
+
+test('with no choice at all a ready Tenjin runs the sources and writing stays on Opus', () => {
+  const s = { ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 5000 } };
+  assert.equal(money.hasChoice(s), false);
+  assert.deepEqual(money.runningFeatures(s), ['sources']);
+  assert.equal(money.sourcesOff(s), false);
+  assert.deepEqual(money.runningFeatures({ ...s, contactsPlan: { on: true } }), ['sources', 'contacts']);
+  assert.equal(money.featuresOf(s).includes('writing'), false);
+  // not ready and no choice: nothing runs yet
+  assert.deepEqual(money.runningFeatures({ ...s, tenjin: { status: 'missing' } }), []);
+  assert.equal(money.sourcesOff({ ...s, tenjin: { status: 'missing' } }), false, 'no choice is not off');
+  // any choice wins, also an empty one
+  assert.equal(money.hasChoice({ ...s, money: { features: [] } }), true);
+  assert.deepEqual(money.runningFeatures({ ...s, money: { features: [] } }), []);
+});

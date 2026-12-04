@@ -32,8 +32,10 @@ export function featuresOf(state) {
   const list = Array.isArray(m.features) ? m.features : LEGACY[m.answer] || [];
   return FEATURES.filter((f) => list.includes(f));
 }
-// Sources run unless the person turned them off, or picked other features and not these.
-export const sourcesOff = (state) => moneyOf(state).sourcesOff === true;
+// Whether the person has made a choice about the features: a money pick (also none), or any feature switch. Funding Tenjin elsewhere is not one.
+export const hasChoice = (state) => Boolean(moneyOf(state).answer) || Array.isArray(moneyOf(state).features);
+// The paid sources are off when the person chose and sources are not among their features. With no choice they are not off.
+export const sourcesOff = (state) => hasChoice(state) && !runningFeatures(state).includes('sources');
 // What the parent heard for the money question, as words: an empty answer, "none" or "free" is the free path. Text that names a feature maps to it.
 export function parseFeatures(words) {
   const text = (Array.isArray(words) ? words : [words]).filter((w) => w !== undefined && w !== true).join(' ').toLowerCase();
@@ -354,9 +356,14 @@ export function freePathQuestion({ line, month, status, feature = 'sources', amo
   ] }] };
 }
 // The features that run: the picked ones, or for a person who had Tenjin ready before any pick, the sources (and the weekly hiring managers when that plan is on).
+// The one list of the features that run. Dispatch, the month line, the runway, the top-up ask and the budget ask all read it. A saved choice wins
+// (a pick, J sources on|off, another feature switch); with no choice at all, a Tenjin that is ready runs the sources (and hiring managers when on)
+// and writing stays on Opus until the person turns it on.
 export function runningFeatures(state) {
-  const f = featuresOf(state);
-  if (f.length || moneyOf(state).answer) return f;
+  if (hasChoice(state)) {
+    const f = featuresOf(state);
+    return moneyOf(state).sourcesOff === true ? f.filter((x) => x !== 'sources') : f;
+  }
   return statusOf(state) === 'ready' ? ['sources', ...((state.contactsPlan || {}).on ? ['contacts'] : [])] : [];
 }
 export function runwayAsk(state, profile, overlay, now, { attended = true } = {}) {
