@@ -74,14 +74,17 @@ export function readBalance({ run = defaultRun, bin }) {
 
 // The live daily budget in whole dollars: a number, null when none is set, undefined when `tenjin config get sessionBudget --json` cannot be read.
 // Read-only; nothing here changes a Tenjin setting.
-export function readSessionBudgetUsd({ run = defaultRun, bin = findTenjin() } = {}) {
+export function readSessionBudgetUsd(opts = {}) { return readLimitUsd('sessionBudget', opts); }
+// The live per-call limit in dollars (a number), null when none, undefined when unreadable. Read-only.
+export function readPerCallUsd(opts = {}) { return readLimitUsd('maxAutoSpend', opts); }
+function readLimitUsd(key, { run = defaultRun, bin = findTenjin() } = {}) {
   if (!bin) return undefined;
-  const r = run(bin, ['config', 'get', 'sessionBudget', '--json']);
+  const r = run(bin, ['config', 'get', key, '--json']);
   try {
     const j = JSON.parse(r.stdout);
     if (j.ok !== true) return undefined;
     const d = j.data || {};
-    const v = d.value !== undefined ? d.value : d.sessionBudget && d.sessionBudget.value;
+    const v = d.value !== undefined ? d.value : d[key] && d[key].value;
     if (v === null || v === 'none') return null;
     const usd = parseFloat(String(v && v.usd !== undefined ? v.usd : v).replace(/[^0-9.]/g, ''));
     return Number.isFinite(usd) ? usd : undefined;

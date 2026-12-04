@@ -16,7 +16,7 @@ const board = fixture('greenhouse-figma.json');
 const liveId = board.jobs[0].id;
 const doc = () => JSON.parse(JSON.stringify(fixture('ingest-job-postings.json')).replace('__JOBID__', String(liveId)));
 const run = (obj, extra = {}) => ing.ingest({ obj, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': board }), now: NOW, ...extra });
-const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState()); });
+const reset = () => store.updateState((s) => { Object.assign(s, store.emptyState(), { money: { answer: 'pick', features: ['sources'] } }); });
 
 test('a valid file: the Greenhouse posting is verified on its board and queued; the rest are kept as unresolved jobs for review', async () => {
   reset();

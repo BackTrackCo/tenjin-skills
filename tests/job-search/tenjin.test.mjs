@@ -76,7 +76,7 @@ test('the skill reads Tenjin with --version, balance --json and config get sessi
   assert.deepEqual(calls, ['--version', 'install --help', 'balance --json']);
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'lib', 'tenjin.mjs'), 'utf8');
   const cmds = [...src.matchAll(/run\(bin, \[([^\]]*)\]/g)].map((m) => m[1].replace(/['\s]/g, ''));
-  assert.deepEqual(cmds.sort(), ['--version', 'balance,--json', 'config,get,sessionBudget,--json', 'install,--help'].sort());
+  assert.deepEqual(cmds.sort(), ['--version', 'balance,--json', 'config,get,key,--json', 'install,--help'].sort());
   assert.doesNotMatch(src, /config set|'set'|subagents|deepseek/i);
   assert.doesNotMatch(src, /'install'(?!, '--help')/, 'only the help of install is read');
 });

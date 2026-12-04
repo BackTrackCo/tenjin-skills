@@ -171,16 +171,47 @@ test('a LinkedIn link gives a thin profile: the role is confirmed with the guess
   assert.deepEqual(job.parked.reasons, ['needs_resume_file']);
 });
 
-test('without Tenjin a LinkedIn link asks first, then is a hint moment with an export ask; it is never fetched', async () => {
-  reset({ tenjin: { status: 'missing' }, start: { moneyEligible: true } });
+test('a ready Tenjin reads a LinkedIn resume link once through the router even after a free pick: the read is part of the resume step, not a picked feature', async () => {
+  const url = 'https://www.linkedin.com/in/person-l/';
+  reset({ tenjin: { status: 'ready' } });
+  assert.equal(J('money', 'pick', 'none').code, 0);
+  assert.deepEqual(store.loadState().money.features, [], 'every paid feature is off');
   const spy = serve({});
-  const first = await rs.setFromLink({ url: 'https://www.linkedin.com/in/pat', state: store.loadState(), fetchImpl: spy });
-  assert.deepEqual([first.read, first.ask, first.moment], [false, 'money', 'linkedin_resume'], 'the ask comes before the export-or-text fallback');
-  J('tenjin', 'ask-done', 'no');
-  const r = await rs.setFromLink({ url: 'https://www.linkedin.com/in/pat', state: store.loadState(), fetchImpl: spy });
+  const f = fake({ answers: [{ ...LI.step1.json, __text: LI.step1.text }, liRun] });
+  const r = await rs.setFromLink({ url, state: store.loadState(), client: client(f), fetchImpl: spy });
+  assert.equal(r.read, true, 'read with no question');
+  assert.equal(r.ask, undefined);
+  assert.equal(spy.calls.length, 0, 'linkedin.com is never fetched');
+  assert.deepEqual(f.log().filter((l) => l.call).map((l) => Object.keys(l.call)[0]), ['query', 'id'], 'one lookup and one run through the router');
+});
+
+test('a LinkedIn resume with Tenjin missing offers an attended install and a PDF or text alternative', async () => {
+  reset({ tenjin: { status: 'missing' } });
+  const url = 'https://www.linkedin.com/in/pat';
+  const r = J('resume', 'set', '--url', url).json;
   assert.equal(r.read, false);
-  assert.match(r.hint.line, /read your LinkedIn profile from this link/);
-  assert.match(r.ask, /PDF export/);
+  assert.equal(r.ask, 'linkedin_install');
+  assert.match(r.question.questions[0].question, /about 2\.3¢.*Install Tenjin and add \$5.*Nothing renews/);
+  assert.deepEqual(r.question.questions[0].options.map(({ label }) => label), ['Install Tenjin', 'Send PDF or text']);
+  assert.match(r.install.command, /tenjin\.sh\/install\.(sh|ps1).*--fund 5/);
+  assert.match(r.fallback, /PDF export.*or the text/);
+  assert.equal(store.loadState().money.answer, null, 'the resume offer does not select a paid feature');
+  assert.deepEqual(store.loadState().paidCalls, [], 'nothing was charged by printing the question');
+  assert.equal(J('profile', 'get').json.resumeText, undefined);
+  assert.equal(J('resume', 'set', '--text', 'Pat Example, engineer').json.read, true);
+});
+
+test('an unattended turn or an installed but unready Tenjin gets the PDF or text fallback', async () => {
+  const url = 'https://www.linkedin.com/in/pat';
+  const spy = serve({});
+  for (const [status, unattended] of [['missing', true], ['unfunded', false], ['outdated', false]]) {
+    reset({ tenjin: { status } });
+    const r = await rs.setFromLink({ url, state: store.loadState(), fetchImpl: spy, unattended });
+    assert.equal(r.read, false);
+    assert.match(r.ask, /PDF export.*or the text/);
+    assert.equal(r.install, undefined);
+    assert.equal(r.question, undefined);
+  }
   assert.equal(spy.calls.length, 0);
 });
 

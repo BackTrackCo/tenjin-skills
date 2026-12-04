@@ -1,8 +1,8 @@
 # Search
 
-Runs when `J work` lists `search_due`. With Tenjin, you plan the round (section 1) and Haiku subagents run its slices (section 2). Without a funded Tenjin, use the free path (section 3). In attended runs, report one line per wave (for example, `wave 2: 14 new jobs, 6 marked 80+`).
+Runs when `J work` lists `search_due`. When Tenjin is ready and paid job sources are on (`routed: true`), you plan the round (section 1) and Haiku subagents run its slices (section 2). Otherwise (Tenjin not ready, no money pick yet, or paid job sources off), use the free path (section 3). In attended runs, report one line per wave (for example, `wave 2: 14 new jobs, 6 marked 80+`).
 
-## 1. Plan the round (with Tenjin)
+## 1. Plan the round (with Tenjin and paid job sources on)
 
 Planning needs Opus (medium effort or higher) or Fable. Start with `J search facts` for the note, profile, `need`, `counts.awaitingCheck`, `history`, `paid.tools` with prices, and `harness`.
 
@@ -46,7 +46,7 @@ J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read the post review batch <path
 
 ## How paid searches run
 
-`scripts/lib/router.mjs` spawns one `tenjin mcp` process per entry under the router lock (serializing wallet channel updates), fetches a free spec first, runs each offer once, saves raw results (`fullResultPath`) and parses via one generic reader (`reads.json`). Only `fulfilled` delivers; payment status comes strictly from the router's own fields, never provider payloads; a provider 429 retries once with a fresh offer. Answers are recorded on arrival (or ingested immediately with the lock released when seller terms forbid saving) so crashes never double-pay. `J route` and `J contacts route` require Tenjin `ready`; unseen services fill inputs from the spec's Inputs list or leave `need_due`.
+`scripts/lib/router.mjs` spawns one `tenjin mcp` process per entry under the router lock (serializing wallet channel updates), fetches a free spec first, runs each offer once, saves raw results (`fullResultPath`) and parses via one generic reader (`reads.json`). Only `fulfilled` delivers; payment status comes strictly from the router's own fields, never provider payloads; a provider 429 retries once with a fresh offer. Answers are recorded on arrival (or ingested immediately with the lock released when seller terms forbid saving) so crashes never double-pay. `J route` requires Tenjin `ready` with paid job sources on (`J contacts route` requires Tenjin `ready`); unseen services fill inputs from the spec's Inputs list or leave `need_due`.
 
 ## Freelance and contract work (`person.freelance` is `also` or `only`)
 
@@ -72,9 +72,9 @@ Never scheduled; called only by the agent.
 - **Other commands:** `J boards add --file <file>` adds companies (names or `{"name", "board"}`) and lists unmatched names; `J boards read <url>` reads and stores one live board job; `J boards list` counts `state.search.boards` (`data`, `model`, `found`). Recruiter boards (`graph.json`, such as Clera and Jobgether) carry a warning because employer and remote fields may be wrong.
 - **Index source:** Stapply public dataset (`kalil0321/ats-scrapers`: MIT code, CC0 data), fetched at most once daily (retries after 10 min; keeps last copy). Range-read Parquet index (`hyparquet` 1.33.2, MIT; ZSTD via `node:zlib`) selects boards by title/place/link only; each job is read live from the employer's board (EU Lever on EU API, Greenhouse on US API). Without ZSTD (Node 20) or missing files, sweeps use the last copy plus `model`/`found` boards and note it once.
 
-## 3. Free web searches (without a funded Tenjin, fallback only)
+## 3. Free web searches (when paid job sources are off or Tenjin is not ready)
 
-**Ask first:** free web search is only for people without a funded Tenjin (`missing`, `outdated`, `unfunded`) or who explicitly ask for free-only. Never offer or default to free search when `J tenjin` is `ready`. While an ask is due in an attended turn (the setup choice of a new install, or a free-path ask at a moment with the person's own numbers), `J search plan`, `J resume set --url`, `J work` (`employer_page`) and `J leave contacts:<key> --reason none_found` return `{ask: "money", kind, moment, hint}` first: for `kind: "setup"` call `J ask money` and record `J money answer add5|add10|free`; for `kind: "free_path"` ask the printed question, then `J tenjin ask-done yes|no|never` (yes -> install/fund and hold as `tenjin_setup`; "Not now" -> run free path, and code decides any later ask). Unattended turns run the free path and include the hint in the report.
+**Ask first:** free web search runs when Tenjin is not ready (`missing`, `outdated`, `unfunded`), when paid job sources are off (no choice yet, `none`, writing-only, contacts-only, or `J sources off`), or when the person explicitly asks for free-only. Never offer or default to free search when `J tenjin` is `ready` and paid job sources are on. While an ask is due in an attended turn (the setup choice before a pick, or a free-path ask at a moment with the person's own numbers), `J search plan`, `J work` (`employer_page`) and `J leave contacts:<key> --reason none_found` return `{ask: "money", kind, moment, hint}` first: for `kind: "setup"` call `J ask money` and record `J money pick <features>`; for `kind: "free_path"` ask the printed question, then `J tenjin ask-done yes|no|never` (yes -> install/fund and hold as `tenjin_setup`; "Not now" -> run free path, and code decides any later ask). Unattended turns run the free path and include the hint in the report.
 
 Run one Agent `model: "haiku"` step with the exact queries from `J search plan` (`site:jobs.ashbyhq.com`, `site:job-boards.greenhouse.io`, `site:boards.greenhouse.io`, `site:jobs.lever.co`, `site:x.com "hiring" "<role>"`, plus freelance queries when `profile.freelance` is `also` or `only`) and pass raw results to `J ingest <file>`:
 
@@ -118,7 +118,7 @@ Jobs found on platforms (LinkedIn, Indeed, Glassdoor, ZipRecruiter, etc.) or X a
 
 1. **Apply link (`exact`):** direct Greenhouse, Lever or Ashby apply link.
 2. **Board probe (`confirmed`):** code probes up to 3 board slug guesses (max 9 requests) and accepts only an employer-owned board with one job matching normalized title, city (or both remote) and date within 60 days; never a near match.
-3. **Careers page (`employer_page`):** for reviewed unresolved jobs, code tries the routed careers-page finder first with Tenjin; otherwise Haiku locates and reads the employer's careers page via web search (code never fetches it) and ingests:
+3. **Careers page (`employer_page`):** for reviewed unresolved jobs, code tries the routed careers-page finder first when Tenjin is ready with paid job sources on; otherwise Haiku locates and reads the employer's careers page via web search (code never fetches it) and ingests:
    `{"need":"careers_page","jobKey":"<key>","careersUrl":"https://...","status":"fulfilled","boardLinks":[...],"otherLinks":[...],"listings":[{"title":"..","url":"<application page>","city":"..","remote":false}],"signIn":false}` (optional `"linkedinUrl"`).
    Linked boards or matching listings on the employer's own domain (off the deny list) become `confirmed`; deny-listed hosts become `"apply yourself"` (`other_system`); `signIn: true` stops. `reverify` re-reads the page to confirm the listing is still open.
 

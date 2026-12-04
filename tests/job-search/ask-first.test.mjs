@@ -24,18 +24,20 @@ const noPosting = (i) => mkJob({ key: `https://www.example-jobs.test/view/${i}`,
 const eligible = { start: { moneyEligible: true } };
 const fitNoPosting = (i) => ({ ...noPosting(i), mark: 'fit' });
 
-test('askDue: the setup choice is due for a new install, Tenjin not ready, attended and unanswered', () => {
+test('askDue: the setup choice is due for anyone with no choice yet, Tenjin ready or not, attended and unanswered', () => {
   const st = (tenjin, extra = {}) => ({ ...store.emptyState(), ...eligible, tenjin, ...extra });
   assert.equal(work.askDue(st({ status: 'missing' })), true);
   assert.equal(work.askDue(st({ status: 'outdated' })), true);
   assert.equal(work.askDue(st({ status: 'unfunded' })), true);
-  assert.equal(work.askDue(st({ status: 'ready' })), false);
+  assert.equal(work.askDue(st({ status: 'ready' })), true, 'a ready Tenjin is asked the same question');
   assert.equal(work.askDue(st({ status: 'missing' }), { unattended: true }), false, 'nobody there: no ask');
   assert.equal(work.askDue(st({ status: 'missing' }, { money: { answer: 'free' } })), false, 'answered');
-  assert.equal(work.askDue({ ...store.emptyState(), tenjin: { status: 'missing' } }), false, 'not a new install: no setup choice');
+  assert.equal(work.askDue({ ...store.emptyState(), tenjin: { status: 'missing' } }), true, 'an older state with no pick is asked at the next attended turn');
   const a = work.askFirst(st({ status: 'missing' }), 'daily_search');
   assert.deepEqual([a.ask, a.kind, a.moment], ['money', 'setup', 'daily_search']);
-  assert.equal(work.askFirst(st({ status: 'ready' }), 'daily_search'), null);
+  const ra = work.askFirst(st({ status: 'ready' }), 'daily_search');
+  assert.deepEqual([ra.ask, ra.kind], ['money', 'setup']);
+  assert.equal(work.askFirst(st({ status: 'ready' }, { money: { answer: 'pick', features: ['sources'] } }), 'daily_search'), null, 'after a pick the question is not asked again');
 });
 
 test('J search plan prints the money choice in place of the free queries until it is answered', () => {
@@ -45,9 +47,9 @@ test('J search plan prints the money choice in place of the free queries until i
   assert.equal(a.queries, undefined, 'no free query is handed out before the choice');
   assert.match(a.hint.line, /^With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards/);
   assert.equal(J('search', 'plan').json.ask, 'money', 'still due until answered');
-  J('money', 'answer', 'free');
+  J('money', 'pick', 'none');
   assert.equal(J('search', 'plan').json.queries.length, 5, 'Free for now: the free search runs');
-  reset({ status: 'ready' }, [], eligible);
+  reset({ status: 'ready' }, [], { money: { answer: 'pick', features: ['sources'] } });
   const readyPlan = J('search', 'plan').json;
   assert.equal(readyPlan.queries.length, 5);
   assert.equal(readyPlan.tenjinReady, true);
@@ -87,7 +89,7 @@ test('a yes holds the round as tenjin_setup until Tenjin is ready; the next peri
   reset({ status: 'missing' }, [noPosting(1)], eligible);
   const before = work.buildWorkList(store.loadState(), empty, NOW, { search: { role: 'se' } }).items.map((i) => i.reason).sort();
   assert.deepEqual(before, ['employer_page', 'search_due']);
-  assert.equal(J('money', 'answer', 'add5').code, 0);
+  assert.equal(J('money', 'pick', 'sources').code, 0);
   const s = store.loadState();
   assert.ok(s.held.some((h) => h.reason === 'tenjin_setup'));
   assert.deepEqual(work.buildWorkList(s, empty, NOW, { search: { role: 'se' } }).items, [], 'held: neither the search round nor the careers read runs');
@@ -135,9 +137,9 @@ test('Tenjin outdated: the money choice names the update', () => {
   assert.equal(l.hint, null, 'the update line shows once: it was printed above');
 });
 
-test('SKILL.md: run a free path only from what those commands printed', () => {
+test('SKILL.md sends money and LinkedIn install offers to setup', () => {
   const skill = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'SKILL.md'), 'utf8');
-  assert.match(skill, /only from what `J search plan`, `J resume set --url` and `J work` printed/);
+  assert.ok(skill.includes('For `ask: money` or a LinkedIn resume install offer, follow setup.md.'));
 });
 
 // ---- the ask lists everything, with each price ---------------------------------------------------
@@ -168,14 +170,16 @@ test('a call by catalog tool id carries no routing fee: the board search, the jo
   assert.match(graph.prices.note, /no routing fee/);
 });
 
-test('the hint lines are the approved copy, built from the prices; one line each, once; none for writing', () => {
+test('the hint lines are the approved copy, built from the prices; one line each, once; the writing line is for a person without the writing feature', () => {
   assert.equal(work.HINT_LINES.daily_search, 'With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly. Your session plans the round and short helper runs do the searches, so they use some of your Claude usage, and so does the check of each new job. About 0.2¢ to 0.4¢ for each paid search.');
   assert.equal(work.HINT_LINES.employer_posting, 'With Tenjin, I can look up this company\'s careers page to find its own application page, for about 0.6¢.');
   assert.equal(work.HINT_LINES.contacts, 'With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about 1.2¢ a job, or about 2.5¢ when I first need to look up the company\'s website.');
   assert.equal(work.HINT_LINES.linkedin_resume, 'With Tenjin, I can read your LinkedIn profile from this link, once, for about 2.3¢.');
   assert.equal(work.tenjinHint({ tenjin: { status: 'outdated', version: '1.2.3' } }, 'contacts').line, 'Your Tenjin (1.2.3) is out of date. Update it to turn these on again.');
-  assert.equal(Object.keys(work.HINT_LINES).some((k) => /writ/i.test(k)), false, 'no writing line until the Neon switch');
-  for (const m of ['daily_search', 'employer_posting', 'contacts', 'linkedin_resume']) {
+  assert.equal(work.HINT_LINES.writing, 'With Tenjin, a better writing model can write these answers with your own writing rules, for about 8¢ an application at the default pace. More of your Claude plan stays free.');
+  assert.equal(work.tenjinHint({ tenjin: { status: 'ready' }, money: { features: ['writing'] } }, 'writing'), null, 'none for a person who has the writing feature');
+  assert.equal(work.tenjinHint({ tenjin: { status: 'ready' } }, 'writing').moment, 'writing', 'a ready Tenjin without the feature gets the line too');
+  for (const m of ['daily_search', 'employer_posting', 'contacts', 'linkedin_resume', 'writing']) {
     const h = work.tenjinHint({ tenjin: { status: 'missing' } }, m);
     assert.ok(!h.line.includes('\n') && h.line === work.HINT_LINES[m]);
     assert.match(h.line, /\d(\.\d)?¢/, `${m}: names its price`);
@@ -185,7 +189,7 @@ test('the hint lines are the approved copy, built from the prices; one line each
 test('every hint line names its price, no seller name appears, and every routed need has a line', () => {
   const text = Object.values(work.HINT_LINES).join(' ');
   assert.doesNotMatch(text, /orthogonal|icypeas|exa\b|agentsearch|brave|companyenrich|x402|apollo|blockrun/i);
-  assert.doesNotMatch(text, /Neon|writing/);
+  assert.doesNotMatch(text, /Neon/, 'nothing the person sees names Neon');
   assert.doesNotMatch(text, /hiring posts on X|search X live/, 'the X hiring need is gone from the copy');
   const PRICE_KEY = { event_web: 'board_search', event_posts_x: 'event_posts_x', event_posts_linkedin: 'event_posts_linkedin', event_posts_people: 'event_posts_people', job_postings: 'job_postings', web_search: 'board_search', company_lookup: 'company_lookup', careers_page: 'careers_page', people_search: 'people_search', people_search_warm: 'people_search', linkedin_profile: 'linkedin_profile' };
   for (const kind of [...Object.keys(graph.needTemplates), 'web_search', 'company_lookup']) assert.ok(graph.prices.needs[PRICE_KEY[kind] || kind], `${kind} has a price`);
@@ -200,4 +204,75 @@ test('each hint kind shows once, recorded in the ledger, and nothing shows after
   assert.equal(searchHint(), null, 'not again');
   reset({ status: 'missing' }, [], { ...eligible, money: { answer: 'free', noDay: '2026-01-01', dontAsk: true } });
   assert.equal(searchHint(), null, 'none after Don\'t ask again');
+});
+
+test('funded Tenjin uses the Sources choice for J search plan, J tenjin, J start status, and J work', () => {
+  const binDir = path.join(home, '.local', 'bin');
+  const stub = path.join(binDir, 'tenjin');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(stub, '#!/bin/sh\ncase "$1" in --version) echo "9.9.9";; balance) echo \'{"ok":true,"data":{"balance":{"atomic":"50000000","usd":"50"}}}\';; *) exit 1;; esac\n', { mode: 0o755 });
+  const setupStarted = (moneyState) => {
+    reset({ status: 'ready', balanceCents: 5000 }, [], moneyState ? { money: moneyState } : {});
+    J('resume', 'set', '--text', 'Software Engineer in Berlin');
+    J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
+  };
+  try {
+    // writing-only, contacts-only, writing+contacts, none, and J sources off all run free search even with funded Tenjin
+    for (const [label, moneyState] of [
+      ['writing only', { answer: 'pick', features: ['writing'] }],
+      ['contacts only', { answer: 'pick', features: ['contacts'] }],
+      ['writing and contacts', { answer: 'pick', features: ['contacts', 'writing'] }],
+      ['none', { answer: 'free', features: [] }],
+      ['sources turned off', { answer: 'pick', features: ['sources', 'writing'], sourcesOff: true }],
+    ]) {
+      setupStarted(moneyState);
+      const plan = J('search', 'plan').json;
+      assert.equal(plan.queries.length, 5, `${label}: free queries returned`);
+      assert.equal(plan.tenjinReady, undefined, `${label}: planner does not claim paid sources are on`);
+      assert.equal(plan.note, undefined, `${label}: planner does not block free search`);
+      const w = J('work').json.items.find((i) => i.reason === 'search_due');
+      assert.equal(w.routed, false, `${label}: J work gives free search`);
+      assert.doesNotMatch(w.gate, /No funded Tenjin/, `${label}: gate matches sources-off state`);
+      const tj = J('tenjin').json;
+      assert.equal(tj.status, 'ready', label);
+      assert.match(tj.next, /paid job sources are off/i, `${label}: J tenjin notes sources off`);
+      assert.match(tj.next, /J search plan/, `${label}: J tenjin points to free search`);
+      assert.doesNotMatch(tj.next, /J search facts|free-only/, `${label}: J tenjin does not force paid search`);
+      const st = J('start', 'status').json;
+      assert.equal(st.tenjin, 'ready', label);
+      assert.match(st.next, /J search plan/, `${label}: J start status points to free search`);
+      assert.doesNotMatch(st.next, /J search facts|free-only/, `${label}: J start status does not force paid search`);
+    }
+
+    // funded Tenjin with no pick yet: attended plan asks the money choice; unattended plan gives free queries; ready messages prompt for the choice
+    setupStarted(null);
+    assert.equal(J('search', 'plan').json.ask, 'money');
+    const unPlan = J('search', 'plan', '--unattended').json;
+    assert.equal(unPlan.queries.length, 5);
+    assert.equal(unPlan.tenjinReady, undefined);
+    assert.equal(unPlan.note, undefined);
+    const tjUnpicked = J('tenjin').json;
+    assert.match(tjUnpicked.next, /J ask money/);
+    assert.doesNotMatch(tjUnpicked.next, /J search facts|free-only/);
+    const stUnpicked = J('start', 'status').json;
+    assert.match(stUnpicked.next, /make the money choice once/);
+    assert.doesNotMatch(stUnpicked.next, /do not offer a free-only search first/);
+
+    // funded Tenjin with sources on: paid search flow across planner, ready messages, and work list
+    for (const features of [['sources'], ['sources', 'writing']]) {
+      setupStarted({ answer: 'pick', features });
+      const plan = J('search', 'plan').json;
+      assert.equal(plan.tenjinReady, true);
+      assert.match(plan.note, /J search facts/);
+      assert.equal(J('work').json.items.find((i) => i.reason === 'search_due').routed, true);
+      const tj = J('tenjin').json;
+      assert.match(tj.next, /Plan the search round \(J search facts\)/);
+      assert.match(tj.next, /Do not offer a free-only search first/);
+      const st = J('start', 'status').json;
+      assert.match(st.next, /plan the search round \(J search facts\)/);
+      assert.match(st.next, /do not offer a free-only search first/);
+    }
+  } finally {
+    fs.rmSync(stub, { force: true });
+  }
 });

@@ -4,6 +4,7 @@ import { SUPPLIERS } from './suppliers/index.mjs';
 import { ingest } from './ingest.mjs';
 import { loadState, updateState } from './store.mjs';
 import { loadOverlay } from './overlay.mjs';
+import { sourcesOff } from './money.mjs';
 import { inPeriodSet, stillLeft } from './work.mjs';
 import { companyNames, nameMatches, websiteOf } from './company.mjs';
 import { employerName } from './employer.mjs';
@@ -88,6 +89,8 @@ const dropLock = () => updateState((s) => { if (s.routed.roundLock && s.routed.r
 // between paying and ingesting finishes the ingest first at the next start and never pays for it again.
 export async function routedRounds({ profile, fetch, client = new RouterClient(), now = Date.now(), lock, lockBeatMs = LOCK_BEAT_MS, clock = null }) {
   const log = [];
+  // The paid sources are one of the person's features: turned off, nothing here pays, also with Tenjin ready.
+  if (sourcesOff(loadState())) return [{ need: 'round', ok: false, status: 'sources_off' }];
   if (!takeLock(now)) return [{ need: 'round', ok: false, status: 'already_running' }];
   const lockNow = () => (clock ? clock() : Math.max(now, Date.now()));
   const beatTimer = lockBeatMs > 0 ? setInterval(() => { try { refreshLock(lockNow()); } catch {} }, lockBeatMs) : null;

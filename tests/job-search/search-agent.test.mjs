@@ -26,7 +26,7 @@ const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
 const JS = fixture('router/job-postings.json');
 const reset = (jobs = []) => {
   fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search'), { recursive: true, force: true });
-  store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
+  store.updateState((s) => { Object.assign(s, store.emptyState(), { money: { answer: 'pick', features: ['sources'] } }); for (const j of jobs) s.jobs[j.key] = j; });
 };
 function fake(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
@@ -281,7 +281,7 @@ test('search_due with Tenjin is the plan of the round: due when the need is abov
   ss.endRound(st, { waves: 1, now: NOW - 3600000 });
   assert.equal(items(st, empty, NOW).length, 0, 'the round ended in this period');
   assert.equal(items(st, empty, NOW + 27 * 3600000).length, 1, 'due again a day later');
-  const m = store.emptyState();
+  const m = { ...store.emptyState(), money: { answer: 'pick', features: ['sources'] } };
   for (let i = 0; i < 5; i++) { const j = job({ mark: 'fit', fit: 85, status: 'reviewed' }); m.jobs[j.key] = j; }
   assert.equal(items(m, rule(5), NOW).length, 0, 'the fit jobs that wait meet the number: no round');
   m.held.push({ reason: 'tenjin_missing', detail: 'missing' });

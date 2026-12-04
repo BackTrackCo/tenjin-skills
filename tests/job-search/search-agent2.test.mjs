@@ -25,7 +25,7 @@ const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
 const JS = fixture('router/job-postings.json');
 const reset = (jobs = []) => {
   fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search'), { recursive: true, force: true });
-  store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
+  store.updateState((s) => { Object.assign(s, store.emptyState(), { money: { answer: 'pick', features: ['sources'] } }); for (const j of jobs) s.jobs[j.key] = j; });
 };
 function fake(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
@@ -51,6 +51,7 @@ const doc = (postings, over = {}) => ({ need: 'job_postings', status: 'fulfilled
 // ---- A1: the end of a round is a record the parent writes ---------------------------------------------------------------
 test('J yc, J boards read and J hn --words do not close the plan item; J search round --done does, and the first period reads that record', () => {
   const h = tmpHome();
+  store.updateState((s) => { s.money = { answer: 'pick', features: ['sources'] }; });
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' }, yc: false })]);
   const item = () => runJobs(h, ['work'], { offline: true }).json.items.find((i) => i.reason === 'search_due');
   assert.equal(item().title, 'Plan the search round');

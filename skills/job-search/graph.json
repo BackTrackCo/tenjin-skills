@@ -342,6 +342,47 @@
         "value": 0.3,
         "basis": "assumed: the share of applied-to companies whose events are searched"
       }
+    },
+    "writing": {
+      "checkedAt": "2026-12-04",
+      "tool": "x402inference-gemini-4-neon",
+      "priceCheckedAt": "2026-11-26",
+      "inPerMillionUsd": 3.15,
+      "outPerMillionUsd": 15.75,
+      "note": "the seller's price for the Neon writer, its 5% included; Tenjin charges no routing fee on a Neon job. One writer job is one round. Fitted to one measured live round of 2026-12-04 (3 sheets, 8 free-text fields, 4 mapped fields and 1 intro, no writing rules; one call at effort low, 103 seconds): 23,214 input tokens and 10,853 output tokens settled at $0.244059. The application and intro parts stay as estimated; the job's fixed part is the one set to fit the measured total.",
+      "job": {
+        "inTokens": 17714,
+        "reasoningTokens": 8953,
+        "basis": "measured 2026-12-04, set to fit one live round: the round's 23,214 input tokens and 10,853 output tokens (8,198 of them reasoning) less 3 applications and 1 intro at the estimates below"
+      },
+      "application": {
+        "inTokens": 1800,
+        "outTokens": 600,
+        "basis": "estimated: about 900 prompt tokens in each of the 2 calls, and about 600 tokens of answers"
+      },
+      "intro": {
+        "inTokens": 100,
+        "outTokens": 100,
+        "basis": "estimated"
+      },
+      "newWritingShare": {
+        "value": 0.3,
+        "basis": "assumed: the share of a round's jobs that need new writing"
+      },
+      "introsPerRound": {
+        "value": 1,
+        "basis": "assumed: one intro in each round"
+      },
+      "introsPerContactJob": {
+        "value": 1,
+        "basis": "assumed: one intro for each job that gets a hiring manager; these ride in the round's writer call"
+      },
+      "referralsPerMonth": {
+        "value": 2,
+        "basis": "assumed: referral requests are rare; each is its own writer job with the fixed part"
+      },
+      "perCallLimitUsd": 1,
+      "perCallLimitShare": 0.8
     }
   }
 }

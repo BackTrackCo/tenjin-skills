@@ -1,12 +1,12 @@
 # Asking the questions
 
-In an attended turn, every choice question goes through Claude Code's AskUserQuestion tool using the exact payload `J ask <kind>` prints (never a prose list). Never ask in an unattended turn: hold, notify, and ask when the person returns (`J ask` refuses in an unattended batch).
+In an attended turn, every choice question goes through Claude Code's AskUserQuestion tool using the exact payload code prints (never a prose list). Most come from `J ask <kind>`; the LinkedIn install question comes from `J resume set --url`. Never ask in an unattended turn: hold, notify, and ask when the person returns (`J ask` refuses in an unattended batch).
 
 ## Shape and grouping
 
 - Short option labels with one-line descriptions; default first labelled `"(Recommended)"` or `"(from your resume)"`. No question or option text names the tool's own free-text option; code refuses one that does.
 - Group questions for one moment into one call: 1 to 4 questions, 2 to 4 options each.
-- **Start flow:** resume as a plain message (`J start status` `next`), then one `J ask plan` call (the plan with its note and each option's month; `--part` asks one part), then the `/rc` reminder if printed. The referral message is not part of the start: it comes with the first attended approval. Auto modes follow with `J ask auto`.
+- **Start flow:** ask for the resume in a plain message (`J start status` `next`). For `ask: "linkedin_install"`, use the printed `question` and follow references/setup.md. Then one `J ask plan` call (the plan with its note and each option's month; `--part` asks one part), then the `/rc` reminder if printed. The referral message is not part of the start: it comes with the first attended approval. Auto modes follow with `J ask auto`.
 - **Other choice calls:** `J ask approve` / `J ask approve-pick` (groups of 12), `J ask resume`, `J ask money`, `J ask optional-writing`, `J ask yes`, `J ask contacts`, `J ask follow_up`, `J ask email` (over 16 drafts: groups of 16 via `--group <n>`), and `J ask acknowledge` (legal terms with text and link).
 
 ## When to use plain text vs choices
@@ -23,7 +23,7 @@ In an attended turn, every choice question goes through Claude Code's AskUserQue
 ## Tenjin hints and asks: say what `J work` prints
 
 - Code computes `hint` on work items and reports at four moments (search round while Tenjin is missing/outdated/unfunded, a job with no free employer posting, a job with no free contact, a LinkedIn resume link). Say the hint line once, as printed; never quote prices yourself.
-- The money choice at setup is `J ask money` (references/setup.md, "Money"). After it, ask about Tenjin only when code says so: a work item or command that prints `{ask: "money", kind: "free_path", question}` is asked with the question tool exactly as printed, then `J tenjin ask-done yes|no|never`. A woken turn never asks: the report carries one line.
+- The feature choice at setup is `J ask money` (references/setup.md, "Money"). After it, ask about Tenjin only when code says so: a work item or command that prints `{ask: "money", kind: "free_path", question}` is asked with the question tool exactly as printed, then `J tenjin ask-done yes|no|never`. A woken turn never asks: the report carries one line.
 - On a yes to a free-path ask, follow the install steps in references/setup.md ("On a yes"). Name no seller or model. In unattended runs, mention only in the report.
 
 ## Referrals

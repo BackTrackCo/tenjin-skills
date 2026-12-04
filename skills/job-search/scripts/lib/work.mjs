@@ -5,7 +5,7 @@ import { readJson, stateDir } from './paths.mjs';
 import { frequencyOf, periodStart, searchIsDue } from './schedule.mjs';
 import { applyPathOf, consentStatus, periodLimit, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { dollars, hintLines, outdatedLine } from './prices.mjs';
+import { dollars, featureMonths, hintLines, outdatedLine } from './prices.mjs';
 import { employerName } from './employer.mjs';
 import { appliedBefore } from './import.mjs';
 import { noteOf } from './prefs.mjs';
@@ -15,7 +15,7 @@ import { checkRank, needOf, roundOfPeriod } from './searchstate.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
 import { postFacts } from './postinfo.mjs';
-import { setupDue, freePathAsk, freePathQuestion, installInfo, monthCents } from './money.mjs';
+import { setupDue, freePathAsk, freePathQuestion, installInfo, featuresOf, sourcesOff, runningFeatures } from './money.mjs';
 import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
@@ -34,7 +34,7 @@ const GATES = {
   email_due: 'Intro emails to addresses the poster published. Attended: `J email batch`, `J ask email`, `J email approve <ids> --skip-rest`. Then `J email next` (add --unattended under the email consent) and send only what it hands out; `J email sent <id>` after each.',
   fill_ready: 'Filled and waiting. Do not submit. The person checks the open tab, presses submit and says so; then `J submitted <key>`.',
   employer_page: 'Passed review, no employer posting yet (or a re-verify: the item says so). Haiku: find and read the employer\'s own careers page; write {need:"careers_page", jobKey, careersUrl, status:"fulfilled", boardLinks, otherLinks, listings:[{title, url, city, remote}], signIn}; `J ingest <file>`. Code fetches nothing from the page.',
-  search_due: 'Run the free web searches (references/search.md, section 3): `J search plan`, one ingest file, `J ingest`. No funded Tenjin is here to run paid searches.',
+  search_due: 'Run the free web searches (references/search.md, section 3): `J search plan`, one ingest file, `J ingest`. Paid job sources are not active (Tenjin is not ready or paid sources are off).',
   search_plan: 'You plan this round (references/search.md): read `J search facts`; check first the jobs that already wait with a finder\'s number of 70 or more (`J work --check <n>`). Then a search wave (Agent `model: "haiku"` subagents, one slice each, each using only `J` commands), then a check wave on the top of the list, then `J search facts` again: search again only while the need is above 0. Then run `J search round --done`.',
   post_review: 'A batch of up to 100 hiring posts (X, LinkedIn, Hacker News, or a page a paid search found), one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A post or page where a person or an agency offers their own services, and a list page with no single offer, is no_fit. A listing with an apply link on its site is a job; a post that asks for a direct message or an email is a lead. Never make up an employer: when a listing names no client, write the name of the site and the words client not named in one fixed form, for example `Upwork, client not named`. The file is `{"need": "hn_hiring_posts", "status": "fulfilled", "query": ..., "batch": [...], "outcomes": [...], "postings": [...], "leads": []}`: `status` must be `fulfilled`. Put in `query` `{"role": "<the role of the person>", "place": "", "remote": false, "since": null}` (or leave `query` out). The hand-in of the post review takes no `--slice`. In a posting, remote is true or false (null is read as false) and salary is null or {min, max, currency, period}. A file with a post that has no outcome is refused.',
   new_job: 'Review: `J review show <keys>` prints each job\'s text, place, pay, open state and warnings, the person\'s facts and their note. Mark each job fit, possible (one real doubt, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
@@ -245,12 +245,14 @@ const pendingHints = new Map(); // kind -> its line, claimed by this command
 export const takeHints = () => { const l = [...pendingHints]; pendingHints.clear(); return l; };
 export function tenjinHint(state, moment, profile = {}) {
   const t = state.tenjin || {};
-  if (!t.status || t.status === 'ready') return null;
+  if (!t.status) return null;
+  // The writing hint is for a person without the writing feature, ready or not; every other hint is for a Tenjin that is not ready.
+  if (moment === 'writing' ? featuresOf(state).includes('writing') : t.status === 'ready') return null;
   const m = state.money || {};
-  const kind = t.status === 'outdated' ? 'outdated' : moment; // the update line is its own kind
+  const kind = t.status === 'outdated' && moment !== 'writing' ? 'outdated' : moment; // the update line is its own kind
   if (m.dontAsk || (m.hints || {})[kind] || (hintLedger.on && pendingHints.has(kind))) return null;
   // An outdated Tenjin gets the same hint at every moment, naming the installed version.
-  const line = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment];
+  const line = t.status === 'outdated' && moment !== 'writing' ? outdatedLine(t.version) : HINT_LINES[moment];
   if (!line) return null;
   if (hintLedger.on) pendingHints.set(kind, line);
   return { moment, status: t.status, line };
@@ -269,11 +271,15 @@ export function askFirst(state, moment, { unattended = false } = {}) {
   const overlay = loadOverlay();
   const now = Date.now();
   // The hint is claimed only when it goes out with an ask: a moment with no ask leaves its kind unclaimed for the caller that prints it.
-  if (setupDue(state, { attended: !unattended })) return { ask: 'money', kind: 'setup', moment, hint: tenjinHint(state, moment), next: 'ask it with J ask money (one choice, once), then record J money answer add5|add10|free' };
+  if (setupDue(state, { attended: !unattended })) return { ask: 'money', kind: 'setup', moment, hint: tenjinHint(state, moment), next: 'ask it with J ask money (one choice, once, several features can be picked), then record J money pick <features> (an empty answer is none)' };
   const ask = freePathAsk(state, profile, overlay, now, moment, { attended: !unattended });
   if (!ask) return null;
-  const month = monthCents(state, profile, overlay, now);
-  return { ask: 'money', kind: 'free_path', moment, hint: tenjinHint(state, moment), line: ask.line.text, install: installInfo({ profile, overlay, status: (state.tenjin || {}).status, now }), question: freePathQuestion({ line: ask.line, month: `Tenjin's paid sources would cost about ${dollars(month.cents)} a month at your pace.`, status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no|never' };
+  // The ask is about the one feature that its moment shows, with that feature's own month and the amount computed for it.
+  const feature = ask.feature;
+  const status = (state.tenjin || {}).status;
+  const install = installInfo({ profile, overlay, features: [feature], budgetFeatures: [...new Set([...featuresOf(state), feature])], status, now });
+  const monthText = feature === 'writing' ? `Better writing would cost about ${dollars(featureMonths(profile, overlay, now).writing)} a month at your pace.` : feature === 'contacts' ? `Hiring managers would cost about ${dollars(featureMonths(profile, overlay, now).contacts)} a month at your pace.` : `Tenjin's paid sources would cost about ${dollars(featureMonths(profile, overlay, now).sources)} a month at your pace.`;
+  return { ask: 'money', kind: feature === 'writing' ? 'writing' : 'free_path', moment, feature, hint: tenjinHint(state, moment), line: ask.line.text, install, question: freePathQuestion({ line: ask.line, month: feature === 'writing' ? '' : monthText, status, feature, amount: install.amount }), next: `ask it with the question tool, then J tenjin ask-done yes|no|never --kind ${feature === 'writing' ? 'writing' : 'free_path'} --feature ${feature}` };
 }
 // On a yes the moment holds as `tenjin_setup` for this period, until `J tenjin` says ready; then it runs through the router.
 export const setupActive = (state, profile, now = Date.now()) => {
@@ -290,7 +296,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   let withheldNew = 0;
   let checkHint = null;
   const holdSetup = setupActive(state, profile, now);
-  const routed = !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status);
+  const routed = !sourcesOff(state) && !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status);
   if (!holdSetup && !itemStillLeft(state, 'search', profile, now)) {
     const base = { key: 'search', reason: 'search_due', company: '', hint: tenjinHint(state, 'daily_search', profile), askTenjin: askDue(state, { unattended: opts.unattended === true, moment: 'daily_search', profile, overlay, now }), routed };
     if (routed) {
@@ -383,7 +389,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     if (profile.events === true && (eventsDue(state, profile, now) || cand.length || pages.length)) items.push({ key: 'events', reason: 'events_due', title: 'Events by your target companies', company: '', gate: GATES.events_due, rv: `${(state.events || {}).lastAt || 'new'}:${cand.map((c) => c.event.id).sort().join(',').length}:${cand.length}:${pages.length}`, candidates: cand.map((c) => ({ id: c.event.id, name: c.event.name, url: c.event.url, start: c.event.start, place: c.event.place, organizers: c.event.organizers, companies: c.matches.map((m) => m.company), quote: c.event.quote || null })), ...(pages.length ? { pages } : {}), hint: tenjinHint(state, 'events') }); }
   const mail = pendingEmails(state);
   if (mail.length && !itemStillLeft(state, 'email', profile, now)) items.push({ key: 'email', reason: 'email_due', title: `${mail.length} intro email${mail.length > 1 ? 's' : ''} to published addresses`, company: '', gate: GATES.email_due, count: mail.length });
-  for (const key of state.contactsRequested || []) {
+  for (const key of lookupKeys(state)) {
     const cj = state.jobs[key];
     if (!cj || (state.contacts[key] || []).length || itemStillLeft(state, `contacts:${key}`, profile, now)) continue;
     items.push({ key, leaveKey: `contacts:${key}`, reason: 'contacts_requested', title: cj.title, company: cj.company, gate: GATES.contacts_requested });
@@ -423,6 +429,12 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       if (a) { i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, ...(a.kind === 'free_path' ? { line: a.line, question: a.question, install: a.install, next: a.next } : { next: a.next }) }; if (a.kind === 'setup') delete i.gate; }
     }
     if (i.reason === 'contacts_requested') i.hint = tenjinHint(state, 'contacts');
+    // new writing for a person without the writing feature: the writing hint (once) and, in an attended turn with the person's own numbers, the writing ask
+    if (i.reason === 'prepare_due' && (state.jobs[i.key] || {}).needsWriting && !featuresOf(state).includes('writing')) {
+      i.hint = tenjinHint(state, 'writing');
+      const a = askFirst(state, 'writing', { unattended: opts.unattended === true || unattendedBatchOpen() });
+      if (a) i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, line: a.line, question: a.question, install: a.install, next: a.next };
+    }
   }
   // Positions per period (attended): the sheets brought for the person's yes. A sheet already brought stays; new ones
   // come best fit first until the period's count is reached. The rest stay ranked for the next period, none dropped.
@@ -551,6 +563,7 @@ const WEEK = 7 * 86400000;
 export function weeklyContacts(state, overlay, now = Date.now()) {
   const plan = state.contactsPlan;
   if (!plan || !plan.on) return [];
+  if (!runningFeatures(state).includes('contacts')) return []; // nothing paid runs before the person picks it, whatever the weekly plan says
   if (plan.lastAt && now - Date.parse(plan.lastAt) < WEEK) return [];
   const rule = (overlay.rules || []).filter((r) => r.effect === 'contact_count').pop();
   const n = rule ? (rule.value === 'all' ? Infinity : Number(rule.value) || 5) : 5;
@@ -563,6 +576,18 @@ export function weeklyContacts(state, overlay, now = Date.now()) {
   plan.lastAt = new Date(now).toISOString();
   plan.auto = [...new Set([...(plan.auto || []), ...keys])];
   return keys;
+}
+// The contact lookups that may go out: every requested one while hiring managers run; with them off (a pick without them, or the stop), only the
+// manual requests, so a lookup the weekly plan queued before is not offered or routed, whatever state it was queued in.
+export function lookupKeys(state) {
+  const asked = state.contactsRequested || [];
+  if (runningFeatures(state).includes('contacts')) return asked;
+  const auto = new Set((state.contactsPlan || {}).auto || []);
+  return asked.filter((k) => !auto.has(k));
+}
+// Clears the unstarted automatic lookups when hiring managers are not running; the manual ones stay.
+export function clearQueuedLookups(state) {
+  return runningFeatures(state).includes('contacts') ? null : stopWeeklyContacts(state);
 }
 // The stop: no more weekly picks, and the automatic ones with no contacts and no search yet leave the queue. Requests the person made stay.
 export function stopWeeklyContacts(state) {

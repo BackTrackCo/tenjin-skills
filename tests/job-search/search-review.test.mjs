@@ -24,7 +24,7 @@ const work = await import(`${S}work.mjs`);
 
 const NOW = Date.parse('2026-11-24T20:00:00Z');
 const empty = { rules: [], lessons: [] };
-const reset = (jobs = []) => store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
+const reset = (jobs = []) => store.updateState((s) => { Object.assign(s, store.emptyState(), { money: { answer: 'pick', features: ['sources'] } }); for (const j of jobs) s.jobs[j.key] = j; });
 const GH = 'https://boards-api.greenhouse.io/v1/boards';
 const ghBoard = (name, jobs, place = 'Berlin, Germany') => ({ jobs: jobs.map((j) => ({ id: j.id, title: j.title, company_name: name, location: { name: place }, first_published: '2026-11-20T00:00:00Z', content: '' })) });
 const posting = (over = {}) => ({ title: 'Software Engineer', employer: 'Acme', employerWebsite: 'acme.test', city: 'Berlin', region: '', country: '', remote: false, employmentType: '', postedAt: new Date(NOW - 86400000).toISOString().slice(0, 10), salary: null, applyLinks: [{ url: 'https://www.example-jobs.test/view/1', publisher: 'X' }], description: 'x', sourceUrl: 'https://www.example-jobs.test/view/1', ...over });

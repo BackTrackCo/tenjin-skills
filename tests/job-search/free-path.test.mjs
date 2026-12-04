@@ -127,3 +127,46 @@ test('the report with Tenjin not installed ends with no invented count', () => {
   const text = report.renderReport(s, empty, { now: START, moneyLines: money.moneyLines(s, profile, empty, START).lines });
   assert.doesNotMatch(text, /Tenjin's paid sources/);
 });
+
+// ---- the writing asks: the free path's rules, for better writing --------------------------------------------------------------------------
+const opusWeek = (s, now) => { store.recordWriting(s, { writer: 'opus', answers: 6, applications: 3, intros: 1 }, now - DAY); store.recordWriting(s, { writer: 'opus', answers: 2, applications: 1, intros: 1 }, now - 2 * DAY); return s; };
+
+test('over 30 days the writing asks keep the count, the gap, the day of a no and the woken-turn rule', () => {
+  const s = person();
+  const asks = { sources: [], writing: [] };
+  for (let d = 0; d <= 30; d++) {
+    const now = START + d * DAY;
+    s.writing = { rounds: [] };
+    opusWeek(s, now);
+    const w = money.freePathAsk(s, profile, empty, now, 'writing', { attended: true });
+    if (w) { asks.writing.push(d); s.money = money.recordAnswer(s, 'no', now, 'writing'); }
+    assert.equal(money.freePathAsk(s, profile, empty, now, 'writing', { attended: false }), null, 'none in a woken turn');
+  }
+  assert.equal(asks.writing.length, 2, JSON.stringify(asks));
+  assert.ok(asks.writing[1] - asks.writing[0] >= 7, 'at least 7 days apart');
+  assert.ok(asks.writing[0] >= 1, 'none on the day of the no at setup');
+  s.writing = { rounds: [] };
+  opusWeek(s, START + 90 * DAY);
+  assert.equal(money.freePathAsk(s, profile, empty, START + 90 * DAY, 'writing', { attended: true }), null, 'two "Not now" end the writing asks');
+});
+
+test('a writing ask says what Opus wrote this week and what the paid writer would cost; none without that, or for a person who has the feature', () => {
+  const now = START + 3 * DAY;
+  const bare = person();
+  assert.equal(money.freePathAsk(bare, profile, empty, now, 'writing', { attended: true }), null, 'nothing written this week');
+  store.recordWriting(bare, { writer: 'opus', answers: 1, applications: 1 }, now - 10 * DAY);
+  assert.equal(money.freePathAsk(bare, profile, empty, now, 'writing', { attended: true }), null, 'a round older than a week does not count');
+  const s = opusWeek(person(), now);
+  const a = money.freePathAsk(s, profile, empty, now, 'writing', { attended: true });
+  assert.ok(a, 'asked');
+  assert.match(a.line.text, /^This week I wrote 8 answers and 2 intros for you on your Claude plan\. Better writing would cost about \$\d+\.\d\d for them, about \$\d+\.\d\d a month\.$/);
+  const have = opusWeek(person(), now);
+  have.money = { ...have.money, answer: 'pick', features: ['writing'] };
+  assert.equal(money.freePathAsk(have, profile, empty, now, 'writing', { attended: true }), null);
+  const never = opusWeek(person(), now);
+  never.money = money.recordAnswer(never, 'never', now - 2 * DAY, 'free_path');
+  assert.equal(money.freePathAsk(never, profile, empty, now, 'writing', { attended: true }), null);
+  const noToday = opusWeek(person(), now);
+  noToday.money = money.recordAnswer(noToday, 'no', now, 'free_path');
+  assert.equal(money.freePathAsk(noToday, profile, empty, now, 'writing', { attended: true }), null);
+});
