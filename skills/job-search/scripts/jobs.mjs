@@ -26,7 +26,7 @@ import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './l
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
+import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
@@ -797,7 +797,13 @@ const commands = {
         fs.writeFileSync(file, `${next}\n`, { mode: 0o600 });
         return out({ added: true, rules: next });
       }
-      return out({ rules: text });
+      if (key === 'remove') {
+        // only a default can be removed here; the person's own rules are removed by deleting their line from the file
+        const id = String(flags.default === true ? '' : flags.default || '');
+        if (!removeDefault(id)) return out({ error: `writing rules remove --default <${DEFAULT_RULES.map((r) => r.id).join('|')}>` }, 2);
+        return out({ removed: id, defaults: activeDefaults().map((r) => ({ ...r, default: true })), rules: text });
+      }
+      return out({ rules: text, defaults: activeDefaults().map((r) => ({ ...r, default: true })) });
     }
     if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json] | writing rules [add --words "<rule>"] | writing on|off' }, 2);
     const profile = readProfile();
@@ -1856,7 +1862,7 @@ const commands = {
     }
     if (sub === 'draft') {
       if (!rec.referrer) return out({ error: 'a draft needs the referrer\'s name first: J referral name <company> <name>' }, 2);
-      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most 90 words) from the person to ${rec.referrer}, asking whether they would refer them for a role at ${company}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
+      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most 90 words) from the person to ${rec.referrer}, asking whether they would refer them for a role at ${company}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.${[defaultRulesBlock(), readWritingRules() && `The person's own writing rules, follow them:\n${readWritingRules()}`].filter(Boolean).map((b) => `\n\n${b}`).join('')}`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
     }
     // draft-save
     const wf = writerFlags(flags);

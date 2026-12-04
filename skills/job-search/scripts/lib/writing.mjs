@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { FACT_KEYS, checkDraft } from './sheet.mjs';
 import { writingRulesPath } from './paths.mjs';
 import { employerName } from './employer.mjs';
@@ -8,6 +9,25 @@ import { writerJobCents } from './prices.mjs';
 
 export const WRITER_MODEL = 'opus';
 export const MAX_RULES_CHARS = 6000;
+
+// The one default writing rule. It is kept apart from the person's own rules file: it does not count against the character limit, it is not
+// in the writing consent hash (it only restricts), the person sees it listed as a default and can remove it, and a removal stays removed
+// (the ids of removed defaults are kept in a small file next to the rules).
+export const DEFAULT_RULES = [{ id: 'no_em_dashes', text: 'Do not use em dashes.' }];
+export const removedDefaultsPath = () => path.join(path.dirname(writingRulesPath()), 'defaults-removed.json');
+const removedDefaults = () => { try { return JSON.parse(fs.readFileSync(removedDefaultsPath(), 'utf8')); } catch { return []; } };
+export const activeDefaults = () => DEFAULT_RULES.filter((r) => !removedDefaults().includes(r.id));
+export function removeDefault(id) {
+  if (!DEFAULT_RULES.some((r) => r.id === id)) return false;
+  fs.mkdirSync(path.dirname(removedDefaultsPath()), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(removedDefaultsPath(), JSON.stringify([...new Set([...removedDefaults(), id])]), { mode: 0o600 });
+  return true;
+}
+// The block every writer prompt carries before the person's own rules; null when the person removed every default.
+export function defaultRulesBlock() {
+  const d = activeDefaults();
+  return d.length ? `Default writing rule (the person can remove it):\n${d.map((r) => `- ${r.text}`).join('\n')}` : null;
+}
 
 export function readWritingRules(file = writingRulesPath()) {
   try {
@@ -44,6 +64,7 @@ export function buildWritingRequest({ job, profile, questions, rulesText = readW
   const fields = questions.map((q) => ({ field: q.label, limit: q.maxLength || null }));
   const parts = [
     `Write the free-text answers for one job application. ${FACTS_GATE} ${TAILOR_GATE}`,
+    defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
     `Profile facts (JSON):\n${JSON.stringify(profile.facts || {})}`,
@@ -59,6 +80,7 @@ export function buildContactMessageRequest({ jobs, profile, contacts, rulesText 
   if (rulesText.length > MAX_RULES_CHARS) throw new Error(`the writing rules file is over ${MAX_RULES_CHARS} characters; drop a rule first`);
   const parts = [
     `Draft one short message from the person to each contact below. The person edits and sends them. ${FACTS_GATE}`,
+    defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
     `Profile facts (JSON):\n${JSON.stringify(profile.facts || {})}`,
@@ -99,6 +121,7 @@ export function buildIntroRequest({ job, profile, contacts, rulesText = readWrit
   const parts = [
     `Write one short example intro for each contact below, from the person to the contact. The person edits and sends it; you send nothing. ${FACTS_GATE}`,
     'Use the one thing each contact cares about, from its source. An X or LinkedIn intro is under 300 characters. An email has a subject line and about 120 words at most. No links, no email address or phone number that is not in the profile, no placeholder text.',
+    defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
     `Profile facts (JSON):\n${JSON.stringify(profile.facts || {})}`,
@@ -124,6 +147,7 @@ export function buildLeadIntroRequest({ leads, profile, rulesText = readWritingR
   const parts = [
     `Write one short example message for each person below, who posted that they are hiring. The person edits and sends it; you send nothing. ${FACTS_GATE}`,
     'An X DM is under 300 characters. An email has a subject line and about 120 words at most. No links, no email address or phone number that is not in the profile, no placeholder text.',
+    defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
     `Profile facts (JSON):\n${JSON.stringify(profile.facts || {})}`,
@@ -151,6 +175,7 @@ export function buildRoundRequest({ sheets = [], leads = [], intros = [], profil
   const parts = [
     `One round of writing for the person, in one reply. ${FACTS_GATE}`,
     'answers: the free-text answers for each application, within each limit; tailor each answer specifically to its company and role using concrete details from its posting and companyContext (avoid generic filler); null for a field you cannot answer from the facts. leads and intros: a short example message from the person to each person named, never sent. An X or LinkedIn message is under 300 characters. An email has a subject line and about 120 words at most. No links, no email address or phone number that is not in the profile, no placeholder text.',
+    defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     mapping ? MAP_RULE : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
