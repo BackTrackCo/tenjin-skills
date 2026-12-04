@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mkJob, noReferrals, runJobs, tmpHome } from './helpers/env.mjs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { JOBS, mkJob, noReferrals, runJobs, tmpHome } from './helpers/env.mjs';
 
 // Better writing: with the feature on and Tenjin ready, the round's writer call goes through the Tenjin subagent tool's paid-writer door;
 // otherwise, and on any failure, Opus writes it. The parent makes the calls; code prints them, takes the results and keeps the ledger.
@@ -576,4 +578,71 @@ test('a replay of a saved part changes nothing and adds no spend, and says it wa
   assert.equal(after.writing.rounds.length, before.writing.rounds.length);
   assert.equal(after.roundParts.issued.find((x) => x.id === issued[0].id).done, true);
   dropLimitStub();
+});
+
+
+test('simultaneous hand-ins of the same part record the result and settled spend once', async (t) => {
+  const job = await fresh('ready', ['writing']);
+  const { id } = J('write-prompt', '--round').json.parts[0];
+  const file = result(job, 'simultaneous.json');
+  const barrier = fs.mkdtempSync(path.join(home, 'hand-in-'));
+  t.after(() => fs.rmSync(barrier, { recursive: true, force: true }));
+  const preload = path.join(barrier, 'barrier.mjs');
+  // Both CLI processes read the result before either saves. This forces the old race without timing guesses.
+  fs.writeFileSync(preload, `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const read = fs.readFileSync;
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    fs.readFileSync = (file, ...args) => {
+      if (file === ${JSON.stringify(file)}) {
+        const barrier = ${JSON.stringify(barrier)};
+        fs.writeFileSync(path.join(barrier, String(process.pid) + '.ready'), '');
+        const by = Date.now() + 5000;
+        while (fs.readdirSync(barrier).filter((entry) => entry.endsWith('.ready')).length < 2) {
+          if (Date.now() > by) throw new Error('both results did not reach the barrier');
+          Atomics.wait(pause, 0, 0, 5);
+        }
+      }
+      return read(file, ...args);
+    };
+  `);
+  const run = promisify(execFile);
+  const args = ['--import', preload, JOBS, 'write-result', '--round', '--result', file, '--part-id', id, '--writer', 'neon', '--spent', '212000'];
+  const results = await Promise.all([
+    run(process.execPath, args, { timeout: 10000 }),
+    run(process.execPath, args, { timeout: 10000 }),
+  ]);
+  const replies = results.map(({ stdout }) => JSON.parse(stdout));
+  assert.equal(replies.filter(({ alreadySaved }) => alreadySaved).length, 1);
+  const state = store.loadState();
+  assert.equal(state.roundParts.issued.find((part) => part.id === id).done, true);
+  assert.equal(state.writing.rounds.length, 1);
+  assert.deepEqual(state.paidCalls.map(({ cents, n }) => [cents, n]), [[21.2, 1]]);
+});
+
+test('an incomplete or unreadable Neon part names the same part id in the Opus retry', async () => {
+  const job = await fresh('ready', ['writing']);
+  const { id } = J('write-prompt', '--round').json.parts[0];
+  const badFile = path.join(home, 'fallback-part.json');
+  for (const body of ['not JSON', '{}']) {
+    fs.writeFileSync(badFile, body);
+    const retry = J('write-result', '--round', '--result', badFile, '--part-id', id, '--writer', 'neon', '--spent', '212000');
+    assert.equal(retry.code, 4, retry.stdout);
+    assert.equal(retry.json.fallback, 'parse');
+    assert.match(retry.json.next, /--part-id (r\d+p\d+) --writer opus --fallback parse --spent 212000/);
+    assert.equal(retry.json.next.match(/--part-id (\S+)/)[1], id);
+    assert.deepEqual(store.loadState().paidCalls, []);
+  }
+
+  const retry = J('write-result', '--round', '--result', badFile, '--part-id', id, '--writer', 'neon', '--spent', '212000');
+  const opusFlags = retry.json.next.split(' --result <file> ')[1].split(' ');
+  const file = result(job, 'opus-retry.json');
+  const saveOpus = () => J('write-result', '--round', '--result', file, ...opusFlags);
+  assert.equal(saveOpus().code, 0);
+  assert.equal(saveOpus().json.alreadySaved, true);
+  const state = store.loadState();
+  assert.equal(state.roundParts.issued.find((part) => part.id === id).done, true);
+  assert.deepEqual(state.writing.rounds.map(({ writer, fallback, cents }) => [writer, fallback, cents]), [['opus', 'parse', 21.2]]);
+  assert.deepEqual(state.paidCalls.map(({ cents, n }) => [cents, n]), [[21.2, 1]]);
 });

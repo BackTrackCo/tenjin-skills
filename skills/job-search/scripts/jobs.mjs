@@ -246,6 +246,17 @@ function issuedPart(st, flags) {
   }
   return null;
 }
+const alreadySavedPart = (part) => ({ ok: true, alreadySaved: true, part: part.id, next: 'this part was already saved; nothing changed and no spend was added' });
+function roundWriterFallback(part, flags, gaps) {
+  const partFlag = part ? ` --part-id ${part.id}` : '';
+  const spendFlag = flags.spent === undefined ? '' : ` --spent ${flags.spent}`;
+  return {
+    ok: false,
+    fallback: 'parse',
+    next: `send this part to the Opus call, then J write-result --round --result <file>${partFlag} --writer opus --fallback parse${spendFlag}`,
+    ...(gaps ? { incomplete: gaps.slice(0, 10) } : {}),
+  };
+}
 const unreadWriterResult = (wf) => ({ ok: false, fallback: 'parse', next: `send this to the Opus call, then record it with --writer opus --fallback parse${wf.cents ? ` --spent ${wf.spent}` : ''}` });
 function noteWriter(s, wf, { answers = 0, applications = 0, intros = 0 } = {}) {
   if (flagsAbsent(wf)) return;
@@ -438,7 +449,7 @@ const commands = {
       ...r,
       next: r.status === 'ready'
         ? 'Tenjin is funded and ready. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
-        : 'Tenjin is not ready. The free path runs. Ask about Tenjin only when a command prints ask: money: the setup choice is J ask money, a later ask is asked as printed and recorded with J tenjin ask-done yes|no|never.',
+        : 'Tenjin is not ready. The free path runs. Follow printed asks: the setup choice is J ask money, later money asks are recorded with J tenjin ask-done yes|no|never, and a LinkedIn resume install offer is handled in references/setup.md.',
       ...(r.status === 'ready' ? budgetNote() : {}),
       ...(r.status === 'ready' ? (laterAskPayload(flags.unattended !== true) || {}) : {}),
     });
@@ -1057,28 +1068,28 @@ const commands = {
       if (flags.fallback !== undefined && (writer !== 'opus' || !FALLBACK_REASONS[flags.fallback])) return out({ error: `--fallback goes with --writer opus and names one cause: ${Object.keys(FALLBACK_REASONS).join('|')}` }, 2);
       if (flags.spent !== undefined && !(Number.isFinite(Number(flags.spent)) && Number(flags.spent) >= 0)) return out({ error: '--spent is the settled amount in atomic USDC units (6 decimals)' }, 2);
       const cents = flags.spent === undefined ? null : Number(flags.spent) / 10000;
-      // A part that is already saved changes nothing: no second write and no second spend.
-      const rec = issuedPart(loadState(), flags);
-      if (rec && rec.done) return out({ ok: true, alreadySaved: true, part: rec.id, next: 'this part was already saved; nothing changed and no spend was added' });
+      const state = loadState();
+      const rec = issuedPart(state, flags);
+      if (flags['part-id'] !== undefined && !rec) return out({ error: 'unknown writer part id' }, 2);
+      if (rec?.done) return out(alreadySavedPart(rec));
       let r;
       try {
         r = parseRoundResult(fs.readFileSync(flags.result, 'utf8'));
       } catch (e) {
-        // A paid writer's result that does not parse is not recorded: the part goes to the Opus call.
-        if (writer === 'neon') return out({ ok: false, fallback: 'parse', next: 'send this part to the Opus call, then J write-result --round --result <file> --writer opus --fallback parse' + (cents ? ` --spent ${flags.spent}` : '') }, 4);
+        if (writer === 'neon') return out(roundWriterFallback(rec, flags), 4);
         throw e;
       }
-      // A paid writer's result is checked against the work its part asked for before any job changes state: an error object, an empty answer
-      // object for a requested job, a missing required field, intro or lead sends the WHOLE part to the Opus call (a part is not split: the jobs stay
-      // as they were, so the Opus call covers all of it). An optional field left empty is not a failure.
+      // The whole Neon part goes to Opus if any required work is missing. No jobs or spend are saved until the retry.
       if (writer === 'neon') {
-        const gaps = roundGaps(loadState(), r, flags.part === undefined ? undefined : Number(flags.part), rec);
-        if (gaps.length) return out({ ...unreadWriterResult({ cents, spent: flags.spent }), incomplete: gaps.slice(0, 10) }, 4);
+        const gaps = roundGaps(state, r, flags.part === undefined ? undefined : Number(flags.part), rec);
+        if (gaps.length) return out(roundWriterFallback(rec, flags, gaps), 4);
       }
-      return out(updateState((s) => {
+      const saved = updateState((s) => {
+        // Resolve the stable id again with the cross-process state lock held. Another process may have saved it.
+        const issued = rec && issuedPart(s, { 'part-id': rec.id });
+        if (rec && !issued) return { error: 'unknown writer part id' };
+        if (issued?.done) return alreadySavedPart(issued);
         const sheets = applyRoundDrafts(s, r.answers, profile, r.map);
-        // the part is marked complete in this same update, with its result and its spend
-        const issued = ((s.roundParts || {}).issued || []).find((p) => rec && p.id === rec.id);
         if (issued) issued.done = true;
         const leads = saveLeadIntros(s, r.leads, { strict: false });
         let refused = s.__refusedLeadIntros || 0;
@@ -1099,7 +1110,8 @@ const commands = {
         recordWriting(s, { writer, answers: filled.reduce((n, c) => n + c, 0), applications: filled.filter((c) => c > 0).length, intros: leads + intros, cents, fallback: flags.fallback || null });
         recordSpend(s, 'writing', cents);
         return { ...sheets, leads, intros, refused, writer, ...(flags.fallback ? { fallback: flags.fallback } : {}) };
-      }));
+      });
+      return out(saved, saved.error ? 2 : 0);
     }
     const profile = readProfile();
     const wf = writerFlags(flags);
@@ -2246,7 +2258,7 @@ const commands = {
     const profile = readProfile();
     let r;
     if (flags.file) r = rs.setFile(String(flags.file));
-    else if (flags.url) r = await rs.setFromLink({ url: String(flags.url), state: loadState() });
+    else if (flags.url) r = await rs.setFromLink({ url: String(flags.url), state: loadState(), unattended: flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended') });
     else if (flags.text !== undefined) {
       const text = flags.text === true ? fs.readFileSync(0, 'utf8') : String(flags.text);
       r = { read: true, ...rs.setText(text, { source: profile.resumeNeedsText ? profile.resumeSource || 'file' : 'text' }) };

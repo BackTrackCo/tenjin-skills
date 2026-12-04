@@ -137,9 +137,9 @@ test('Tenjin outdated: the money choice names the update', () => {
   assert.equal(l.hint, null, 'the update line shows once: it was printed above');
 });
 
-test('SKILL.md: run a free path only from what those commands printed', () => {
+test('SKILL.md sends money and LinkedIn install offers to setup', () => {
   const skill = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'SKILL.md'), 'utf8');
-  assert.match(skill, /only from what `J search plan`, `J resume set --url` and `J work` printed/);
+  assert.ok(skill.includes('For `ask: money` or a LinkedIn resume install offer, follow setup.md.'));
 });
 
 // ---- the ask lists everything, with each price ---------------------------------------------------

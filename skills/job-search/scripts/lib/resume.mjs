@@ -4,7 +4,8 @@ import { guardedFetch, isLocalHost } from './net.mjs';
 import { ensureDir, stateDir } from './paths.mjs';
 import { isNeverAutomated } from './platforms.mjs';
 import { readLinkedIn } from './routed.mjs';
-import { askDue, askFirst, tenjinHint } from './work.mjs';
+import { installInfo } from './money.mjs';
+import { HINT_LINES, tenjinHint } from './work.mjs';
 
 // The resume, in any form (a file, a link or the text). Read once; a link is not read again unless the person gives a new
 // one. The skill never searches the person's files.
@@ -120,14 +121,35 @@ export async function fetchResume(url, fetchImpl = globalThis.fetch, { lookup } 
   return { ask: true, why: 'too many redirects' };
 }
 
-// `J resume set --url`: a LinkedIn profile goes to the router as its own need (never fetched or opened by the skill); with no
-// Tenjin it is a hint moment and the person gives a PDF export or the text. Every other link is fetched once, in code.
-export async function setFromLink({ url, state, client, fetchImpl = globalThis.fetch, lookup }) {
+// LinkedIn profiles go through the router. A missing CLI gets a resume-only offer in an attended turn.
+export async function setFromLink({ url, state, client, fetchImpl = globalThis.fetch, lookup, unattended = false }) {
   if (isLinkedIn(url)) {
-    if ((state.tenjin || {}).status !== 'ready') {
-      const first = askFirst(state, 'linkedin_resume');
-      if (first) return { read: false, linkedin: true, ...first };
-      return { read: false, linkedin: true, hint: tenjinHint(state, 'linkedin_resume'), askTenjin: askDue(state), ask: 'a PDF export of the profile (LinkedIn: More, Save to PDF) or the text; the link itself is read only through Tenjin' };
+    const status = state.tenjin?.status;
+    if (status !== 'ready') {
+      const fallback = 'a PDF export of the profile (LinkedIn: More, Save to PDF) or the text';
+      const hint = tenjinHint(state, 'linkedin_resume');
+      if (status !== 'missing' || unattended || state.money?.dontAsk) {
+        return { read: false, linkedin: true, hint, ask: fallback };
+      }
+      const install = installInfo({ status });
+      return {
+        read: false,
+        linkedin: true,
+        ask: 'linkedin_install',
+        hint,
+        question: { questions: [{
+          header: 'LinkedIn',
+          question: `${HINT_LINES.linkedin_resume} Install Tenjin and add $${install.amount} to your balance once? Nothing renews.`,
+          multiSelect: false,
+          options: [
+            { label: 'Install Tenjin', description: 'Set it up, then read this profile when the balance is ready.' },
+            { label: 'Send PDF or text', description: 'Continue setup with your LinkedIn PDF export or pasted text.' },
+          ],
+        }] },
+        install,
+        fallback,
+        next: 'Ask the printed question. Only on Install Tenjin, follow install.steps. Retry the same resume link only when J tenjin says ready. Otherwise, ask for the fallback.',
+      };
     }
     const r = await readLinkedIn({ url, client });
     if (!r.ok) return { read: false, linkedin: true, status: r.status, ask: 'a PDF export of the profile or the text' };
