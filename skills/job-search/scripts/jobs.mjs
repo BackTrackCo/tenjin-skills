@@ -32,9 +32,10 @@ import { firstApplicationHosts, renderReport } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
 import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
+import { dollars } from './lib/prices.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, listImports, undoImport } from './lib/import.mjs';
-import { FALLBACK_REASONS, FEATURES, NOT_READY, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
+import { FALLBACK_REASONS, FEATURES, NOT_READY, costChange, partMonths, runningMonth, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
 import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
 import { ingest, joinLeads, leadKey } from './lib/ingest.mjs';
@@ -88,6 +89,11 @@ hintLedger.on = true;
 // Only a kind whose line is in the text the person gets is recorded.
 const flushHints = (text = '') => { const shown = takeHints().filter(([, line]) => text.includes(JSON.stringify(line).slice(1, -1)) || text.includes(line)).map(([k]) => k); if (shown.length) { try { updateState((s) => { const m = moneyOf(s); s.money = { ...m, hints: { ...(m.hints || {}), ...Object.fromEntries(shown.map((k) => [k, new Date().toISOString()])) } }; }); } catch {} } };
 const out = (o, code = 0) => {
+  if (code === 0 && o && typeof o === 'object' && !Array.isArray(o) && costStart !== undefined && o.cost === undefined) {
+    const before = costStart;
+    costStart = undefined;
+    try { o = { ...changeNote(before), ...o }; } catch {}
+  }
   // After a start, every J command says when the watcher is not running: it must be started again (SKILL.md).
   if (o && typeof o === 'object' && !Array.isArray(o) && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
     try {
@@ -146,6 +152,32 @@ function limitAskNow(attendedFlag = true) {
   const st = loadState();
   if ((st.tenjin || {}).status !== 'ready') return null;
   return limitAsk(st, readProfile(), loadOverlay(), Date.now(), { attended: true, live: readSessionBudgetUsd(), livePerCall: readPerCallUsd() });
+}
+// The runway ask first, then the limit ask: the one later ask that is due now, as the payload `J tenjin` prints (null when none).
+function laterAskPayload(attendedFlag = true) {
+  const st = loadState();
+  if ((st.tenjin || {}).status !== 'ready' || !attendedFlag || (batch.isActive() && batch.batchMode() === 'unattended')) return null;
+  const ra = runwayAsk(st, readProfile(), loadOverlay(), Date.now(), { attended: true });
+  if (ra) return { ask: 'money', kind: 'runway', question: ra.question, install: { say: 'I will add funds to your Tenjin balance', amount: ra.amount, command: `tenjin fund ${ra.amount}` }, next: 'ask it with the question tool; on a yes run the command and J tenjin, then record J tenjin ask-done yes|no --kind runway' };
+  const la = limitAskNow(attendedFlag);
+  return la ? limitPayload(la) : null;
+}
+// Taken before a change that can move the cost of the running paid features: undefined unless Tenjin is ready in an attended turn.
+function costBefore() {
+  const st = loadState();
+  if ((st.tenjin || {}).status !== 'ready' || (batch.isActive() && batch.batchMode() === 'unattended')) return undefined;
+  return runningMonth(st, readProfile(), loadOverlay(), Date.now());
+}
+// What any command that moved the cost of the running paid features prints, added by out() with no per-command code: the budget raise as
+// before, the new month in one line, and for a higher month the one ask that is due now (the runway ask, else the limit ask), so the parent
+// need not wait for the next check. A lower month gets the line and no ask. Nothing when the month did not move.
+let costStart;
+function changeNote(before) {
+  if (before === undefined) return {};
+  const c = costChange(loadState(), before, readProfile(), loadOverlay(), Date.now());
+  if (!c) return {};
+  const ask = c.up ? laterAskPayload() : null;
+  return { ...budgetNote(), cost: { line: c.line, from: c.from, to: c.to }, ...(ask ? { moneyAsk: ask } : {}) };
 }
 const limitPayload = (la) => ({ ask: 'money', kind: 'limit', question: la.question, install: { say: 'I will raise only the limit named in the question', commands: la.commands }, next: 'ask it with the question tool; on a yes run each command with your own Bash call, then record J tenjin ask-done yes --kind limit; on a no record J tenjin ask-done no --kind limit' });
 // The referral question is a plain message at the first attended approval of any kind (one sheet, several sheets, or the pick), once.
@@ -301,7 +333,7 @@ const commands = {
         ? 'Tenjin is funded and ready. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
         : 'Tenjin is not ready. The free path runs. Ask about Tenjin only when a command prints ask: money: the setup choice is J ask money, a later ask is asked as printed and recorded with J tenjin ask-done yes|no|never.',
       ...(r.status === 'ready' ? budgetNote() : {}),
-      ...(r.status === 'ready' ? (() => { const ra = runwayAsk(loadState(), readProfile(), loadOverlay(), Date.now(), { attended: flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended') }); return !ra ? (() => { const la = limitAskNow(flags.unattended !== true); return la ? limitPayload(la) : {}; })() : { ask: 'money', kind: 'runway', question: ra.question, install: { say: 'I will add funds to your Tenjin balance', amount: ra.amount, command: `tenjin fund ${ra.amount}` }, next: 'ask it with the question tool; on a yes run the command and J tenjin, then record J tenjin ask-done yes|no --kind runway' }; })() : {}),
+      ...(r.status === 'ready' ? (laterAskPayload(flags.unattended !== true) || {}) : {}),
     });
   },
 
@@ -1499,6 +1531,8 @@ const commands = {
       const chromeOff = loadState().chrome === 'off';
       const p = flags.part !== undefined ? qs.planPartQuestion(String(flags.part), { chromeOff, rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }) : qs.planQuestion({ profile: readProfile(), overlay: loadOverlay(), note: loadPrefs().note || '', chromeOff });
       if (!p) return out({ error: 'ask plan [--part mode|frequency|positions|where]' }, 2);
+      const months = flags.part !== undefined ? partMonths(String(flags.part), loadState(), readProfile(), loadOverlay(), Date.now()) : null;
+      if (months) p.questions[0].options.forEach((o, i) => { if (months[i] !== undefined) o.description = `${o.description} About ${dollars(months[i])} a month with Tenjin.`; });
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
@@ -1526,6 +1560,11 @@ const commands = {
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
     if (p.plain) return out(p);
+    // a question whose options change a cost input shows each option's month when paid features run
+    if (kind === 'contacts') for (const [i, part] of [[0, 'contacts'], [1, 'events']]) {
+      const months = p.questions[i] && partMonths(part, loadState(), readProfile(), loadOverlay(), Date.now());
+      if (months) p.questions[i].options.forEach((o, k) => { if (months[k] !== undefined) o.description = `${o.description} About ${dollars(months[k])} a month with Tenjin for what is running.`; });
+    }
     if (kind === 'approve') { const r = referralOnce(readProfile()); if (r) p.referral = r; } // a plain question: ask it in words, with the guess in its text
     const bad = qs.validateAsk(p);
     return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
@@ -2150,6 +2189,7 @@ async function main() {
   if (oldState.length) return out({ error: oldStateError(oldState) }, 2);
   // A command that changes what a submit may do is refused while a batch is open, whoever calls it.
   if (batch.isBatchDenied(cmd, pos[0], batch.batchMode()) && batch.isActive()) return out({ error: `${cmd} ${pos[0] || ''} is refused while a batch is open; close it in an attended session first`.replace('  ', ' ') }, 4);
+  if (!['watch', 'arm'].includes(cmd)) costStart = costBefore();
   try {
     await commands[cmd](pos, flags);
     if (cmd !== 'watch') touchLease();

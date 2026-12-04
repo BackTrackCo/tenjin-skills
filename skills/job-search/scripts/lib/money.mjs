@@ -181,6 +181,30 @@ function neededFeatures(state, overlay) {
   const running = runningFeatures(state);
   return ruleValue(overlay, 'contact_count') !== undefined && !running.includes('contacts') ? [...running, 'contacts'] : running;
 }
+// What the running paid features cost in a month at the person's pace (cents, an estimate); 0 when none runs.
+export function runningMonth(state, profile, overlay, now = Date.now()) {
+  const m = featureMonths(profile, overlay, now);
+  return neededFeatures(state, overlay).reduce((n, f) => n + (m[f] || 0), 0);
+}
+// One line for a change that moves that cost. `before` is runningMonth taken before the change. None when nothing paid runs or the cost
+// did not move; a decrease gets the line too (`up` false), and the asks are only for an increase.
+export function costChange(state, before, profile, overlay, now = Date.now()) {
+  if (!Number.isFinite(before) || !neededFeatures(state, overlay).length) return null;
+  const after = runningMonth(state, profile, overlay, now);
+  if (Math.abs(after - before) < 0.5) return null;
+  return { from: before, to: after, up: after > before, line: `With this change Tenjin's cost goes from about ${dollars(before)} to about ${dollars(after)} a month for what is running.` };
+}
+// The month of each option of a part question (frequency or positions) when paid features run, in the order of the options; null on the free path.
+export function partMonths(part, state, profile, overlay, now = Date.now()) {
+  if (!neededFeatures(state, overlay).length) return null;
+  const month = (p, o) => runningMonth(state, p, o, now);
+  const withPositions = (v) => ({ ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'period_max'), { id: 'part', effect: 'period_max', value: v, words: 'the option', date: new Date(now).toISOString().slice(0, 10) }] });
+  if (part === 'frequency') return ['daily', 'every_180m', 'twice_daily', 'weekly'].map((f) => month({ ...profile, frequency: f }, overlay));
+  if (part === 'contacts') return [5, 10, 'all'].map((v) => month(profile, { ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'contact_count'), { id: 'part', effect: 'contact_count', value: v, words: 'the option', date: new Date(now).toISOString().slice(0, 10) }] }));
+  if (part === 'events') return [true, false].map((v) => month({ ...profile, events: v }, overlay));
+  if (part === 'positions') return [{ catchUp: 50, perRound: 10 }, { catchUp: 100, perRound: 20 }, { catchUp: 20, perRound: 5 }, 'none'].map((v) => month(profile, withPositions(v)));
+  return null;
+}
 export const perCallCommand = (usd) => `tenjin config set maxAutoSpend ${usd}`;
 // The per-call limit the largest single call needs: a writer round, sized to fit 80% of the limit. At least the default, $1.
 export function perCallNeed(state, overlay) {

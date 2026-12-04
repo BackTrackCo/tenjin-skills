@@ -1029,3 +1029,167 @@ test('no limit ask in a woken (unattended) turn, after "Don\'t ask again", or wh
   assert.ok(money.limitAsk(asked(1, NOW - 8 * 86400000), p, empty, NOW, low), 'a week on');
   assert.equal(money.limitAsk(asked(2, NOW - 30 * 86400000), p, empty, NOW, low), null, 'two at most');
 });
+
+// ---- a change that moves the cost: the new month, and the asks that are due now ------------------------------------------------------------
+const dailyOwn = (features, { balance = 50000, budget, money = {} } = {}) => {
+  reset({ ...eligible, tenjin: { status: 'ready', balanceCents: balance }, money: { answer: 'pick', features, noDay: '2026-01-01', ...(budget ? { budget } : {}), ...money } });
+  plain();
+};
+
+test('a frequency raise says the month goes up, with the limit ask in the same turn for limits the person owns', () => {
+  dailyOwn(['sources']);
+  limitStub(1);
+  const r = J('frequency', 'set', 'every 60 minutes').json;
+  assert.match(r.cost.line, /^With this change Tenjin's cost goes from about \$\d+\.\d\d to about \$\d+\.\d\d a month for what is running\.$/);
+  assert.ok(r.cost.to > r.cost.from);
+  assert.equal(r.moneyAsk.kind, 'limit');
+  assert.match(r.moneyAsk.question.questions[0].question, /^Your daily Tenjin limit is \$1 and these features need about \$\d+\. Raise the daily limit\?$/);
+  assert.equal(r.budgetRaise, undefined, 'a limit the person owns is never raised by Job Search');
+  dropStub();
+});
+
+test('a job-count raise and a period_max raise say the new month; a short runway brings the runway ask now, with the amount of the new month', () => {
+  dailyOwn(['sources'], { balance: 100000 });
+  limitStub(500);
+  J('rules', 'add', '--effect', 'period_max', '--value', '1', '--words', 'one job a round');
+  const up = J('rules', 'add', '--effect', 'period_max', '--value', '40', '--words', 'forty jobs a round').json;
+  assert.ok(up.cost && up.cost.to > up.cost.from, 'the month goes up');
+  assert.equal(up.moneyAsk, undefined, 'the balance covers it');
+  // a balance that the new month would not carry for two weeks
+  dailyOwn(['sources'], { balance: 120 });
+  limitStub(500);
+  J('rules', 'add', '--effect', 'period_max', '--value', '1', '--words', 'one job a round');
+  store.updateState((s) => { s.tenjin.balanceCents = 120; s.money = { ...s.money, runwayLow: false }; });
+  const short = J('rules', 'add', '--effect', 'period_max', '--value', '40', '--words', 'forty jobs a round').json;
+  assert.equal(short.moneyAsk.kind, 'runway');
+  assert.equal(short.moneyAsk.install.amount, money.fundAmount(HOURLY && { frequency: 'daily' }, ovl.loadOverlay(), ['sources'], Date.now()), 'about three months of the new month');
+  assert.equal(short.moneyAsk.install.command, `tenjin fund ${short.moneyAsk.install.amount}`);
+  // both due: the runway ask comes first and the limit ask follows at the next check
+  limitStub(1);
+  store.updateState((s) => { s.money = { ...s.money, runwayLow: false }; });
+  const both = J('rules', 'add', '--effect', 'period_max', '--value', '60', '--words', 'sixty jobs a round').json;
+  assert.equal(both.moneyAsk.kind, 'runway');
+  dropStub();
+});
+
+test('a lower month gets the line and no ask; the free path and an unchanged cost get nothing; a hiring-manager count and a feature turned on say the month', () => {
+  dailyOwn(['sources'], { balance: 50 });
+  limitStub(1);
+  J('frequency', 'set', 'every 60 minutes');
+  store.updateState((s) => { s.tenjin.balanceCents = 50; s.money = { ...s.money, runwayLow: false }; });
+  const down = J('frequency', 'set', 'weekly').json;
+  assert.ok(down.cost.to < down.cost.from);
+  assert.match(down.cost.line, /^With this change Tenjin's cost goes from about/);
+  assert.equal(down.moneyAsk, undefined, 'no ask when the cost goes down');
+  assert.equal(J('frequency', 'set', 'weekly').json.cost, undefined, 'the same cost says nothing');
+  // hiring managers: a count raises the month
+  dailyOwn(['sources', 'contacts']);
+  limitStub(500);
+  const c = J('contacts', 'count', '30').json;
+  assert.ok(c.cost && c.cost.to > c.cost.from);
+  // a feature turned on adds its own month
+  dailyOwn(['sources']);
+  limitStub(500);
+  const on = J('writing', 'on').json;
+  assert.ok(on.cost.to > on.cost.from);
+  // the free path: no paid feature runs, so nothing is said
+  reset({ ...eligible, tenjin: { status: 'missing' }, money: { answer: 'free', features: [], noDay: '2026-01-01' } });
+  plain();
+  const free = J('frequency', 'set', 'every 3 hours').json;
+  assert.deepEqual([free.cost, free.moneyAsk], [undefined, undefined]);
+  dropStub();
+});
+
+test('a budget Job Search set and nobody changed is raised with the month line and no ask', () => {
+  dailyOwn(['sources'], { budget: { usd: 1, setBy: 'job-search', at: 'x' } });
+  limitStub(1);
+  const r = J('frequency', 'set', 'every 60 minutes').json;
+  assert.ok(r.budgetRaise.usd > 1);
+  assert.ok(r.cost.to > r.cost.from);
+  assert.equal(r.moneyAsk, undefined);
+  dropStub();
+});
+
+test('in a woken (unattended) turn a change prints no month line and no ask', () => {
+  dailyOwn(['sources']);
+  limitStub(1);
+  J('profile', 'set', JSON.stringify({ frequency: 'daily', eeoText: 'Decline every voluntary demographic question (test placeholder).', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' }, resumePath: '/r.pdf', unattended: { roles: ['engineer'], places: ['Berlin'], minScore: 70, hosts: ['greenhouse'] }, search: { role: 'engineer', place: 'Berlin' } }));
+  const consent = J('consent', 'record', 'unattended', '--optional-writing', 'skip');
+  J('dryrun', 'record', 'k', '{}');
+  J('dryrun', 'confirm');
+  const open = J('batch', 'open', '--unattended', '--upload', '/r.pdf');
+  assert.equal(open.code, 0, `${consent.stdout} ${open.stdout}`);
+  const r = J('frequency', 'set', 'every 60 minutes').json;
+  assert.deepEqual([r.cost, r.moneyAsk, r.budgetRaise], [undefined, undefined, undefined]);
+  dropStub();
+});
+
+test('the part questions for frequency and job count show each option\'s month when paid features run, and no money on the free path', () => {
+  dailyOwn(['sources']);
+  for (const part of ['frequency', 'positions']) {
+    const q = J('ask', 'plan', '--part', part).json.questions[0];
+    assert.equal(q.options.length, 4);
+    for (const o of q.options) assert.match(o.description, / About \$\d+\.\d\d a month with Tenjin\.$/, `${part}: ${o.label}`);
+    const months = q.options.map((o) => Number(/\$(\d+\.\d\d) a month/.exec(o.description)[1]));
+    if (part === 'positions') assert.ok(months[1] >= months[0] && months[0] >= months[2], 'a bigger job count costs more');
+    if (part === 'frequency') assert.ok(months[1] > months[0] && months[0] > months[3], 'a shorter interval costs more');
+  }
+  const mode = J('ask', 'plan', '--part', 'mode').json.questions[0];
+  for (const o of mode.options) assert.doesNotMatch(o.description, /a month with Tenjin/);
+  reset({ ...eligible, tenjin: { status: 'missing' }, money: { answer: 'free', features: [], noDay: '2026-01-01' } });
+  plain();
+  for (const part of ['frequency', 'positions']) {
+    for (const o of J('ask', 'plan', '--part', part).json.questions[0].options) assert.doesNotMatch(o.description, /a month with Tenjin/, 'the free path shows no money');
+  }
+});
+
+// ---- the guard: every writer of a cost input prints the month line ------------------------------------------------------------------------
+// The cost inputs are what the month and the budget read: the profile's frequency and events, the rules period_max and contact_count, and
+// the running features. out() adds the line for any command that moves the month, so no writer needs its own code. This test lists the inputs
+// (and fails when prices.mjs reads one that is not listed) and runs a writer of each in a test home.
+const COST_INPUTS = { profile: ['events', 'frequency'], rules: ['contact_count', 'period_max'], features: ['contacts', 'sources', 'writing'] };
+
+test('guard: the cost inputs that prices.mjs reads are exactly the listed ones', () => {
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts', 'lib', 'prices.mjs'), 'utf8');
+  const profileFields = new Set([...src.matchAll(/profile\.(\w+)/g)].map((m) => m[1]));
+  profileFields.add('frequency'); // read through frequencyOf(profile)
+  assert.deepEqual([...profileFields].sort(), COST_INPUTS.profile, 'a new profile field in the cost model needs a writer test below');
+  const rules = new Set([...src.matchAll(/ruleValue\(overlay, '(\w+)'\)/g)].map((m) => m[1]));
+  assert.deepEqual([...rules].sort(), COST_INPUTS.rules, 'a new rule effect in the cost model needs a writer test below');
+});
+
+test('guard: each writer of a cost input prints the new month, and a change that lowers it prints the line with no ask', () => {
+  const cases = [
+    ['frequency set', ['frequency', 'set', 'every 60 minutes'], 'up'],
+    ['frequency set (down)', ['frequency', 'set', 'weekly'], 'down', { frequency: 'every_60m' }],
+    ['rules add period_max', ['rules', 'add', '--effect', 'period_max', '--value', '60', '--words', 'sixty jobs a round'], 'up'],
+    ['rules add contact_count', ['contacts', 'count', '40'], 'up'],
+    ['rules add contact_count (generic)', ['rules', 'add', '--effect', 'contact_count', '--value', '40', '--words', 'forty contacts'], 'up'],
+    ['events on', ['events', 'on'], 'up'],
+    ['events off', ['events', 'off'], 'down', { events: true }],
+    ['contacts count 0', ['contacts', 'count', '0'], 'down'],
+    ['sources off', ['sources', 'off'], 'down'],
+    ['writing off', ['writing', 'off'], 'down'],
+    ['profile set frequency', ['profile', 'set', JSON.stringify({ frequency: 'every_60m' })], 'up'],
+    ['start record positions', ['start', 'record', '--mode', 'attended', '--frequency', 'daily', '--catch-up', '100', '--per-round', '50', '--where', 'employer'], 'up'],
+  ];
+  for (const [name, args, dir, profileOver] of cases) {
+    dailyOwn(['sources', 'contacts', 'writing']);
+    limitStub(500);
+    if (profileOver) J('profile', 'set', JSON.stringify({ frequency: 'daily', ...profileOver }));
+    const r = J(...args).json;
+    assert.ok(r.cost && /^With this change Tenjin's cost goes from about \$\d+\.\d\d to about \$\d+\.\d\d a month for what is running\.$/.test(r.cost.line), `${name}: the month line (${JSON.stringify(r).slice(0, 200)})`);
+    assert.equal(r.cost.to > r.cost.from, dir === 'up', `${name}: ${dir}`);
+    if (dir === 'down') assert.equal(r.moneyAsk, undefined, `${name}: no ask when the cost goes down`);
+  }
+  // a rule removal that lowers the cost: the line, and no ask
+  dailyOwn(['sources', 'contacts']);
+  limitStub(500);
+  const added = J('rules', 'add', '--effect', 'period_max', '--value', '60', '--words', 'sixty jobs a round').json;
+  const removed = J('rules', 'remove', added.id || ovl.loadOverlay().rules.find((x) => x.effect === 'period_max').id).json;
+  assert.ok(removed.cost.to < removed.cost.from, 'removing a bigger count lowers the month');
+  assert.equal(removed.moneyAsk, undefined);
+  // a command that changes nothing in the cost says nothing
+  assert.equal(J('money', 'status').json.cost, undefined);
+  dropStub();
+});
