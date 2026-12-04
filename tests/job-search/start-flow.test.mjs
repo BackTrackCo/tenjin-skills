@@ -39,7 +39,7 @@ test('code computes the hint at its moments from the Tenjin state; nothing stops
   assert.equal(ready.hint, null);
   assert.equal(ready.routed, true);
   assert.equal(ready.askTenjin, false);
-  assert.equal(work.tenjinHint({ tenjin: { status: 'missing' } }, 'writing'), null, 'no writing hint in this round');
+  assert.equal(work.tenjinHint({ tenjin: { status: 'missing' } }, 'writing').moment, 'writing', 'the writing hint is for a person without the feature');
   for (const m of ['employer_posting', 'contacts']) assert.ok(work.tenjinHint({ tenjin: { status: 'missing' } }, m).line.startsWith('With Tenjin, I can'), m);
 });
 
@@ -49,7 +49,7 @@ test('the money choice is asked once for a new install, never in an unattended r
   const due = (o) => work.askDue(store.loadState(), o);
   assert.equal(due({}), true);
   assert.equal(due({ unattended: true }), false, 'nobody can answer in an unattended run');
-  assert.equal(runJobs(home, ['money', 'answer', 'free']).code, 0);
+  assert.equal(runJobs(home, ['money', 'pick', 'none']).code, 0);
   assert.equal(due({}), false, 'no second setup choice after an answer');
   assert.match(store.loadState().money.noDay, /^\d{4}-\d{2}-\d{2}$/);
   store.updateState((s) => { s.lease = { holder: 'sess2', heartbeat: new Date().toISOString() }; });

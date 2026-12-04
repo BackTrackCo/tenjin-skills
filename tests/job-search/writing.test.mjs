@@ -63,7 +63,8 @@ test('every dispatch in the skill text names its model', () => {
   assert.ok(lines.length >= 4);
   for (const l of lines) assert.match(l, /model: "(haiku|opus)"|`model`|Agent `model`/, l);
   assert.match(skill, /writing `opus`/);
-  assert.doesNotMatch(skill, /neon/i);
+  assert.match(skill, /`writer`: `neon\|opus`/, 'the model-facing text names the paid writer only as the value of writer');
+  assert.doesNotMatch(skill, /Neon/, 'SKILL.md never names it in words');
 });
 
 // The search rows name their tools (JSearch, Exa, X and LinkedIn posts): the ruling that a skill names no seller is set aside for

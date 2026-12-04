@@ -45,7 +45,7 @@ test('J search plan prints the money choice in place of the free queries until i
   assert.equal(a.queries, undefined, 'no free query is handed out before the choice');
   assert.match(a.hint.line, /^With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards/);
   assert.equal(J('search', 'plan').json.ask, 'money', 'still due until answered');
-  J('money', 'answer', 'free');
+  J('money', 'pick', 'none');
   assert.equal(J('search', 'plan').json.queries.length, 5, 'Free for now: the free search runs');
   reset({ status: 'ready' }, [], eligible);
   const readyPlan = J('search', 'plan').json;
@@ -87,7 +87,7 @@ test('a yes holds the round as tenjin_setup until Tenjin is ready; the next peri
   reset({ status: 'missing' }, [noPosting(1)], eligible);
   const before = work.buildWorkList(store.loadState(), empty, NOW, { search: { role: 'se' } }).items.map((i) => i.reason).sort();
   assert.deepEqual(before, ['employer_page', 'search_due']);
-  assert.equal(J('money', 'answer', 'add5').code, 0);
+  assert.equal(J('money', 'pick', 'sources').code, 0);
   const s = store.loadState();
   assert.ok(s.held.some((h) => h.reason === 'tenjin_setup'));
   assert.deepEqual(work.buildWorkList(s, empty, NOW, { search: { role: 'se' } }).items, [], 'held: neither the search round nor the careers read runs');
@@ -168,14 +168,16 @@ test('a call by catalog tool id carries no routing fee: the board search, the jo
   assert.match(graph.prices.note, /no routing fee/);
 });
 
-test('the hint lines are the approved copy, built from the prices; one line each, once; none for writing', () => {
+test('the hint lines are the approved copy, built from the prices; one line each, once; the writing line is for a person without the writing feature', () => {
   assert.equal(work.HINT_LINES.daily_search, 'With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly. Your session plans the round and short helper runs do the searches, so they use some of your Claude usage, and so does the check of each new job. About 0.2¢ to 0.4¢ for each paid search.');
   assert.equal(work.HINT_LINES.employer_posting, 'With Tenjin, I can look up this company\'s careers page to find its own application page, for about 0.6¢.');
   assert.equal(work.HINT_LINES.contacts, 'With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about 1.2¢ a job, or about 2.5¢ when I first need to look up the company\'s website.');
   assert.equal(work.HINT_LINES.linkedin_resume, 'With Tenjin, I can read your LinkedIn profile from this link, once, for about 2.3¢.');
   assert.equal(work.tenjinHint({ tenjin: { status: 'outdated', version: '1.2.3' } }, 'contacts').line, 'Your Tenjin (1.2.3) is out of date. Update it to turn these on again.');
-  assert.equal(Object.keys(work.HINT_LINES).some((k) => /writ/i.test(k)), false, 'no writing line until the Neon switch');
-  for (const m of ['daily_search', 'employer_posting', 'contacts', 'linkedin_resume']) {
+  assert.equal(work.HINT_LINES.writing, 'With Tenjin, a better writing model can write these answers with your own writing rules, for about 8¢ an application at the default pace. More of your Claude plan stays free.');
+  assert.equal(work.tenjinHint({ tenjin: { status: 'ready' }, money: { features: ['writing'] } }, 'writing'), null, 'none for a person who has the writing feature');
+  assert.equal(work.tenjinHint({ tenjin: { status: 'ready' } }, 'writing').moment, 'writing', 'a ready Tenjin without the feature gets the line too');
+  for (const m of ['daily_search', 'employer_posting', 'contacts', 'linkedin_resume', 'writing']) {
     const h = work.tenjinHint({ tenjin: { status: 'missing' } }, m);
     assert.ok(!h.line.includes('\n') && h.line === work.HINT_LINES[m]);
     assert.match(h.line, /\d(\.\d)?¢/, `${m}: names its price`);
@@ -185,7 +187,7 @@ test('the hint lines are the approved copy, built from the prices; one line each
 test('every hint line names its price, no seller name appears, and every routed need has a line', () => {
   const text = Object.values(work.HINT_LINES).join(' ');
   assert.doesNotMatch(text, /orthogonal|icypeas|exa\b|agentsearch|brave|companyenrich|x402|apollo|blockrun/i);
-  assert.doesNotMatch(text, /Neon|writing/);
+  assert.doesNotMatch(text, /Neon/, 'nothing the person sees names Neon');
   assert.doesNotMatch(text, /hiring posts on X|search X live/, 'the X hiring need is gone from the copy');
   const PRICE_KEY = { event_web: 'board_search', event_posts_x: 'event_posts_x', event_posts_linkedin: 'event_posts_linkedin', event_posts_people: 'event_posts_people', job_postings: 'job_postings', web_search: 'board_search', company_lookup: 'company_lookup', careers_page: 'careers_page', people_search: 'people_search', people_search_warm: 'people_search', linkedin_profile: 'linkedin_profile' };
   for (const kind of [...Object.keys(graph.needTemplates), 'web_search', 'company_lookup']) assert.ok(graph.prices.needs[PRICE_KEY[kind] || kind], `${kind} has a price`);

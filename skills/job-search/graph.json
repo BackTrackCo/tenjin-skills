@@ -342,6 +342,39 @@
         "value": 0.3,
         "basis": "assumed: the share of applied-to companies whose events are searched"
       }
+    },
+    "writing": {
+      "checkedAt": "2026-12-03",
+      "tool": "x402inference-gemini-4-neon",
+      "priceCheckedAt": "2026-11-26",
+      "inPerMillionUsd": 3.15,
+      "outPerMillionUsd": 15.75,
+      "note": "the seller's price for the Neon writer, its 5% included; Tenjin charges no routing fee on a Neon job. One writer job is one round. Priced with no paid call: the worker's own input and its reasoning at effort low come from one measured job, and a real round's reasoning is unmeasured until the first live run.",
+      "job": {
+        "inTokens": 16300,
+        "reasoningTokens": 8800,
+        "basis": "measured: one Neon job of 2026-11 (two calls, about 16,300 input tokens, about 8,800 reasoning tokens at effort low)"
+      },
+      "application": {
+        "inTokens": 1800,
+        "outTokens": 600,
+        "basis": "estimated: about 900 prompt tokens in each of the 2 calls, and about 600 tokens of answers"
+      },
+      "intro": {
+        "inTokens": 100,
+        "outTokens": 100,
+        "basis": "estimated"
+      },
+      "newWritingShare": {
+        "value": 0.3,
+        "basis": "assumed: the share of a round's jobs that need new writing"
+      },
+      "introsPerRound": {
+        "value": 1,
+        "basis": "assumed: one intro in each round"
+      },
+      "perCallLimitUsd": 1,
+      "perCallLimitShare": 0.8
     }
   }
 }

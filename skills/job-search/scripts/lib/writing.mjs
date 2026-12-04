@@ -3,6 +3,8 @@ import { FACT_KEYS, checkDraft } from './sheet.mjs';
 import { writingRulesPath } from './paths.mjs';
 import { employerName } from './employer.mjs';
 import { confirmedEvents } from './events.mjs';
+import { graph } from './graph.mjs';
+import { writerJobCents } from './prices.mjs';
 
 export const WRITER_MODEL = 'opus';
 export const MAX_RULES_CHARS = 6000;
@@ -163,4 +165,28 @@ export function parseRoundResult(text) {
   const obj = JSON.parse(String(text).replace(/^```(?:json)?\s*|\s*```$/g, ''));
   const intro = (m) => Object.fromEntries(Object.entries(m || {}).filter(([, v]) => v && typeof v.text === 'string').map(([k, v]) => [k, { subject: v.subject || null, text: v.text }]));
   return { map: obj.map && typeof obj.map === 'object' && !Array.isArray(obj.map) ? obj.map : {}, answers: obj.answers || {}, leads: intro(obj.leads), intros: Object.fromEntries(Object.entries(obj.intros || {}).map(([k, m]) => [k, intro(m)])) };
+}
+
+// ---- the paid writer's calls ---------------------------------------------------------------------------------------------------
+// With the writing feature on and Tenjin ready, the round's writer call goes through the Tenjin subagent tool's `neon` door: the same prompt and
+// the same JSON result as the Opus call, so only the model changes. One call carries the work whose estimate fits 80% of the per-call limit; a
+// larger round splits by job into parts, one call each. The estimate is the price rule in graph.json.
+export const roundLimitCents = () => { const w = graph().prices.writing; return w.perCallLimitUsd * 100 * w.perCallLimitShare; };
+export function splitRound({ sheets = [], leads = [], intros = [] }, limitCents = roundLimitCents()) {
+  const units = [
+    ...sheets.map((x) => ({ kind: 'sheets', x, apps: 1, msgs: 0 })),
+    ...leads.map((x) => ({ kind: 'leads', x, apps: 0, msgs: 1 })),
+    ...intros.map((x) => ({ kind: 'intros', x, apps: 0, msgs: x.contacts.length })),
+  ];
+  const parts = [];
+  let cur = null;
+  for (const u of units) {
+    if (cur && writerJobCents({ applications: cur.apps + u.apps, intros: cur.msgs + u.msgs }) > limitCents) { parts.push(cur); cur = null; }
+    cur ||= { sheets: [], leads: [], intros: [], apps: 0, msgs: 0 };
+    cur[u.kind].push(u.x);
+    cur.apps += u.apps;
+    cur.msgs += u.msgs;
+  }
+  if (cur) parts.push(cur);
+  return parts.map(({ apps, msgs, ...work }) => ({ ...work, estimateCents: writerJobCents({ applications: apps, intros: msgs }) }));
 }

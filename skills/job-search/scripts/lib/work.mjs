@@ -5,7 +5,7 @@ import { readJson, stateDir } from './paths.mjs';
 import { frequencyOf, periodStart, searchIsDue } from './schedule.mjs';
 import { applyPathOf, consentStatus, periodLimit, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { dollars, hintLines, outdatedLine } from './prices.mjs';
+import { dollars, featureMonths, hintLines, outdatedLine } from './prices.mjs';
 import { employerName } from './employer.mjs';
 import { appliedBefore } from './import.mjs';
 import { noteOf } from './prefs.mjs';
@@ -15,7 +15,7 @@ import { checkRank, needOf, roundOfPeriod } from './searchstate.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
 import { postFacts } from './postinfo.mjs';
-import { setupDue, freePathAsk, freePathQuestion, installInfo, monthCents } from './money.mjs';
+import { setupDue, freePathAsk, freePathQuestion, installInfo, featuresOf, sourcesOff } from './money.mjs';
 import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
@@ -245,12 +245,14 @@ const pendingHints = new Map(); // kind -> its line, claimed by this command
 export const takeHints = () => { const l = [...pendingHints]; pendingHints.clear(); return l; };
 export function tenjinHint(state, moment, profile = {}) {
   const t = state.tenjin || {};
-  if (!t.status || t.status === 'ready') return null;
+  if (!t.status) return null;
+  // The writing hint is for a person without the writing feature, ready or not; every other hint is for a Tenjin that is not ready.
+  if (moment === 'writing' ? featuresOf(state).includes('writing') : t.status === 'ready') return null;
   const m = state.money || {};
-  const kind = t.status === 'outdated' ? 'outdated' : moment; // the update line is its own kind
+  const kind = t.status === 'outdated' && moment !== 'writing' ? 'outdated' : moment; // the update line is its own kind
   if (m.dontAsk || (m.hints || {})[kind] || (hintLedger.on && pendingHints.has(kind))) return null;
   // An outdated Tenjin gets the same hint at every moment, naming the installed version.
-  const line = t.status === 'outdated' ? outdatedLine(t.version) : HINT_LINES[moment];
+  const line = t.status === 'outdated' && moment !== 'writing' ? outdatedLine(t.version) : HINT_LINES[moment];
   if (!line) return null;
   if (hintLedger.on) pendingHints.set(kind, line);
   return { moment, status: t.status, line };
@@ -269,11 +271,15 @@ export function askFirst(state, moment, { unattended = false } = {}) {
   const overlay = loadOverlay();
   const now = Date.now();
   // The hint is claimed only when it goes out with an ask: a moment with no ask leaves its kind unclaimed for the caller that prints it.
-  if (setupDue(state, { attended: !unattended })) return { ask: 'money', kind: 'setup', moment, hint: tenjinHint(state, moment), next: 'ask it with J ask money (one choice, once), then record J money answer add5|add10|free' };
+  if (setupDue(state, { attended: !unattended })) return { ask: 'money', kind: 'setup', moment, hint: tenjinHint(state, moment), next: 'ask it with J ask money (one choice, once, several features can be picked), then record J money pick <features> (an empty answer is none)' };
   const ask = freePathAsk(state, profile, overlay, now, moment, { attended: !unattended });
   if (!ask) return null;
-  const month = monthCents(state, profile, overlay, now);
-  return { ask: 'money', kind: 'free_path', moment, hint: tenjinHint(state, moment), line: ask.line.text, install: installInfo({ profile, overlay, status: (state.tenjin || {}).status, now }), question: freePathQuestion({ line: ask.line, month: `Tenjin's paid sources would cost about ${dollars(month.cents)} a month at your pace.`, status: state.tenjin.status }), next: 'ask it with the question tool, then J tenjin ask-done yes|no|never' };
+  // The ask is about the one feature that its moment shows, with that feature's own month and the amount computed for it.
+  const feature = ask.feature;
+  const status = (state.tenjin || {}).status;
+  const install = installInfo({ profile, overlay, features: [feature], budgetFeatures: [...new Set([...featuresOf(state), feature])], status, now });
+  const monthText = feature === 'writing' ? `Better writing would cost about ${dollars(featureMonths(profile, overlay, now).writing)} a month at your pace.` : feature === 'contacts' ? `Hiring managers would cost about ${dollars(featureMonths(profile, overlay, now).contacts)} a month at your pace.` : `Tenjin's paid sources would cost about ${dollars(featureMonths(profile, overlay, now).sources)} a month at your pace.`;
+  return { ask: 'money', kind: feature === 'writing' ? 'writing' : 'free_path', moment, feature, hint: tenjinHint(state, moment), line: ask.line.text, install, question: freePathQuestion({ line: ask.line, month: feature === 'writing' ? '' : monthText, status, feature, amount: install.amount }), next: `ask it with the question tool, then J tenjin ask-done yes|no|never --kind ${feature === 'writing' ? 'writing' : 'free_path'} --feature ${feature}` };
 }
 // On a yes the moment holds as `tenjin_setup` for this period, until `J tenjin` says ready; then it runs through the router.
 export const setupActive = (state, profile, now = Date.now()) => {
@@ -290,7 +296,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   let withheldNew = 0;
   let checkHint = null;
   const holdSetup = setupActive(state, profile, now);
-  const routed = !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status);
+  const routed = !sourcesOff(state) && !state.held.some((h) => h.reason === 'tenjin_missing') && !['missing', 'outdated', 'unfunded'].includes((state.tenjin || {}).status);
   if (!holdSetup && !itemStillLeft(state, 'search', profile, now)) {
     const base = { key: 'search', reason: 'search_due', company: '', hint: tenjinHint(state, 'daily_search', profile), askTenjin: askDue(state, { unattended: opts.unattended === true, moment: 'daily_search', profile, overlay, now }), routed };
     if (routed) {
@@ -423,6 +429,12 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       if (a) { i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, ...(a.kind === 'free_path' ? { line: a.line, question: a.question, install: a.install, next: a.next } : { next: a.next }) }; if (a.kind === 'setup') delete i.gate; }
     }
     if (i.reason === 'contacts_requested') i.hint = tenjinHint(state, 'contacts');
+    // new writing for a person without the writing feature: the writing hint (once) and, in an attended turn with the person's own numbers, the writing ask
+    if (i.reason === 'prepare_due' && (state.jobs[i.key] || {}).needsWriting && !featuresOf(state).includes('writing')) {
+      i.hint = tenjinHint(state, 'writing');
+      const a = askFirst(state, 'writing', { unattended: opts.unattended === true || unattendedBatchOpen() });
+      if (a) i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, line: a.line, question: a.question, install: a.install, next: a.next };
+    }
   }
   // Positions per period (attended): the sheets brought for the person's yes. A sheet already brought stays; new ones
   // come best fit first until the period's count is reached. The rest stay ranked for the next period, none dropped.

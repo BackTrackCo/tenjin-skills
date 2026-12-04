@@ -2,7 +2,7 @@
 
 First time requested, ask how many jobs via `J ask contacts` ("5 jobs (Recommended)", "10 jobs", "Every job that passed review", or Other; no answer defaults to 5). Save as `contact_count` via `J contacts count <n|all> --words "<their words>"`; later requests reuse it. Never ask in an unattended turn.
 
-To stop the weekly hiring managers from the $10 option ("stop finding hiring managers"), run `J contacts count 0`: no more weekly picks, and the automatic ones not started leave the queue. The count and the budget stay as they are, and a later `J contacts request` still works.
+The weekly hiring managers (5 best jobs, from the money choice or `J contacts on`) stop with `J contacts count 0` ("stop finding hiring managers"): no more weekly picks, and the automatic ones not started leave the queue. The count and the budget stay as they are, and a later `J contacts request` still works.
 
 ## Finding contacts
 
@@ -22,7 +22,7 @@ Mark inferred contacts `"basis":"likely","notConfirmed":true`. Never guess a nam
 
 ## Example intros and sending
 
-- **Drafting:** the round's one Opus writer call (`J write-prompt --round`, `J write-result --round`) drafts intros alongside sheets and leads (single job: `J write-prompt --intros <key>`, `J intros save <key> --result <file>`; contacts alone: `J write-prompt --contacts <key,key>`). Limits: X/LinkedIn under 300 chars; email subject + max 120 words. Intros need no writing consent and never hold as `writing_needs_yes`.
+- **Drafting:** the round's one writer call (`J write-prompt --round`, `J write-result --round`; Opus, or the paid writer when `J write-prompt` says `neon`, `references/prepare.md`) drafts intros alongside sheets and leads (single job: `J write-prompt --intros <key>`, `J intros save <key> --result <file>`; contacts alone: `J write-prompt --contacts <key,key>`). Limits: X/LinkedIn under 300 chars; email subject + max 120 words. Intros need no writing consent and never hold as `writing_needs_yes`.
 - **Published email only (Gmail connector):** code decides what may go; the model only sends what `J email next` hands out. Only addresses found word for word in the hiring post itself (HN comment or X post; X posts with both email and handle use email and still display the DM link) may be emailed by the skill. Addresses from people search or team pages stay drafts (`mailto:` link). Limit: 1 email per address per 90 days, no follow-ups, no attachments.
 - **Approval & modes:**
   - **Default (batched yes):** `J email batch` lists ready drafts (first batch asks mode via `J ask email-mode` -> `J email mode ask` or `J consent record email`). `J ask email` builds the question call (up to 16 per group via `--group <n>`); `J email approve <ids> --skip-rest` locks approval to draft hashes; `J email next` hands out one at a time; record `J email sent <id> <message id>`.

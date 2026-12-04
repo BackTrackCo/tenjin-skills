@@ -30,7 +30,7 @@ export function paceText(frequency = 'daily') {
   return `Each paid search costs about ${searchText()}. A search round happens ${again}, and the number of paid searches in it depends on how many jobs you need`;
 }
 
-// The hint lines, one per moment, said once. Writing has no line until the Neon switch.
+// The hint lines, one per moment, said once.
 export function hintLines() {
   return {
     daily_search: `With Tenjin, each search can also cover job postings from LinkedIn, Indeed and other job boards, posts on X and LinkedIn, and company job boards directly. Your session plans the round and short helper runs do the searches, so they use some of your Claude usage, and so does the check of each new job. About ${searchText()} for each paid search.`,
@@ -38,6 +38,7 @@ export function hintLines() {
     contacts: `With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about ${fmt(contactsCents())} a job, or about ${fmt(contactsWithLookupCents())} when I first need to look up the company's website.`,
     events: `With Tenjin, I can also search the web, public X posts and public LinkedIn posts (also your contacts' own posts) for events by these companies, for about ${fmt(price('board_search') + price('event_posts_x') + price('event_posts_linkedin'))} a company, and a little more for each contact.`,
     linkedin_resume: `With Tenjin, I can read your LinkedIn profile from this link, once, for about ${fmt(price('linkedin_profile'))}.`,
+    writing: `With Tenjin, a better writing model can write these answers with your own writing rules, for about ${fmt(Math.round(writerJobCents({ applications: 3, intros: 1 }) / 3))} an application at the default pace. More of your Claude plan stays free.`,
   };
 }
 export const outdatedLine = (version) => `Your Tenjin${version ? ` (${version})` : ''} is out of date. Update it to turn these on again.`;
@@ -120,9 +121,38 @@ export function monthlyEstimate(profile = {}, overlay = { rules: [] }, now = Dat
 export function busiestDay(profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const perDay = Math.max(1, Math.round(86400000 / intervalMsOf(frequencyOf(profile))));
   const c = costOf(profile, overlay, now, perDay, 7); // the busiest day can carry a whole week's contacts
-  return { cents: c.cents, rounds: perDay, jobs: c.jobs };
+  return { cents: c.cents, rounds: perDay, jobs: c.jobs, parts: c.parts };
 }
 // A daily budget in whole dollars: about 2 times the busiest day, rounded up, and at least 1.
 export const dailyBudgetUsd = (profile, overlay, now) => Math.max(1, Math.ceil((2 * busiestDay(profile, overlay, now).cents) / 100));
+// ---- the features: what each one costs in a month and on the busiest day -------------------------------------------------------------
+// A money pick is a list of features: `sources` (paid searches, the employer's application page, and events when they are on), `contacts`
+// (a hiring manager for the best jobs each week) and `writing` (the round's writer on a paid model). Each has its own month from the person's
+// plan, and the amount and the daily budget of a pick are sums over the picked features only.
+export const WEEKLY_CONTACTS = 5;
+// The person's own contact count stays theirs; with none set, the weekly five.
+export const withContacts = (overlay) => ((overlay.rules || []).some((r) => r.effect === 'contact_count') ? overlay : { ...overlay, rules: [...(overlay.rules || []), { effect: 'contact_count', value: WEEKLY_CONTACTS }] });
+const writer = () => graph().prices.writing;
+const tokenCents = (inTokens, outTokens) => ((inTokens * writer().inPerMillionUsd) + (outTokens * writer().outPerMillionUsd)) / 1e4;
+// One writer job is one round: a fixed part for the job, a part for each application that needs new writing and a part for each intro.
+export const writerJobCents = ({ applications = 0, intros = 0 } = {}) => {
+  const w = writer();
+  return tenth(tokenCents(w.job.inTokens, w.job.reasoningTokens) + applications * tokenCents(w.application.inTokens, w.application.outTokens) + intros * tokenCents(w.intro.inTokens, w.intro.outTokens));
+};
+const writingRound = (jobs) => writerJobCents({ applications: jobs * writer().newWritingShare.value, intros: writer().introsPerRound.value });
+export function featureMonths(profile = {}, overlay = { rules: [] }, now = Date.now()) {
+  const m = model();
+  const rounds = Math.max(1, Math.round((m.daysInMonth * 24 * 3600000) / intervalMsOf(frequencyOf(profile))));
+  const base = monthlyEstimate(profile, overlay, now);
+  const contacts = monthlyEstimate(profile, withContacts(overlay), now).parts.contacts;
+  const { next } = planModel(profile, overlay, now);
+  return { sources: tenth(base.cents - base.parts.contacts), contacts, writing: tenth(rounds * writingRound(next.jobs)) };
+}
+export function featureDays(profile = {}, overlay = { rules: [] }, now = Date.now()) {
+  const day = busiestDay(profile, overlay, now);
+  const withC = busiestDay(profile, withContacts(overlay), now);
+  const { first, next } = planModel(profile, overlay, now);
+  return { sources: tenth(day.parts.searches + day.parts.applicationPages + day.parts.events), contacts: withC.parts.contacts, writing: tenth(writingRound(first.jobs) + (day.rounds - 1) * writingRound(next.jobs)) };
+}
 export const dollars = (cents) => `$${(Math.round(cents) / 100).toFixed(2)}`;
 export const monthText = (est) => `about ${dollars(est.cents)} a month with Tenjin`;

@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mkJob, noReferrals, runJobs, tmpHome } from './helpers/env.mjs';
+
+// Better writing: with the feature on and Tenjin ready, the round's writer call goes through the Tenjin subagent tool's paid-writer door;
+// otherwise, and on any failure, Opus writes it. The parent makes the calls; code prints them, takes the results and keeps the ledger.
+const home = tmpHome();
+const S = '../../skills/job-search/scripts/lib/';
+const store = await import(`${S}store.mjs`);
+const money = await import(`${S}money.mjs`);
+const prices = await import(`${S}prices.mjs`);
+const writing = await import(`${S}writing.mjs`);
+const prep = await import(`${S}prepare.mjs`);
+const J = (...a) => runJobs(home, a);
+const profile = { facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', frequency: 'daily', search: { role: 'engineer', place: 'Berlin' } };
+const text = (label, extra = {}) => ({ label, required: true, type: 'input_text', ...extra });
+const QS = [text('First name'), text('Why this team?', { type: 'textarea', maxLength: 300 })];
+
+// A round with one sheet that needs writing: the writer maps and writes in one call.
+async function round(i = 1, over = {}) {
+  const j = mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${700 + i}`, status: 'shortlisted', questions: QS, fieldMap: { 'first name': { source: 'first_name' } }, ...over });
+  store.updateState((s) => { s.jobs[j.key] = j; });
+  await prep.prepareInCode({ fetch: null, profile });
+  return j;
+}
+const fresh = async (status, features) => {
+  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status, balanceCents: 500 }, ...(features ? { money: { answer: 'pick', features } } : {}) }); });
+  noReferrals();
+  J('profile', 'set', JSON.stringify(profile));
+  return round();
+};
+const result = (j, name = 'round.json') => {
+  const file = path.join(home, name);
+  fs.writeFileSync(file, JSON.stringify({ map: { [j.key]: { 'Why this team?': 'none' } }, answers: { [j.key]: { 'Why this team?': 'I like compilers.' } } }));
+  return file;
+};
+
+test('writing off, or Tenjin not ready: J write-prompt --round prints today\'s Opus call, and an unready paid writer says why', async () => {
+  const j = await fresh('ready', []);
+  const off = J('write-prompt', '--round').json;
+  assert.deepEqual([off.writer, off.model, off.description], ['opus', 'opus', 'One writer call for the round']);
+  assert.match(off.prompt, /"map":\[/);
+  assert.equal(off.parts, undefined);
+  assert.equal(off.fallback, undefined);
+  assert.equal(writing.WRITER_MODEL, 'opus');
+  // better writing on, but Tenjin is not ready: Opus writes, with its cause named for J write-result
+  await fresh('unfunded', ['writing']);
+  const unready = J('write-prompt', '--round').json;
+  assert.deepEqual([unready.writer, unready.model, unready.fallback], ['opus', 'opus', 'not_ready']);
+  assert.match(unready.next, /--writer opus --fallback not_ready/);
+  assert.ok(j);
+});
+
+test('writing on and Tenjin ready: writer neon, the same prompt as the Opus call, one part that fits 80% of the per-call limit, Opus as the fallback', async () => {
+  await fresh('ready', []);
+  const opus = J('write-prompt', '--round').json;
+  await fresh('ready', ['writing']);
+  const r = J('write-prompt', '--round').json;
+  assert.equal(r.writer, 'neon');
+  assert.equal(r.parts.length, 1);
+  assert.equal(r.parts[0].prompt, opus.prompt, 'the prompt is the Opus call\'s, so only the writer changes');
+  assert.equal(r.parts[0].model, undefined, 'a paid-writer call carries no model field');
+  assert.deepEqual(r.parts[0].counts, opus.counts);
+  assert.ok(r.parts[0].estimateCents > 0 && r.parts[0].estimateCents <= writing.roundLimitCents());
+  assert.equal(writing.roundLimitCents(), 80, '80% of the $1 per-call limit');
+  assert.equal(r.opus.model, 'opus');
+  assert.match(r.next, /Tenjin `?subagent`? tool|Tenjin subagent tool|subagent tool/);
+  assert.match(r.next, /\{neon: \{prompt, description\}\} and no other field/);
+  assert.match(r.next, /no follow-up message to a worker/);
+  assert.equal(JSON.stringify(r).includes('subagent_type'), false, 'the worker type is left out, as the Opus call leaves it');
+});
+
+test('a round that is too large splits by job into parts that each fit the limit, with no work lost or doubled', () => {
+  const sheets = Array.from({ length: 130 }, (_, i) => ({ job: mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${i}` }), fields: [], map: [] }));
+  const leads = Array.from({ length: 9 }, (_, i) => ({ url: `https://x.test/${i}` }));
+  const intros = Array.from({ length: 4 }, (_, i) => ({ job: mkJob({ key: `https://boards.greenhouse.io/acme/jobs/i${i}` }), contacts: [{ name: 'A' }, { name: 'B' }] }));
+  const parts = writing.splitRound({ sheets, leads, intros });
+  assert.ok(parts.length >= 3, 'about 40 applications fit one part');
+  for (const p of parts) assert.ok(p.estimateCents <= writing.roundLimitCents(), `${p.estimateCents}`);
+  assert.equal(parts.flatMap((p) => p.sheets).length, 130);
+  assert.equal(parts.flatMap((p) => p.leads).length, 9);
+  assert.equal(parts.flatMap((p) => p.intros).length, 4);
+  assert.equal(new Set(parts.flatMap((p) => p.sheets.map((s) => s.job.key))).size, 130);
+  // a normal round at the default plan is one part of about 24 cents
+  const one = writing.splitRound({ sheets: sheets.slice(0, 3), leads: [], intros: [{ job: mkJob(), contacts: [{ name: 'A' }] }] });
+  assert.equal(one.length, 1);
+  assert.equal(one[0].estimateCents, prices.writerJobCents({ applications: 3, intros: 1 }));
+  assert.ok(Math.abs(one[0].estimateCents - 23.7) < 0.1, 'about 24 cents a round');
+});
+
+test('graph.json carries the paid writer\'s price rule, its tokens and what is assumed', () => {
+  const w = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).prices.writing;
+  assert.deepEqual([w.inPerMillionUsd, w.outPerMillionUsd, w.tool], [3.15, 15.75, 'x402inference-gemini-4-neon']);
+  assert.deepEqual([w.job.inTokens, w.job.reasoningTokens], [16300, 8800]);
+  assert.deepEqual([w.application.inTokens, w.application.outTokens], [1800, 600]);
+  assert.equal(w.newWritingShare.value, 0.3);
+  assert.match(w.newWritingShare.basis, /^assumed/);
+  assert.match(w.priceCheckedAt, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(prices.writerJobCents({}), 19, 'the fixed part of a job, about 19 cents');
+  assert.equal(prices.writerJobCents({ applications: 1 }) - 19, 1.5, 'about 1.5 cents for each application');
+});
+
+test('a paid writer result goes through J write-result as the Opus result does, and its spend is recorded', async () => {
+  const j = await fresh('ready', ['writing']);
+  J('write-prompt', '--round');
+  const r = J('write-result', '--round', '--result', result(j), '--writer', 'neon', '--spent', '240000');
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(r.json.writer, 'neon');
+  const s = store.loadState();
+  assert.ok(s.jobs[j.key].drafts && s.jobs[j.key].drafts['Why this team?'] === 'I like compilers.' || s.jobs[j.key].sheet, 'the answer enters the sheet as an Opus answer does');
+  assert.equal(s.jobs[j.key].needsWriting, false);
+  const [entry] = s.writing.rounds;
+  assert.deepEqual([entry.writer, entry.answers, entry.applications, entry.cents, entry.fallback], ['neon', 1, 1, 24, null]);
+  assert.deepEqual(s.paidCalls.map((c) => [c.need, c.cents]), [['writing', 24]], 'the measured month reads it');
+  assert.equal(store.writingWeek(s, Date.now()).neon.cents, 24);
+  // the same result as an Opus call goes through the same path
+  const j2 = await round(2);
+  const o = J('write-result', '--round', '--result', result(j2, 'o.json'));
+  assert.equal(o.json.writer, 'opus');
+  assert.equal(store.loadState().writing.rounds[1].writer, 'opus');
+});
+
+test('a paid writer result that does not parse is not recorded: the part goes to Opus', async () => {
+  const j = await fresh('ready', ['writing']);
+  const bad = path.join(home, 'bad.json');
+  fs.writeFileSync(bad, 'this is not json');
+  const r = J('write-result', '--round', '--result', bad, '--writer', 'neon', '--spent', '10000');
+  assert.equal(r.code, 4);
+  assert.deepEqual([r.json.ok, r.json.fallback], [false, 'parse']);
+  assert.match(r.json.next, /--writer opus --fallback parse --spent 10000/);
+  assert.equal((store.loadState().writing || { rounds: [] }).rounds.length, 0, 'nothing recorded');
+  assert.equal(store.loadState().jobs[j.key].needsWriting, true, 'the job still waits for its writer');
+});
+
+test('each fallback cause gives the Opus round, one report line with its cause, no waiting job, and the spend of a stopped job', async () => {
+  const causes = { not_ready: /Tenjin is not set up and funded yet/, refused: /Tenjin could not start the writer/, needs_approval: /a limit stopped the writer call/, stopped: /the writer stopped before it finished/, payment: /the Tenjin balance ran out/, parse: /the writer's answer could not be read/ };
+  for (const [cause, re] of Object.entries(causes)) {
+    const j = await fresh('ready', ['writing']);
+    const r = J('write-result', '--round', '--result', result(j), '--writer', 'opus', '--fallback', cause, ...(cause === 'stopped' ? ['--spent', '50000'] : []));
+    assert.equal(r.code, 0, r.stdout);
+    assert.deepEqual([r.json.writer, r.json.fallback], ['opus', cause]);
+    const s = store.loadState();
+    assert.equal(s.jobs[j.key].needsWriting, false, `${cause}: no job waits`);
+    assert.equal(s.writing.rounds[0].fallback, cause);
+    assert.equal(s.writing.rounds[0].cents, cause === 'stopped' ? 5 : null, 'money spent on a stopped job stays in the ledger');
+    assert.deepEqual((s.paidCalls || []).map((c) => c.cents), cause === 'stopped' ? [5] : []);
+    const lines = money.writingLines(s);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], re);
+    assert.match(lines[0], /^Opus wrote this round's answers, because /);
+    // the report says it once
+    const rep = J('report', '--all').stdout;
+    assert.ok(rep.includes(lines[0]), `${cause}: the report line`);
+    assert.equal(J('report', '--all').stdout.includes(lines[0]), false, 'once');
+  }
+  // a limit is named only when a limit stopped the call
+  for (const cause of Object.keys(causes).filter((c) => c !== 'needs_approval')) assert.doesNotMatch(money.fallbackLine(cause), /limit/i, cause);
+  assert.match(money.fallbackLine('needs_approval'), /limit/);
+  assert.match(money.fallbackLine('weird'), /did not finish/);
+});
+
+test('J write-result rejects what it cannot place: an unknown writer or cause, a cause with the paid writer, a bad spend', async () => {
+  const j = await fresh('ready', ['writing']);
+  const f = result(j);
+  assert.equal(J('write-result', '--round', '--result', f, '--writer', 'gpt').code, 2);
+  assert.equal(J('write-result', '--round', '--result', f, '--writer', 'opus', '--fallback', 'because').code, 2);
+  assert.equal(J('write-result', '--round', '--result', f, '--writer', 'neon', '--fallback', 'parse').code, 2);
+  assert.equal(J('write-result', '--round', '--result', f, '--writer', 'neon', '--spent', 'lots').code, 2);
+  assert.equal(store.loadState().jobs[j.key].needsWriting, true, 'nothing was applied');
+});
+
+test('the scripts only print the paid writer\'s call: nothing under scripts/ makes it', () => {
+  const root = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'scripts');
+  const jobs = fs.readFileSync(path.join(root, 'jobs.mjs'), 'utf8');
+  assert.doesNotMatch(jobs, /\bsubagent\(|tools\/call/);
+});
+
+test('the writing ledger keeps the week: who wrote it, what it cost, and Opus rounds that a paid writer would have written', () => {
+  const s = store.emptyState();
+  const NOW = Date.now();
+  store.recordWriting(s, { writer: 'opus', answers: 6, applications: 3, intros: 1 }, NOW - 8 * 86400000);
+  store.recordWriting(s, { writer: 'opus', answers: 4, applications: 2, intros: 2 }, NOW - 2 * 86400000);
+  store.recordWriting(s, { writer: 'neon', answers: 3, applications: 1, intros: 0, cents: 24 }, NOW - 86400000);
+  const w = store.writingWeek(s, NOW);
+  assert.deepEqual(w.opus, { rounds: 1, answers: 4, applications: 2, intros: 2 }, 'a round older than a week is not this week\'s');
+  assert.deepEqual([w.neon.rounds, w.neon.cents], [1, 24]);
+  for (let i = 0; i < 400; i++) store.recordWriting(s, { writer: 'opus', answers: 1, applications: 1 }, NOW);
+  assert.ok(s.writing.rounds.length <= 300, 'the ledger stays small');
+});
