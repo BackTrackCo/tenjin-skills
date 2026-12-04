@@ -421,8 +421,8 @@ test('a paid single-job result with one answer and a required one missing goes t
 });
 
 test('J sources off for a person who already had funded Tenjin leaves no paid feature on: no runway ask and no top-up with $0.50 left', () => {
-  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status: 'ready', balanceCents: 50 } }); });
-  assert.deepEqual(money.runningFeatures(store.loadState()), ['sources'], 'no choice: sources run');
+  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status: 'ready', balanceCents: 50 }, money: { answer: 'pick', features: ['sources'] } }); });
+  assert.deepEqual(money.runningFeatures(store.loadState()), ['sources'], 'the pick runs the sources');
   assert.equal(money.runwayAsk(store.loadState(), { frequency: 'daily' }, { rules: [], lessons: [] }, Date.now(), { attended: true }).kind, 'runway');
   J('sources', 'off');
   const s = store.loadState();
@@ -449,16 +449,14 @@ test('a free choice stays free when the shared balance is funded elsewhere: no p
   assert.equal(money.runwayAsk(s, { frequency: 'daily' }, { rules: [], lessons: [] }, Date.now(), { attended: true }), null);
 });
 
-test('with no choice at all a ready Tenjin runs the sources and writing stays on Opus', () => {
+test('with no choice at all a ready Tenjin runs nothing paid, whatever the weekly plan says', () => {
   const s = { ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 5000 } };
   assert.equal(money.hasChoice(s), false);
-  assert.deepEqual(money.runningFeatures(s), ['sources']);
-  assert.equal(money.sourcesOff(s), false);
-  assert.deepEqual(money.runningFeatures({ ...s, contactsPlan: { on: true } }), ['sources', 'contacts']);
+  assert.deepEqual(money.runningFeatures(s), []);
+  assert.equal(money.sourcesOff(s), true);
+  assert.deepEqual(money.runningFeatures({ ...s, contactsPlan: { on: true } }), [], 'no hiring-manager carry-over');
   assert.equal(money.featuresOf(s).includes('writing'), false);
-  // not ready and no choice: nothing runs yet
   assert.deepEqual(money.runningFeatures({ ...s, tenjin: { status: 'missing' } }), []);
-  assert.equal(money.sourcesOff({ ...s, tenjin: { status: 'missing' } }), false, 'no choice is not off');
   // any choice wins, also an empty one
   assert.equal(money.hasChoice({ ...s, money: { features: [] } }), true);
   assert.deepEqual(money.runningFeatures({ ...s, money: { features: [] } }), []);

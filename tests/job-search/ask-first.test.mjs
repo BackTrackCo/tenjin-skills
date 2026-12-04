@@ -24,18 +24,20 @@ const noPosting = (i) => mkJob({ key: `https://www.example-jobs.test/view/${i}`,
 const eligible = { start: { moneyEligible: true } };
 const fitNoPosting = (i) => ({ ...noPosting(i), mark: 'fit' });
 
-test('askDue: the setup choice is due for a new install, Tenjin not ready, attended and unanswered', () => {
+test('askDue: the setup choice is due for anyone with no choice yet, Tenjin ready or not, attended and unanswered', () => {
   const st = (tenjin, extra = {}) => ({ ...store.emptyState(), ...eligible, tenjin, ...extra });
   assert.equal(work.askDue(st({ status: 'missing' })), true);
   assert.equal(work.askDue(st({ status: 'outdated' })), true);
   assert.equal(work.askDue(st({ status: 'unfunded' })), true);
-  assert.equal(work.askDue(st({ status: 'ready' })), false);
+  assert.equal(work.askDue(st({ status: 'ready' })), true, 'a ready Tenjin is asked the same question');
   assert.equal(work.askDue(st({ status: 'missing' }), { unattended: true }), false, 'nobody there: no ask');
   assert.equal(work.askDue(st({ status: 'missing' }, { money: { answer: 'free' } })), false, 'answered');
-  assert.equal(work.askDue({ ...store.emptyState(), tenjin: { status: 'missing' } }), false, 'not a new install: no setup choice');
+  assert.equal(work.askDue({ ...store.emptyState(), tenjin: { status: 'missing' } }), true, 'an older state with no pick is asked at the next attended turn');
   const a = work.askFirst(st({ status: 'missing' }), 'daily_search');
   assert.deepEqual([a.ask, a.kind, a.moment], ['money', 'setup', 'daily_search']);
-  assert.equal(work.askFirst(st({ status: 'ready' }), 'daily_search'), null);
+  const ra = work.askFirst(st({ status: 'ready' }), 'daily_search');
+  assert.deepEqual([ra.ask, ra.kind], ['money', 'setup']);
+  assert.equal(work.askFirst(st({ status: 'ready' }, { money: { answer: 'pick', features: ['sources'] } }), 'daily_search'), null, 'after a pick the question is not asked again');
 });
 
 test('J search plan prints the money choice in place of the free queries until it is answered', () => {
@@ -47,7 +49,7 @@ test('J search plan prints the money choice in place of the free queries until i
   assert.equal(J('search', 'plan').json.ask, 'money', 'still due until answered');
   J('money', 'pick', 'none');
   assert.equal(J('search', 'plan').json.queries.length, 5, 'Free for now: the free search runs');
-  reset({ status: 'ready' }, [], eligible);
+  reset({ status: 'ready' }, [], { money: { answer: 'pick', features: ['sources'] } });
   const readyPlan = J('search', 'plan').json;
   assert.equal(readyPlan.queries.length, 5);
   assert.equal(readyPlan.tenjinReady, true);

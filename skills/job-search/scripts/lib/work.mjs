@@ -15,7 +15,7 @@ import { checkRank, needOf, roundOfPeriod } from './searchstate.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
 import { postFacts } from './postinfo.mjs';
-import { setupDue, freePathAsk, freePathQuestion, installInfo, featuresOf, sourcesOff } from './money.mjs';
+import { setupDue, freePathAsk, freePathQuestion, installInfo, featuresOf, sourcesOff, runningFeatures } from './money.mjs';
 import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
@@ -563,6 +563,7 @@ const WEEK = 7 * 86400000;
 export function weeklyContacts(state, overlay, now = Date.now()) {
   const plan = state.contactsPlan;
   if (!plan || !plan.on) return [];
+  if (!runningFeatures(state).includes('contacts')) return []; // nothing paid runs before the person picks it, whatever the weekly plan says
   if (plan.lastAt && now - Date.parse(plan.lastAt) < WEEK) return [];
   const rule = (overlay.rules || []).filter((r) => r.effect === 'contact_count').pop();
   const n = rule ? (rule.value === 'all' ? Infinity : Number(rule.value) || 5) : 5;

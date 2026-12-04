@@ -422,7 +422,7 @@ const commands = {
       }
       featureOn(features, { replace: true });
       const status = (loadState().tenjin || {}).status;
-      const install = installInfo({ profile, overlay: loadOverlay(), features, status, now });
+      const install = installInfo({ profile, overlay: loadOverlay(), features, status, balanceCents: (loadState().tenjin || {}).balanceCents, now });
       // a yes holds the round until Tenjin is ready, as a yes to any ask does; the limits a fresh install sets are Job Search's own
       updateState((s) => {
         s.money = { ...moneyOf(s), answer: 'pick', answeredAt: new Date(now).toISOString(), amount: install.amount };
@@ -432,7 +432,7 @@ const commands = {
           if (!s.held.some((h) => h.reason === 'tenjin_setup')) s.held.push({ reason: 'tenjin_setup', detail: 'waiting for Tenjin to be ready' });
         }
       });
-      return out({ recorded: 'pick', features, amount: install.amount, install, next: NOT_READY.includes(status) ? 'say the install sentence and the amount, run the command, then run J tenjin once the funding step is done' : 'Tenjin is ready; the runway line covers the balance', ...budgetNote() });
+      return out({ recorded: 'pick', features, amount: install.amount, install, next: NOT_READY.includes(status) ? 'say the install sentence and the amount, run the command, then run J tenjin once the funding step is done' : install.covered ? 'Tenjin is ready and its balance covers this: no install, no fund step; a limit below what the features need gets the limit ask' : 'Tenjin is ready: no install; say the fund sentence and the amount, run the fund command, then J tenjin; a limit below what the features need gets the limit ask', ...budgetNote() });
     }
     if (sub === 'budget') {
       // After the person turns on a feature that spends more: print the raise (if any) for the parent to run in this attended turn.

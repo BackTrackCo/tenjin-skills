@@ -35,7 +35,7 @@ export function featuresOf(state) {
 // Whether the person has made a choice about the features: a money pick (also none), or any feature switch. Funding Tenjin elsewhere is not one.
 export const hasChoice = (state) => Boolean(moneyOf(state).answer) || Array.isArray(moneyOf(state).features);
 // The paid sources are off when the person chose and sources are not among their features. With no choice they are not off.
-export const sourcesOff = (state) => hasChoice(state) && !runningFeatures(state).includes('sources');
+export const sourcesOff = (state) => !runningFeatures(state).includes('sources');
 // What the parent heard for the money question, as words: an empty answer, "none" or "free" is the free path. Text that names a feature maps to it.
 export function parseFeatures(words) {
   const text = (Array.isArray(words) ? words : [words]).filter((w) => w !== undefined && w !== true).join(' ').toLowerCase();
@@ -136,8 +136,7 @@ export function proofOf(state, now = Date.now()) {
 
 // ---- the setup choice ---------------------------------------------------------------------------------------------------
 export function setupDue(state, { attended = true } = {}) {
-  const m = moneyOf(state);
-  return attended && NOT_READY.includes(statusOf(state)) && (state.start || {}).moneyEligible === true && !m.answer;
+  return attended && !hasChoice(state);
 }
 // The amount a pick adds: about 3 months of the picked features, rounded up to a whole dollar, never below $5 (Apple Pay and Google Pay
 // take $5 at least). Any whole-dollar amount works on the Pay page and in the CLI, so nothing rounds to a chip.
@@ -256,20 +255,23 @@ export const ADDITIONS = 'Tenjin adds paid sources to Job Search: more job-board
 // features, never typed by hand.
 // Limits are set only for a CLI that is missing (a fresh install). An outdated CLI is brought up to date without writing a limit
 // (the installer with `--refresh --yes`), then funded like an unfunded one: the person's own limits stay.
-export function installInfo({ profile = {}, overlay = { rules: [] }, features = [], budgetFeatures = features, status, now = Date.now(), platform = process.platform } = {}) {
+export function installInfo({ profile = {}, overlay = { rules: [] }, features = [], budgetFeatures = features, status, balanceCents = null, now = Date.now(), platform = process.platform } = {}) {
   const missing = status === 'missing';
   const outdated = status === 'outdated';
   const needsInstall = missing || outdated;
   const amount = fundAmount(profile, overlay, features, now);
   const budget = missing ? budgetFor(profile, overlay, budgetFeatures, now) : null; // only a fresh install sets limits, so only it has a budget of its own
-  const command = missing ? installCommand(amount, budget === null ? 1 : budget, platform) : outdated ? `${refreshCommand(platform)} && tenjin fund ${amount}` : `tenjin fund ${amount}`;
+  // A person whose Tenjin is ready keeps it as it is: no install, and a fund step only when the balance is below the amount.
+  const covered = status === 'ready' && Number.isFinite(balanceCents) && balanceCents >= amount * 100;
+  const command = covered ? null : missing ? installCommand(amount, budget === null ? 1 : budget, platform) : outdated ? `${refreshCommand(platform)} && tenjin fund ${amount}` : `tenjin fund ${amount}`;
   return {
-    say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : 'I will add funds to your Tenjin balance',
+    say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : covered ? 'Your Tenjin balance already covers this' : 'I will add funds to your Tenjin balance',
     amount,
-    amountLine: `You add $${amount} once; nothing renews.`,
+    amountLine: covered ? 'Nothing to add now.' : `You add $${amount} once; nothing renews.`,
     needsInstall,
+    covered,
     command,
-    steps: needsInstall
+    steps: covered ? 'Say the sentence above. Run no command: Tenjin and its balance stay as they are.' : needsInstall
       ? 'Say the sentence above and the amount line, then run the command with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J tenjin. Never in a woken turn.'
       : 'Say the sentence above and the amount line, run the command (the browser opens the Pay step), then J tenjin. Name no limit unless the person asks or a limit stops a call.',
     budget,
@@ -357,14 +359,14 @@ export function freePathQuestion({ line, month, status, feature = 'sources', amo
 }
 // The features that run: the picked ones, or for a person who had Tenjin ready before any pick, the sources (and the weekly hiring managers when that plan is on).
 // The one list of the features that run. Dispatch, the month line, the runway, the top-up ask and the budget ask all read it. A saved choice wins
-// (a pick, J sources on|off, another feature switch); with no choice at all, a Tenjin that is ready runs the sources (and hiring managers when on)
-// and writing stays on Opus until the person turns it on.
+// (a pick, J sources on|off, another feature switch); with no choice at all nothing paid runs, whatever the state of Tenjin or the weekly plan,
+// until the person answers the money question.
 export function runningFeatures(state) {
   if (hasChoice(state)) {
     const f = featuresOf(state);
     return moneyOf(state).sourcesOff === true ? f.filter((x) => x !== 'sources') : f;
   }
-  return statusOf(state) === 'ready' ? ['sources', ...((state.contactsPlan || {}).on ? ['contacts'] : [])] : [];
+  return [];
 }
 export function runwayAsk(state, profile, overlay, now, { attended = true } = {}) {
   if (!attended || statusOf(state) !== 'ready' || !runningFeatures(state).length) return null;

@@ -71,11 +71,11 @@ test('J ask money: "As many as possible" raises the months; unfunded names no in
   assert.match(o.question, /I run the Tenjin installer from tenjin\.sh after your pick\.$/);
 });
 
-test('J ask money asks nothing when Tenjin is ready, when the choice was made, or for a person who set up before; never in an unattended turn', () => {
+test('J ask money asks a ready Tenjin and an older state too, asks nothing once the choice was made, and never in an unattended turn', () => {
   reset({ ...eligible, tenjin: { status: 'ready' } });
-  assert.equal(J('ask', 'money').json.asked, false);
+  assert.notEqual(J('ask', 'money').json.asked, false, 'a ready Tenjin gets the same question');
   reset({ tenjin: { status: 'missing' } });
-  assert.equal(J('ask', 'money').json.asked, false, 'not a new install');
+  assert.notEqual(J('ask', 'money').json.asked, false, 'an older state with no pick is asked');
   reset({ ...eligible, tenjin: { status: 'missing' } });
   store.updateState((s) => { s.batch = { mode: 'unattended', openedAt: new Date().toISOString(), touchedAt: new Date().toISOString(), denied: [] }; });
   assert.equal(J('ask', 'money').code, 4);
@@ -221,6 +221,7 @@ test('recordPaidCall keeps routed needs; the searches of the history are not cou
 test('the report with Tenjin ready: the proof counts fit jobs found only by paid searches, and the runway needs a readable balance', () => {
   const s = store.emptyState();
   s.tenjin = { status: 'ready', balanceCents: 400 };
+  s.money = { answer: 'pick', features: ['sources'] };
   s.search.history = [{ id: 's1', paid: true, tool: 'exa-search', at: new Date(NOW - DAY).toISOString() }, { id: 's2', paid: false, kind: 'sweep', at: new Date(NOW - DAY).toISOString() }, { id: 's3', paid: true, tool: 'exa-search', at: new Date(NOW - DAY).toISOString() }];
   put(s, fit(1, { foundBy: 's1' }), fit(2, { foundBy: 's1', alsoFoundBy: ['hn'] }), fit(3, { foundBy: 's1', alsoFoundBy: ['s3'] }), fit(6, { foundBy: 's1', alsoFoundBy: ['s2'] }), fit(4, { foundBy: 'hn' }), fit(5, { foundBy: 's1', mark: 'possible' }));
   const p = money.proofOf(s, NOW);
@@ -245,6 +246,7 @@ test('the balance is read in cents by the Tenjin check', () => {
 test('the runway ask: under 14 days, once while low, in an attended turn only, and again after the runway recovers', () => {
   const s = store.emptyState();
   s.tenjin = { status: 'ready', balanceCents: 5 };
+  s.money = { answer: 'pick', features: ['sources'] };
   const ask = (state, attended = true) => money.runwayAsk(state, profile, empty, NOW, { attended });
   const a = ask(s);
   assert.equal(a.kind, 'runway');
@@ -441,7 +443,7 @@ test('the short report carries the money lines, and a line is marked as shown on
   assert.match(store.loadState().money.weeklyAt, /^\d{4}-/);
   assert.doesNotMatch(J('report', '--all').stdout, /Tenjin's paid sources would add to the jobs waiting now/, 'shown once, in the report the person read');
   // with Tenjin ready the proof and the runway reach the short report
-  reset({ tenjin: { status: 'ready', balanceCents: 400 } });
+  reset({ tenjin: { status: 'ready', balanceCents: 400 }, money: { answer: 'pick', features: ['sources'] } });
   store.updateState((s) => { s.search.history = [{ id: 's1', paid: true, tool: 'exa-search', at: new Date().toISOString() }]; const j = fit(1, { foundBy: 's1' }); s.jobs[j.key] = j; });
   const ready = J('report').stdout;
   assert.match(ready, /found only by Tenjin's searches/);
@@ -519,7 +521,7 @@ test('the pick names the installer, and a later ask carries the same install obj
 });
 
 test('the runway ask rides on J tenjin when Tenjin is ready and the balance runs out within 14 days, with the fund command', () => {
-  reset({ tenjin: { status: 'ready' } });
+  reset({ tenjin: { status: 'ready' }, money: { answer: 'pick', features: ['sources'] } });
   plain();
   stubTenjin(0.05);
   const r = J('tenjin');
@@ -895,8 +897,8 @@ test('the runway ask takes its amount from the features that run', () => {
   const q = money.runwayAsk(state(['writing']), p, empty, NOW, { attended: true }).question.questions[0];
   assert.match(q.question, /Add \$24 once\?$/);
   assert.equal(q.options[0].label, 'Add $24 once (Recommended)');
-  // a person who had Tenjin ready before any pick runs the sources
-  assert.equal(amount({ ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 5 } }), 5);
+  // a person who had Tenjin ready before any pick runs nothing paid, so there is nothing to top up
+  assert.equal(money.runwayAsk({ ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 5 } }, p, empty, NOW, { attended: true }), null);
 });
 
 test('static: nothing under scripts/ calls the subagent tool or names its door; only the printed text tells the parent', () => {
@@ -968,7 +970,7 @@ test('a daily limit that covers the features asks nothing, and a limit set to no
   assert.equal(J('tenjin').json.ask, undefined);
   readyOwn(null);
   limitStub(1);
-  assert.equal(J('tenjin').json.kind, 'limit', 'a ready install that never picked runs the sources, so it is asked too');
+  assert.equal(J('tenjin').json.ask, undefined, 'a ready install with no pick runs nothing paid, so no limit is asked about');
   dropStub();
 });
 
@@ -1194,4 +1196,82 @@ test('guard: each writer of a cost input prints the new month, and a change that
   // a command that changes nothing in the cost says nothing
   assert.equal(J('money', 'status').json.cost, undefined);
   dropStub();
+});
+
+// ---- a ready Tenjin is asked the same question; no choice and an empty pick are all off ----------------------------------------------
+test('a person whose Tenjin is ready is asked the same multi-select question, with each feature\'s month', () => {
+  reset({ tenjin: { status: 'ready', balanceCents: 50000 } });
+  plain();
+  const r = J('ask', 'money');
+  assert.equal(r.code, 0, r.stdout);
+  assert.deepEqual(qs.validateAsk(r.json), []);
+  const [x] = r.json.questions;
+  assert.equal(x.multiSelect, true);
+  assert.deepEqual(x.options.map((o) => o.label.replace(' (Recommended)', '')), ['More job sources', 'Hiring managers', 'Better writing']);
+  assert.ok(x.options.every((o) => /About \$\d/.test(o.description)), 'each option shows its month');
+  assert.doesNotMatch(x.question, /installer/, 'no install for a ready Tenjin');
+  assert.equal(J('search', 'plan').json.ask, 'money', 'the next attended turn asks it before the search');
+});
+
+test('no choice yet is all off: the free paths run, nothing paid runs, and the next attended turn asks', async () => {
+  const work = await import(`${S}work.mjs`);
+  reset({ tenjin: { status: 'ready', balanceCents: 50000 }, contactsPlan: { on: true, since: '2026-11-01T00:00:00Z', lastAt: null } });
+  const s = store.loadState();
+  assert.equal(money.hasChoice(s), false);
+  assert.deepEqual(money.runningFeatures(s), [], 'the weekly plan does not turn contacts on');
+  assert.equal(money.sourcesOff(s), true);
+  assert.equal(money.runwayAsk(s, { frequency: 'daily' }, empty, Date.now(), { attended: true }), null);
+  assert.deepEqual(work.weeklyContacts(store.loadState(), empty, Date.now()), [], 'no weekly hiring managers before a pick');
+  const item = work.buildWorkList(s, empty, Date.now(), profile).items.find((i) => i.reason === 'search_due');
+  assert.equal(item.routed, false, 'no routed round before a pick');
+  assert.equal(work.askDue(s, {}), true, 'asked at the next attended turn');
+  assert.equal(work.askDue(s, { unattended: true }), false, 'never in an unattended turn');
+  // an older state that still maps add5 and add10 keeps its sources and contacts; free is none
+  assert.deepEqual(money.runningFeatures({ ...s, money: { answer: 'add5' } }), ['sources']);
+  assert.deepEqual(money.runningFeatures({ ...s, money: { answer: 'add10' } }), ['sources', 'contacts']);
+  assert.deepEqual(money.runningFeatures({ ...s, money: { answer: 'free' } }), []);
+});
+
+test('a ready person with an empty pick has every paid feature off, also with a funded balance: no paid search and no top-up ask', async () => {
+  const work = await import(`${S}work.mjs`);
+  reset({ tenjin: { status: 'ready', balanceCents: 50000 } });
+  plain();
+  assert.equal(J('money', 'pick', 'none').code, 0);
+  const s = store.loadState();
+  assert.deepEqual([money.runningFeatures(s), money.sourcesOff(s)], [[], true]);
+  const item = work.buildWorkList(s, empty, Date.now(), profile).items.find((i) => i.reason === 'search_due');
+  assert.equal(item.routed, false);
+  assert.equal(money.runwayAsk(s, { frequency: 'daily' }, empty, Date.now(), { attended: true }), null);
+  limitStub(1, 1, 500);
+  assert.equal(J('tenjin').json.ask, undefined, 'no top-up and no limit ask with nothing on');
+  assert.equal(J('ask', 'money').json.asked, false);
+  dropStub();
+});
+
+test('a ready person who picks features gets no install, the limit ask when the limits are low, and the fund step only below the amount', () => {
+  reset({ tenjin: { status: 'ready', balanceCents: 5000000 } });
+  plain();
+  // the balance covers the amount: nothing to run, no budget of Job Search's own
+  J('profile', 'set', JSON.stringify(HOURLY));
+  let o = J('money', 'pick', 'sources,writing').json;
+  assert.equal(o.recorded, 'pick');
+  assert.equal(o.install.needsInstall, false);
+  assert.equal(o.install.covered, true);
+  assert.equal(o.install.command, null, 'no install and no fund step');
+  assert.equal(store.loadState().money.budget, undefined);
+  assert.equal(store.loadState().tenjinSetup || null, null, 'a ready Tenjin is not held');
+  // the limits are low: the limit ask, never a change
+  limitStub(1, 1, 500);
+  const t = J('tenjin').json;
+  assert.equal(t.kind, 'limit');
+  assert.equal(t.budgetRaise, undefined);
+  dropStub();
+  // the balance is below the amount: the fund command only
+  reset({ tenjin: { status: 'ready', balanceCents: 100 } });
+  plain();
+  o = J('money', 'pick', 'sources').json;
+  assert.equal(o.install.needsInstall, false);
+  assert.equal(o.install.covered, false);
+  assert.equal(o.install.command, `tenjin fund ${o.amount}`);
+  assert.equal(store.loadState().money.budget, undefined, 'no budget of its own for a ready Tenjin');
 });

@@ -20,7 +20,7 @@ const NOW = Date.parse('2026-11-24T20:00:00Z');
 const empty = { rules: [], lessons: [] };
 const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
 const FX = Object.fromEntries(['job-postings', 'x-posts', 'exa-search'].map((n) => [n, fixture(`router/${n}.json`)]));
-const reset = (jobs = []) => store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
+const reset = (jobs = []) => store.updateState((s) => { Object.assign(s, store.emptyState(), { money: { answer: 'pick', features: ['sources'] } }); for (const j of jobs) s.jobs[j.key] = j; });
 function fake(script) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'faketenjin-'));
   const sf = path.join(dir, 'script.json');
@@ -120,7 +120,7 @@ test('34: close waits for tenjin mcp to exit after stdin closes, and kills only 
 // ---- 35 -----------------------------------------------------------------------------------------------------------
 test('35: a recorded Not now is honoured, a new lease is not a new session, and route commands run only with a ready Tenjin', () => {
   reset();
-  store.updateState((s) => { s.tenjin.status = 'missing'; s.start = { moneyEligible: true }; s.lease = { holder: 'a', heartbeat: new Date().toISOString() }; });
+  store.updateState((s) => { delete s.money; s.tenjin.status = 'missing'; s.start = { moneyEligible: true }; s.lease = { holder: 'a', heartbeat: new Date().toISOString() }; });
   assert.equal(work.askDue(store.loadState()), true);
   assert.equal(runJobs(home, ['tenjin', 'ask-done', 'no']).code, 0);
   store.updateState((s) => { s.lease = { holder: 'b', heartbeat: new Date().toISOString() }; });

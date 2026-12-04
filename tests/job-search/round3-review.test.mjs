@@ -43,7 +43,7 @@ function reset(jobs = [], profile = { eeoText: EEO, applyMode: 'auto_write', una
   fs.rmSync(path.join(stateDir(), 'rules.json'), { force: true });
   fs.rmSync(path.join(stateDir(), 'profile.json'), { force: true });
   store.updateState((s) => {
-    Object.assign(s, store.emptyState());
+    Object.assign(s, store.emptyState(), { money: { answer: 'pick', features: ['sources'] } });
     for (const j of jobs) s.jobs[j.key] = j;
   });
   J('profile', 'set', JSON.stringify(profile));

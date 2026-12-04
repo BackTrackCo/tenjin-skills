@@ -27,7 +27,7 @@ const FAKE = path.join(import.meta.dirname, 'helpers', 'fake-tenjin.mjs');
 const FX = Object.fromEntries(['job-postings', 'x-posts', 'exa-search'].map((n) => [n, fixture(`router/${n}.json`)]));
 const reset = (jobs = [], extra = {}) => {
   fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'rules.json'), { force: true });
-  store.updateState((s) => { Object.assign(s, store.emptyState(), extra); for (const j of jobs) s.jobs[j.key] = j; });
+  store.updateState((s) => { Object.assign(s, store.emptyState(), { money: { answer: 'pick', features: ['sources'] } }, extra); for (const j of jobs) s.jobs[j.key] = j; });
   noReferrals();
 };
 const arm = () => lease.claimLease({ holder: 'w', now: NOW });

@@ -35,6 +35,8 @@ test('code computes the hint at its moments from the Tenjin state; nothing stops
   s.tenjin.status = 'outdated';
   assert.match(search().hint.line, /out of date/);
   s.tenjin.status = 'ready';
+  assert.equal(search().routed, false, 'a ready Tenjin with no pick yet runs the free path, and asks');
+  s.money = { answer: 'pick', features: ['sources'] };
   const ready = search();
   assert.equal(ready.hint, null);
   assert.equal(ready.routed, true);
@@ -54,8 +56,8 @@ test('the money choice is asked once for a new install, never in an unattended r
   assert.match(store.loadState().money.noDay, /^\d{4}-\d{2}-\d{2}$/);
   store.updateState((s) => { s.lease = { holder: 'sess2', heartbeat: new Date().toISOString() }; });
   assert.equal(due({}), false, 'a new watcher lease is not a new session');
-  assert.equal(work.askDue({ tenjin: { status: 'ready' }, start: { moneyEligible: true } }, {}), false);
-  assert.equal(work.askDue({ tenjin: { status: 'missing' }, start: {} }, {}), false, 'a person who set up before is not asked');
+  assert.equal(work.askDue({ tenjin: { status: 'ready' }, start: { moneyEligible: true } }, {}), true, 'a ready Tenjin is asked too');
+  assert.equal(work.askDue({ tenjin: { status: 'missing' }, start: {} }, {}), true, 'an older state with no pick is asked');
 });
 
 test('the start never stops for Tenjin: with none installed, the work-list still runs', () => {
