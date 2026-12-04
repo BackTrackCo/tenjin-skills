@@ -184,6 +184,32 @@ test('without Tenjin a LinkedIn link asks first, then is a hint moment with an e
   assert.equal(spy.calls.length, 0);
 });
 
+test('a ready Tenjin reads a LinkedIn resume link once through the router even after a free pick: the read is part of the resume step, not a picked feature', async () => {
+  const url = 'https://www.linkedin.com/in/person-l/';
+  reset({ tenjin: { status: 'ready' } });
+  assert.equal(J('money', 'pick', 'none').code, 0);
+  assert.deepEqual(store.loadState().money.features, [], 'every paid feature is off');
+  const spy = serve({});
+  const f = fake({ answers: [{ ...LI.step1.json, __text: LI.step1.text }, liRun] });
+  const r = await rs.setFromLink({ url, state: store.loadState(), client: client(f), fetchImpl: spy });
+  assert.equal(r.read, true, 'read with no question');
+  assert.equal(r.ask, undefined);
+  assert.equal(spy.calls.length, 0, 'linkedin.com is never fetched');
+  assert.deepEqual(f.log().filter((l) => l.call).map((l) => Object.keys(l.call)[0]), ['query', 'id'], 'one lookup and one run through the router');
+});
+
+test('without Tenjin a LinkedIn resume link gives no install or fund step: the hint and the PDF-or-text ask only', async () => {
+  reset({ tenjin: { status: 'missing' } });
+  assert.equal(J('money', 'pick', 'none').code, 0);
+  const spy = serve({});
+  const r = await rs.setFromLink({ url: 'https://www.linkedin.com/in/pat', state: store.loadState(), fetchImpl: spy });
+  assert.equal(r.read, false);
+  assert.match(r.ask, /PDF export/);
+  assert.match(r.hint.line, /read your LinkedIn profile from this link/);
+  assert.doesNotMatch(JSON.stringify(r), /installer|tenjin fund|install\.sh|"install"/i);
+  assert.equal(spy.calls.length, 0);
+});
+
 const WS = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'router', 'exa-search.json'), 'utf8'));
 test('the board search: one recorded mapper for the catalog tool, no seller named in a query, results read as a list of title, URL and date', () => {
   const need = { query: 'software engineer New York', hosts: ['boards'] };
