@@ -60,5 +60,6 @@ Needs rules, consent (`references/setup.md`) and confirmed dry run (`J dryrun co
 ## Report, rules and data
 
 - `J report` gives the short report (`J report --all` for full); when it ends with a Contacts line, ask `J ask contacts` (5 first); Tenjin line last.
+- Board: `J board` (`run_in_background`), give its `url` (`references/track.md`).
 - `J rules`, `J rules remove <id>`; writing rules live in `writing` skill; note in `J prefs` (`references/setup.md`).
 - Data stays local in `~/.tenjin-skills/`; router receives LinkedIn links, past employers and candidate profiles. Searches send terms, companies and location; writing sends resume, job text and answers to the writer model; applications go to employers; email sends from your Gmail; Remote Control syncs transcripts.

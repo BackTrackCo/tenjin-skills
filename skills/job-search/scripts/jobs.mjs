@@ -54,6 +54,7 @@ import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
 import { fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
+import { startBoard } from './lib/board.mjs';
 
 function loopStatus(st, missing = [], now = Date.now()) {
   const ws = watcherStatus(st, now);
@@ -2292,6 +2293,15 @@ const commands = {
   },
 
   // Items shown to the person in a reply: they leave the notify set until their version changes.
+  // The board: a page on 127.0.0.1 for the person, beside the chat. It prints its link, then serves until no request came for half an
+  // hour or the process is stopped. Every click on it runs a J command; the agent never clicks it for the person.
+  async board(_, flags) {
+    const port = flags.port === undefined ? 0 : Number(flags.port);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) return out({ error: 'board [--port <number>]' }, 2);
+    const b = await startBoard({ jobsPath: fileURLToPath(import.meta.url), port });
+    out({ url: b.url, next: 'give the person this link (in the Claude desktop app, open it in the side pane); it stops after half an hour with no request' });
+    await b.closed;
+  },
   async shown(keys, flags) {
     return out(updateState((s) => ({ shown: markShown(s, flags.all === true || !keys.length ? null : keys) })));
   },
