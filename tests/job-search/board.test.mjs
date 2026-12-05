@@ -798,6 +798,23 @@ test('Today offers "I applied" beside Send for a page the person opened before a
   assert.deepEqual(pg.sent, [{ action: 'submitted', key: opened.key }]);
 });
 
+test('"I applied" on an old Today card after Chrome passed its last submit check records nothing, and the board says why', async () => {
+  const job = setup([], { job: { openedAt: ago(DAY) } });
+  const pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); return { code: r.code, result: r.json }; } });
+  // After the card was drawn, the chat gives the yes, the round hands the job to Chrome, and Chrome passes its last check.
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  assert.equal(J('batch', 'open').code, 0);
+  try {
+    assert.equal(J('apply', 'next').code, 0);
+    assert.equal(J('may-submit', job.key, job.sheet.hash).code, 0);
+    await pg.press('I applied');
+    const s = store.loadState();
+    assert.equal(s.jobs[job.key].status, 'apply_ready', 'Chrome\'s result can still be recorded');
+    assert.deepEqual(s.applications, []);
+    assert.match(pg.toast(), /being sent right now/);
+  } finally { J('batch', 'close'); }
+});
+
 test('a job the chat recorded as applied offers no Send, even before the next poll', async () => {
   const j = readyJob(64);
   const st = stateOf([j]);

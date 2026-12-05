@@ -1605,7 +1605,9 @@ const commands = {
         return { submitted: key, via: 'referral link' };
       }));
     }
-    return out(updateState((s) => (markSubmitted(s, key, applyOp) === 'already' ? { submitted: key, already: true } : { submitted: key })));
+    const r = updateState((s) => markSubmitted(s, key, applyOp));
+    if (r === 'sending') return out({ error: 'This application is being sent right now. Look again after the result is in.', why: 'sending' }, 4);
+    return out(r === 'already' ? { submitted: key, already: true } : { submitted: key });
   },
 
   // The search. With Tenjin ready and paid sources on, the parent plans the round from `facts` and hands in what the subagents find;
