@@ -96,3 +96,22 @@ test('the sheet hash changes when a value changes', () => {
   const b = s.buildSheet({ job: mkJob({ key: 'k' }), questions: questions(), profile, drafts: { 'Why do you want to work here?': 'Two.' } });
   assert.notEqual(a.hash, b.hash);
 });
+
+// The audited forms: Twilio 8258581 asks the applicant to confirm they read its AI policy; Nextdoor 2080930 and Datadog 8053714 ask for a
+// statement that the application is true.
+const TWILIO_AI = 'By checking this box, I confirm I have read, reviewed and understood the guidelines outlined in the Candidate AI Responsible Use Policy. I affirm that all the information and materials I submit throughout my application and candidacy will reflect my own work and experience.';
+const NEXTDOOR = 'I certify that all information provided in this application is true and accurate.';
+const DATADOG = 'I certify that the information provided in this application is true and correct to the best of my knowledge. I understand that any false statements or omissions may result in disqualification from employment consideration or, if employed, in termination.';
+test('only a statement that the application is true is an attestation the approval covers; a confirmation of a policy waits for the person\'s own yes', () => {
+  const twilio = { label: TWILIO_AI, required: true, type: 'multi_value_multi_select', options: ['Acknowledge'] };
+  const yesNo = (label) => ({ label, required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] });
+  assert.deepEqual([s.ackKind(TWILIO_AI), s.ackKind(NEXTDOOR), s.ackKind(DATADOG)], ['legal', 'attest', 'attest']);
+  const auto = { ...profile, applyMode: 'auto_write' };
+  const sheet = s.buildSheet({ job: mkJobM({ status: 'prepared' }), questions: [twilio, yesNo(NEXTDOOR), yesNo(DATADOG)], profile: auto });
+  assert.equal(sheet.fields.some((f) => f.label === TWILIO_AI), false, 'auto mode never ticks the policy confirmation');
+  assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ack]), [[TWILIO_AI, 'legal']]);
+  assert.deepEqual(sheet.fields.map((f) => [f.label, f.value]), [[NEXTDOOR, 'Yes'], [DATADOG, 'Yes']], 'the accuracy statements are covered by the approval');
+  // the live form adds the same field: it is asked, never ticked
+  const job = mkJobM({ status: 'prepared', sheet: s.buildSheet({ job: mkJobM(), questions: [], profile: auto }) });
+  assert.deepEqual(s.completeFromLive(job, [twilio], auto), [TWILIO_AI]);
+});

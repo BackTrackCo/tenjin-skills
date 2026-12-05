@@ -17,12 +17,15 @@ const PLACEHOLDER = /\[[^\]]*(path|insert|your|company|name|todo)[^\]]*\]|\bTODO
 // A resume given as text only has no work history with titles: a form that asks for one holds the job, which asks once for the file.
 export const NEEDS_HISTORY = /work history|employment history|job titles?|previous (employer|job|role)s?|most recent (role|employer)|current (title|role)/i;
 
-// A legal acknowledgment (an arbitration agreement, a privacy notice, terms) always needs the person's own yes. An attestation ("I
-// confirm the information is accurate") is covered by the approval in the submit modes; in the fill-only mode, which has no
-// per-job yes, it is asked with the acknowledgments, because the person may submit later, or from the phone, without rereading.
+// A legal acknowledgment (an arbitration agreement, a privacy notice, terms) always needs the person's own yes. An attestation is only a
+// statement that the application is accurate, true or complete ("I certify the information is true and correct"): it is covered by the
+// approval in the submit modes; in the fill-only mode, which has no per-job yes, it is asked with the acknowledgments, because the person
+// may submit later, or from the phone, without rereading. Any other confirmation ("I confirm I have read the AI policy") is legal.
 const LEGAL = /\b(arbitration|privacy (notice|policy|statement)|terms (of (use|service)|and conditions)|data (processing|protection)|i (agree|accept|consent|acknowledge)|consent to|acknowledg)/i;
 const ATTEST = /\b(i (confirm|certify|attest|declare|affirm)|accurate and complete|true and (correct|complete)|information (provided |given )?is (true|accurate))/i;
-export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? 'attest' : null);
+const ACCURATE = /\b(accurate|true|truthful|correct|complete)\b/i;
+const NOT_ACCURACY = /\b(polic(y|ies)|guidelines?|terms|notice|agreement|code of conduct)\b/i;
+export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? (ACCURATE.test(label) && !NOT_ACCURACY.test(label) ? 'attest' : 'legal') : null);
 // The kind and the value an acknowledgment takes: a checkbox is ticked; a dropdown of one or two options (Greenhouse's "I agree", or
 // "Yes / No") takes the form's own agreeing option. Both only after the same yes.
 const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i consent|consent|confirmed?|i confirm|i understand)\b/i;
