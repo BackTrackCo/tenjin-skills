@@ -631,6 +631,15 @@ async function openPage(state, profile = { applyMode: 'attended', ...LISTED }, {
   return pg;
 }
 
+// The page's style rules, each as [selector, body]. A rule inside a media or container query counts as its own rule.
+const styleRules = () => { const css = fs.readFileSync(board.PAGE, 'utf8').split('<style>')[1].split('</style>')[0]; return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim(), m[2]]); };
+
+test('the referral block on a job page flows as a block: no rule makes it or its parts a grid or a row', () => {
+  const ref = styleRules().filter(([sel]) => /\.ref\b/.test(sel));
+  assert.ok(ref.length, 'the block has its own spacing');
+  for (const [sel, body] of ref) assert.doesNotMatch(body, /display:\s*(grid|flex)|grid-template/, sel);
+});
+
 test('the picture draws 1,000 applications with a flower for each of 92 interviews', async () => {
   const pg = await openPage(stateOf([]));
   assert.equal(pg.P.picture(1000, 0, 92).match(/class="ctr"/g).length, 92);

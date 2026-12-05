@@ -158,7 +158,7 @@ button.wrow:hover span:first-child{color:var(--acc)}
 .ans .v{margin-top:2px}
 .ans .s{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
 .ans .s.me{color:var(--attn)}
-:is(.ans .top,.fld .lab,.ref) .link{font-size:var(--fs-small);line-height:var(--lh-small);min-height:24px;padding:3px 0}
+:is(.ans .top,.fld .lab) .link{font-size:var(--fs-small);line-height:var(--lh-small);min-height:24px;padding:3px 0}
 textarea,.in,select{width:100%;margin-top:var(--s2);border:1px solid var(--line-strong);border-radius:8px;padding:var(--s2) 10px;background:var(--card);resize:vertical}
 select{min-height:40px}
 .empty{color:var(--mute);margin:var(--s2) 0 0;max-width:68ch}
@@ -219,8 +219,6 @@ details summary:hover{text-decoration:underline}
 .sw{width:40px;height:24px;border-radius:999px;background:var(--line-strong);position:relative;transition:background .2s}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--on);transition:transform .2s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
 .tog.on .sw{background:var(--ok)}.tog.on .sw::after{transform:translateX(16px)}
-.ref{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);padding:var(--s2) 0;align-items:center}
-.ref>span:last-child{color:var(--mute);font-size:var(--fs-small);line-height:var(--lh-small);display:flex;gap:var(--s2);align-items:center}
 
 #toast .toast{position:fixed;bottom:var(--s4);right:50%;transform:translateX(50%);background:var(--ink);color:var(--bg);display:flex;gap:var(--s4);align-items:center;padding:10px var(--s4);border-radius:10px;width:max-content;max-width:min(364px,calc(100vw - 32px));box-shadow:0 6px 24px rgba(0,0,0,.18);z-index:6}
 /* on a job the toast shows at the top, below the tabs, so it never covers the sticky bar's buttons */
@@ -233,7 +231,7 @@ details summary:hover{text-decoration:underline}
 #toast button:focus-visible{outline:2px solid var(--bg);outline-offset:1px}
 @media(prefers-reduced-motion:reduce){.pane *,.pane *::after{transition:none!important;animation:none!important}}
 /* a touch screen: every button and link is at least 44 px high */
-@media(pointer:coarse){.b,.chip,.seeall,.link,:is(.ans .top,.fld .lab,.ref) .link,details summary,button.wrow{min-height:44px}}
+@media(pointer:coarse){.b,.chip,.seeall,.link,:is(.ans .top,.fld .lab) .link,details summary,button.wrow{min-height:44px}}
 
 
 /* v6: job rows sit in a card; each row is one button with a chevron, so it reads as something to open */
