@@ -983,9 +983,10 @@ document.addEventListener('click', async (e) => {
   if (a === 'sendclean') return SHOWN_CLEAN.length ? send(SHOWN_CLEAN) : undefined;
   if (a === 'sendone') { const c = SHOWN.get(d.k); return c ? send([c]) : undefined; }
   if (a === 'appliedcard') {
+    // An Undo for jobs sent before stays: they may still be waiting for the round.
     const c = SHOWN.get(d.k); if (!c || !await act({action:'submitted', key:c.key})) return;
-    if (readyList().some((k) => k !== c.key)) { toast(W.applied(c.company)); await reload(); return render(true); }
-    return settle('approve', c.company, 'You applied', W.applied(c.company));
+    if (readyList().some((k) => k !== c.key)) { toast(W.applied(c.company), S.undo); await reload(); return render(true); }
+    return settle('approve', c.company, 'You applied', W.applied(c.company), S.undo);
   }
   if (a === 'editnew') { const c = SHOWN.get(d.k) || cardOf(d.k); if (!c) return; goJob(d.k, 'today'); S.editing = c.fields.findIndex((x) => x.src === 'me'); return render(); }
   if (a === 'read') return goJob(d.k, 'today');
@@ -1032,7 +1033,7 @@ document.addEventListener('click', async (e) => {
     const k = S.job, dj = JD[k]; if (!dj) return;
     if (!await act(dj.site ? {action:'siteApplied', key:k, answer:'yes'} : {action:'submitted', key:k})) return;
     for (const id of [`filled:${k}`, `open:${k}`, `site:${k}`]) if (S.order.includes(id)) S.done[id] = {who:dj.company, result:'You applied'};
-    toast(W.applied(dj.company)); await reload(); await loadJob(k); return;
+    toast(W.applied(dj.company), S.undo); await reload(); await loadJob(k); return;
   }
   if (a === 'copyintro') return copy(JD[S.job].contacts[Number(d.i)].intro, 'Copied the intro draft. You send it yourself.');
   if (a === 'notfor') { S.notFor = true; return render(true); }

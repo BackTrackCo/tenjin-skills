@@ -622,6 +622,31 @@ test('Undo after sending 250 takes the yes back in parts the server accepts, kee
   assert.doesNotMatch(pg.toast(), /Nothing was sent/);
 });
 
+test('"I applied" keeps the Undo of a job sent just before, on Today and in job detail', async () => {
+  const [sent, a, b, c] = [readyJob(91, { fit: 95 }), ...[92, 93, 94].map((i) => readyJob(i, { openedAt: ago(DAY), fit: 184 - i }))];
+  const st = stateOf([sent, a, b, c]);
+  const act = (body) => {
+    if (body.action === 'approve') st.approvals[body.key] = { sheetHash: body.hash, at: ago(0) };
+    if (body.action === 'submitted') Object.assign(st.jobs[body.key], { status: 'submitted', statusAt: ago(0) });
+    return { code: 0, result: {} };
+  };
+  const pg = await openPage(st, { applyMode: 'attended' }, { act });
+  const undo = () => [/>Undo</.test(pg.toast()), pg.P.S.undo && [...pg.P.S.undo.keys]];
+  await pg.press('Send Co91');
+  assert.deepEqual(undo(), [true, [sent.key]]);
+  await pg.press('I applied'); // Co92, while two more cards wait
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: a.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'on Today, with more cards left');
+  await pg.click({ job: b.key });
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: b.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'in job detail');
+  await pg.click({ go: 'today' });
+  await pg.press('I applied'); // Co94, the last card
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: c.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'on Today, for the last card');
+});
+
 test('a sent notice and a resume notice in one poll leave Undo for the job that has not gone out', async () => {
   const [a, b] = [readyJob(61), readyJob(62)];
   const st = stateOf([a, b], { held: [{ reason: 'chrome_disconnected', at: ago(0) }] });
