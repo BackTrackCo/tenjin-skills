@@ -567,6 +567,17 @@ test('a job-site page that failed to open keeps its Open step, even after the em
   assert.equal(stepAfter('/usr/bin/true'), 2);
 });
 
+test('two imported roles at one careers link are two applications, and a saved job lends its title only to the role it is', () => {
+  const careers = 'https://acme.test/careers';
+  const saved = mkJob({ key: careers, company: 'Acme', title: 'Platform Engineer', status: 'new', fit: 80 });
+  store.updateState((s) => { Object.assign(s, stateOf([saved])); });
+  const f = path.join(home, 'imports.json');
+  fs.writeFileSync(f, JSON.stringify([{ company: 'Acme', title: 'Data Engineer', url: careers }, { company: 'Acme', title: 'Platform Engineer', url: careers }]));
+  assert.equal(J('import', 'applied', '--file', f).json.added, 2);
+  const apps = board.boardView({ state: store.loadState(), profile: readProfile() }).apps;
+  assert.deepEqual(apps.map((a) => [a.title.toLowerCase(), a.key]).sort(), [['data engineer', null], ['platform engineer', careers]]);
+});
+
 test('Skip on a job-site row is the guarded skip', async () => {
   const j = readyJob(44, { siteLinks: INDEED, siteShownAt: ago(0), openedAt: ago(0), siteOpenedAt: ago(0) });
   const pg = await openPage(stateOf([j]), { applyMode: 'attended', apply: { where: 'site' } });
