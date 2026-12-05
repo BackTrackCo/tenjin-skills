@@ -351,6 +351,14 @@ test('a fill-only form that asks a fact the profile lacks shows its question on 
   assert.equal(store.loadState().jobs[job.key].status, 'apply_ready');
 });
 
+test('in open-only mode a prepared form that still needs a fact is a page to open on Today, as in the work list', () => {
+  const j = readyJob(83, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], sheet: { hash: 'h83', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const profile = { applyMode: 'open_only' };
+  assert.equal(work.buildWorkList(st, { rules: [], lessons: [] }, Date.now(), profile).items.find((i) => i.key === j.key).reason, 'open_ready');
+  assert.deepEqual(board.asksOf(st, profile, Date.now(), NO_RULES).filter((a) => a.key === j.key).map((a) => [a.kind, a.step]), [['open', 1]]);
+});
+
 test('a round that held a job for the where choice shows the choice, and the choice lets the yes through', async () => {
   const job = setup([], { job: { siteLinks: INDEED }, profile: { apply: { where: 'ask', source: 'person' } } });
   assert.equal(J('batch', 'open').code, 0);
