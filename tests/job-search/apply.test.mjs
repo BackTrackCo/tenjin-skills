@@ -255,6 +255,22 @@ test('unattended: the dry run never hands out a submit, and submit needs the con
   assert.equal(live.handout.submit, true);
 });
 
+test('unattended: the last submit check says no when a board refresh after the handout cleared the place verdict', async () => {
+  const approval = await import('../../skills/job-search/scripts/lib/approval.mjs');
+  const j = ready();
+  const s = consented();
+  s.jobs[j.key] = j;
+  const h = run(s, { mode: 'unattended' }).handout;
+  assert.equal(h.submit, true);
+  j.inFlight = { at: new Date(NOW).toISOString(), host: h.host, mode: 'unattended', submit: true, sheetHash: h.sheetHash };
+  const may = () => approval.maySubmit(s, profile(), empty(), j.key, h.sheetHash, true, { now: NOW, mode: 'unattended' });
+  assert.deepEqual(may(), { ok: true });
+  // the refresh found a changed posting (dedupe.mjs deletes the verdict), so the job waits for a new review or the person's yes
+  delete j.placeFit;
+  delete j.placeFitFor;
+  assert.deepEqual(may(), { ok: false, why: 'place_not_in_rules' });
+});
+
 test('unattended: a job outside the rules goes to the attended queue with its reason', () => {
   const j = ready({ title: 'Junior Engineer' });
   const s = consented();
