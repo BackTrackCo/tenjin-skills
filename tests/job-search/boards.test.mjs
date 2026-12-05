@@ -149,6 +149,14 @@ test('a Greenhouse answer with entities inside its escaped HTML loses no entity,
   assert.equal(normalizeGreenhouse({ jobs: [{ id: 1, title: 'T', location: { name: 'X' }, content: '&lt;p&gt;caf&amp;#233; &amp;amp; bar&amp;hellip;&amp;#99999999;&lt;/p&gt;' }] }, { token: 'x', name: 'X', region: 'us' })[0].desc, 'caf\u00e9 & bar\u2026&#99999999;', 'numeric entities too; a code that is no character stays as it is');
 });
 
+test('a Greenhouse job takes its pay from its text: the salary after a pay word, not an earlier budget; none when the text names no pay', () => {
+  const read = (body, token) => normalizeGreenhouse(body, { token, name: token, region: 'us' })[0].salary;
+  assert.equal(read(fixture('greenhouse-doordashcanada.json'), 'doordashcanada'), '$149,500 \u2014 $187,000 CAD', 'a range with no pay word next to it');
+  const pay = fixture('greenhouse-pay.json');
+  assert.equal(read(pay.raisin, 'raisin'), '$105,000 \u2014 $120,000 USD', 'the salary, not the development budget of $2,200 before it');
+  assert.equal(read(pay.scaleops, 'scaleops'), null, '"$210M in funding" is no pay');
+});
+
 test('Ashby is asked for the pay, and a posting gives it as salary', () => {
   assert.match(boardApiUrl({ ats: 'ashby', token: 'Linear' }), /posting-api\/job-board\/Linear\?includeCompensation=true$/);
   const mk = (compensation) => normalizeAshby({ jobs: [{ id: 'u1', title: 'Engineer', location: 'Remote', isListed: true, descriptionPlain: 'x', compensation }] }, { token: 'acme', name: 'Acme' })[0];

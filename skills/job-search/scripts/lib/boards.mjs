@@ -90,18 +90,27 @@ const CURRENCY = new RegExp(`${SIGN}|${CODE}`);
 const RANGE = /\d\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/;
 const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;
 const PAY_KEEP = 300;
-// Where the pay line of the cut middle starts and ends in the whole text, or null. A line may run on into the kept end.
-function payLine(t, from, to) {
-  let range = -1;
-  const at = (i) => { const s = Math.max(t.lastIndexOf('. ', i) + 2, i - 120, from); return { from: s, to: Math.min(s + PAY_KEEP, t.length) }; };
+// The pay amount between `from` and `to`: {at, text}, or null.
+function payAt(t, from = 0, to = t.length) {
+  let range = null;
   for (const m of t.slice(from, to).matchAll(MONEY)) {
     if (!CURRENCY.test(m[0])) continue;
     const i = from + m.index;
-    if (PAY_WORD.test(t.slice(Math.max(0, i - 80), i))) return at(i);
-    if (range < 0 && RANGE.test(m[0])) range = i;
+    if (PAY_WORD.test(t.slice(Math.max(0, i - 80), i))) return { at: i, text: m[0] };
+    if (!range && RANGE.test(m[0])) range = { at: i, text: m[0] };
   }
-  return range < 0 ? null : at(range);
+  return range;
 }
+// Where the pay line of the cut middle starts and ends in the whole text, or null. A line may run on into the kept end.
+function payLine(t, from, to) {
+  const p = payAt(t, from, to);
+  if (!p) return null;
+  const s = Math.max(t.lastIndexOf('. ', p.at) + 2, p.at - 120, from);
+  return { from: s, to: Math.min(s + PAY_KEEP, t.length) };
+}
+// The pay of a whole posting text by the same rule, as a short text ("$149,500 \u2014 $187,000 CAD"), or null. A board that gives no pay
+// field (Greenhouse) has its pay only in the text.
+export const payOf = (t) => { const p = payAt(String(t || '')); return p ? p.text.trim().slice(0, 60) : null; };
 // The same rule for any text a job record keeps: the start and the end, with a gap between them, and the pay line when the gap holds it.
 export const cutEnds = (t) => {
   if (t.length <= TEXT_KEEP) return t;
@@ -138,10 +147,11 @@ export function normalizeGreenhouse(json, entry) {
   return (json.jobs || []).map((j) => {
     const place = splitPlace(j.location && j.location.name);
     const url = hostedUrl({ ats: 'greenhouse', region: entry.region, token: entry.token, jobId: j.id });
+    const text = strip(j.content, true);
     return {
       url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
       city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
-      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content), ...withLoc(j.location && j.location.name, names(j.offices, (o) => o && o.name)),
+      posted: j.first_published || j.updated_at || null, type: '', salary: payOf(text), applyLinks: [url], desc: cutEnds(text), ...withFull(entry, j.content), ...withLoc(j.location && j.location.name, names(j.offices, (o) => o && o.name)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
