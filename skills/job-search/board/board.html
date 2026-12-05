@@ -693,7 +693,7 @@ function jobSteps(d) {
   if (st === 'closed') return [found, ['Closed', 'done', ago(d.statusAt)]];
   const outcome = {interview:['Interview', 'done'], offer:['Offer', 'done'], rejected:['They said no', 'done'], withdrawn:['You withdrew', 'done']}[st] || ['Waiting to hear back', sent ? 'now' : 'todo'];
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
-  const approved = st === 'approved' || sent || d.yes, ready = d.fields.length && st !== 'preparing';
+  const approved = st === 'approved' || sent || d.yes, ready = Boolean(d.hash) && st !== 'preparing'; // a sheet exists
   return [found, [ready ? 'Answers ready' : STAGE.preparing, ready || approved ? 'done' : 'now'],
     [approved ? 'Approved by you' : STAGE.waiting, approved ? 'done' : ready ? 'now' : 'todo'],
     [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' ? STAGE.stopped : approved ? 'next round' : ''],

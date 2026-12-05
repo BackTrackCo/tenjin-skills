@@ -945,3 +945,24 @@ test('an approved form that fails its read-back shows as stopped, not as going o
   await pg.press('Take back my yes');
   assert.deepEqual(pg.sent, [{ action: 'withdraw', keys: [job.key] }]);
 });
+
+test('a job with no form yet shows no answers and no approval step; a job the person applies to on a job site still has the facts to copy', async () => {
+  const profile = { applyMode: 'attended', facts: { first_name: 'Ada', email: 'ada@example.test' } };
+  const rev = mkJob({ key: 'https://boards.greenhouse.io/co70/jobs/70', company: 'Co70', status: 'reviewed', fit: 80 });
+  const fresh = mkJob({ key: 'https://boards.greenhouse.io/co71/jobs/71', company: 'Co71', status: 'new' });
+  const st = stateOf([rev, fresh]);
+  for (const j of [rev, fresh]) {
+    const d = board.jobDetail(j.key, { state: st, profile, overlay: NO_RULES });
+    assert.deepEqual([d.fields, d.hash], [[], null], `${j.status}: no answers before a sheet`);
+    const pg = await openPage(st, profile);
+    await pg.click({ job: j.key });
+    assert.doesNotMatch(pg.html(), /class="ans/, 'no profile facts listed as what is sent');
+    assert.doesNotMatch(pg.html(), /<li class="done"><span>Answers ready/);
+    assert.doesNotMatch(pg.html(), /<li class="now"><span>Needs your approval/);
+    assert.match(pg.html(), /<p class="empty">/, 'the empty-answers line shows');
+  }
+  const site = mkJob({ key: 'https://boards.greenhouse.io/co72/jobs/72', company: 'Co72', status: 'reviewed', fit: 80, siteLinks: INDEED });
+  const sd = board.jobDetail(site.key, { state: stateOf([site]), profile: { ...profile, apply: { where: 'site' } }, overlay: NO_RULES });
+  assert.equal(sd.site, 'Indeed');
+  assert.deepEqual(sd.fields.map((f) => f.value), ['Ada', 'ada@example.test'], 'the saved facts to copy on the job site');
+});

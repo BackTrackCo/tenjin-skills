@@ -236,14 +236,17 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
   const asks = asksOf(state, profile, Date.now(), overlay);
   const readyKeys = waitingKeys(asks);
   const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
+  const row = rowOf(state, profile, j, readyKeys, null);
+  const open = OPEN.includes(j.status) && Boolean(openUrlOf(j, profile));
   return {
-    ...rowOf(state, profile, j, readyKeys, null),
+    ...row,
     url, hash: j.sheet ? j.sheet.hash : null,
-    // No employer form: the facts the profile holds, as `J site show` prints them, so a job-site application has answers to copy.
-    fields: j.sheet ? fieldsOf(j) : Object.entries(profile.facts || {}).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => ({ label: k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), value: v, src: 'saved' })), applied: j.applied || null, firstSeen: j.firstSeen || null,
+    // No employer form: the facts the profile holds, as `J site show` prints them, only where the person applies themselves (a job
+    // site, a page the skill opens, a job they applied to), so they have answers to copy. Any other job has no answers until its sheet.
+    fields: j.sheet ? fieldsOf(j) : row.site || open || (j.applied && j.applied.source === 'person') ? Object.entries(profile.facts || {}).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => ({ label: k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), value: v, src: 'saved' })) : [], applied: j.applied || null, firstSeen: j.firstSeen || null,
     // The person applies on the page themselves: a page the skill opens for them (open), or the job site it showed (siteShown).
     // A filled form waits for their submit. Each keeps "I applied" in the job, whatever they said on Today.
-    open: OPEN.includes(j.status) && Boolean(openUrlOf(j, profile)), opened: Boolean(j.openedAt), siteShown: Boolean(j.siteShownAt), filled: Boolean(j.fillReady),
+    open, opened: Boolean(j.openedAt), siteShown: Boolean(j.siteShownAt), filled: Boolean(j.fillReady),
     // A yes on file for this sheet, so a stopped form keeps its take-back.
     yes: approvedNow(state, j),
     contacts: (state.contacts[key] || []).map((c) => ({ name: c.name, title: c.title || '', how: c.how || '', notConfirmed: c.notConfirmed === true, intro: c.intro ? c.intro.text : null })),
