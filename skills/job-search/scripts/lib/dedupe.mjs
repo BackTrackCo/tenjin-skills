@@ -27,6 +27,36 @@ export function importedMatch(state, job) {
   const byLink = proven(base) || (!String(job.key).includes('#') && !sharedLink(state, base));
   return (state.applications || []).find((a) => a.source === 'import' && (a.companyKey === k || (byLink && baseOf(a.key) === base))) || null;
 }
+// importedMatch for many jobs of one state that does not change in between (a work list, a board view): the same answer, with the
+// imports, the roles on each link and each link's shared test read once, so thousands of jobs cost one pass and not one each.
+export function importMatcher(state) {
+  const apps = state.applications || [];
+  const first = (m, k, i) => { if (!m.has(k)) m.set(k, i); };
+  const add = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
+  const byTitle = new Map();
+  const byBase = new Map();
+  const importsAt = new Map();
+  apps.forEach((a, i) => {
+    if (a.source !== 'import') return;
+    first(byTitle, a.companyKey, i);
+    first(byBase, baseOf(a.key), i);
+    if (a.companyKey) add(importsAt, baseOf(a.key), a.companyKey);
+  });
+  if (!byTitle.size) return () => null;
+  const jobsAt = new Map();
+  for (const j of Object.values(state.jobs || {})) add(jobsAt, baseOf(j.key), companyTitleKey(j));
+  const known = new Map();
+  const once = (m, k, f) => { if (!m.has(k)) m.set(k, f()); return m.get(k); };
+  const provenAt = new Map();
+  const isProven = (b) => once(provenAt, b, () => proven(b));
+  const isShared = (b) => once(known, b, () => !isProven(b) && ((jobsAt.get(b) || new Set()).size > 1 || (importsAt.get(b) || new Set()).size > 1));
+  return (job) => {
+    const base = baseOf(job.key);
+    const byLink = isProven(base) || (!String(job.key).includes('#') && !isShared(base));
+    const i = Math.min(byTitle.get(companyTitleKey(job)) ?? Infinity, byLink ? byBase.get(base) ?? Infinity : Infinity);
+    return i === Infinity ? null : apps[i];
+  };
+}
 // A job that matches an import is marked once, as skipped (applied before), and keeps the status it had for an undo.
 export function markAppliedBefore(job, match) {
   if (!match || ['skipped', 'closed', 'submitted', 'confirmed', 'interview', 'offer'].includes(job.status)) return false;
