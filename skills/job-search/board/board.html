@@ -109,6 +109,7 @@ svg .seedb{fill:var(--seed)}
 .b.pri{background:var(--acc);border-color:var(--acc);color:var(--on)}
 .b.pri:hover{background:color-mix(in srgb,var(--acc) 88%,var(--ink))}
 .b.q{border-color:transparent;color:var(--t2);padding:0 var(--s2)}
+.b:disabled{opacity:.45;cursor:not-allowed}
 
 /* first run */
 .steps{margin-top:var(--s5);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:var(--s1) var(--s4)}
@@ -165,6 +166,8 @@ select{min-height:40px}
 .bar{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:var(--s3) var(--gut) var(--s4);margin:var(--s6) calc(-1 * var(--gut)) calc(-1 * var(--s7))}
 .bar .acts{margin-top:0}.bar .note{margin-top:var(--s2)}
 .bar .qh{margin:0;font-weight:600}
+/* a focused field scrolls to stay above the sticky bar */
+.pane{scroll-padding-bottom:150px}
 .chips{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
 .chip{border:1px solid var(--line-strong);border-radius:999px;padding:6px var(--s3);min-height:32px;font-size:var(--fs-small);line-height:var(--lh-small);background:none;cursor:pointer}
 .chip:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
@@ -220,7 +223,8 @@ details summary:hover{text-decoration:underline}
 .ref>span:last-child{color:var(--mute);font-size:var(--fs-small);line-height:var(--lh-small);display:flex;gap:var(--s2);align-items:center}
 
 #toast .toast{position:fixed;bottom:var(--s4);right:50%;transform:translateX(50%);background:var(--ink);color:var(--bg);display:flex;gap:var(--s4);align-items:center;padding:10px var(--s4);border-radius:10px;width:max-content;max-width:min(364px,calc(100vw - 32px));box-shadow:0 6px 24px rgba(0,0,0,.18);z-index:6}
-#toast .toast.up{bottom:100px}
+/* on a job the toast shows at the top, below the tabs, so it never covers the sticky bar's buttons */
+#toast .toast.up{bottom:auto;top:64px}
 #toast button{border:0;background:none;color:var(--bg);text-decoration:underline;font-weight:600;cursor:pointer;padding:0 var(--s1);min-height:32px}
 
 /* focus: a 2 px ring outside the control, so it shows on filled buttons too */
@@ -228,6 +232,8 @@ details summary:hover{text-decoration:underline}
 .pane :is(.nsum,.nmore,.job,.wrow,.radio,.tog,.nav button):focus-visible{outline-offset:-2px}
 #toast button:focus-visible{outline:2px solid var(--bg);outline-offset:1px}
 @media(prefers-reduced-motion:reduce){.pane *,.pane *::after{transition:none!important;animation:none!important}}
+/* a touch screen: every button and link is at least 44 px high */
+@media(pointer:coarse){.b,.chip,.seeall,.link,:is(.ans .top,.fld .lab,.ref) .link,details summary,button.wrow{min-height:44px}}
 
 
 /* v6: job rows sit in a card; each row is one button with a chevron, so it reads as something to open */
@@ -270,6 +276,7 @@ details summary:hover{text-decoration:underline}
 .ext{display:inline-block;margin-top:var(--s2)}
 /* search */
 .srch{width:100%;margin-top:var(--s3);border:1px solid var(--line-strong);border-radius:10px;padding:9px 12px 9px 36px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='%238D8576' stroke-width='1.6'/%3E%3Cpath d='M10.5 10.5l3.2 3.2' stroke='%238D8576' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 12px 50%/16px;min-height:40px}
+.srch::placeholder{color:var(--mute)}
 .rules{margin:var(--s2) 0 0 32px;padding:var(--s1) var(--s4) var(--s3);border:1px solid var(--line);border-radius:12px;background:var(--card)}
 .info{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--t2);padding:var(--s2) 0}
 .info.ok{color:var(--ok);font-weight:600}
@@ -693,7 +700,7 @@ const tl = (steps) => `<ol class="tl">${steps.map(([l, cls, when = '']) => `<li 
 function jobSteps(d) {
   const found = ['Found', 'done', d.firstSeen ? ago(d.firstSeen) : ''];
   const st = d.stage, sent = SENT_ST.includes(st);
-  if (st === 'skipped' || st === 'imported') return [found, [stageLine(d).t, 'done']];
+  if (st === 'skipped' || st === 'imported') return [found, [stageLine(d).t, st === 'imported' ? 'done' : '']]; // a skip is not a step done: the plain dot
   if (st === 'closed') return [found, ['Closed', 'done', ago(d.statusAt)]];
   const outcome = {interview:['Interview', 'done'], offer:['Offer', 'done'], rejected:['They said no', 'done'], withdrawn:['You withdrew', 'done']}[st] || ['Waiting to hear back', sent ? 'now' : 'todo'];
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
