@@ -179,8 +179,8 @@ export function normalizeAshby(json, entry) {
     return {
       url, ats: 'ashby', board: `ashby:${entry.token}`, title: j.title, company: entry.name || entry.token,
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
-      // a hybrid or on-site job is not remote, whatever isRemote says
-      remote: j.workplaceType === 'Remote' || (j.isRemote === true && !['Hybrid', 'OnSite'].includes(j.workplaceType)), posted: j.publishedAt || null, type: j.employmentType || '',
+      // a hybrid or on-site job is not remote, whatever isRemote says; with no workplaceType and no isRemote, the place text decides
+      remote: j.workplaceType === 'Remote' || (j.isRemote === true && !['Hybrid', 'OnSite'].includes(j.workplaceType)) || (!j.workplaceType && isRemote(j.location)), posted: j.publishedAt || null, type: j.employmentType || '',
       salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(j.location, names(j.secondaryLocations, (x) => (typeof x === 'string' ? x : x && x.location))),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };

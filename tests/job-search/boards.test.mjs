@@ -128,6 +128,18 @@ test('a Greenhouse answer carries its HTML entity-escaped: the text is decoded o
   assert.equal(j.desc, 'Build & ship things. Pay: 120k');
 });
 
+test('an Ashby job with no workplaceType and no isRemote is remote when its place says Remote', () => {
+  // real jobs of the oneleet, kimarutalent and camunda boards (2026-12-05), trimmed
+  const jobs = [
+    { id: 'b59426eb-f58e-4814-98b0-b22570679d3b', title: 'Senior Product Designer', location: 'US/EU - Remote', secondaryLocations: [], workplaceType: null, isRemote: null, isListed: true },
+    { id: '10d498c2-16e6-4398-9182-80d831fbd0db', title: 'Senior Product Manager', location: 'Remote (Global)', secondaryLocations: [], workplaceType: null, isRemote: null, isListed: true },
+    { id: 'ffd8bcc4-f714-48cc-91a0-ad14e57bde98', title: 'Senior Software Engineer, Backend - Data Streaming', location: 'Remote', secondaryLocations: [{ location: 'EMEA' }, { location: 'Canada' }], workplaceType: null, isRemote: null, isListed: true },
+    { id: '8e48fc26-68f2-4754-bfff-c29a100dfe90', title: 'Post Sales Engineer - North America', location: 'Wilmington', secondaryLocations: [], workplaceType: null, isRemote: null, isListed: true },
+  ];
+  assert.deepEqual(normalizeAshby({ jobs }, { token: 'acme', name: 'Acme' }).map((j) => j.remote), [true, true, true, false]);
+  assert.equal(normalizeAshby({ jobs: [{ ...jobs[0], workplaceType: 'Hybrid' }] }, { token: 'acme', name: 'Acme' })[0].remote, false, 'a hybrid job stays not remote');
+});
+
 test('Ashby is asked for the pay, and a posting gives it as salary', () => {
   assert.match(boardApiUrl({ ats: 'ashby', token: 'Linear' }), /posting-api\/job-board\/Linear\?includeCompensation=true$/);
   const mk = (compensation) => normalizeAshby({ jobs: [{ id: 'u1', title: 'Engineer', location: 'Remote', isListed: true, descriptionPlain: 'x', compensation }] }, { token: 'acme', name: 'Acme' })[0];
