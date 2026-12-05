@@ -9,7 +9,7 @@ import { graph } from './graph.mjs';
 import { dollars, fmt, monthlyEstimate, planOverlay } from './prices.mjs';
 import { intervalWords } from './schedule.mjs';
 import { REFERRAL_QUESTION } from './referral.mjs';
-import { placeOf } from './sheet.mjs';
+import { ackOf, placeOf } from './sheet.mjs';
 const q = (header, question, options, multiSelect = false) => ({ header, question, multiSelect, options });
 
 // Options that need Claude in Chrome get a note when it is off in this session (`J chrome set off`), and the question says so
@@ -222,11 +222,13 @@ export function roleQuestion({ guess = '' } = {}) {
   return plain(guess ? `From your resume I would search for ${guess}. Which role should I search for?` : 'Which role should I search for?');
 }
 
-// A form's own legal acknowledgement (a privacy notice, terms to accept): its own question, with the form's text and link,
-// because accepting terms needs the person's own yes. Never part of an approval.
-export function acknowledgeQuestion({ company, text, link = null }) {
-  return { questions: [q('Terms', `The ${company} form asks you to accept: ${String(text).slice(0, 300)}${link ? ` (${link})` : ''}`, [
+// A form's own legal acknowledgement (a privacy notice, terms to accept): its own question, with the form's whole text and link,
+// because accepting terms needs the person's own yes. Never part of an approval. An optional one can also be declined: with the form's
+// own decline option (`decline`, such as "No"), else by leaving it blank.
+export function acknowledgeQuestion({ company, text, link = null, optional = false, decline = null }) {
+  return { questions: [q('Terms', `The ${company} form asks you to accept: ${String(text).trim()}${link ? ` (${link})` : ''}`, [
     { label: 'Yes, I accept', description: 'Records your own yes to that text for this form; I never accept terms for you.' },
+    ...(optional ? [decline ? { label: `Answer "${decline}"`, description: 'Gives the form\'s own answer that declines, and goes on with this job.' } : { label: 'Leave it blank', description: 'The field is optional: it stays empty, and this job goes on.' }] : []),
     { label: 'Skip this job', description: 'Do not apply to this job.' },
   ])] };
 }
@@ -306,12 +308,12 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
     const options = (form.options || u.options || []).filter(Boolean);
     // A legal acknowledgment (and the fill-only attestation) is its own yes, asked here with the job's other questions, before the fill.
     const where = placeOf(job, { ...form, label: u.label });
-    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label }) : factQuestion({ label: u.label, options, ...(where ? { country: where.country } : {}) });
+    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label, optional: form.required === false, decline: (ackOf(form) || {}).decline }) : factQuestion({ label: u.label, options, ...(where ? { country: where.country } : {}) });
     if (fq.questions) facts.push({ ...fq.questions[0], fact: u.factKey || null, ack: u.ack ? u.label : undefined });
     else plainFacts.push({ label: u.label, fact: u.factKey || null, plain: fq.plain });
   }
   if (facts.length || plainFacts.length) {
-    return { application, step: 'facts first', questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J answer add --label <label> --value <answer> --key <job> saves the answer to a question with no fact name; J agree <key> <label> records a yes to an acknowledgment)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
+    return { application, step: 'facts first', questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J answer add --label <label> --value <answer> --key <job> saves the answer to a question with no fact name; J agree <key> <label> records a yes to an acknowledgment, and J agree <key> <label> --decline its decline or blank choice)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
   }
   return { application, questions: asks, plain: [], next: 'show the application, then ask this one call; record with J approve <key> [--fill-only|--via employer|site]; say the state line it prints as given' };
 }

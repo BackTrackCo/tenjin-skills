@@ -87,6 +87,36 @@ test('a legal acknowledgment is asked before the fill and the fill ticks it; an 
   assert.equal(J('sheet', 'check', job2.key, '--live', file(live)).code, 0);
 });
 
+// The audited consents: Stripe 8301379 asks about BrightHire recordings (required, Yes or No); Okta 8237524 asks an optional consent with
+// one option.
+const STRIPE_REC = 'To ensure we can focus fully on our conversation, we use BrightHire to record and transcribe interviews. This helps us get to know you better without the distraction of note-taking. We also use BrightHire to help us analyze interview notes and for internal Stripe interview quality training and assurance purposes. After the recruitment process ends, recordings may be shared internally for recruiter and interviewer training to help us improve our interview processes. Please confirm if you consent to BrightHire being enabled for this interview and for your personal data to be collected and processed for the purposes mentioned above, by responding below';
+const OKTA_DATA = 'By checking this box, you consent to Okta using your data to evaluate your candidacy for this role and any other current or future roles that may be a fit for your profile. You may request the removal of your data at any time by contacting greenhouse@okta.com.';
+test('a consent question shows the whole terms, and an optional one can be declined or left blank', () => {
+  reset();
+  const OPT_YES_NO = 'Do you consent to receive marketing emails about future roles?';
+  const live = [Q('Email'), Q(STRIPE_REC, { type: 'multi_value_single_select', options: ['Yes', 'No'] }), Q(OKTA_DATA, { required: false, type: 'multi_value_multi_select', options: ['Yes'] }), Q(OPT_YES_NO, { required: false, type: 'multi_value_single_select', options: ['Yes', 'No'] })];
+  const job = withSheet(live);
+  build(job, file(live));
+  const r = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(r.code, 4, r.stdout);
+  const ask = (label) => r.json.ask.questions.find((q) => q.ack === label);
+  assert.ok(ask(STRIPE_REC).question.includes('recordings may be shared internally for recruiter and interviewer training'), 'the person sees every term');
+  assert.deepEqual(ask(STRIPE_REC).options.map((o) => o.label), ['Yes, I accept', 'Skip this job'], 'a required consent: accept or skip');
+  assert.deepEqual(ask(OKTA_DATA).options.map((o) => o.label), ['Yes, I accept', 'Leave it blank', 'Skip this job']);
+  assert.deepEqual(ask(OPT_YES_NO).options.map((o) => o.label), ['Yes, I accept', 'Answer "No"', 'Skip this job']);
+  assert.deepEqual(qs.validateAsk({ questions: r.json.ask.questions }), []);
+  assert.equal(J('agree', job.key, STRIPE_REC).code, 0);
+  assert.equal(J('agree', job.key, OKTA_DATA, '--decline').code, 0);
+  assert.equal(J('agree', job.key, OPT_YES_NO, '--decline').code, 0);
+  build(job, file(live));
+  const ok = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(ok.code, 0, ok.stdout);
+  const fields = store.loadState().jobs[job.key].sheet.fields;
+  assert.equal(fields.some((f) => f.label === OKTA_DATA), false, 'the declined optional consent stays empty');
+  assert.equal(fields.find((f) => f.label === OPT_YES_NO).value, 'No', 'the form\'s own decline option');
+  assert.equal(fields.find((f) => f.label === STRIPE_REC).value, 'Yes');
+});
+
 test('optional fields the profile or resume answers are filled', () => {
   reset();
   const qsList = [Q('Email'), Q('GitHub', { required: false }), Q('Current company', { required: false }), Q('Cover letter', { required: false })];

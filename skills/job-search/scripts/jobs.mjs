@@ -1585,15 +1585,20 @@ const commands = {
       return { fillOnly: s.jobs[key].fillOnly };
     }));
   },
-  // The person's own yes to a form's legal acknowledgment (or, in fill-only, its attestation): the fill ticks it.
-  async agree([key, ...label]) {
-    if (!key || !label.length) return out({ error: 'agree <key> <the acknowledgment\'s label>' }, 2);
+  // The person's own yes to a form's legal acknowledgment (or, in fill-only, its attestation): the fill ticks it. `--decline`: the person
+  // declined an optional one, which takes the form's own decline option or stays empty.
+  async agree([key, ...label], flags = {}) {
+    if (!key || !label.length) return out({ error: 'agree <key> <the acknowledgment\'s label> [--decline]' }, 2);
     return out(updateState((s) => {
       const job = s.jobs[key];
       if (!job) throw new Error(`unknown job: ${key}`);
-      (job.acks ||= {})[normLabelFn(label.join(' '))] = new Date().toISOString();
+      // the last choice counts: a yes clears a decline, and a decline clears a yes
+      const [to, from] = flags.decline === true ? ['declined', 'acks'] : ['acks', 'declined'];
+      const nl = normLabelFn(label.join(' '));
+      (job[to] ||= {})[nl] = new Date().toISOString();
+      if (job[from]) delete job[from][nl];
       bump(job);
-      return { acknowledged: label.join(' '), next: `rebuild and check the sheet against the live form: J sheet build ${key} --questions <live file>, then J sheet check ${key} --live <file>` };
+      return { [flags.decline === true ? 'declined' : 'acknowledged']: label.join(' '), next: `rebuild and check the sheet against the live form: J sheet build ${key} --questions <live file>, then J sheet check ${key} --live <file>` };
     }));
   },
   async fill([sub, key]) {

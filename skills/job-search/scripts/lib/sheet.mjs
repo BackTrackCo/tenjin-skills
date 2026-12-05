@@ -27,15 +27,15 @@ const ACCURATE = /\b(accurate|true|truthful|correct|complete)\b/i;
 const NOT_ACCURACY = /\b(polic(y|ies)|guidelines?|terms|notice|agreement|code of conduct)\b/i;
 export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? (ACCURATE.test(label) && !NOT_ACCURACY.test(label) ? 'attest' : 'legal') : null);
 // The kind and the value an acknowledgment takes: a checkbox is ticked; a dropdown of one or two options (Greenhouse's "I agree", or
-// "Yes / No") takes the form's own agreeing option. Both only after the same yes.
+// "Yes / No") takes the form's own agreeing option. Both only after the same yes. `decline` is the form's other option ("No"), if any.
 const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i consent|consent|confirmed?|i confirm|i understand)\b/i;
 export function ackOf(q) {
   const kind = ackKind(q.label);
   if (!kind) return null;
-  if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { kind, value: 'checked' };
+  if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { kind, value: 'checked', decline: null };
   const opts = (q.options || []).filter(Boolean);
   const yes = /select/i.test(q.type) && opts.length <= 2 ? opts.find((o) => AGREE.test(o.trim())) : null;
-  return yes ? { kind, value: yes } : null;
+  return yes ? { kind, value: yes, decline: opts.find((o) => o !== yes) || null } : null;
 }
 
 // ---- what fills a field: the writer's mapping, checked in code ----------------------------------------------------------
@@ -170,10 +170,15 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       value = '<resume>';
       tag = 'upload';
     } else if (ackOf(q)) {
-      const { kind, value: yes } = ackOf(q);
+      const { kind, value: yes, decline } = ackOf(q);
       const needsAsk = kind === 'legal' || profile.applyMode === 'fill_only';
       if (!needsAsk || (job.acks || {})[nl]) {
         value = yes;
+        tag = 'ack';
+      } else if (q.required !== true && (job.declined || {})[nl]) {
+        // The person declined an optional one: the form's own decline option, else the field stays empty.
+        if (!decline) continue;
+        value = decline;
         tag = 'ack';
       } else {
         unanswered.push({ label: q.label, why: kind === 'legal' ? 'a legal acknowledgment needs the person\'s own yes' : 'the attestation is asked in fill-only', ack: kind });
