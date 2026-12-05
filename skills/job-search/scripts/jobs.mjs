@@ -2466,7 +2466,7 @@ async function main() {
   const oldState = readOldStateFields();
   if (oldState.length) return out({ error: oldStateError(oldState) }, 2);
   // A command that changes what a submit may do is refused while a batch is open, whoever calls it.
-  if (batch.isBatchDenied(cmd, pos[0], batch.batchMode()) && batch.isActive()) return out({ error: `${cmd} ${pos[0] || ''} is refused while a batch is open; close it in an attended session first`.replace('  ', ' ') }, 4);
+  if (batch.isBatchDenied(cmd, pos[0], batch.batchMode(), flags) && batch.isActive()) return out({ error: `${cmd} ${pos[0] || ''} is refused while a batch is open; close it in an attended session first`.replace('  ', ' ') }, 4);
   if (!['watch', 'arm'].includes(cmd)) costStart = costBefore();
   try {
     await commands[cmd](pos, flags);

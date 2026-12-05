@@ -250,6 +250,21 @@ test('"Not for me" and a submit check that passes after the click never both win
   assert.deepEqual([r.code, r.json.why], [4, 'sending']);
 });
 
+test('"Not for me" in an unattended round stops a job Chrome has not checked yet, and waits for one that passed its last check', async () => {
+  const [queued, checked] = [readyJob(71), readyJob(72)];
+  store.updateState((s) => { Object.assign(s, stateOf([queued, checked])); s.jobs[queued.key].inFlight = SENDING('h71'); Object.assign(s.jobs[checked.key], { inFlight: SENDING('h72'), mayAt: ago(0) }); });
+  assert.equal(J('batch', 'open', '--unattended').code, 0);
+  const r = await real({ action: 'skip', key: queued.key, reason: 'pay' });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  assert.equal(store.loadState().jobs[queued.key].status, 'skipped');
+  assert.deepEqual(J('may-submit', queued.key, 'h71').json.why, 'already_applied', 'its last check says no');
+  const busy = await real({ action: 'skip', key: checked.key });
+  assert.deepEqual([busy.code, busy.json.why], [4, 'sending']);
+  assert.equal(store.loadState().jobs[checked.key].status, 'apply_ready', 'the result can still be recorded');
+  assert.equal(J('approve', queued.key, '--withdraw').code, 4, 'a plain take-back still waits for the round');
+  J('batch', 'close');
+});
+
 test('a second take-back still reports a job that passed its last check and has no result yet', async () => {
   const job = setup();
   assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
