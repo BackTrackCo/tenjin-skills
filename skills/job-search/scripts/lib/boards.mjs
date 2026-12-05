@@ -84,7 +84,7 @@ const decode = (t) => decodeOnce(decodeOnce(t));
 // after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. A code
 // before the amount stays with it ("CAD $181,000"), so the pay floor does not read those dollars as US dollars.
 const NUM = '\\d[\\d,.]*(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"
-const SIGN = '(?:\\b(?:CA|AU|NZ|SG|US|C|A|S)(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800")
+const SIGN = '(?:\\b(?:CA|AU|NZ|SG|US|C|A|S|R)(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800")
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
 const MONEY = new RegExp(`(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
 const CURRENCY = new RegExp(`${SIGN}|${CODE}`);

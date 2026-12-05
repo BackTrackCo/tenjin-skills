@@ -153,8 +153,8 @@ export function applyRulesToJob(job, overlay, now = Date.now()) {
 // Canadian pay); "$" with no dollar code reads as US dollars. Each range (the parts between ";", "|" and "/") names its own currency,
 // so a bare "$" next to a "CA$" range still reads as US dollars ("US Remote: $190K - $230K; Canada Remote: CA$160K - CA$200K").
 const CURRENCY_CODE = /\b(USD|EUR|GBP|CAD|AUD|NZD|CHF|SEK|NOK|DKK|PLN|CZK|HUF|INR|JPY|SGD|ILS|BRL|MXN)\b/gi;
-const DOLLAR_PREFIX = /\b(CA|C|AU|A|NZ|SG|S|US)\$/g;
-const PREFIX_CODE = { CA: 'CAD', C: 'CAD', AU: 'AUD', A: 'AUD', NZ: 'NZD', SG: 'SGD', S: 'SGD', US: 'USD' };
+const DOLLAR_PREFIX = /\b(CA|C|AU|A|NZ|SG|S|US|R)\$/g;
+const PREFIX_CODE = { CA: 'CAD', C: 'CAD', AU: 'AUD', A: 'AUD', NZ: 'NZD', SG: 'SGD', S: 'SGD', US: 'USD', R: 'BRL' };
 const CURRENCY_SIGN = { '€': 'EUR', '£': 'GBP', '$': 'USD', '₹': 'INR', '¥': 'JPY' };
 const DOLLAR_CODES = ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'MXN'];
 // Any period but the year: by the hour, day, week, two weeks or month, or once ("/hr", "/1 month" from Ashby, "per two weeks" from Lever).
