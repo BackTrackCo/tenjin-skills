@@ -735,6 +735,14 @@ test('the referral block on a job page flows as a block: no rule makes it or its
   for (const [sel, body] of ref) assert.doesNotMatch(body, /display:\s*(grid|flex)|grid-template/, sel);
 });
 
+test('on a touch screen the toast\'s Undo, the frequency buttons and the way back from a job are 44 px high too', () => {
+  const css = fs.readFileSync(board.PAGE, 'utf8');
+  const touch = /@media\s*\(pointer:\s*coarse\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(css);
+  assert.match(touch[2], /min-height:\s*44px/);
+  const sels = touch[1].split(/,(?![^(]*\))/).map((x) => x.trim());
+  for (const drawn of ['#toast button', '.seg button', '.back']) assert.ok(sels.includes(drawn), drawn);
+});
+
 test('the picture draws 1,000 applications with a flower for each of 92 interviews', async () => {
   const pg = await openPage(stateOf([]));
   assert.equal(pg.P.picture(1000, 0, 92).match(/class="ctr"/g).length, 92);
