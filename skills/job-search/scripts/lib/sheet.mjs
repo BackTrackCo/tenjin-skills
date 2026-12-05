@@ -284,10 +284,12 @@ export function checkSheet(sheet, live = null) {
   if (sheet.fields.some((f) => !TAGS.includes(f.tag))) problems.push('a field has no source tag');
   if (live) {
     const known = new Set(sheet.fields.map((f) => normLabel(f.label)));
+    // An optional live field the sheet does not hold (one the skill leaves empty, a bank detail, one added since) stays empty: only a
+    // required one stops.
     for (const f of live) {
+      if (!f.required) continue;
       if (FORBIDDEN.test(f.label)) problems.push(`live form asks for ${f.label}`);
-      else if (!known.has(normLabel(f.label)) && f.required) problems.push(`live form has a required field the sheet lacks: ${f.label}`);
-      else if (!known.has(normLabel(f.label))) problems.push(`live form has a field the sheet lacks: ${f.label}`);
+      else if (!known.has(normLabel(f.label))) problems.push(`live form has a required field the sheet lacks: ${f.label}`);
     }
   }
   return { ok: problems.length === 0, problems };

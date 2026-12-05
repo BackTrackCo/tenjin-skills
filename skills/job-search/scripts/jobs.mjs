@@ -1251,7 +1251,7 @@ const commands = {
         s.held.push({ reason: 'stopped', detail: `${job.company}: writing failed${need.length ? ` for ${need.join(', ')}` : ''}` });
       }
     });
-    return out(r, unread ? 4 : 0);
+    return out({ ...r, ok: !unread }, unread ? 4 : 0);
   },
 
   // The default report is short: one count line, the jobs planned, and what needs the person now. `--all` is the full report.

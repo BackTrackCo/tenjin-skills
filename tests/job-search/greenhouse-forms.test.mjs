@@ -94,6 +94,17 @@ test('an optional field the skill never fills is left empty and does not stop th
   assert.equal(sheet.checkSheet(built([{ label: 'Date of birth', required: true, type: 'input_text' }])).ok, false);
 });
 
+test('at the live check an optional field the sheet leaves empty, or an optional bank or ID field, stays empty; a required one stops', () => {
+  const qs = questions().filter((q) => /^(First Name|Last Name|Email)$/.test(q.label) || /reasonable accommodation/.test(q.label));
+  const s = built(qs);
+  assert.equal(s.fields.some((f) => /reasonable accommodation/.test(f.label)), false, 'left empty');
+  const live = [...qs, { label: 'Additional Information', required: false }, { label: 'Passport number', required: false }].map((q) => ({ label: q.label, required: q.required }));
+  assert.deepEqual(sheet.checkSheet(s, live), { ok: true, problems: [] });
+  const base = live.filter((f) => f.required);
+  assert.match(sheet.checkSheet(s, [...base, { label: 'Additional Information', required: true }]).problems.join(), /required field the sheet lacks: Additional Information/);
+  assert.match(sheet.checkSheet(s, [...base, { label: 'Passport number', required: true }]).problems.join(), /asks for Passport number/);
+});
+
 // The writer returns null for a required field that needs a fact the profile lacks. The person is asked; the job does not stop.
 const { asksOf } = await import(`${S}board.mjs`);
 const { readProfile } = await import(`${S}watcher.mjs`);
@@ -136,6 +147,14 @@ test('a single-job writer result that is not JSON stops the job, and the stop na
   assert.equal(st.jobs[j.key].status, 'stopped');
   assert.match(st.held[0].detail, /^Samsara: writing failed for .*"What is the zip code of your primary residence\?"/);
   assert.ok(asksOf(st, readProfile()).some((a) => a.step === 'writing_failed' && a.key === j.key), 'the board still offers the stopped job to the person');
+  // a null for the field is a question for the person, not a failure
+  const j2 = zipJob();
+  const none = path.join(home, 'zip-null.json');
+  fs.writeFileSync(none, JSON.stringify({ [ZIP]: null }));
+  const r = J('write-result', j2.key, '--questions', qf, '--result', none);
+  assert.deepEqual([r.code, r.json.ok], [0, true]);
+  assert.equal(store.loadState().jobs[j2.key].status, 'shortlisted');
+  assert.equal(store.loadState().jobs[j2.key].drafts[ZIP], null);
 });
 
 test('the writer\'s draft for an optional free-text field is kept and filled; one that fails its checks stays empty and asks nothing', () => {

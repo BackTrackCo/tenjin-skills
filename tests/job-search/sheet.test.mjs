@@ -65,13 +65,14 @@ test('EEO is the person\'s own text: a form with the fields needs it, the match 
   assert.equal(matched.fields.find((f) => f.label === 'Gender').tag, 'fact');
 });
 
-test('a changed live form stops: a new required field, a new field, a forbidden one', () => {
+test('a changed live form stops on a new required field or a required forbidden one; a new optional field stays empty', () => {
   const sheet = s.buildSheet({ job: mkJobM(), questions: questions(), profile, drafts: { 'Why do you want to work here?': 'Fine.' } });
   const live = questions().map((q) => ({ label: q.label, required: q.required }));
   assert.equal(s.checkSheet(sheet, live).ok, true);
   assert.match(s.checkSheet(sheet, [...live, { label: 'Expected salary in euros', required: true }]).problems[0], /required field the sheet lacks/);
-  assert.match(s.checkSheet(sheet, [...live, { label: 'Favourite colour', required: false }]).problems[0], /field the sheet lacks/);
-  assert.match(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: false }]).problems[0], /asks for Date of birth/);
+  assert.equal(s.checkSheet(sheet, [...live, { label: 'Favourite colour', required: false }]).ok, true);
+  assert.match(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: true }]).problems[0], /asks for Date of birth/);
+  assert.equal(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: false }]).ok, true);
 });
 
 test('a read-back that does not match the sheet stops before submit', () => {
