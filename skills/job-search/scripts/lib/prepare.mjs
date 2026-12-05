@@ -63,10 +63,15 @@ const questionsUrl = (job) => {
 // model. A sheet that needs writing waits for the round's one writer call.
 export async function prepareInCode({ fetch, profile }) {
   const fetched = {};
-  for (const j of Object.values(loadState().jobs)) {
-    if (j.status !== 'shortlisted' || j.questions || j.questionsTried || !fetch) continue;
+  const attempted = new Set();
+  // The jobs this pass prepares: the shortlisted ones and the planned ones it shortlists below.
+  const cur = loadState();
+  const planned = new Set(plannedJobs(cur, profile, loadOverlay()).filter((j) => j.status === 'reviewed' && !j.parked).map((j) => j.key));
+  for (const j of Object.values(cur.jobs)) {
+    if (!(j.status === 'shortlisted' || planned.has(j.key)) || j.questions || j.questionsTried || !fetch) continue;
     const url = questionsUrl(j);
     if (!url) continue;
+    attempted.add(j.key);
     try {
       const res = await guardedFetch(url, {}, fetch);
       if (res.ok) fetched[j.key] = parseGreenhouseQuestions(await res.json());
@@ -81,7 +86,7 @@ export async function prepareInCode({ fetch, profile }) {
       if (j.status !== 'shortlisted') continue;
       if (!j.questions && fetched[j.key]) j.questions = fetched[j.key];
       if (!j.questions) {
-        if (fetch && questionsUrl(j) && !j.questionsTried) j.questionsTried = true; // a failed fetch: the model step takes it
+        if (attempted.has(j.key)) j.questionsTried = true; // a failed fetch: the model step takes it
         out.waiting.push(j.key);
         continue;
       }

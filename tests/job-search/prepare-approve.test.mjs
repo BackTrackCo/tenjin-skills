@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SKILL, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+import { SKILL, fakeFetch, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const S = '../../skills/job-search/scripts/lib/';
@@ -41,6 +41,25 @@ test('a job the skill plans to apply to is prepared with no question and no shor
   // a posting that is not exact or confirmed is not planned
   reset([planned(3, { employerPosting: { ...planned(3).employerPosting, confidence: 'unconfirmed' } })]);
   assert.deepEqual((await prep.prepareInCode({ fetch: null, profile })).ready, []);
+});
+
+test('a planned job shortlisted in this pass gets its Greenhouse questions in the same pass; only a fetch that ran and failed goes to the model', async () => {
+  const a = planned(8, { questions: undefined });
+  const profile = reset([a]);
+  const gh = { questions: [['First name', 'first_name', 'input_text'], ['Email', 'email', 'input_text'], ['Resume', 'resume', 'input_file']].map(([label, name, type]) => ({ label, required: true, fields: [{ name, type }] })) };
+  const f = fakeFetch({ 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/1?questions=true': gh });
+  const r = await prep.prepareInCode({ fetch: f, profile });
+  assert.equal(f.calls.length, 1, 'the questions are fetched for the job this pass shortlists');
+  assert.deepEqual(r.ready, [a.key]);
+  const s = store.loadState().jobs[a.key];
+  assert.equal(s.status, 'apply_ready', 'a checked sheet, with no browser step');
+  assert.ok(s.sheet && s.sheet.passed);
+  assert.ok(!s.questionsTried);
+  reset([planned(9, { questions: undefined })]);
+  await prep.prepareInCode({ fetch: fakeFetch({}), profile });
+  const failed = store.loadState().jobs[planned(9).key];
+  assert.equal(failed.questionsTried, true, 'a failed fetch: the model step takes it');
+  assert.deepEqual(work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.filter((i) => i.key === failed.key).map((i) => i.reason), ['prepare_due']);
 });
 
 test('attended: a missing fact is asked inside the approval, with its fixed answers and "Skip this job"; the yes covers the completed sheet', async () => {
