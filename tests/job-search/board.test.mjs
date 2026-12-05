@@ -429,6 +429,23 @@ test('in an auto mode a job whose pay the floor cannot check (another currency, 
   }
 });
 
+test('in an auto mode a job held for a yes says "Waits for your yes" in its row, in Applications and in its steps; an attended mode says "Needs your approval"', async () => {
+  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70 } };
+  const j = readyJob(87, { mark: 'possible', fit: 95 });
+  const lines = async (profile) => {
+    const pg = await openPage(stateOf([j]), profile);
+    await pg.click({ go: 'jobs' });
+    const row = unesc(/<span class="st attn">([^<]*)<\/span>/.exec(pg.html())[1]);
+    await pg.click({ go: 'apps' });
+    const app = unesc(/<button class="wrow [^"]*" data-job="[^"]*"><span>Co87<\/span><span>([^<]*)<\/span>/.exec(pg.html())[1]);
+    await pg.click({ job: j.key });
+    const step = unesc(/<li class="now"><span>([^<]*)<\/span>/.exec(pg.html())[1]);
+    return [row, app, step];
+  };
+  assert.deepEqual(await lines(auto), ['Waits for your yes', 'Waits for your yes', 'Waits for your yes']);
+  assert.deepEqual(await lines({ applyMode: 'attended', ...LISTED }), ['Needs your approval', 'Needs your approval', 'Needs your approval']);
+});
+
 test('the referral list shows on Today until it is answered: in an auto mode at once, in the other modes once the first report asked it, with no button', async () => {
   const asked = { start: { referralAskedAt: ago(0) } };
   for (const applyMode of ['attended', 'fill_only', 'open_only']) {

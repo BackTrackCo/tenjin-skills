@@ -483,6 +483,9 @@ const PAY_HOLD = {
   not_yearly: () => ['pay not yearly', 'The pay isn’t yearly, so it waits for your yes.', 'Their pay isn’t yearly, so they wait for your yes.'],
 };
 const payHoldWords = (hold) => (PAY_HOLD[hold] ? PAY_HOLD[hold]((V.settings.unattended || {}).minPayCurrency) : null);
+// A job held for the person's yes: an auto mode says it waits for the yes, with the pay reason when there is one; the other modes ask
+// for the approval. Rows, Applications and the job's steps use the same words.
+const yesLine = (j) => (V.mode !== 'auto' ? STAGE.waiting : ['Waits for your yes', j.stage === 'waiting' && payHoldWords(j.payHold) ? payHoldWords(j.payHold)[0] : ''].filter(Boolean).join(' · '));
 const isOpenJob = (j) => OPEN_ST.includes(j.status) && j.mark && !['approved','filled', ...WAITS].includes(j.stage);
 const newJobs = () => V.jobs.filter((j) => j.isNew && isOpenJob(j));
 const strong = (js) => js.filter((j) => j.mark === 'fit');
@@ -677,7 +680,7 @@ function stageLine(j) {
   if (!j.stage) return null;
   if (SENT_ST.includes(j.stage)) return {t: j.site && j.stage === 'submitted' ? `You applied on ${j.site}` : STAGE[j.stage], ok: !['rejected','withdrawn'].includes(j.stage)};
   if (j.stage === 'fact' || j.stage === 'where') return {t: askLine(j), attn: true};
-  if (j.stage === 'waiting' && payHoldWords(j.payHold)) return {t: `Waits for your yes · ${payHoldWords(j.payHold)[0]}`, attn: true};
+  if (j.stage === 'waiting') return {t: yesLine(j), attn: true};
   if (j.stage === 'referral') return {t: [STAGE.referral, j.referrer].filter(Boolean).join(' · '), mute: true};
   return {t: STAGE[j.stage], attn: j.stage === 'waiting' || j.stage === 'stopped'};
 }
@@ -734,7 +737,7 @@ function jobSteps(d) {
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
   const approved = st === 'approved' || sent || d.yes, ready = Boolean(d.hash) && st !== 'preparing'; // a sheet exists
   return [found, [ready ? 'Answers ready' : STAGE.preparing, ready || approved ? 'done' : 'now'],
-    [approved ? 'Approved by you' : st === 'fact' || st === 'where' ? askLine(d) : st === 'referral' ? STAGE.referral : STAGE.waiting, approved ? 'done' : ready ? 'now' : 'todo'],
+    [approved ? 'Approved by you' : st === 'fact' || st === 'where' ? askLine(d) : st === 'referral' ? STAGE.referral : yesLine(d), approved ? 'done' : ready ? 'now' : 'todo'],
     [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' ? STAGE.stopped : approved ? 'next round' : ''],
     [STAGE.confirmed, ['confirmed','interview','offer'].includes(st) ? 'done' : 'todo'], outcome];
 }
