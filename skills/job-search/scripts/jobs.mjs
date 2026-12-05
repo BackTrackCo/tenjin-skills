@@ -1021,11 +1021,11 @@ const commands = {
       const log = await routeContacts({ keys: (keys.length ? keys : st.contactsRequested || []).filter((k) => ok.has(k) || !(st.contactsRequested || []).includes(k)), profile: readProfile(), fetch: globalThis.fetch });
       return out({ routed: log, notSearched: log.filter((l) => l.status === 'not_searched').map((l) => ({ job: l.job, reason: l.reason })) });
     }
-    if (sub !== 'request') return out({ error: 'contacts request [key...] | count <n|all> | route [key...]' }, 2);
+    if (sub !== 'request') return out({ error: 'contacts request [key...] | count <n|all|0> | route [key...]' }, 2);
     if (!keys.length) {
       const rule = loadOverlay().rules.filter((r) => r.effect === 'contact_count').pop();
       // The first request asks how many (J ask contacts); no answer means 5, and the answer is stored once.
-      if (!rule && flags.count === undefined) return out({ ask: 'contacts', next: 'J ask contacts, then J contacts count <n|all>; no answer means 5', default: 5 }, 4);
+      if (!rule && flags.count === undefined) return out({ ask: 'contacts', next: 'J ask contacts, then J contacts count <n|all|0>; no answer means 5', default: 5 }, 4);
       if (!rule) addRule({ effect: 'contact_count', value: flags.count === 'default' ? 5 : Number(flags.count), words: String(flags.words || 'contacts for 5 jobs (no answer, the default)') });
       const cur = loadOverlay().rules.filter((r) => r.effect === 'contact_count').pop();
       const n = cur.value === 'all' ? Infinity : Number(cur.value) || 5;

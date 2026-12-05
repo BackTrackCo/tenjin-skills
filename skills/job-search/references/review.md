@@ -43,10 +43,9 @@ A warning never changes the mark (a `fit` job with a layoff stays `fit`, with th
 
 - **Layoff or hiring freeze (last 3 months):** run one free `WebSearch` call per `fit` job (never a Tenjin tool; check `possible` jobs only if the person says yes later).
 - **Unnamed client:** if employer is `<Site>, client not named`, add warning `unnamed company` with `"hold": true`. A listing with an apply link is a job; a post asking for a DM or email is a lead, not a job.
-- **Other warnings:** stealth or unnamed company, recruiter post, contract role (only when `profile.freelance` is `off`/unset), or vague responsibilities.
+- **Other warnings:** stealth or unnamed company, recruiter post, contract role (only when `person.freelance` is `off`), or vague responsibilities.
 - **Hold flag:** set `"hold": true` on layoff, freeze, stealth, unnamed company and recruiter warnings (code checks the flag, not warning text, to block unattended submits).
 - Keep `"not confirmed open"` on any job not listed on an employer board; never remove it.
-- **X, HN & Reddit hiring posts:** keep as a job when there is an employer, role and allowed-host apply link; otherwise keep genuine hiring asks (especially freelance/contract posts asking for DM or email) as a reach-out `lead` ("People hiring").
 
 ## Output
 
