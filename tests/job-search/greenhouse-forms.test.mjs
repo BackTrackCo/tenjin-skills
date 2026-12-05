@@ -106,6 +106,7 @@ test('at the live check an optional field the sheet leaves empty, or an optional
 });
 
 // The writer returns null for a required field that needs a fact the profile lacks. The person is asked; the job does not stop.
+const { asksOf } = await import(`${S}board.mjs`);
 const { readProfile } = await import(`${S}watcher.mjs`);
 const ZIP = 'What is the zip code of your primary residence?';
 function zipJob() {
@@ -145,6 +146,7 @@ test('a single-job writer result that is not JSON stops the job, and the stop na
   const st = store.loadState();
   assert.equal(st.jobs[j.key].status, 'stopped');
   assert.match(st.held[0].detail, /^Samsara: writing failed for .*"What is the zip code of your primary residence\?"/);
+  assert.ok(asksOf(st, readProfile()).some((a) => a.step === 'writing_failed' && a.key === j.key), 'the board still offers the stopped job to the person');
   // a null for the field is a question for the person, not a failure
   const j2 = zipJob();
   const none = path.join(home, 'zip-null.json');

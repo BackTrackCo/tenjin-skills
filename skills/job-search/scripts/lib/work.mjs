@@ -189,7 +189,7 @@ export const unclaimedDue = (state, items, now = Date.now()) => items.filter((i)
 // Every write to an item raises its state version: the version is a hash of the job's own record, apart from the clocks
 // that a re-verify touches without any news.
 export function itemVersion(job) {
-  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, foundBy, alsoFoundBy, finder, ...rest } = job;
+  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, siteOpenedAt, foundBy, alsoFoundBy, finder, ...rest } = job;
   return sha(canonical(rest)).slice(0, 10);
 }
 // What waits for the person never wakes the model: a sheet that needs their yes (unless they gave it, or the mode is auto),
@@ -462,6 +462,16 @@ function periodSplit(state, items, profile, overlay, now) {
   if (room === null) return { bring: fresh.map((i) => i.key), held: [] };
   const ranked = fresh.sort((a, b) => byMarkThenScore(state.jobs[a.key], state.jobs[b.key])).map((i) => i.key);
   return { bring: ranked.slice(0, room), held: ranked.slice(room) };
+}
+// The positions rule for the board, as the work list applies it: under a limit, a job is offered for a yes or a page only when it was
+// brought before or the work list brings it now. A job the round sends elsewhere first (a careers-page recheck) is not offered yet,
+// and one it holds for a later period waits there too, so Today never offers more than the chat does.
+export function periodOffer(state, profile, overlay, now = Date.now()) {
+  if (periodLimit(overlay, { profile, now }) === null) return { held: new Set(), offered: () => true };
+  // Only the saved jobs' items: the searches, posts, referrals, events and emails of the work list bring no job.
+  const { bring, held } = periodSplit(state, jobItems(state, overlay, now, profile, setupActive(state, profile, now)).items, profile, overlay, now);
+  const bringNow = new Set(bring);
+  return { held: new Set(held), offered: (j) => Boolean(j.broughtAt) || bringNow.has(j.key) };
 }
 
 export function buildWorkList(state, overlay, now = Date.now(), profile = {}, opts = {}) {

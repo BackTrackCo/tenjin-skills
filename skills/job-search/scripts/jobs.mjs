@@ -55,6 +55,7 @@ import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
 import { alreadyApplied, fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
+import { openBoard, startBoard } from './lib/board.mjs';
 
 function loopStatus(st, missing = [], now = Date.now()) {
   const ws = watcherStatus(st, now);
@@ -883,8 +884,9 @@ const commands = {
       return out({ ...r, state: stateLine(loadState(), profile, loadOverlay(), [key]) });
     }
     // "Ask me each job": the choice joins the approval. A job site means the person applies there; nothing is approved.
+    // `--choice-only` (the board) saves the choice alone: the job then shows its sheet for the yes as usual.
     if (flags.via !== undefined) {
-      if (keys.length !== 1 || !['employer', 'site'].includes(flags.via)) return out({ error: 'approve <key> --via employer|site takes one job' }, 2);
+      if (keys.length !== 1 || !['employer', 'site'].includes(flags.via)) return out({ error: 'approve <key> --via employer|site [--choice-only] takes one job' }, 2);
       const job = st.jobs[keys[0]];
       if (!job) return out({ error: `unknown job: ${keys[0]}` }, 2);
       if (flags.via === 'site' && !(job.siteLinks || []).length) return out({ error: 'that job has no job-site link' }, 2);
@@ -906,6 +908,7 @@ const commands = {
       });
       if (refused) return out({ error: refused.error, why: refused.why }, 4);
       if (flags.via === 'site') return out({ key: keys[0], via: 'site', next: 'J site show <key>: it opens the job\'s page in the person\'s Chrome and prints the answers; you do nothing on the site' });
+      if (flags['choice-only'] === true) return out({ key: keys[0], via: 'employer', approved: 0, next: `the sheet waits for the person's yes: J ask approval --key ${keys[0]}` });
       st = loadState();
     }
     // A fact the form needed and the profile lacked is answered in the approval itself: `--facts '{"name":"value"}'` saves it,
@@ -1411,7 +1414,8 @@ const commands = {
         if (!woken) {
           job.siteShownAt = job.siteShownAt || new Date().toISOString();
           job.broughtAt = job.broughtAt || job.siteShownAt;
-          if (opened.ok) job.openedAt = new Date().toISOString();
+          // siteOpenedAt: the job-site page opened, apart from an employer page opened before the person chose the job site.
+          if (opened.ok) job.openedAt = job.siteOpenedAt = new Date().toISOString();
           bump(job);
         }
         const answers = job.sheet ? (job.sheet.fields || []).map((f) => ({ label: f.label, value: f.tag === 'upload' ? 'your resume' : f.value, tag: f.tag })) : [];
@@ -2407,6 +2411,24 @@ const commands = {
     return out({ read: true, ...(r.roleHint ? { roleHint: r.roleHint } : {}), source: next.resumeSource, saved: r.resumeTextFile || r.resumePath || null, needsText: next.resumeNeedsText, next: next.resumeNeedsText ? 'read the file with your file reader, then save its text: J resume set --text' : r.roleHint ? 'the profile has job titles: take the role and role words from roleHint (the current position first), save them with J profile set (search.sources: linkedin), and confirm the role with a choice question, your guess first (J ask resume)' : next.resumeThin ? 'a LinkedIn profile has employers but no job titles: confirm the target role with a choice question, your guess first (J ask resume --json {header,question,guess,next,source:"LinkedIn"}); a form that needs more asks for a file or the text' : 'read role, role words, place and remote from the resume' });
   },
 
+  // The board: a page on 127.0.0.1 for the person, beside the chat. It prints its link, then serves until no request came for half an
+  // hour or the process is stopped. `--open` also opens the link in the person's browser once the server listens. Every click on it
+  // runs a J command; the agent never clicks it for the person.
+  async board(_, flags) {
+    const port = flags.port === undefined ? 0 : Number(flags.port);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) return out({ error: 'board [--port <number>] [--open]' }, 2);
+    const b = await startBoard({ jobsPath: fileURLToPath(import.meta.url), port });
+    out({ url: b.url, next: flags.open === true ? 'it opens in the person\'s browser now; give them this link too, in case it does not; it stops after half an hour with no request' : 'open this link in the Browser pane, and give it to the person; it stops after half an hour with no request' });
+    if (flags.open === true) openBoard(b.url);
+    await b.closed;
+  },
+  // A yes on the board: a running watcher ends its wait and ticks now, so the approved job starts at once, not at the next tick. The
+  // board pokes once for each click, after the last yes of a group. The tick's own wake rules decide what wakes the session.
+  async poke() {
+    const at = new Date().toISOString();
+    updateState((s) => { s.poke = at; });
+    return out({ poked: at });
+  },
   // Items shown to the person in a reply: they leave the notify set until their version changes.
   async shown(keys, flags) {
     return out(updateState((s) => ({ shown: markShown(s, flags.all === true || !keys.length ? null : keys) })));

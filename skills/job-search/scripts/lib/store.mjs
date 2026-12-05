@@ -32,6 +32,7 @@ export function emptyState() {
     held: [],
     repairs: { seq: 0, requests: {}, replays: {} },
     lease: null,
+    poke: null, // the last yes on the board (`J poke`): a running watcher ticks at once
     update: { lastCheckAt: null, status: null, installed: null, waiting: null },
     consent: { unattended: null, writing: null, dryRun: { records: [], confirmedAt: null } },
     notified: {},

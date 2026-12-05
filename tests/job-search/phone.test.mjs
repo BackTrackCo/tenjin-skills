@@ -141,7 +141,8 @@ test('a required consent found only on the live form offers the form\'s own decl
   assert.equal(store.loadState().jobs[job.key].sheet.fields.find((f) => f.label === STRIPE_REC).value, 'No');
 });
 
-test('a declined consent reads back only as its own answer; only a ticked box reads back', () => {
+test('a declined consent reads back only as its own answer, and the board shows the answer; only a ticked box reads back and shows as checked', async () => {
+  const board = await import(`${S}board.mjs`);
   const declined = { label: STRIPE_REC, value: 'No', tag: 'ack', required: true };
   const accepted = { label: 'Do you consent to receive marketing emails about future roles?', value: 'Yes', tag: 'ack', required: false };
   const ticked = { label: 'I agree to the arbitration agreement', value: 'checked', tag: 'ack', required: true };
@@ -149,6 +150,10 @@ test('a declined consent reads back only as its own answer; only a ticked box re
   const read = (no) => [{ label: declined.label, value: no }, { label: accepted.label, value: 'Yes' }, { label: ticked.label, value: 'true' }];
   assert.deepEqual(sheet.checkReadBack(sh, read('Yes')).fields, [{ label: STRIPE_REC, value: 'Yes' }], 'a live Yes is not the declined No');
   assert.equal(sheet.checkReadBack(sh, read('No')).ok, true);
+  reset();
+  const job = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/61', status: 'apply_ready', company: 'Acme', sheet: { hash: 'h61', passed: true, fields: [declined, accepted, ticked] } });
+  store.updateState((s) => { s.jobs[job.key] = job; });
+  assert.deepEqual(board.jobDetail(job.key, { state: store.loadState(), profile: {}, overlay: empty }).fields.map((f) => f.value), ['No', 'Yes', 'Checked']);
 });
 
 test('a changed consent choice rebuilds the sheet at once, so the yes given to the old sheet no longer lets Chrome submit', () => {

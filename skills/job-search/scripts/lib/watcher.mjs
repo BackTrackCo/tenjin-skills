@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ALIVE_MS, TICK_MS, beat, claimLease, heartbeat, leaseFresh, releaseLease } from './lease.mjs';
 import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
-import { compactState, loadState, updateState } from './store.mjs';
+import { compactState, loadState, stateFile, updateState } from './store.mjs';
 import { pruneResults } from './router.mjs';
 import { loadOverlay } from './overlay.mjs';
 import { persist, runSweep, sweepDue } from './sweep.mjs';
@@ -127,6 +127,22 @@ export async function tick(ctx) {
   return { lines, stop: false };
 }
 
+// Between ticks the watcher waits in short steps. A yes on the board pokes it (`J poke` writes `state.poke`): a poke that changed after
+// the tick began ends the wait, so the approved job wakes the session in seconds, not at the next tick. The tick itself decides, with
+// the same wake rules: claimed work never wakes it, and a search that code is still reading wakes it only at its end. A step reads the
+// state only when its file changed.
+export const POKE_STEP_MS = 2000;
+function pokeReader() {
+  let mtime = null;
+  let poke = null;
+  return () => {
+    let m;
+    try { m = fs.statSync(stateFile()).mtimeMs; } catch { return poke; }
+    if (m !== mtime) { mtime = m; poke = loadState().poke || null; }
+    return poke;
+  };
+}
+
 // The watcher host: a background command that exits when work is due (v0). It ticks as before, prints one line naming the due
 // work only when an actionable wake is due under the wake rules, and the exit is what wakes the session. It never exits
 // because of time, and it keeps ticking with no output on a quiet state. A restarted watcher reads the stored fingerprint, so
@@ -159,7 +175,9 @@ export async function runWatcher({ holder = Math.random().toString(36).slice(2, 
   const stopTimer = timer(() => { try { beat(holder, clock()); } catch {} }, ALIVE_MS);
   try {
     const startHash = watcherCodeHash();
+    const pokeNow = pokeReader();
     for (let i = 0, first = true; i < maxTicks; i++, first = false) {
+      const poke = pokeNow();
       const r = await tickImpl({ holder, fetchImpl, firstTick: first, seen: { sig: null }, startHash, now: clock(), ...ctx });
       for (const l of r.lines) write(l);
       if (r.stop) return { exit: 0, reason: 'stop', lines: r.lines };
@@ -167,7 +185,7 @@ export async function runWatcher({ holder = Math.random().toString(36).slice(2, 
         releaseLease(holder); // the session restarts it after the round
         return { exit: 0, reason: 'due', lines: r.lines };
       }
-      await sleep(tickMs);
+      for (let left = tickMs; left > 0 && pokeNow() === poke; left -= POKE_STEP_MS) await sleep(Math.min(POKE_STEP_MS, left));
     }
     releaseLease(holder);
     return { exit: 0, reason: 'max_ticks' };

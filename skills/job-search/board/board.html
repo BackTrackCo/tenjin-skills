@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Job search</title>
+<style>
+:root{color-scheme:light dark;--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--serif:Charter,"Bitstream Charter","Sitka Text",Cambria,Georgia,serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:15px/1.47 var(--sans);background:light-dark(#F6F1E7,#14171D);-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+h1,h2,h3{text-wrap:balance}
+p{text-wrap:pretty}
+
+
+.pane{
+ --bg:light-dark(#F6F1E7,#14171D);--card:light-dark(#FFFDF8,#1B1F27);
+ --ink:light-dark(#1C2636,#ECE6DA);--t2:light-dark(#465062,#C4BDB0);--mute:light-dark(#6E685D,#9A9487);
+ --line:light-dark(#E3DBCC,#2D323B);--line-strong:light-dark(#8D8576,#6E7480);
+ --acc:light-dark(#24467A,#9DB8E8);--on:light-dark(#F8F4EC,#101624);
+ --attn:light-dark(#A44A21,#EBA07A);--attnsoft:light-dark(#F7E6DA,#2E221C);
+ --ok:light-dark(#2B684A,#86C9A4);--oksoft:light-dark(#E3EFE4,#1D2B24);
+ --stem:light-dark(#6B6457,#8F887B);--leaf:light-dark(#4F8560,#6FA982);--leafnew:light-dark(#689A37,#B9E3A8);
+ --flower:light-dark(#C8626F,#E5A3A3);--ctr:light-dark(#C99A3E,#E2BE6A);--seed:light-dark(#B4864C,#C79D68);
+ --fs-display:22px;--lh-display:28px;--fs-head:20px;--lh-head:26px;--fs-title:17px;--lh-title:24px;
+ --fs-body:15px;--lh-body:22px;--fs-small:13px;--lh-small:18px;
+ --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;--gut:16px;
+ container:board/inline-size;background:var(--bg);color:var(--ink);height:100vh;height:100dvh;overflow-y:auto;position:relative;
+ font-size:var(--fs-body);line-height:var(--lh-body)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* tabs: the selected tab has two signs, weight and a 2 px line */
+.nav{display:flex;gap:var(--s5);padding:var(--s1) var(--gut) 0;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:3}
+.nav button{border:0;background:none;padding:10px 0;color:var(--t2);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;display:inline-grid}
+.nav button::after{content:attr(data-label);font-weight:600;height:0;visibility:hidden;overflow:hidden}
+.nav button.on{color:var(--ink);font-weight:600;border-bottom-color:var(--ink)}
+.nav button:hover{color:var(--ink)}
+.nav .end{margin-left:auto}
+.body{padding:0 var(--gut) var(--s7)}
+
+/* top */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);align-items:start;padding-top:var(--s4)}
+.hero h1{font:400 var(--fs-display)/var(--lh-display) var(--serif);letter-spacing:-.01em;margin:0;text-wrap:pretty}
+.facts{margin:var(--s2) 0 0;color:var(--t2);max-width:68ch}
+.status{margin-top:var(--s2);font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);display:flex;gap:var(--s2);align-items:baseline}
+.status i{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;transform:translateY(-1px)}
+.status.stop{color:var(--attn)}.status.stop i{background:var(--attn)}
+.status.live i{animation:pulse 1.6s ease-in-out 3}
+@keyframes pulse{50%{opacity:.3}}
+.pic{border:0;background:none;padding:0;cursor:pointer;display:flex;flex-direction:column;align-items:center;color:var(--mute);border-radius:10px}
+.pic svg{width:60px;height:69px;display:block}
+.pic small{font-size:var(--fs-small);line-height:var(--lh-small);text-align:center;margin-top:2px;max-width:84px;text-wrap:balance}
+.pic small span{display:block}
+.pic:hover small{color:var(--acc)}
+
+/* the branch */
+svg .stem{fill:none;stroke:var(--stem);stroke-linecap:round}
+svg .leaf{fill:var(--leaf)}svg .leaf.new{fill:var(--leafnew)}
+svg .pet{fill:var(--flower)}svg .ctr{fill:var(--ctr)}
+svg .seedb{fill:var(--seed)}
+
+/* sections: a serif heading close to its content, bigger than anything inside it */
+.sec{margin-top:var(--s5)}
+.sh{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s3)}
+.sh h2{margin:0;font:400 var(--fs-head)/var(--lh-head) var(--serif)}
+.sh .aside{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);flex:none}
+.sh h2:has(.mk){display:flex;gap:10px;align-items:flex-start}
+.mk{flex:none;width:8px;height:8px;border-radius:50%;background:var(--attn);margin-top:calc((var(--lh-head) - 8px) / 2)}
+.mk.good{background:var(--ok)}
+.lead{margin:var(--s1) 0 0;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);max-width:68ch}
+
+/* the list of things that need the person: stable order, one open, answered ones stay as checked rows */
+.needs{margin-top:var(--s4)}
+#nh .sh{align-items:flex-start}
+.card{margin-top:var(--s2);background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.nr+.nr{border-top:1px solid var(--line)}
+.nsum{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) 16px;gap:2px var(--s3);align-items:baseline;width:100%;min-height:44px;border:0;background:none;padding:10px var(--s4);text-align:left;cursor:pointer}
+.nsum b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+.nsum span{color:var(--mute)}
+.nsum i{color:var(--mute);display:grid;place-items:center;transition:transform .25s;align-self:center}
+.nsum svg{width:16px;height:16px;display:block}
+.nr.on .nsum i{transform:rotate(180deg)}
+.nr:not(.done):not(.on) .nsum:hover b{color:var(--acc)}
+.nbody{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}
+.nr.on .nbody{grid-template-rows:1fr}
+.nin{overflow:hidden}
+.nin>div{padding:0 var(--s4) var(--s4)}
+.nin h3{font-size:var(--fs-title);line-height:var(--lh-title);font-weight:600;margin:0 0 var(--s1)}
+.nin .sub{margin:0;color:var(--t2);max-width:68ch}
+.nr.done .nsum{cursor:default}
+.nr.done b{color:var(--mute);font-weight:400}
+.nr.done span{color:var(--ok)}
+.nr.done i{color:var(--ok);transform:none}
+.nmore{display:block;width:100%;min-height:44px;border:0;border-top:1px solid var(--line);background:none;padding:var(--s3) var(--s4);text-align:left;color:var(--acc);font-weight:500;cursor:pointer}
+.calm{margin-top:var(--s4);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:var(--s4);display:grid;grid-template-columns:32px minmax(0,1fr);gap:var(--s3);align-items:start}
+.calm .ckc{width:32px;height:32px;border-radius:50%;background:var(--oksoft);color:var(--ok);display:grid;place-items:center}
+.calm .ckc svg{width:18px;height:18px}
+.calm h2{font:400 var(--fs-head)/var(--lh-head) var(--serif);margin:3px 0 var(--s1)}
+.calm p{margin:0;color:var(--t2)}
+.calm.stopped{display:block}
+.acts{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s3)}
+.b{min-height:36px;padding:0 var(--s4);border-radius:999px;border:1px solid var(--line-strong);background:transparent;font-weight:500;cursor:pointer}
+.b:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.b.pri{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.b.pri:hover{background:color-mix(in srgb,var(--acc) 88%,var(--ink))}
+.b.q{border-color:transparent;color:var(--t2);padding:0 var(--s2)}
+.b:disabled{opacity:.45;cursor:not-allowed}
+
+/* first run */
+.steps{margin-top:var(--s5);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:var(--s1) var(--s4)}
+.step{display:grid;grid-template-columns:24px minmax(0,1fr);gap:var(--s3);padding:var(--s3) 0}
+.step+.step{border-top:1px solid var(--line)}
+.step .dot{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--line-strong);display:grid;place-items:center;font-size:var(--fs-small)}
+.step.ok .dot{background:var(--oksoft);border-color:var(--oksoft);color:var(--ok)}
+.step.now .dot{border-color:var(--acc)}
+.step.now .dot::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--acc);animation:pulse 1.4s ease-in-out infinite}
+.step b{font-weight:600;display:block}
+.step span{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);display:block}
+.step.wait b{color:var(--mute);font-weight:400}
+
+/* job rows: title first, then a strong-fit badge, then the one reason */
+.job{display:block;width:100%;text-align:left;border:0;background:none;padding:var(--s3) 0;cursor:pointer;border-radius:8px}
+.job>span{display:block}
+.job .t{font-size:var(--fs-title);line-height:var(--lh-title);font-weight:500}
+.nw{white-space:nowrap}
+.job:hover .t{color:var(--acc)}
+.job .m{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);margin-top:2px}
+.job .w{color:var(--t2);margin-top:var(--s1);max-width:68ch}
+.job .d{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);margin-top:2px}
+.badge{display:inline-block;font-weight:600;border-radius:999px;padding:0 var(--s2);margin-right:2px}
+.badge.ok{background:var(--oksoft);color:var(--ok)}
+.tag{font-weight:600;color:var(--t2)}
+.d b{font-weight:600;color:var(--t2)}
+.seeall,.link{border:0;background:none;color:var(--acc);font-weight:500;padding:var(--s1) 0;min-height:32px;cursor:pointer}
+.seeall:hover,.link:hover{text-decoration:underline}
+.note{margin:var(--s2) 0 0;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);max-width:68ch}
+.wrow{display:grid;grid-template-columns:minmax(30%,1fr) auto;gap:var(--s3);align-items:baseline;padding:6px 0;width:100%;border:0;background:none;text-align:left}
+.wrow span:last-child{color:var(--mute);font-size:var(--fs-small);line-height:var(--lh-small)}
+.wrow.good span:last-child{color:var(--ok);font-weight:600}
+button.wrow{cursor:pointer}
+button.wrow:hover span:first-child{color:var(--acc)}
+
+/* job */
+.back{border:0;background:none;color:var(--acc);padding:var(--s3) 0 0;min-height:36px;cursor:pointer}
+.dt h1{font:400 var(--fs-display)/var(--lh-display) var(--serif);letter-spacing:-.01em;margin:var(--s2) 0}
+.dt .m{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.dt .m .co{color:var(--t2);font-weight:600}
+.dt .why{margin:var(--s4) 0 0;max-width:68ch}
+.dt .d{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);margin:var(--s1) 0 0}
+.dt .sh{margin:var(--s6) 0 var(--s1)}
+.ans{padding:var(--s2) 0}
+.ans .top{display:flex;justify-content:space-between;gap:var(--s3);align-items:center;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.ans .v{margin-top:2px}
+.ans .s{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.ans .s.me{color:var(--attn)}
+:is(.ans .top,.fld .lab) .link{font-size:var(--fs-small);line-height:var(--lh-small);min-height:24px;padding:3px 0}
+textarea,.in,select{width:100%;margin-top:var(--s2);border:1px solid var(--line-strong);border-radius:8px;padding:var(--s2) 10px;background:var(--card);resize:vertical}
+select{min-height:40px}
+.empty{color:var(--mute);margin:var(--s2) 0 0;max-width:68ch}
+.person{margin-top:var(--s2)}.person b{font-weight:600}.person p{margin:2px 0 0;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.bar{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:var(--s3) var(--gut) var(--s4);margin:var(--s6) calc(-1 * var(--gut)) calc(-1 * var(--s7))}
+.bar .acts{margin-top:0}.bar .note{margin-top:var(--s2)}
+.bar .qh{margin:0;font-weight:600}
+/* a focused field scrolls to stay above the sticky bar */
+.pane{scroll-padding-bottom:150px}
+.chips{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
+.chip{border:1px solid var(--line-strong);border-radius:999px;padding:6px var(--s3);min-height:32px;font-size:var(--fs-small);line-height:var(--lh-small);background:none;cursor:pointer}
+.chip:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.q{border-color:transparent;color:var(--t2)}
+
+/* applications */
+.apphead{display:grid;grid-template-columns:104px minmax(0,1fr);gap:var(--s4);align-items:center;padding-top:var(--s5)}
+.apphead svg{width:104px;height:120px;display:block}
+.apphead h1{margin:0;font:400 var(--fs-head)/var(--lh-head) var(--serif);text-wrap:pretty}
+.apphead p{margin:var(--s2) 0 0;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+details summary{cursor:pointer;list-style:none;color:var(--acc);font-weight:500;padding:var(--s1) 0;min-height:32px;display:flex;align-items:center}
+details summary::-webkit-details-marker{display:none}
+details summary:hover{text-decoration:underline}
+
+/* settings */
+.set{display:block}
+.snav{display:none}
+.sg{padding:var(--s6) 0 var(--s1);scroll-margin-top:56px}
+.sg:first-child{padding-top:var(--s5)}
+.sg>h2{margin:0 0 var(--s1);font:400 var(--fs-head)/var(--lh-head) var(--serif)}
+.sg>p.lead{margin:0 0 var(--s2)}
+.radio{display:grid;grid-template-columns:20px minmax(0,1fr);gap:var(--s3);padding:var(--s2) 0;cursor:pointer;border:0;background:none;text-align:left;width:100%}
+.radio i{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--mute);margin-top:2px}
+.radio.on i{border-color:var(--acc);background:var(--acc);box-shadow:inset 0 0 0 3px var(--bg)}
+.radio b{font-weight:500}.radio small{display:block;color:var(--mute);font-size:var(--fs-small);line-height:var(--lh-small)}
+.box{margin:var(--s2) 0 var(--s1) 32px;padding:10px var(--s3);border-radius:8px;background:var(--attnsoft);font-size:var(--fs-small);line-height:var(--lh-small);color:var(--ink)}
+.fld{padding:var(--s2) 0}
+.fld .lab{display:flex;justify-content:space-between;align-items:center;gap:var(--s3);min-height:24px;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.fld .src{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);margin-top:2px}
+.seg{display:inline-grid;grid-auto-flow:column;gap:1px;background:var(--line-strong);border:1px solid var(--line-strong);border-radius:10px;overflow:hidden;margin-top:var(--s2)}
+.seg button{border:0;background:var(--bg);padding:var(--s2) var(--s3);min-height:36px;font-size:var(--fs-small);cursor:pointer}
+.seg button.on{background:var(--ink);color:var(--bg);font-weight:600}
+@container board (max-width: 439px) { .seg{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:row} }
+.row2{display:flex;flex-wrap:wrap;gap:var(--s4);align-items:flex-end}
+.row2 .fld{flex:1 1 150px}
+.step-in{display:inline-flex;align-items:center;border:1px solid var(--line-strong);border-radius:10px;margin-top:var(--s2);overflow:hidden}
+.step-in button{border:0;background:none;width:36px;height:36px;cursor:pointer;font-size:17px}
+.step-in output{min-width:44px;text-align:center;font-weight:600}
+.val-pad{padding-top:var(--s3)}
+.pill{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:999px;padding:2px var(--s1) 2px var(--s3);font-size:var(--fs-small);line-height:var(--lh-small);background:var(--card)}
+.pill button{border:0;background:none;color:var(--mute);cursor:pointer;width:24px;height:24px;border-radius:50%;padding:0;font-size:var(--fs-body)}
+.pill button:hover{background:var(--line);color:var(--ink)}
+.addrow{display:flex;gap:var(--s2);margin-top:var(--s2)}
+.addrow .in{margin-top:0}
+.addrow .b{flex:none}
+.tog{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s4);align-items:center;padding:var(--s3) 0;width:100%;border:0;background:none;text-align:left;cursor:pointer}
+.tog b{font-weight:500}.tog small{display:block;color:var(--mute);font-size:var(--fs-small);line-height:var(--lh-small)}
+.sw{width:40px;height:24px;border-radius:999px;background:var(--line-strong);position:relative;transition:background .2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--on);transition:transform .2s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.tog.on .sw{background:var(--ok)}.tog.on .sw::after{transform:translateX(16px)}
+
+#toast .toast{position:fixed;bottom:var(--s4);right:50%;transform:translateX(50%);background:var(--ink);color:var(--bg);display:flex;gap:var(--s4);align-items:center;padding:10px var(--s4);border-radius:10px;width:max-content;max-width:min(364px,calc(100vw - 32px));box-shadow:0 6px 24px rgba(0,0,0,.18);z-index:6}
+/* on a job the toast shows at the top, below the tabs, so it never covers the sticky bar's buttons; the page marks the view it draws,
+   so a toast shown before the person opens a job moves too */
+body.onjob #toast .toast{bottom:auto;top:64px}
+#toast button{border:0;background:none;color:var(--bg);text-decoration:underline;font-weight:600;cursor:pointer;padding:0 var(--s1);min-height:32px}
+
+/* focus: a 2 px ring outside the control, so it shows on filled buttons too */
+.pane :is(button,select,textarea,input,summary):focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pane :is(.nsum,.nmore,.job,.wrow,.radio,.tog,.nav button):focus-visible{outline-offset:-2px}
+#toast button:focus-visible{outline:2px solid var(--bg);outline-offset:1px}
+@media(prefers-reduced-motion:reduce){.pane *,.pane *::after{transition:none!important;animation:none!important}}
+/* a touch screen: every button and link is at least 44 px high */
+@media(pointer:coarse){.b,.chip,.seeall,.link,:is(.ans .top,.fld .lab) .link,details summary,button.wrow,#toast button,.seg button,.back,.snav button{min-height:44px}}
+
+
+/* v6: job rows sit in a card; each row is one button with a chevron, so it reads as something to open */
+.jl{margin-top:var(--s2)}
+.jr{display:grid;grid-template-columns:minmax(0,1fr) 16px;gap:var(--s3);align-items:center;width:100%;text-align:left;border:0;background:none;padding:var(--s3) var(--s4);cursor:pointer;color:inherit}
+.jr+.jr{border-top:1px solid var(--line)}
+.jr:hover{background:color-mix(in srgb,var(--acc) 6%,transparent)}
+.jr:hover .t{color:var(--acc)}
+.jr>i{color:var(--mute);display:grid;place-items:center}
+.jr>i svg{width:16px;height:16px;display:block}
+.jr .t{display:block;font-size:var(--fs-title);line-height:var(--lh-title);font-weight:600}
+.jr .m{display:block;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);margin-top:2px}
+.jr .m .co{color:var(--t2);font-weight:600}
+.jr .w{display:block;color:var(--t2);margin-top:var(--s1);max-width:68ch}
+.jr .d{display:block;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);margin-top:2px}
+.jr .st{display:block;font-size:var(--fs-small);line-height:var(--lh-small);margin-top:2px;color:var(--t2)}
+.jr .st.ok{color:var(--ok);font-weight:600}
+.jr .st.attn{color:var(--attn);font-weight:600}
+.jr .st.mute{color:var(--mute)}
+/* approval: new answers are shown in full, marked in the needs-you colour; saved-answer applications are one line each */
+.ap{padding-top:var(--s3)}
+.ap+.ap{margin-top:var(--s3);border-top:1px solid var(--line)}
+.ap p{margin:0;color:var(--t2)}
+.ap p b{color:var(--ink);font-weight:600}
+.newans{margin:var(--s2) 0 0;padding:var(--s2) var(--s3);border-left:3px solid var(--attn);background:var(--attnsoft);border-radius:0 8px 8px 0}
+.newans figcaption{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--attn);font-weight:600}
+.newans blockquote{margin:2px 0 0;color:var(--ink)}
+/* the referral message: the person's own words to send, in a plain quote, not the needs-you colour of an answer I wrote */
+.msg{margin:var(--s2) 0 0;padding:var(--s2) var(--s3);border-left:3px solid var(--line-strong);background:var(--bg);border-radius:0 8px 8px 0;color:var(--ink);max-width:68ch;overflow-wrap:anywhere}
+.dt .ref{margin:var(--s4) 0 0}.dt .ref p{margin:0;max-width:68ch}
+.ans.new{border-left:3px solid var(--attn);padding-left:var(--s3);background:var(--attnsoft);border-radius:0 8px 8px 0;margin:var(--s1) 0}
+.prov{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);margin-top:var(--s1)}
+.prov b{font-weight:600;color:var(--t2)}.prov .me b{color:var(--attn)}
+/* where an application is: one dot per step, filled when done */
+.tl{list-style:none;margin:var(--s2) 0 0;padding:0}
+.tl li{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:var(--s3);align-items:baseline;padding:5px 0;position:relative}
+.tl li::before{content:"";width:12px;height:12px;box-sizing:border-box;border-radius:50%;border:2px solid var(--line-strong);background:var(--bg);transform:translateY(1px)}
+.tl li.done::before{background:var(--ok);border-color:var(--ok)}
+.tl li.now::before{background:var(--acc);border-color:var(--acc)}
+.tl li:not(:last-child)::after{content:"";position:absolute;left:5px;top:21px;bottom:-7px;width:2px;background:var(--line)}
+.tl li.todo>span:first-of-type{color:var(--mute)}
+.tl li.now>span:first-of-type{font-weight:600}
+.tl li>span:last-child{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.ext{display:inline-block;margin-top:var(--s2)}
+/* search */
+.srch{width:100%;margin-top:var(--s3);border:1px solid var(--line-strong);border-radius:10px;padding:9px 12px 9px 36px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='%238D8576' stroke-width='1.6'/%3E%3Cpath d='M10.5 10.5l3.2 3.2' stroke='%238D8576' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 12px 50%/16px;min-height:40px}
+.srch::placeholder{color:var(--mute)}
+.rules{margin:var(--s2) 0 0 32px;padding:var(--s1) var(--s4) var(--s3);border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.info{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--t2);padding:var(--s2) 0}
+.info.ok{color:var(--ok);font-weight:600}
+@container board (max-width: 439px) { .rules{margin-left:0} }
+
+/* half screen: one column, kept readable */
+@container board (min-width: 600px) and (max-width: 899px) {
+  .nav{padding:var(--s1) max(24px, calc((100cqw - 640px) / 2 + 24px)) 0}
+  .body{--gut:24px;--fs-display:28px;--lh-display:34px;max-width:640px;margin:0 auto}
+  .hero{grid-template-columns:minmax(0,1fr) 112px;gap:var(--s4)}
+  .pic svg{width:88px;height:101px}
+  .pic small{max-width:104px}
+}
+/* full browser tab */
+@container board (min-width: 900px) {
+  .nav{padding:var(--s2) max(40px, calc((100cqw - 1120px) / 2 + 40px)) 0;gap:var(--s6)}
+  .body{--gut:40px;--fs-display:34px;--lh-display:40px;--fs-head:22px;--lh-head:28px;max-width:1120px;margin:0 auto}
+  .hero{grid-template-columns:minmax(0,1fr) 152px;gap:var(--s6);padding-top:40px}
+  .hero h1{max-width:22em}
+  .facts{margin-top:var(--s3)}
+  .pic svg{width:112px;height:129px}
+  .pic small{max-width:120px}
+  .cols{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:var(--s7);align-items:start;margin-top:var(--s2)}
+  .cols .needs,.cols .calm,.cols .steps,.cols .sec{margin-top:var(--s6)}
+  .col{max-width:680px;margin:0 auto}
+  .bar{margin:var(--s6) 0 calc(-1 * var(--s7));padding:var(--s4) 0}
+  .apphead{grid-template-columns:168px minmax(0,1fr);gap:var(--s6);padding-top:var(--s6)}
+  .apphead svg{width:168px;height:193px}
+  .set{display:grid;grid-template-columns:200px minmax(0,640px);gap:var(--s7);justify-content:center;padding-top:var(--s2)}
+  .snav{display:flex;flex-direction:column;gap:2px;position:sticky;top:64px;align-self:start;padding-top:var(--s5)}
+  .snav button{border:0;background:none;text-align:left;padding:var(--s2) 10px;border-radius:8px;color:var(--t2);cursor:pointer}
+  .snav button:hover{background:var(--card);color:var(--ink)}
+}
+body.busy .pane button{cursor:progress}
+.val{overflow-wrap:anywhere}
+
+</style>
+</head>
+<body>
+<main class="pane" id="pane"><div id="view"></div><div id="toast"></div></main>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (n) => Number(n).toLocaleString('en-US');
+const plural = (n, w) => `${num(n)} ${n === 1 ? w : w === 'company' ? 'companies' : w + 's'}`;
+const both = (a) => (a.length <= 2 ? a.join(' and ') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+const WORDS = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
+const word = (n) => WORDS[n] || num(n);
+const ORD = ['','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const DAY = 86400000;
+const day = (iso) => new Date(iso).toLocaleDateString('en-US', {month:'long', day:'numeric'});
+function ago(iso) {
+  if (!iso) return '';
+  const d = Math.floor((Date.now() - Date.parse(iso)) / DAY);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : `on ${day(iso)}`;
+}
+const when = (p) => (p && !Number.isNaN(Date.parse(p)) ? ago(p) : p || '');
+const human = (s) => cap(String(s || '').replace(/^ack:/, '').replace(/_/g, ' '));
+
+/* ---------- words: plain for routine moments, warm for interviews, offers and rejections ---------- */
+const W = {
+  hello: () => { const h = new Date().getHours(); return h < 5 ? 'Good evening.' : h < 12 ? 'Good morning.' : h < 18 ? 'Good afternoon.' : 'Good evening.'; },
+  quiet: 'Nothing new since your last visit.',
+  busy: (s, total) => `${num(s)} applications sent since your last visit. ${num(total)} sent in total.`,
+  interview: (co, n) => `An interview with ${co}.${n > 1 ? ` That’s your ${ORD[n] || num(n) + 'th'}!` : ''}`,
+  offer: (co) => `${co} made you an offer. Congratulations!`,
+  stopped: 'Your search is paused.',
+  first: 'Your search is underway.',
+  firstSub: 'I’m looking for your first jobs. They show up here, best first.',
+  // the first run with no loop: it is set up, and the person starts it
+  firstSet: 'Your search is set up.',
+  firstTell: 'Tell Claude Code “continue my job search” to find your first jobs.',
+  facts: (s, j, st) => [s ? `${num(s)} sent since your last visit` : '', j ? `${plural(j, 'new job')}${st ? `, ${num(st)} strong ${st === 1 ? 'fit' : 'fits'}` : ''}` : ''].filter(Boolean).join(' · '),
+  needs: (left) => (left === 1 ? '1 item needs your input.' : `${num(left)} items need your input.`),
+  progress: (done, left) => `${num(done)} done, ${num(left)} left.`,
+  allDone: 'You’ve answered everything. Thank you.',
+  calmH: 'You’re all caught up.',
+  calmP: 'Nothing needs your input right now. New items show up here.',
+  apps: (n, from, ivCos, iv, wait) => (n ? `Your search so far: ${plural(n, 'application')} sent since ${from}${iv ? `, ${iv === 1 ? `an interview with ${ivCos[0]}` : iv <= 3 ? `interviews with ${both(ivCos)}` : plural(iv, 'interview')},` : ''} and ${plural(wait, 'application')} waiting to hear back.` : 'Your first applications will show up here.'),
+  picHint: 'Grows with each application',
+  emptyPic: 'Your first application grows the first leaf.',
+  // n is the number of jobs: the names may be one company that starts with a digit, or "5 applications"
+  sent: (n, cos, total) => `${both(cos)} ${n === 1 ? 'is' : 'are'} sent. Your total is now ${num(total)} applications.`,
+  approved: (n, cos, running) => (running ? `Approved. ${both(cos)} ${n === 1 ? 'is' : 'are'} queued to send.` : `Approved. Tell Claude Code “continue my job search” to send ${n === 1 ? 'it' : 'them'}.`),
+  fact: 'Saved. I’ll use your answers on later forms too.',
+  notYet: (co) => `Noted. No word from ${co} yet.`,
+  no: (co) => `${co} application updated. I’m sorry it didn’t work out.`,
+  applied: (co) => `Added: your ${co} application.`,
+  skipped: (co) => `Skipped ${co}.`,
+  resumed: 'Your search has resumed.',
+  boardStopped: 'The board stopped.',
+  openAgain: 'Ask Claude Code to open it again.',
+};
+const STAGE = {preparing:'Preparing answers', waiting:'Needs your approval', filled:'Filled in, you submit', submitted:'Sent', confirmed:'Employer confirmed receipt', interview:'Interview', offer:'Offer', rejected:'They said no', withdrawn:'You withdrew', stopped:'Stopped, needs you', closed:'Closed', imported:'You applied before', referral:'Waiting for your referral'};
+// The stages that wait for the person: a yes, a fact the form asks, the where choice. The last two say what their Today row says.
+const WAITS = ['waiting','fact','where'];
+// An approved job: in Chrome now, queued for the running watcher (it sends it at once), waiting for a loop, filled only under a fill-only
+// rule, or held until the person agrees to the auto mode again (the Today row in chat says which).
+const GOING = ['approved','sending','fill','consent'];
+const NO_LOOP = 'Approved. Tell Claude Code “continue my job search” to send it.';
+const consentLine = () => chatLabel(V.asks.find((a) => a.id === 'chat:consent') || {step:'no_consent'}).text;
+const sendLine = (stage) => (stage === 'sending' ? 'Sending' : stage === 'fill' ? MODES.fill.job : stage === 'consent' ? consentLine() : V.loop.running ? 'Queued to send' : NO_LOOP);
+const REASONS = [['work','The work'],['level','The level'],['place','The place'],['pay','The pay'],['company','The company'],['closed','It’s closed'],['notjob','Not a real job']];
+const REASON_SAID = {work:'the work', level:'the level', place:'the place', pay:'the pay', company:'the company', closed:'it’s closed', 'not a job':'not a real job'};
+const MODES = {
+  ask:  {key:'attended', name:'Ask me before each send', help:'I prepare each application and send it after your yes.', list:'I prepare these and ask you before I send any.', job:'I’ll ask you before I send this one.'},
+  fill: {key:'fill_only', name:'Fill the form, I press Submit', help:'I fill the form in Chrome and stop there.', list:'I fill these in Chrome. You check each one and press Submit.', job:'I’ll fill it in Chrome. You press Submit.'},
+  open: {key:'open_only', name:'Open the page, I apply myself', help:'I open the page and show the answers to copy.', list:'I open these for you with the answers ready to copy.', job:'I’ll open it for you with the answers ready.'},
+  auto: {key:null, name:'Send on my own, by my rules', help:'Only strong fits that match your rules.', list:'I send strong fits that match your rules. The others wait for your yes.', job:'It goes out on its own only if it matches your rules.'},
+};
+// Where an answer came from, when the person needs to know: an earlier form's answer, or a new one to check. A saved fact needs no line.
+const SRC = {you:'your answer from an earlier form', me:'I wrote this · check it'};
+// [what the button sends, its words, the frequency as the profile stores it]
+const FREQ = [['every 3 hours','Every 3 hours','every_180m'],['twice_daily','Twice a day','twice_daily'],['daily','Every day','daily'],['weekly','Every week','weekly']];
+const HELD = {chrome_disconnected:'Chrome isn’t connected', no_chrome_tools:'Claude in Chrome isn’t on'};
+// The status changes each update makes (as `J outcome` does); none is a news-only answer.
+const OUT_TO = {reply:null, no_reply:null, interview:'interview', rejected:'rejected', offer:'offer', withdrawn:'withdrawn'};
+// An update the record allows, from graph.json: a change its status may make, or news on a record that is still open.
+const canRecord = (status, o) => { const next = (V.transitions || {})[status] || []; return OUT_TO[o] === null ? next.length > 0 : next.includes(OUT_TO[o]); };
+const PAGE = 40; // rows a list shows at a time
+const TAKE_BACK_MAX = 200; // the most keys one take-back sends, as the server allows
+const OPEN_ST = ['reviewed','shortlisted','prepared','apply_ready'];
+const SENT_ST = ['submitted','confirmed','interview','offer','rejected','withdrawn'];
+
+/* ---------- the server ---------- */
+const TOKEN = new URLSearchParams(location.hash.slice(1)).get('t') || '';
+let V = null, BYKEY = new Map(), lastTag = '', gone = false, expired = false, undrawn = false, fails = 0, lastError = '';
+// The approval cards as the screen shows them. A click sends exactly these, with their hashes: the page does not redraw under typing
+// or an open editor, so the newest view can hold cards the person never saw.
+let SHOWN = new Map(), SHOWN_CLEAN = [];
+const JD = {};
+async function api(path, body) {
+  const r = await fetch(path, {method: body ? 'POST' : 'GET', headers: {'x-board-token': TOKEN, ...(body ? {'content-type':'application/json'} : {})}, body: body ? JSON.stringify(body) : undefined, cache:'no-store'});
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) throw Object.assign(new Error(j.error || 'out of date'), {fatal:true});
+  return {http: r.status, data: j};
+}
+
+const S = {view:'today', job:null, from:'today', jobFilter:'all', jq:'', aq:'', notFor:false, open:null, showAll:false, expandFollow:false,
+  editing:null, edits:{}, editFact:null, order:[], done:{}, step:{}, hidden:{}, watch:{}, celebrate:null, busy:false, autoNote:false, since:null,
+  jobShow:PAGE, more:{}, secOpen:{}};
+
+/* ---------- pictures: one mark for each application, at any count ---------- */
+function bz(P) {
+  return {
+    pt:(t) => { const u = 1 - t; return [0,1].map((k) => u*u*u*P[0][k] + 3*u*u*t*P[1][k] + 3*u*t*t*P[2][k] + t*t*t*P[3][k]); },
+    tg:(t) => { const u = 1 - t; const d = [0,1].map((k) => 3*u*u*(P[1][k]-P[0][k]) + 6*u*t*(P[2][k]-P[1][k]) + 3*t*t*(P[3][k]-P[2][k])); return Math.atan2(d[1], d[0]) * 180 / Math.PI; },
+    d:`M${P[0].map((v) => v.toFixed(1))}C${P[1]} ${P[2]} ${P[3]}`,
+  };
+}
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const f1 = (v) => v.toFixed(1);
+const clampX = (x) => Math.max(3, Math.min(105, x)), clampY = (y) => Math.max(3, Math.min(121, y));
+const TRUNK = bz([[52,122],[47,92],[61,60],[55,14]]);
+const BR = [[.30,[72,78],[86,74],[98,62]],[.36,[34,80],[20,74],[8,62]],[.52,[72,48],[86,42],[99,32]],[.58,[36,48],[22,40],[9,30]],[.72,[66,26],[78,18],[88,8]],[.78,[46,26],[34,16],[22,6]]].map(([t, ...p]) => bz([TRUNK.pt(t), ...p]));
+const CAPS = [7, 7, 7, 7, 7, 6, 6], ALONG = CAPS.reduce((a, b) => a + b, 0);
+// Each leaf has a fixed spot, so a new leaf never moves the old ones: first along the stems, then filling the crown.
+function leafSpot(i) {
+  let k = 0, acc = 0;
+  for (; k < CAPS.length; k++) { if (i < acc + CAPS[k]) break; acc += CAPS[k]; }
+  if (k < CAPS.length) {
+    const j = i - acc, b = k ? BR[k - 1] : TRUNK, st = k ? .22 : .1, t = st + (.95 - st) * (j + .5) / CAPS[k], [x, y] = b.pt(t);
+    return {x, y, a: b.tg(t) + ((j + k) % 2 ? 52 : -52), k, t};
+  }
+  const r = rng(i * 7919 + 13), b = r() < .2 ? TRUNK : BR[Math.floor(r() * BR.length)], t = .4 + r() * .6, [x0, y0] = b.pt(t), ang = r() * Math.PI * 2, d = 2 + r() * 10;
+  return {x: clampX(x0 + Math.cos(ang) * d), y: clampY(y0 + Math.sin(ang) * d * .8), a: r() * 360, k: -1, t};
+}
+const leafPath = (x, y, a, s, cls) => `<path class="leaf ${cls}" transform="translate(${f1(x)} ${f1(y)}) rotate(${f1(a)})" d="M0 0C${f1(s*.3)} ${f1(-s*.42)} ${f1(s*.75)} ${f1(-s*.36)} ${f1(s)} 0C${f1(s*.75)} ${f1(s*.3)} ${f1(s*.3)} ${f1(s*.34)} 0 0Z"/>`;
+const flowerAt = (x, y, sc) => [0,1,2,3,4].map((p) => { const a = p * 1.2566; return `<circle class="pet" cx="${f1(x + 3 * sc * Math.cos(a))}" cy="${f1(y + 3 * sc * Math.sin(a))}" r="${f1(2.7 * sc)}"/>`; }).join('') + `<circle class="ctr" cx="${f1(x)}" cy="${f1(y)}" r="${f1(1.9 * sc)}"/>`;
+function tree(n, nw, iv, id, big = 1) {
+  if (!n) return `<path class="hill" style="fill:var(--line)" d="M30 121Q52 112 76 121Z"/><ellipse class="seedb" cx="53" cy="115.5" rx="4.2" ry="2.8" transform="rotate(-18 53 115.5)"/><path class="stem" stroke-width="1.3" d="M54 113.5q1.5 -5 -1 -9"/>`;
+  const size = n <= 20 ? 12 : Math.max(3.2, 12 * Math.sqrt(20 / n));
+  const spots = Array.from({length: n}, (_, i) => leafSpot(i));
+  const reach = Array(CAPS.length).fill(0);
+  for (const s of spots) if (s.k >= 0) reach[s.k] = Math.max(reach[s.k], s.t + .04);
+  const crown = n > ALONG;
+  let out = '';
+  [TRUNK, ...BR].forEach((b, k) => {
+    let end = crown ? 1 : reach[k];
+    if (k === 0) end = Math.max(end, reach.slice(1).some(Boolean) ? .82 : 0);
+    if (end) out += `<path class="stem" d="${b.d}" pathLength="1" stroke-dasharray="${end.toFixed(3)} 2" stroke-width="${k ? 1.1 : 1.6}" filter="url(#${id}i)"/>`;
+  });
+  spots.forEach((s, i) => { out += leafPath(s.x, s.y, s.a, size * (s.k === 0 ? 1 : .86), i >= n - nw ? 'new' : ''); });
+  const tips = [TRUNK, ...BR].map((b, k) => (crown || reach[k] ? b.pt(crown ? 1 : Math.min(1, reach[k])) : null)).filter(Boolean);
+  const sc = (iv <= 7 ? 1 : Math.max(.5, Math.sqrt(7 / iv))) * big;
+  // a flower opens at a stem tip; with more interviews than tips, it opens on a leaf, so it never floats away from the branch
+  for (let i = 0; i < iv; i++) { let p = tips[i]; if (!p) { const s = spots[(((n - 1 - (i - tips.length) * 3) % n) + n) % n]; p = [s.x, s.y]; } out += flowerAt(p[0], p[1], sc); }
+  return `<defs><filter id="${id}i"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="1.2"/></filter></defs>${out}`;
+}
+let uid = 0;
+// The branch grows one leaf for each of the first 12 applications, then more slowly, so 1,000 still reads as a branch.
+const gentle = (n) => (n <= 12 ? n : Math.round(12 + 8 * Math.log2(n / 12)));
+function picture(n, nw, iv) {
+  const id = 'p' + (uid++), m = gentle(n), mw = nw ? Math.max(1, Math.round(nw * m / Math.max(n, 1))) : 0;
+  return `<svg viewBox="0 0 108 124" role="img" aria-label="${plural(n, 'application')} sent${iv ? `, ${plural(iv, 'interview')}` : ''}">${tree(m, Math.min(mw, m), iv, id, 1.3)}</svg>`;
+}
+const CHEV = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHEVR = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/* ---------- derived ---------- */
+const jobOf = (k) => BYKEY.get(k) || null;
+const sentCount = () => V.apps.length;
+const sinceSent = () => (S.since ? V.apps.filter((a) => Date.parse(a.at) >= Date.parse(S.since)).length : 0);
+const ivApps = () => V.apps.filter((a) => a.status === 'interview' || a.status === 'offer');
+// With a pay floor in an auto mode, a job whose pay the floor cannot check waits for the person's yes, and the board says why: the
+// server sends the reason (payHold) for each job and card. [the row's words, one card's line, a group's line]
+const PAY_HOLD = {
+  no_pay: () => ['no pay posted', 'No pay posted, so it waits for your yes.', 'These don’t post pay, so they wait for your yes.'],
+  other_currency: (cur) => [`pay not in ${cur}`, `The pay isn’t in ${cur}, so it waits for your yes.`, `Their pay isn’t in ${cur}, so they wait for your yes.`],
+  several_currencies: () => ['pay in several currencies', 'The pay is in several currencies, so it waits for your yes.', 'Their pay is in several currencies, so they wait for your yes.'],
+  not_yearly: () => ['pay not yearly', 'The pay isn’t yearly, so it waits for your yes.', 'Their pay isn’t yearly, so they wait for your yes.'],
+};
+const payHoldWords = (hold) => (PAY_HOLD[hold] ? PAY_HOLD[hold]((V.settings.unattended || {}).minPayCurrency) : null);
+// A job held for the person's yes: an auto mode says it waits for the yes, with the pay reason when there is one; the other modes ask
+// for the approval. Rows, Applications and the job's steps use the same words.
+const yesLine = (j) => (V.mode !== 'auto' ? STAGE.waiting : ['Waits for your yes', j.stage === 'waiting' && payHoldWords(j.payHold) ? payHoldWords(j.payHold)[0] : ''].filter(Boolean).join(' · '));
+const isOpenJob = (j) => OPEN_ST.includes(j.status) && j.mark && ![...GOING, 'filled', ...WAITS].includes(j.stage);
+const newJobs = () => V.jobs.filter((j) => j.isNew && isOpenJob(j));
+const strong = (js) => js.filter((j) => j.mark === 'fit');
+const firstDay = () => !V.apps.length && !V.jobs.some((j) => j.mark || j.status === 'skipped');
+const paused = () => V.asks.some((x) => x.kind === 'paused');
+const approveItem = () => V.asks.find((x) => x.kind === 'approve') || null;
+const readyList = () => { const a = approveItem(); return a ? a.jobs.map((x) => x.key) : []; };
+const cardOf = (k) => { const a = approveItem(); return a ? a.jobs.find((x) => x.key === k) : null; };
+// The person's own words for a card's new answers hold only for the sheet they were written on: once the job got its yes, went out or
+// its sheet changed, the page shows the record, never the old edit.
+const editsOf = (c) => { const e = c && S.edits[c.key]; return e && e.hash === c.hash ? e.words : {}; };
+const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn(editsOf(c), f.label));
+// A job whose page the person opened gets its own card with "I applied", so a group send never sends one they may have applied to.
+const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), clean: cards.filter((c) => !c.fresh.length && !c.opened)});
+
+function label(it) {
+  const co = it.company;
+  switch (it.kind) {
+    case 'paused': return {who:'Chrome', short: HELD[it.reason] || 'Paused', text: `${HELD[it.reason] || 'Something stopped me'}, so I stopped.`,
+      sub: 'Open Chrome, then tell Claude Code “continue my job search.” This row clears on its own when I’m running again.'};
+    case 'chat': return chatLabel(it);
+    case 'approve': { const n = it.jobs.length, fr = split(it.jobs).fresh.length;
+      return {who: n > 3 ? plural(n, 'application') : both(it.jobs.map((c) => c.company)), short: fr ? `Ready, ${num(fr)} with a new answer` : 'Ready to send', text: `${cap(word(n))} application${n === 1 ? ' is' : 's are'} ready.`}; }
+    case 'fact': return {who:co, short:'A question on the form', text:`${co}’s form asks ${it.facts.length + it.inChat.length === 1 ? 'something' : 'a few things'} I don’t know.`, sub:'I save each answer and use it on later forms too.'};
+    case 'where': return {who:co, short:`On ${it.site} and its own site`, text:`${co} is on ${it.site} and on its own site.`, sub:'Pick where to apply. On its own site I send it after your yes. On a job site, you apply.'};
+    case 'filled': return {who:co, short:'Filled in, you submit', text:`${co}’s form is filled in Chrome.`, sub:'Check it and press Submit there. Then tell me here.'};
+    case 'follow': return S.step[it.id] ? {who:co, short:'What did they say?', text:`What did ${co} say?`, sub:'This is for your list. I never contact them.'}
+      : {who:co, short:'Did you hear back?', text:'', sub:`You applied ${ago(it.at)}.`}; // the row's summary already asks it
+    case 'site': return it.step === 2 ? {who:co, short:'Did you apply?', text:`Did you apply to ${co}?`, sub:`You opened it on ${it.site}. Tell me, and I’ll add it to your list.`}
+      : it.both ? {who:co, short:`Apply on ${it.site}`, text:`You apply to ${co} on ${it.site}.`, sub:'Your answers are ready to copy.'}
+      : {who:co, short:`Only on ${it.site}`, text:`${co} is only on ${it.site}, so you apply there.`, sub:'Your answers are ready to copy.'};
+    case 'open': return it.step === 2 ? {who:co, short:'Did you apply?', text:`Did you apply to ${co}?`, sub:'You opened its page. Tell me, and I’ll add it to your list.'}
+      : it.mode === 'open' ? {who:co, short:'Ready for you', text:`${co} is ready for you to apply.`, sub:'I open the page. Your answers are ready to copy.'}
+      : {who:co, short:'You apply on its page', text:`${co} needs you to apply on its page.`, sub: it.why ? `I stopped at: ${human(it.why).toLowerCase()}. Your answers are ready to copy.` : 'I can’t fill this form. Your answers are ready to copy.'};
+    case 'stop': return {who:co, short:'Stopped', text:`I stopped at ${co}’s form.`, sub:`The reason: ${human(it.why).toLowerCase()}. I can try again in the next round.`};
+    case 'referral': return it.step === 'due' ? {who:co, short:'Is your referral in?', text:`Is your referral at ${co} in?`, sub: askedLine(it)}
+      : {who:co, short: it.referrer ? `Ask ${it.referrer} for a referral` : 'Ask for a referral'};
+  }
+  return {who:co || '', short:'', text:'', sub:''};
+}
+// The referral: who can refer the person, and the message they copy and send themselves, in any channel. Copy records that they asked.
+// "Without" releases every job at the company: the Today row (with its id) names the company already, a job page names it here.
+const refLine = (r) => (r.referrer ? `${r.referrer} can refer you at ${r.company}.` : `You can get a referral at ${r.company}.`);
+const withoutRef = (r) => esc(`Apply without a referral for all ${r.company} jobs`);
+const refMsg = (r, id = '') => `<blockquote class="msg">${esc(r.text)}</blockquote><div class="acts"><button class="b pri" data-a="ref:asked"${id ? ` data-id="${esc(id)}"` : ''}>Copy message</button><button class="b q" data-a="ref:without"${id ? ` data-id="${esc(id)}"` : ''}>${id ? 'Apply without it' : withoutRef(r)}</button></div>`;
+const askedLine = (r) => `You asked ${r.referrer || 'for it'} ${ago(r.askedAt)}.`;
+// A job's referral takes the step its Today row takes: the message to copy until the person asked, then whether it is in, with Not yet
+// once the follow-up is due. A second copy would only start the follow-up clock again.
+const refBlock = (r) => (!r.askedAt ? `<p>${esc(refLine(r))}</p>${refMsg(r)}`
+  : `<p>${esc(askedLine(r))}</p><div class="acts"><button class="b pri" data-a="ref:in">It’s in</button>${r.due ? '<button class="b" data-a="ref:notyet">Not yet</button>' : ''}<button class="b q" data-a="ref:without">${withoutRef(r)}</button></div>`);
+// Steps the board cannot take: the row says what waits, and the chat asks it. While the loop runs it asks on its own; with no loop the
+// person starts it with the words the row lets them copy.
+const CONTINUE = 'Tell Claude Code “continue my job search,” and I’ll ask you there.';
+function chatLabel(it) {
+  const co = it.company, ask = V.loop.running ? 'I ask you in chat.' : CONTINUE;
+  switch (it.step) {
+    case 'writing_failed': return {who:co, short:'Writing stopped', text:`Answer writing stopped for ${co}.`, sub:'Ask Claude Code about it in chat.'};
+    case 'writing_needs_yes': return {who:co, short:'A new answer to read', text:`I wrote a new answer for ${co}’s form.`, sub:`It waits for your yes before it goes out. ${ask}`};
+    case 'referral_list': return {who:'Referrals', short:'A question in chat', text:'Which companies can you get a referral at?', sub:`${V.mode === 'auto' ? 'Sending on my own waits for your answer. ' : ''}Tell Claude Code in chat, even if it’s none.`};
+    case 'email_due': return {who:'Intro emails', short:'Waiting for your yes', text: it.count === 1 ? 'An intro email waits for your yes.' : `${num(it.count)} intro emails wait for your yes.`, sub:`Nothing is sent without it. ${ask}`};
+  }
+  return {who:'Your rules', short:'Waiting for your yes', text: it.step === 'rules_changed' ? 'Your rules changed, so I don’t send on my own yet.' : 'Sending on my own waits for your yes.', sub:ask};
+}
+
+// A stable order: rows keep their place for this visit; an answered row stays as a checked row; a new one joins at the end,
+// except a pause, which goes first.
+function queue() {
+  if (!V) return [];
+  const live = V.asks.filter((x) => !S.hidden[x.id]);
+  for (const x of live) if (!S.order.includes(x.id)) { if (x.kind === 'paused') S.order.unshift(x.id); else S.order.push(x.id); } // a pause leads: nothing else moves until it clears
+  let q = S.order.map((id) => live.find((x) => x.id === id) || (S.done[id] ? {id, done:S.done[id].result, doneWho:S.done[id].who} : null)).filter(Boolean);
+  const fu = q.filter((x) => x.kind === 'follow' && !x.done && !S.step[x.id]);
+  if (fu.length > 3 && !S.expandFollow) {
+    const at = q.indexOf(fu[0]);
+    q = q.filter((x) => !fu.includes(x));
+    q.splice(at, 0, {id:'fugroup', kind:'followgroup', keys:fu.map((x) => x.key), ids:fu.map((x) => x.id), who:plural(fu.length, 'company'), short:'Did you hear back?', text:`Did you hear back from any of these ${num(fu.length)}?`, sub:`${fu.slice(0, 2).map((x) => x.company).join(', ')} and ${num(fu.length - 2)} more. Each one was sent 2 weeks ago or more.`});
+  }
+  return q;
+}
+
+/* ---------- views ---------- */
+function nav() {
+  const on = (v) => S.view === v || (S.view === 'job' && S.from === v);
+  const t = (v, l, cls = '') => `<button class="${cls}${on(v) ? ' on' : ''}" data-go="${v}" data-label="${l}"${on(v) ? ' aria-current="page"' : ''}>${l}</button>`;
+  return `<nav class="nav" aria-label="Board">${t('today','Today')}${t('jobs','Jobs')}${t('apps','Applications')}${t('settings','Settings','end')}</nav>`;
+}
+function statusLine() {
+  const p = V.asks.find((x) => x.kind === 'paused');
+  if (p) return `<div class="status stop"><i></i>Paused · ${esc(HELD[p.reason] || 'needs you')}</div>`;
+  if (!V.loop.running) return `<div class="status stop"><i></i>Not running · tell Claude Code “continue my job search”</div>`;
+  const who = (st) => { const cos = V.jobs.filter((j) => j.stage === st).map((j) => j.company); return cos.length > 3 ? plural(cos.length, 'application') : both(cos); };
+  const n = (st) => V.jobs.filter((j) => j.stage === st).length;
+  if (n('sending')) return `<div class="status live"><i></i>Running · sending ${esc(who('sending'))}</div>`;
+  if (n('approved')) return `<div class="status live"><i></i>Running · ${esc(who('approved'))} ${n('approved') === 1 ? 'is' : 'are'} queued to send</div>`;
+  return `<div class="status"><i></i>Running · I search ${esc(V.settings.frequencyWords)}</div>`;
+}
+function heroTitle() {
+  if (paused()) return W.stopped;
+  if (firstDay()) return V.loop.running ? W.first : W.firstSet;
+  if (S.celebrate) return S.celebrate.offer ? W.offer(S.celebrate.co) : W.interview(S.celebrate.co, ivApps().length);
+  const s = sinceSent(), j = newJobs().length;
+  if (s >= 20) return W.busy(s, sentCount());
+  return s || j ? W.hello() : W.quiet;
+}
+function askButtons(it) {
+  const B = (l, a, cls = '', extra = '') => `<button class="b ${cls}" data-a="${a}" data-id="${esc(it.id)}"${extra}>${l}</button>`;
+  switch (it.kind) {
+    case 'paused': return B('Copy those words','copy');
+    case 'chat': return ['writing_failed','referral_list'].includes(it.step) || V.loop.running ? '' : B('Copy those words','copy');
+    case 'where': return B('Its own site','where:employer') + B(`On ${esc(it.site)}, I apply`,'where:site');
+    case 'filled': return B('I pressed Submit','submitted') + B('Not yet','later','q');
+    case 'followgroup': return B('Not from any yet','fu:none') + B('Yes, from some','fu:some');
+    case 'follow': { const st = (jobOf(it.key) || {}).status || 'submitted';
+      return S.step[it.id] ? [['interview','Interview'],['rejected','They said no'],['offer','An offer'],['reply','Something else']].filter(([o]) => canRecord(st, o)).map(([o, l]) => B(l, `out:${o}`)).join('')
+                           : B('Not yet','out:no_reply') + B('I heard back','heard'); }
+    case 'site': return it.step === 2 ? B('Yes, I applied','site:yes') + B('Not yet','site:not_yet') + B('Not for me','skipq','q')
+                                      : B(`Open on ${esc(it.site)}`,'siteshow') + B('Not for me','skipq','q');
+    case 'open': return it.step === 2 ? B('Yes, I applied','submitted') + B('Not yet','later') + B('Not for me','skipq','q')
+                                      : B('Open the page','openpage') + B('Not for me','skipq','q');
+    case 'stop': return B('Try again next round','retry') + B('Not for me','skipq','q');
+    case 'referral': return B('It’s in','ref:in','pri') + B('Not yet','ref:notyet') + B('Apply without it','ref:without','q');
+  }
+  return '';
+}
+function factBody(it) {
+  const inputs = it.facts.map((f, i) => `<div class="fld"><div class="lab"><span>${esc(f.label)}</span></div>${f.options.length
+    ? `<select data-fact="${esc(f.name)}" aria-label="${esc(f.label)}"><option value="">Pick one</option>${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`
+    : `<input class="in" data-fact="${esc(f.name)}" aria-label="${esc(f.label)}">`}</div>`).join('');
+  const chat = it.inChat.length ? `<p class="note">Claude Code asks you about ${esc(both(it.inChat))} in chat.</p>` : '';
+  return `${inputs}${it.facts.length ? `<div class="acts"><button class="b pri" data-a="facts" data-id="${esc(it.id)}">Save the answers</button><button class="b q" data-a="skipq" data-id="${esc(it.id)}">Not for me</button></div>` : ''}${chat}`;
+}
+// Approval: an application with a new answer I wrote shows that answer in full and gets its own yes, and so does one whose page the person
+// opened. The rest use only saved answers, so one tap sends them.
+// The line under a group of saved-answer applications: the pay reason when every one waits for the same one, else none.
+function payWait(cl) {
+  const w = new Set(cl.map((c) => c.payHold)).size === 1 && payHoldWords(cl[0].payHold);
+  return w ? w[cl.length === 1 ? 1 : 2] : '';
+}
+function approveBody(it) {
+  const {fresh: fr, opened: op, clean: cl} = split(it.jobs);
+  let h = '';
+  SHOWN_CLEAN = cl;
+  for (const c of [...fr.slice(0, 2), ...op, ...cl]) SHOWN.set(c.key, c);
+  const applied = (c) => (c.opened ? `<button class="b" data-a="appliedcard" data-k="${esc(c.key)}">I applied</button>` : '');
+  for (const c of fr.slice(0, 2)) {
+    const ed = editsOf(c);
+    h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>Includes ${c.fresh.length === 1 ? '1 new answer' : `${num(c.fresh.length)} new answers`} I wrote. Please read ${c.fresh.length === 1 ? 'it' : 'them'} before sending.</p>
+      ${c.fresh.map((a) => `<figure class="newans"><figcaption>${esc(a.label)}${Object.hasOwn(ed, a.label) ? ' · your words' : ''}</figcaption><blockquote>${esc(Object.hasOwn(ed, a.label) ? ed[a.label] : a.value)}</blockquote></figure>`).join('')}
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button>${applied(c)}<button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
+  }
+  for (const c of op) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>You opened its page before. If you applied there, tell me, and I won’t send it.</p>
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Send</button>${applied(c)}<button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
+  if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
+  if (cl.length) {
+    const cos = cl.map((c) => c.company), why = V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes.' : payWait(cl);
+    h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p>${why ? `<p>${why}</p>` : ''}
+      <div class="acts"><button class="b${fr.length ? '' : ' pri'}" data-a="sendclean">${cl.length === 1 ? `Send ${esc(cos[0])}` : `Send these ${num(cl.length)}`}</button><button class="b q" data-a="read" data-k="${esc(cl[0].key)}">Look first</button></div></div>`;
+  }
+  return h;
+}
+function rowHTML(it, open) {
+  if (it.done) return `<div class="nr done" data-row="${esc(it.id)}"><div class="nsum"><b>${esc(it.doneWho || '')}</b><span>${esc(it.done)}</span><i>${CHECK}</i></div></div>`;
+  const L = it.kind === 'followgroup' ? it : label(it);
+  const h3 = L.text ? `<h3>${esc(L.text)}</h3>` : '';
+  const body = it.kind === 'approve' ? `${h3}${approveBody(it)}` : it.kind === 'referral' && it.step === 'ask' ? refMsg(it, it.id) : `${h3}<p class="sub">${esc(L.sub)}</p>${it.kind === 'fact' ? factBody(it) : `<div class="acts">${askButtons(it)}</div>`}`;
+  return `<div class="nr${open ? ' on' : ''}" data-row="${esc(it.id)}"><button class="nsum" data-open="${esc(it.id)}" aria-expanded="${open}"><b>${esc(L.who)}</b><span>${esc(L.short)}</span><i>${CHEV}</i></button>
+    <div class="nbody"${open ? '' : ' inert'}><div class="nin"><div>${body}</div></div></div></div>`;
+}
+function needsHead(q) {
+  const left = q.filter((x) => !x.done), done = q.length - left.length;
+  const text = !left.length ? W.allDone : done ? W.progress(done, left.length) : W.needs(left.length);
+  return `<div class="sh"><h2 id="nh-t"><i class="mk${left.length ? '' : ' good'}" aria-hidden="true"></i>${esc(text)}</h2></div>`;
+}
+function openId(q) { const left = q.filter((x) => !x.done); return left.some((x) => x.id === S.open) ? S.open : (left[0] || {}).id; }
+function needs() {
+  if (firstDay() && !V.asks.length) {
+    const s = V.settings.search;
+    const st = [['ok', 'Got your resume', s ? `${s.role}${s.place ? ` · ${s.place}` : ''}` : ''], ['ok', 'Made your plan', `${MODES[V.mode].name} · ${V.settings.frequencyWords}`], [V.loop.running ? 'now' : 'wait', 'Looking for jobs', 'Job boards, Hacker News and company career pages'], ['wait', 'Your first jobs appear', 'Best first, with the reason each one fits']];
+    return `<div class="steps">${st.map(([c, b, x]) => `<div class="step ${c}"><span class="dot">${c === 'ok' ? '✓' : ''}</span><div><b>${esc(b)}</b><span>${esc(x)}</span></div></div>`).join('')}</div>`;
+  }
+  const q = queue();
+  if (!q.length) return `<div class="calm"><span class="ckc">${CHECK}</span><div><h2>${W.calmH}</h2><p>${W.calmP}</p></div></div>`;
+  const oid = openId(q), shown = S.showAll || q.length <= 7 ? q : q.slice(0, 6);
+  return `<section class="needs" aria-labelledby="nh-t"><div id="nh">${needsHead(q)}</div><div class="card">${shown.map((it) => rowHTML(it, it.id === oid)).join('')}${q.length > shown.length ? `<button class="nmore" data-a="showall">Show ${num(q.length - shown.length)} more</button>` : ''}</div></section>`;
+}
+// A strong fit gets a green badge (colour and words); a possible job gets plain words, so strong fits stand out. The badge is
+// for a choice still to make: a job sent, skipped or closed is decided, so it goes.
+const fitTag = (j) => (j.mark === 'fit' ? ([...SENT_ST, 'skipped', 'closed'].includes(j.status) ? '' : '<span class="badge ok">Strong fit</span>') : j.mark === 'possible' ? '<span class="tag">Possible</span> ·' : '');
+// A job's question in its Today row's words. Job detail brings its own (`ask`), so a job loaded after Today's last poll still names it.
+const askLine = (j) => { const it = j.ask || V.asks.find((a) => a.kind === j.stage && a.key === j.key); return it ? label(it).short : STAGE.waiting; };
+function stageLine(j) {
+  if (j.stage === 'imported') return {t:STAGE.imported, ok:true};
+  if (j.stage === 'skipped') { const r = String(j.skipReason || ''), w = Object.keys(REASON_SAID).find((x) => r.startsWith(x)); return {t:`Skipped ${ago(j.statusAt)}${w ? ` · ${REASON_SAID[w]}` : ''}`}; }
+  if (j.status === 'new') return {t:'Not checked yet'};
+  if (!j.stage) return null;
+  if (SENT_ST.includes(j.stage)) return {t: j.site && j.stage === 'submitted' ? `You applied on ${j.site}` : STAGE[j.stage], ok: !['rejected','withdrawn'].includes(j.stage)};
+  if (j.stage === 'fact' || j.stage === 'where') return {t: askLine(j), attn: true};
+  if (j.stage === 'waiting') return {t: yesLine(j), attn: true};
+  if (j.stage === 'referral') return j.referralDue ? {t: 'Is your referral in?', attn: true} : {t: [STAGE.referral, j.referrer].filter(Boolean).join(' · '), mute: true};
+  if (GOING.includes(j.stage)) return {t: sendLine(j.stage), attn: j.stage === 'consent' || (!V.loop.running && j.stage === 'approved')};
+  return {t: STAGE[j.stage], attn: j.stage === 'waiting' || j.stage === 'stopped'};
+}
+function jobRow(j) {
+  const st = stageLine(j);
+  const meta = [`<span class="co">${esc(j.company)}</span>`, esc(j.site ? `${j.employer ? 'apply' : 'only'} on ${j.site}` : j.place), esc(j.pay)].filter(Boolean).map((x) => `<span class="nw">${x}</span>`).join(' · ');
+  const detail = ['skipped','closed'].includes(j.status) ? '' : `${j.fitLine ? `<span class="w">${esc(j.fitLine)}</span>` : ''}${j.warnings.length ? `<span class="d">${esc(j.warnings[0])}</span>` : ''}`;
+  return `<button class="jr" data-job="${esc(j.key)}"><span><span class="t">${esc(j.title)}</span><span class="m">${fitTag(j)} ${meta}</span>${detail}${st ? `<span class="st${st.ok ? ' ok' : st.attn ? ' attn' : st.mute ? ' mute' : ''}">${esc(st.t)}</span>` : ''}</span><i>${CHEVR}</i></button>`;
+}
+function appStage(a) {
+  if (STAGE[a.status] && a.status !== 'submitted') return {t:STAGE[a.status], ok:['interview','offer','confirmed'].includes(a.status)};
+  return {t: a.via ? `You applied on ${a.via} · ${ago(a.at)}` : `Sent ${ago(a.at)}`};
+}
+function newJobsSection() {
+  const js = newJobs();
+  if (!js.length) return '';
+  const top = Math.min(3, js.length);
+  return `<section class="sec"><div class="sh"><h2>New jobs</h2>${js.length > top ? `<button class="link" data-go="jobs" data-jf="new">All ${num(js.length)} new jobs</button>` : ''}</div>
+    <p class="lead">${js.length > top ? `The ${word(top)} strongest.` : 'Strongest first.'}</p><div class="card jl">${js.slice(0, top).map(jobRow).join('')}</div><p class="note">${esc(MODES[V.mode].list)}</p></section>`;
+}
+function lookingFor() {
+  const s = V.settings, row = (a, b) => `<div class="wrow"><span>${esc(a)}</span><span>${esc(b)}</span></div>`;
+  if (!s.search) return '';
+  return `<section class="sec"><div class="sh"><h2>What I’m looking for</h2><button class="link" data-go="settings" data-anchor="s-look">See all</button></div>
+    ${row('Role', s.search.role)}${row('Places', [s.search.place, s.search.remote ? 'remote' : ''].filter(Boolean).join(', or ') || 'Anywhere')}${s.watch.length ? row('Companies to watch', plural(s.watch.length, 'company')) : ''}${s.never.length ? row('Never apply to', both(s.never)) : ''}
+    ${s.note ? `<p class="note">Your note: “${esc(s.note.split('. ').slice(0, 2).join('. ').replace(/\.$/, ''))}.”</p>` : ''}</section>`;
+}
+function today() {
+  const n = sentCount(), iv = ivApps().length;
+  const facts = firstDay() ? (V.loop.running ? W.firstSub : W.firstTell) : W.facts(sinceSent() >= 20 ? 0 : sinceSent(), newJobs().length, strong(newJobs()).length);
+  // The first run with no loop says once what to do, in its own line, with no status line under it.
+  const status = firstDay() && !V.loop.running && !paused() ? '' : statusLine();
+  const h = `<div class="hero"><div><h1>${esc(heroTitle())}</h1>${facts ? `<p class="facts">${esc(facts)}</p>` : ''}${status}</div>
+    <button class="pic" data-go="apps" aria-label="See all applications">${picture(n, sinceSent(), iv)}<small>${n ? `<span>${num(n)} sent</span>${iv ? `<span>${plural(iv, 'interview')}</span>` : ''}` : W.picHint}</small></button></div>`;
+  return h + `<div class="cols"><div>${needs()}</div><div>${firstDay() ? lookingFor() : newJobsSection()}</div></div>`;
+}
+function answers(fields, {copy = false, editable = false, edits: ed = {}} = {}) {
+  return fields.map((a, i) => {
+    const mine = Object.hasOwn(ed, a.label), v = mine ? ed[a.label] : a.value, src = mine ? 'your words, sent with your yes' : SRC[a.src];
+    if (S.editing === i) return `<div class="ans${a.src === 'me' ? ' new' : ''}"><div class="top"><span>${esc(a.label)}</span></div><textarea id="ed" rows="${v.length > 60 ? 4 : 2}" aria-label="${esc(a.label)}">${esc(v)}</textarea><div class="acts" style="margin-top:8px"><button class="b" data-a="saveans" data-i="${i}">Save</button><button class="b q" data-a="canceledit">Cancel</button></div></div>`;
+    const btn = copy ? `<button class="link" data-a="copyans" data-i="${i}">Copy</button>` : editable && a.src === 'me' ? `<button class="link" data-a="edit" data-i="${i}">Edit</button>` : '';
+    return `<div class="ans${a.src === 'me' ? ' new' : ''}"><div class="top"><span>${esc(a.label)}</span>${btn}</div><div class="v">${esc(v)}</div>${src ? `<div class="s ${a.src === 'me' && !mine ? 'me' : ''}">${esc(src)}</div>` : ''}</div>`;
+  }).join('');
+}
+function prov(fields) {
+  const c = {saved:0, you:0, me:0}; for (const a of fields) c[a.src]++;
+  const h = `${c.you ? `<span><b>${c.you}</b> from earlier forms</span>` : ''}${c.me ? `<span class="me"><b>${c.me}</b> new, I wrote ${c.me === 1 ? 'it' : 'them'}</span>` : ''}`;
+  return h ? `<div class="prov">${h}</div>` : ''; // saved facts need no count
+}
+const tl = (steps) => `<ol class="tl">${steps.map(([l, cls, when = '']) => `<li class="${cls}"><span>${esc(l)}</span><span>${esc(when)}</span></li>`).join('')}</ol>`;
+function jobSteps(d) {
+  const found = ['Found', 'done', d.firstSeen ? ago(d.firstSeen) : ''];
+  const st = d.stage, sent = SENT_ST.includes(st);
+  // A skip or a closed job is not a step done: the plain dot.
+  if (st === 'skipped' || st === 'imported') return [found, [stageLine(d).t, st === 'imported' ? 'done' : '']];
+  if (st === 'closed') return [found, ['Closed', '', ago(d.statusAt)]];
+  const outcome = {interview:['Interview', 'done'], offer:['Offer', 'done'], rejected:['They said no', 'done'], withdrawn:['You withdrew', 'done']}[st] || ['Waiting to hear back', sent ? 'now' : 'todo'];
+  // A person who applied on their own with no answers from me has no answers step.
+  if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ...(d.fields.length || !sent ? [['Answers ready to copy', d.fields.length ? 'done' : 'todo']] : []), sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
+  // The answers are ready once the sheet passed its check. What waits for the person before a yes (a fact, the where choice, a stop) is
+  // the step under way: before the answers are ready it takes their place and no yes is asked yet; a question after them takes the
+  // yes's place. A stop after the answers or the yes shows beside the send.
+  const approved = GOING.includes(st) || sent || d.yes, ready = d.passed && st !== 'preparing', ask = st === 'fact' || st === 'where' ? askLine(d) : '';
+  const hold = approved ? '' : ask || (st === 'stopped' && !ready ? STAGE.stopped : '');
+  // A job not planned yet (no stage, no form) has no step under way: its current step is its row's line, when the row has one.
+  const planned = Boolean(st || d.hash), line = !planned && stageLine(d);
+  return [found, ...(line ? [[line.t, 'now']] : []), [ready || approved ? 'Answers ready' : hold || STAGE.preparing, ready || approved ? 'done' : planned ? 'now' : 'todo'],
+    ...(hold && !ready ? [] : [[approved ? 'Approved by you' : ask || (st === 'referral' ? STAGE.referral : yesLine(d)), approved ? 'done' : ready ? 'now' : 'todo']]),
+    [GOING.includes(st) ? sendLine(st) : STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' && !hold ? STAGE.stopped : approved && st === 'referral' ? STAGE.referral : ''],
+    [STAGE.confirmed, ['confirmed','interview','offer'].includes(st) ? 'done' : 'todo'], outcome];
+}
+function jobView() {
+  const d = JD[S.job];
+  const back = {jobs:'Jobs', apps:'Applications', today:'Today'}[S.from] || 'Today';
+  if (!d) return `<div class="col"><button class="back" data-go="${S.from}">‹ ${back}</button><p class="empty">Loading…</p></div>`;
+  // Today's card counts only while the loaded job still waits for that card's sheet: once it went out, got its yes or changed, the page
+  // shows the loaded record, never the old card's draft.
+  const card = cardOf(d.key), c = card && d.stage === 'waiting' && d.hash === card.hash ? card : null;
+  const rl = readyList(), ri = c ? rl.indexOf(d.key) : -1, sent = SENT_ST.includes(d.stage);
+  if (c) SHOWN.set(c.key, c);
+  // Answers for a person who applied on their own were prepared, not sent by me.
+  const fields = c ? c.fields : d.fields, copyable = Boolean(d.site) || d.open || d.stage === 'stopped', byPerson = Boolean(d.applied && d.applied.source === 'person');
+  let h = `<button class="back" data-go="${S.from}">‹ ${back}</button><div class="dt">
+    <h1>${esc(d.title)}</h1><div class="m">${fitTag(d)} <b class="co">${esc(d.company)}</b>${d.place ? ` · ${esc(d.place)}` : ''}<br>${esc([d.pay || 'Pay not posted', d.posted ? `posted ${when(d.posted)}` : ''].filter(Boolean).join(' · '))}</div>
+    ${d.url ? `<a class="link ext" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open the posting ↗</a>` : ''}
+    ${d.fitLine ? `<p class="why">${esc(d.fitLine)}</p>` : ''}${d.referral ? `<div class="ref">${refBlock(d.referral)}</div>` : ''}${d.warnings.map((w) => `<p class="d">${esc(w)}</p>`).join('')}
+    <div class="sh"><h2>Where it is</h2></div>${tl(jobSteps(d))}`;
+  if (!['skipped','closed','imported'].includes(d.stage)) {
+    if (fields.length) h += `<div class="sh"><h2>${copyable ? 'Answers to copy' : byPerson ? 'Answers I prepared' : sent ? 'What I sent' : 'What I’ll send'}</h2><span class="aside">${fields.length} answers</span></div>${prov(fields)}${answers(fields, {copy: copyable, editable: ri >= 0, edits: editsOf(c)})}`;
+    else if (!sent && (d.stage || d.hash)) h += `<div class="sh"><h2>What I’ll send</h2></div><p class="empty">I’m preparing the answers. You see them here before anything is sent.</p>`;
+    if (d.contacts.length) h += `<div class="sh"><h2>Someone to write to</h2></div>${d.contacts.map((p, i) => `<div class="person"><b>${esc(p.name)}</b>${p.title ? `, ${esc(p.title)}` : ''}<p>${esc(p.how)}${p.notConfirmed ? ' Not confirmed.' : ''}</p>${p.intro ? `<div class="acts" style="margin-top:8px"><button class="b" data-a="copyintro" data-i="${i}">Copy the intro draft</button></div>` : ''}</div>`).join('')}<p class="note">You send it yourself.</p>`;
+  }
+  const recs = sent ? [['reply','They replied'],['interview','Interview'],['rejected','They said no'],['offer','An offer'],['withdrawn','I withdrew']].filter(([o]) => canRecord(d.status, o)) : [];
+  if (recs.length) h += `<div class="sh"><h2>Record an update</h2></div><div class="chips">${recs.map(([o, l]) => `<button class="chip" data-a="rec:${o}">${l}</button>`).join('')}</div><p class="note">This is for your list. I never contact them.</p>`;
+  h += `</div>`;
+  const fresh1 = c ? freshOf(c).length + Object.keys(editsOf(c)).length : 0;
+  const skippable = OPEN_ST.includes(d.status) || d.status === 'new' || d.status === 'stopped';
+  if (S.notFor) h += `<div class="bar"><p class="qh">Why not this one?</p><div class="chips">${REASONS.map(([r, l]) => `<button class="chip" data-a="nope" data-r="${r}">${l}</button>`).join('')}<button class="chip q" data-a="notfor-cancel">Cancel</button></div><p class="note">Your reason is kept with the job.</p></div>`;
+  else if (ri >= 0 && !sent) h += `<div class="bar"><div class="acts"><button class="b pri" data-a="sendjob"${S.editing !== null ? ' disabled' : ''}>${fresh1 ? 'Approve and send' : 'Send'}</button>${d.opened && !d.site ? '<button class="b" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>${rl.length > 1 ? `<button class="link" data-a="nextready" style="margin-left:auto">Next ready (${ri + 1} of ${rl.length}) ›</button>` : ''}</div>${S.editing !== null || fresh1 ? `<p class="note">${S.editing !== null ? 'Save or cancel your edit first.' : 'Your yes covers the new answer above.'}</p>` : ''}</div>`;
+  // A job past its last submit check after a take-back is still sent: it has no yes left to take back.
+  else if (GOING.includes(d.stage)) h += `<div class="bar">${d.yes ? '<div class="acts"><button class="b" data-a="withdraw">Take back my yes</button></div>' : ''}<p class="note">${esc(sendLine(d.stage).replace(/[^.]$/, '$&.'))}</p></div>`;
+  else if (d.stage === 'stopped' && d.yes) h += `<div class="bar"><div class="acts"><button class="b" data-a="withdraw">Take back my yes</button><button class="b q" data-a="notfor">Not for me</button></div><p class="note">I stopped at its form, so it does not go out now. Your yes stays until you take it back.</p></div>`;
+  else if (skippable) {
+    // The person applies themselves: "I applied" stays here once the page was opened, the site shown or the form filled, whatever
+    // they said on Today and in whatever mode is chosen now.
+    const mine = d.filled || (d.site ? d.siteShown : d.opened);
+    const btns = `${d.site ? `<button class="b${mine ? '' : ' pri'}" data-a="siteshowjob">Open on ${esc(d.site)}</button>` : ''}${mine ? '<button class="b pri" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>`;
+    h += `<div class="bar"><div class="acts">${btns}</div><p class="note">${d.site ? 'I don’t fill job sites. Copy the answers above.' : d.filled ? 'Check the form in Chrome and press Submit there. Then tell me here.' : mine ? 'You opened its page. Tell me, and I’ll add it to your list.' : esc(MODES[V.mode].job)}</p></div>`;
+  }
+  return `<div class="col">${h}</div>`;
+}
+/* Jobs: a library of every job, so a skipped or applied job can be found again */
+const LIB = {all:'All', new:'New', fit:'Strong fits', possible:'Possible', applied:'Applied', skipped:'Skipped'};
+function libEntries(f) {
+  const going = V.jobs.filter((j) => [...GOING, 'filled', ...WAITS].includes(j.stage));
+  const open = V.jobs.filter(isOpenJob);
+  const applied = V.apps.map((a) => jobOf(a.key)).filter(Boolean);
+  const skipped = V.jobs.filter((j) => j.status === 'skipped' && j.stage !== 'imported');
+  if (f === 'new') return newJobs();
+  if (f === 'fit') return [...going, ...open].filter((j) => j.mark === 'fit');
+  if (f === 'possible') return open.filter((j) => j.mark === 'possible');
+  if (f === 'applied') return applied;
+  if (f === 'skipped') return skipped;
+  const unchecked = V.jobs.filter((j) => j.status === 'new');
+  // Every saved job, each once: the ones in play first, then the rest (closed, stopped, not marked) in the order the server sends.
+  return [...new Map([...going, ...open, ...applied, ...unchecked, ...skipped, ...V.jobs].map((j) => [j.key, j])).values()];
+}
+const entryText = (j) => [j.title, j.company, j.place].join(' ').toLowerCase();
+function libList() {
+  const all = libEntries(S.jobFilter), q = S.jq.trim().toLowerCase(), hits = q ? all.filter((j) => entryText(j).includes(q)) : all, n = S.jobShow;
+  if (!hits.length) return `<p class="empty">${q ? `Nothing matches “${esc(S.jq.trim())}”.` : 'None here.'}</p>`;
+  return `<div class="card jl">${hits.slice(0, n).map(jobRow).join('')}</div>${hits.length > n ? `<p class="note">Showing ${num(n)} of ${num(hits.length)}.</p><button class="seeall" data-a="morejobs">Show ${num(Math.min(PAGE, hits.length - n))} more</button>` : ''}`;
+}
+function jobsView() {
+  if (!V.jobs.length) return `<div class="col"><p class="empty" style="margin-top:22px">Your first jobs show up here when the search ends, best first.</p></div>`;
+  return `<div class="col"><input class="srch" id="jq" type="search" placeholder="Search by job or company" aria-label="Search jobs" value="${esc(S.jq)}">
+    <div class="chips">${Object.keys(LIB).map((k) => `<button class="chip ${S.jobFilter === k ? 'on' : ''}" data-filter="${k}">${LIB[k]} ${num(libEntries(k).length)}</button>`).join('')}</div>
+    <div id="jlist">${libList()}</div><p class="note">${esc(MODES[V.mode].list)}</p></div>`;
+}
+function appSections() {
+  const row = (a, b, cls = '', attr = '') => `<${attr ? 'button' : 'div'} class="wrow ${cls}"${attr}><span>${esc(a)}</span><span>${esc(b)}</span></${attr ? 'button' : 'div'}>`;
+  // A list shows its first rows, then 40 more for each "Show more".
+  const list = (id, xs, f, n = 5) => { const k = Math.max(n, S.more[id] || 0); return xs.slice(0, k).map(f).join('') + (xs.length > k ? `<button class="seeall" data-a="more" data-list="${id}" data-n="${k}">Show ${num(Math.min(PAGE, xs.length - k))} more</button>` : ''); };
+  // Each row names the role too: two applications at one company are two rows the person can tell apart.
+  const sentRow = (a) => { const st = appStage(a); return row(a.title ? `${a.company} · ${a.title}` : a.company, st.t, st.ok ? 'good' : '', jobOf(a.key) ? ` data-job="${esc(a.key)}"` : ''); };
+  // In Interviews an interview row needs no label: the heading says it. An offer there keeps its own.
+  const ivRow = (a) => (a.status === 'interview' ? row(a.title ? `${a.company} · ${a.title}` : a.company, '', '', jobOf(a.key) ? ` data-job="${esc(a.key)}"` : '') : sentRow(a));
+  const aq = S.aq.trim().toLowerCase();
+  if (aq) { const hits = V.apps.filter((a) => `${a.company} ${a.title}`.toLowerCase().includes(aq)); return hits.length ? `<section class="sec">${list('aq', hits, sentRow, 20)}</section>` : `<p class="empty">Nothing matches “${esc(S.aq.trim())}”.</p>`; }
+  const wait = V.apps.filter((a) => ['submitted','confirmed'].includes(a.status)), iv = ivApps(), closed = V.apps.filter((a) => ['rejected','withdrawn','closed'].includes(a.status));
+  let h = '';
+  const going = V.jobs.filter((j) => GOING.includes(j.stage)), ready = V.jobs.filter((j) => WAITS.includes(j.stage)), filled = V.jobs.filter((j) => j.stage === 'filled'), prep = V.jobs.filter((j) => j.stage === 'preparing');
+  if (going.length || ready.length || filled.length || prep.length) h += `<section class="sec"><div class="sh"><h2>In progress</h2></div>${going.map((j) => row(j.company, stageLine(j).t, '', ` data-job="${esc(j.key)}"`)).join('')}${list('ready', ready, (j) => row(j.company, stageLine(j).t, '', ` data-job="${esc(j.key)}"`), 3)}${filled.map((j) => row(j.company, STAGE.filled, '', ` data-job="${esc(j.key)}"`)).join('')}${list('prep', prep, (j) => row(j.company, STAGE.preparing, '', ` data-job="${esc(j.key)}"`), 3)}</section>`;
+  if (iv.length) h += `<section class="sec"><div class="sh"><h2>Interviews (${num(iv.length)})</h2></div>${list('iv', iv, ivRow)}</section>`;
+  if (wait.length) h += `<section class="sec"><div class="sh"><h2>Sent, waiting to hear (${num(wait.length)})</h2></div>${list('wait', wait, sentRow)}<p class="note">After 2 weeks I ask you if you heard back. I never read your email.</p></section>`;
+  if (closed.length) h += `<section class="sec"><details data-sec="closed"${S.secOpen.closed ? ' open' : ''}><summary>Closed (${num(closed.length)})</summary>${list('closed', closed, sentRow, PAGE)}</details></section>`;
+  return h;
+}
+function appsView() {
+  const n = sentCount(), iv = ivApps(), wait = V.apps.filter((a) => ['submitted','confirmed'].includes(a.status)).length;
+  const from = n ? day(V.apps[V.apps.length - 1].at) : '';
+  let h = `<div class="apphead">${picture(n, sinceSent(), iv.length)}<div><h1>${esc(W.apps(n, from, iv.map((a) => a.company), iv.length, wait))}</h1>${n ? '' : `<p>${W.emptyPic}</p>`}</div></div>`;
+  if (V.apps.length > 20) h += `<input class="srch" id="aq" type="search" placeholder="Search your applications" aria-label="Search applications" value="${esc(S.aq)}">`;
+  return `<div class="col">${h}<div id="alist">${appSections()}</div></div>`;
+}
+function settingsView() {
+  const s = V.settings, u = s.unattended;
+  const groups = [
+    ['s-apply','How I apply', `<p class="lead">It applies from the next round.</p><div role="radiogroup" aria-label="How I apply">${Object.entries(MODES).map(([k, m]) => { const on = V.mode === k; return `<button class="radio ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-mode="${k}"><i></i><span><b>${esc(m.name)}</b><small>${esc(m.help)}</small></span></button>`; }).join('')}</div>
+      ${V.mode === 'auto' && u ? `<div class="rules">${[['Roles', (u.roles || []).join(', ')], ['Places', (u.places || []).join(', ')], ['Remote jobs too', u.remote ? 'Yes' : 'No'], ['Minimum pay', u.minPay ? `${num(u.minPay)}${u.minPayCurrency ? ` ${u.minPayCurrency}` : ''}` : 'Not set', typeof u.minPay === 'number' ? 'Jobs whose pay I can’t check against your minimum wait for your yes.' : ''], ['Skip these levels', (u.excludeLevels || []).join(', ')], ['Skip these companies', (u.excludeCompanies || []).join(', ')]].filter(([, v]) => v).map(([l, v, src]) => `<div class="fld"><div class="lab"><span>${l}</span></div><div class="val">${esc(v)}</div>${src ? `<div class="src">${esc(src)}</div>` : ''}</div>`).join('')}<p class="info">Only strong fits. Possible jobs always wait for your yes. To change these rules, ask Claude Code.</p></div>` : ''}
+      ${S.autoNote ? `<p class="box">Ask Claude Code to turn this on. It shows you the rules first, and fills one form as a test before anything goes out on its own.</p>` : ''}`],
+    ['s-look','What I look for', `${s.search ? `<div class="fld"><div class="lab"><span>Role</span></div><div class="val">${esc(s.search.role)}</div></div><div class="fld"><div class="lab"><span>Places</span></div><div class="val">${esc([s.search.place, s.search.remote ? 'remote' : ''].filter(Boolean).join(', or ') || 'Anywhere')}</div></div>` : ''}
+      ${s.note ? `<div class="fld"><div class="lab"><span>Your note</span></div><div class="val">${esc(s.note)}</div><div class="src">I read this with every job.</div></div>` : ''}<p class="info">To change these, ask Claude Code. The next search uses them.</p>`],
+    ['s-answers','Profile facts', `<p class="lead">The facts from your profile that I use on forms, such as work authorization, notice period and pay expectations.</p>${s.facts.length ? s.facts.map((f) => f.readOnly
+      ? `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span></div><div class="val">${esc(f.value)}</div><div class="src">Sites where you have an account. To change them, ask Claude Code.</div></div>`
+      : S.editFact === f.name
+      ? `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span></div><input class="in" id="fed" value="${esc(f.value)}" aria-label="${esc(human(f.name))}"><div class="acts" style="margin-top:6px"><button class="b" data-a="savefact" data-n="${esc(f.name)}">Save</button><button class="b q" data-a="cancelfact">Cancel</button></div></div>`
+      : `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span><button class="link" data-a="editfact" data-n="${esc(f.name)}" aria-label="Edit ${esc(human(f.name))}">Edit</button></div><div class="val">${esc(f.value)}</div></div>`).join('') : '<p class="empty">None yet. I ask the first time a form needs one.</p>'}`],
+    ['s-when','When I search', `<div class="fld"><div class="lab"><span>How often</span></div><div class="seg">${FREQ.map(([k, l, st]) => `<button class="${s.frequency === st ? 'on' : ''}" data-freq="${k}">${l}</button>`).join('')}</div>${FREQ.some(([, , st]) => st === s.frequency) ? '' : `<div class="src">Now: ${esc(s.frequencyWords)}.</div>`}</div>`],
+    ['s-co','Companies', `<div class="fld"><div class="lab"><span>Companies to watch</span></div><div class="val">${esc(s.watch.length ? s.watch.join(', ') : 'None')}</div><div class="src">I check their careers pages every round.</div></div>
+      <div class="fld"><div class="lab"><span>Never apply to</span></div><div class="val">${esc(s.never.length ? s.never.join(', ') : 'None')}</div></div>
+      <div class="fld"><div class="lab"><span>Referrals</span></div><div class="val">${s.referrals.length ? s.referrals.map((r) => esc([r.company, r.referrer, {pending:'waiting', in:'referral in', without:'applying without one'}[r.status]].filter(Boolean).join(' · '))).join('<br>') : 'None'}</div></div><p class="info">To add or remove a company, ask Claude Code.</p>`],
+  ];
+  return `<div class="set"><nav class="snav" aria-label="Settings sections">${groups.map(([id, t]) => `<button data-anchor="${id}">${t}</button>`).join('')}</nav>
+    <div>${groups.map(([id, t, body]) => `<section class="sg" id="${id}"><h2>${t}</h2>${body}</section>`).join('')}</div></div>`;
+}
+
+/* ---------- render ---------- */
+let pending;
+function render(keep = false) {
+  clearTimeout(pending);
+  const p = document.getElementById('pane'), y = p.scrollTop;
+  // The stopped notice takes the place of any open editor, so the editor's flag goes with it: a poll that works draws the page again.
+  if (gone) { S.editing = null; S.editFact = null; document.getElementById('view').innerHTML = `<div class="body"><div class="calm stopped" style="margin-top:24px"><div><h2>${W.boardStopped}</h2><p>${W.openAgain}</p></div></div></div>`; return; }
+  if (!V) { document.getElementById('view').innerHTML = `<div class="body"><p class="empty" style="margin-top:24px">Loading your search…</p></div>`; return; }
+  SHOWN = new Map(); SHOWN_CLEAN = []; undrawn = false;
+  const v = {today, job:jobView, jobs:jobsView, apps:appsView, settings:settingsView}[S.view]();
+  document.getElementById('view').innerHTML = nav() + `<div class="body">${v}</div>`;
+  document.body.classList.toggle('busy', S.busy);
+  document.body.classList.toggle('onjob', S.view === 'job');
+  p.scrollTop = keep ? y : 0;
+  const ed = document.getElementById('ed') || document.getElementById('fed'); if (ed) ed.focus();
+}
+let tt;
+function toast(msg, undo = null) {
+  clearTimeout(tt);
+  S.undo = undo;
+  const host = document.getElementById('toast');
+  host.innerHTML = `<div class="toast" role="status"><span>${esc(msg)}</span>${undo ? '<button data-a="undo">Undo</button>' : ''}</div>`;
+  const hide = () => { host.innerHTML = ''; S.undo = null; }, el = host.firstElementChild;
+  tt = setTimeout(hide, undo ? 8000 : 4000);
+  const hold = () => clearTimeout(tt), go = () => { clearTimeout(tt); tt = setTimeout(hide, 2500); };
+  el.addEventListener('mouseenter', hold); el.addEventListener('focusin', hold);
+  el.addEventListener('mouseleave', go); el.addEventListener('focusout', go);
+}
+
+/* ---------- the loop between the page and the state ---------- */
+const typing = () => { const a = document.activeElement; return a && ['INPUT','TEXTAREA','SELECT'].includes(a.tagName); };
+// The page draws a new view only when the person is not typing or editing; a view it holds back is drawn at the next poll after that.
+const canDraw = () => !typing() && S.editing === null && S.editFact === null;
+async function refresh(first = false, force = false) {
+  if (!first && !force && typing()) return; // never redraw under the person's typing; the next poll catches up
+  let r;
+  try { r = await fetch(`/api/view${first ? '?first=1' : S.since ? `?since=${encodeURIComponent(S.since)}` : ''}`, {headers: {'x-board-token': TOKEN, ...(lastTag ? {'if-none-match': lastTag} : {})}, cache:'no-store'}); }
+  catch { if (++fails >= 3 && V && !gone) { gone = true; render(); } return; } // a lost poll is tried again; three in a row show the board as stopped, and the polls go on
+  fails = 0;
+  if (r.status === 401 || r.status === 403) { gone = expired = true; return render(); } // the link is out of date: no more polls
+  const back = gone; gone = false; // a poll that works clears the stopped notice
+  if (r.status !== 200) { if (back || (undrawn && canDraw())) render(true); return; } // 304: nothing changed, but a view that came in under typing is drawn now
+  lastTag = r.headers.get('etag') || '';
+  const text = await r.text();
+  const prev = V;
+  V = JSON.parse(text);
+  BYKEY = new Map(V.jobs.map((j) => [j.key, j]));
+  if (first) S.since = V.since || new Date(Date.now() - DAY).toISOString();
+  if (prev) notice(prev);
+  if (S.view === 'job' && S.job) loadJob(S.job, false);
+  if (canDraw()) render(true); else undrawn = true;
+}
+// After a click: read the state again now, whatever has focus.
+const reload = () => { lastTag = ''; return refresh(false, true); };
+// News the loop made while the page was open: an approved application went out, or the paused search runs again.
+// One poll's news is one toast, and it keeps Undo: a notice never takes away a take-back the person can still make.
+function notice(prev) {
+  const say = [];
+  let undo = S.undo;
+  const sentNow = Object.keys(S.watch).filter((k) => { const j = jobOf(k); return j && SENT_ST.includes(j.status); });
+  if (sentNow.length) {
+    for (const k of sentNow) delete S.watch[k];
+    // Undo stays for the approved jobs that did not go out yet.
+    const left = undo ? undo.keys.filter((k) => !sentNow.includes(k)) : [];
+    undo = left.length ? {...undo, keys:left} : null;
+    say.push(W.sent(sentNow.length, sentNow.length > 3 ? [plural(sentNow.length, 'application')] : sentNow.map((k) => jobOf(k).company), sentCount()));
+  }
+  if (prev.asks.some((x) => x.kind === 'paused') && !paused()) { S.done.paused = {who:'Chrome', result:'Your search has resumed'}; say.push(W.resumed); }
+  if (say.length) toast(say.join(' '), undo);
+}
+async function loadJob(k, show = true) {
+  const r = await api(`/api/job?key=${encodeURIComponent(k)}`).catch(() => null);
+  // a poll's reload never redraws under the person's typing or an open answer editor, as the view's own redraw
+  if (r && r.http === 200) { JD[k] = r.data; if (show || (S.view === 'job' && S.job === k && !typing() && S.editing === null)) render(true); }
+}
+// Every change is one POST; the server runs it as a J command and the next view shows its effect.
+async function act(body) {
+  S.busy = true; document.body.classList.add('busy');
+  let r;
+  try { r = (await api('/api/act', body)).data; } catch (e) { r = {code: 2, result: {error: e.fatal ? 'The board link is out of date. Ask Claude Code to open the board again.' : 'The board is not reachable.'}}; }
+  S.busy = false; document.body.classList.remove('busy');
+  // A refusal keeps the Undo on screen: the yes it takes back is still on file.
+  if (r.code !== 0) { lastError = (r.result && (r.result.error || r.result.why)) || 'That did not work. Nothing changed.'; toast(lastError, S.undo); await reload(); render(true); return null; }
+  return r.result || {};
+}
+// What a take-back did: the page says "nothing was sent" only when the skill says so for every job.
+function takenBack(r, clean) {
+  const sent = r.alreadySent || [], run = r.inFlight || [], co = (ks) => both(ks.map((k) => (jobOf(k) || {}).company || 'One job'));
+  if (!sent.length && !run.length) return clean;
+  return [sent.length ? `${co(sent)} ${sent.length > 1 ? 'were' : 'was'} already sent.` : '',
+    run.length ? `${co(run)} ${run.length > 1 ? 'were' : 'was'} being sent. If it went out, you’ll see it in Applications.` : '',
+    (r.revoked || []).length ? 'The rest wait for your yes again.' : ''].filter(Boolean).join(' ');
+}
+// "I applied" that records nothing new (`already`) never says the person just applied: a job Chrome sent says it went out, and a
+// job-site application already on the list says so.
+const appliedWords = (r, co, site = false) => (!r.already ? ['You applied', W.applied(co)] : site ? ['Already added', `Already added: your ${co} application.`] : ['Already sent', `${co} was already sent.`]);
+// A job still being sent stays watched, so its "sent" news still shows; the others are done.
+const forget = (r) => { for (const k of [...(r.revoked || []), ...(r.alreadySent || [])]) delete S.watch[k]; };
+async function settle(id, who, result, msg, undo = null) {
+  S.done[id] = {who, result};
+  if (S.open === id) S.open = null;
+  toast(msg, undo);
+  await reload();
+  render(true);
+}
+
+/* ---------- approve: the board records each yes (J approve), then pokes the loop once (J poke): a running watcher starts the send at
+   once, an open round when it ends. Undo takes the yes back ---------- */
+async function send(cards) {
+  const done = [];
+  let refused = '';
+  for (const c of cards) {
+    const ed = editsOf(c), r = await act({action:'approve', key:c.key, hash:c.hash, ...(Object.keys(ed).length ? {edits:ed} : {})});
+    if (!r) { refused = lastError; break; }
+    done.push(c); delete S.edits[c.key]; S.watch[c.key] = true;
+  }
+  if (!done.length) return;
+  // The page stays busy until it is drawn again, so a second click cannot send the old card's hash.
+  S.busy = true; document.body.classList.add('busy');
+  try {
+    // One poke for the whole click, after its last yes, so a group wakes the loop once. A failed poke is no error: the next tick sends it.
+    await api('/api/act', {action:'poke'}).catch(() => null);
+    await reload();
+    const cos = done.map((c) => c.company), keys = done.map((c) => c.key), names = cos.length > 3 ? [plural(cos.length, 'application')] : cos;
+    // The message says what happens next from the jobs' stages now: a fill-only job is not sent, and a held one says why.
+    const other = keys.map((k) => (jobOf(k) || {}).stage).find((st) => st === 'fill' || st === 'consent');
+    // A refusal after some yeses (a round limit reached, a changed form) stays in the message, so the person sees why the rest wait.
+    const msg = (other ? `Approved. ${sendLine(other)}` : W.approved(cos.length, names, V.loop.running)) + (refused ? ` ${refused}` : '');
+    // The checked row says what the person did: the job's state changes, and the Jobs list shows it.
+    if (!readyList().length) { S.done.approve = {who: both(names), result: 'Approved'}; if (S.open === 'approve') S.open = null; }
+    toast(msg, {keys}); render(true);
+  } finally { S.busy = false; document.body.classList.remove('busy'); }
+}
+async function skipJob(k, reason, id) {
+  const j = jobOf(k), co = j ? j.company : '';
+  if (!await act({action:'skip', key:k, ...(reason ? {reason} : {})})) return false;
+  if (id) await settle(id, co, 'Skipped', W.skipped(co));
+  else { toast(W.skipped(co)); await reload(); }
+  return true;
+}
+const outMsg = (o, co, ivAfter) => ({no_reply:W.notYet(co), interview:W.interview(co, ivAfter), offer:W.offer(co), rejected:W.no(co), reply:`Saved. ${co} replied.`, withdrawn:`Saved. You withdrew from ${co}.`}[o]);
+const OUT_DONE = {no_reply:'No word yet', interview:'Interview! 🌸', offer:'An offer! 🎉', rejected:'They said no', reply:'They replied', withdrawn:'You withdrew'};
+async function outcome(k, o, id) {
+  const co = (jobOf(k) || {}).company || '';
+  if (!await act({action:'outcome', key:k, status:o})) return;
+  if (o === 'interview' || o === 'offer') S.celebrate = {co, offer: o === 'offer'};
+  const msg = outMsg(o, co, ivApps().length + (o === 'interview' || o === 'offer' ? 1 : 0));
+  if (id) return settle(id, co, OUT_DONE[o], msg);
+  toast(msg); await reload(); if (S.view === 'job') await loadJob(k); render(true);
+}
+async function copy(text, msg) {
+  try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Copy did not work in this window. Select the text instead.'); }
+}
+// A step on a referral, from Today or the job: Copy message copies the message and records that the person asked (J referral asked),
+// which starts the follow-up; the other buttons record their answer. The person sends the message; the skill never does. Not yet says
+// when the next follow-up comes, in the days the server uses (the person can change them).
+async function referral(r, step) {
+  if (!r) return;
+  if (step === 'asked') { try { await navigator.clipboard.writeText(r.text); } catch { return toast('Copy did not work in this window. Select the text instead.'); } }
+  const res = await act({action:'referral', step, company:r.ref});
+  if (!res) return;
+  const to = String(r.referrer || '').split(' ')[0], id = `referral:${r.ref}`;
+  const [done, msg] = {asked:['Message copied', to ? `Copied. Send it to ${to} however you like.` : 'Copied. Send it however you like.'],
+    in:['Referral in', `Saved. ${r.company} goes ahead with your referral.`], notyet:['Not yet', `Okay. I’ll ask again in ${plural(res.askAgainInDays, 'day')}.`],
+    without:['Without a referral', `${r.company} goes ahead without a referral.`]}[step];
+  if (S.order.includes(id)) S.done[id] = {who:r.company, result:done};
+  if (S.open === id) S.open = null;
+  toast(msg); await reload(); if (S.view === 'job') await loadJob(S.job); render(true);
+}
+function openRow(id) {
+  document.querySelectorAll('.nr.on').forEach((r) => { r.classList.remove('on'); const b = r.querySelector('.nsum'); if (b) b.setAttribute('aria-expanded', 'false'); const nb = r.querySelector('.nbody'); if (nb) nb.inert = true; });
+  const r = document.querySelector(`[data-row="${CSS.escape(id)}"]`);
+  if (r) { r.classList.add('on'); r.querySelector('.nsum').setAttribute('aria-expanded', 'true'); const nb = r.querySelector('.nbody'); if (nb) nb.inert = false; }
+  S.open = id;
+}
+function goJob(k, from) { S.from = from || (S.view === 'job' ? S.from : S.view); S.view = 'job'; S.job = k; S.editing = null; S.notFor = false; render(); loadJob(k); }
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('button,[data-go]');
+  if (!el || S.busy) return;
+  const d = el.dataset;
+  if (d.anchor && S.view === 'settings' && !d.go) { const t = document.getElementById(d.anchor); if (t) t.scrollIntoView({behavior:'smooth', block:'start'}); return; }
+  if (d.go) { S.view = d.go; S.editing = null; S.editFact = null; S.notFor = false; S.autoNote = false; if (d.jf) S.jobFilter = d.jf; render(); if (d.anchor) { const t = document.getElementById(d.anchor); if (t) t.scrollIntoView({block:'start'}); } return; }
+  if (d.job) return goJob(d.job);
+  if (d.filter) { S.jobFilter = d.filter; S.jobShow = PAGE; return render(true); }
+  if (d.open) { if (S.open === d.open && el.closest('.nr.on')) return; return openRow(d.open); }
+  if (d.mode) {
+    if (d.mode === 'auto') { if (V.mode !== 'auto') { S.autoNote = true; render(true); } return; }
+    if (V.mode === d.mode) return;
+    if (await act({action:'mode', mode:MODES[d.mode].key})) { S.autoNote = false; toast('Saved. It applies from the next round.'); await reload(); render(true); }
+    return;
+  }
+  if (d.freq) { if (await act({action:'frequency', value:d.freq})) { toast('Saved. It applies from the next round.'); await reload(); render(true); } return; }
+  const a = d.a; if (!a) return;
+  const q = queue(), it = q.find((x) => x.id === d.id && !x.done);
+  // A row a later view removed (answered in chat, changed) has nothing left to act on: the page draws the newest view instead.
+  if (d.id && !it) return render(true);
+  if (a === 'showall') { S.showAll = true; return render(true); }
+  if (a === 'morejobs') { S.jobShow += PAGE; return render(true); }
+  if (a === 'more') { S.more[d.list] = Number(d.n) + PAGE; return render(true); }
+  if (a === 'sendclean') return SHOWN_CLEAN.length ? send(SHOWN_CLEAN) : undefined;
+  if (a === 'sendone') { const c = SHOWN.get(d.k); return c ? send([c]) : undefined; }
+  if (a === 'appliedcard') {
+    // An Undo for jobs sent before stays: they may still be waiting for the round.
+    const c = SHOWN.get(d.k), r = c && await act({action:'submitted', key:c.key}); if (!r) return;
+    const [result, msg] = appliedWords(r, c.company);
+    if (readyList().some((k) => k !== c.key)) { toast(msg, S.undo); await reload(); return render(true); }
+    return settle('approve', c.company, result, msg, S.undo);
+  }
+  if (a === 'editnew') { const c = SHOWN.get(d.k) || cardOf(d.k); if (!c) return; goJob(d.k, 'today'); S.editing = c.fields.findIndex((x) => x.src === 'me'); return render(); }
+  if (a === 'read') return goJob(d.k, 'today');
+  if (a === 'copy') return copy('continue my job search', 'Copied: continue my job search');
+  if (a.startsWith('ref:')) return referral(it || (JD[S.job] || {}).referral, a.slice(4));
+  if (a === 'where:employer' || a === 'where:site') { if (await act({action:'where', key:it.key, via:a.slice(6)})) await settle(it.id, it.company, a === 'where:site' ? `On ${it.site}` : 'Its own site', a === 'where:site' ? 'Saved.' : `Saved. I’ll apply on ${it.company}’s own site after your yes.`); return; }
+  if (a === 'submitted') { const r = await act({action:'submitted', key:it.key}); if (r) await settle(it.id, it.company, ...appliedWords(r, it.company)); return; }
+  if (a === 'later') { S.hidden[it.id] = true; S.done[it.id] = {who:it.company, result:'Not yet'}; return render(true); }
+  if (a === 'fu:none') { for (const k of it.keys) if (!await act({action:'outcome', key:k, status:'no_reply'})) return; return settle('fugroup', it.who, 'No word yet', 'Noted. None of them have replied yet.'); }
+  if (a === 'fu:some') { S.expandFollow = true; S.open = it.ids[0]; return render(true); }
+  if (a === 'heard') { S.step[it.id] = true; return render(true); }
+  if (a.startsWith('out:')) return outcome(it.key, a.slice(4), it.id);
+  if (a === 'siteshow') { const r = await act({action:'siteShow', key:it.key}); if (r) { toast(r.opened ? `Opened ${it.site} in your browser. Copy the answers from here.` : `I could not open the page: ${r.why || 'unknown'}.`); await reload(); goJob(it.key, 'today'); } return; }
+  if (a === 'siteshowjob') { const r = await act({action:'siteShow', key:S.job}); if (r) { toast(r.opened ? 'Opened it in your browser. Copy the answers from here.' : `I could not open the page: ${r.why || 'unknown'}.`); await reload(); } return; }
+  if (a.startsWith('site:')) { const ans = a.slice(5), r = await act({action:'siteApplied', key:it.key, answer:ans}); if (r) await settle(it.id, it.company, ...(ans === 'yes' ? appliedWords(r, it.company, true) : ['Not yet', 'Okay. I’ll ask again if the job changes.'])); return; }
+  if (a === 'openpage') {
+    const r = await act({action:'open', key:it.key}); if (!r) return;
+    const x = (r.results || [])[0] || {};
+    await reload();
+    // An opened page goes on to the job, where its answers are ready to copy.
+    if (x.opened) { goJob(it.key, 'today'); toast(`Opened ${it.company} in your browser. Copy the answers from here.`); } else { toast(`I could not open the page: ${x.why || 'unknown'}.`); render(true); }
+    return;
+  }
+  if (a === 'retry') { if (await act({action:'retry', key:it.key})) await settle(it.id, it.company, 'Trying again next round', 'Okay. I’ll try again in the next round.'); return; }
+  if (a === 'skipq') return skipJob(it.key, null, it.id);
+  if (a === 'facts') {
+    const vals = {}; let missing = false;
+    document.querySelectorAll(`[data-row="${CSS.escape(it.id)}"] [data-fact]`).forEach((x) => { const v = x.value.trim(); if (v) vals[x.dataset.fact] = v; else missing = true; });
+    if (missing) return toast('Answer each question first.');
+    if (await act({action:'facts', key:it.key, facts:vals})) await settle(it.id, it.company, 'Answered', W.fact);
+    return;
+  }
+  if (a.startsWith('rec:')) return outcome(S.job, a.slice(4), null);
+  if (a === 'edit') { S.editing = Number(d.i); return render(true); }
+  if (a === 'canceledit') { S.editing = null; return render(true); }
+  if (a === 'saveans') {
+    const c = SHOWN.get(S.job) || cardOf(S.job); if (!c) return;
+    const f = c.fields[Number(d.i)], v = document.getElementById('ed').value.trim();
+    if (!v) return toast('An answer can’t be empty.');
+    S.edits[S.job] = {hash:c.hash, words:{...editsOf(c), [f.label]: v}}; S.editing = null;
+    toast('Saved. Your words replace mine when you send it.'); return render(true);
+  }
+  if (a === 'copyans') { const f = (SHOWN.get(S.job) || JD[S.job]).fields[Number(d.i)]; return copy(f.value, 'Copied.'); }
+  if (a === 'appliedjob') {
+    const k = S.job, dj = JD[k]; if (!dj) return;
+    const r = await act(dj.site ? {action:'siteApplied', key:k, answer:'yes'} : {action:'submitted', key:k}); if (!r) return;
+    const [result, msg] = appliedWords(r, dj.company, Boolean(dj.site));
+    for (const id of [`filled:${k}`, `open:${k}`, `site:${k}`]) if (S.order.includes(id)) S.done[id] = {who:dj.company, result};
+    toast(msg, S.undo); await reload(); await loadJob(k); return;
+  }
+  if (a === 'copyintro') return copy(JD[S.job].contacts[Number(d.i)].intro, 'Copied the intro draft. You send it yourself.');
+  if (a === 'notfor') { S.notFor = true; return render(true); }
+  if (a === 'notfor-cancel') { S.notFor = false; return render(true); }
+  if (a === 'nope') { const k = S.job; S.notFor = false; if (await skipJob(k, d.r, null)) { S.view = S.from; render(); } return; }
+  if (a === 'sendjob') {
+    if (S.editing !== null) return toast('Save or cancel your edit first.');
+    const rl = readyList(), nx = rl[rl.indexOf(S.job) + 1], c = SHOWN.get(S.job);
+    if (!c) return;
+    await send([c]);
+    if (nx && cardOf(nx)) goJob(nx, S.from); else { S.view = S.from; render(); }
+    return;
+  }
+  if (a === 'nextready') { const rl = readyList(); return goJob(rl[(rl.indexOf(S.job) + 1) % rl.length], S.from); }
+  if (a === 'withdraw') { const k = S.job, r = await act({action:'withdraw', keys:[k]}); if (r) { forget(r); toast(takenBack(r, 'Taken back. It waits for your yes again.')); await reload(); await loadJob(k); } return; }
+  if (a === 'undo') {
+    // Undo stays until the take-back worked: a failure keeps it for the jobs not taken back yet, with what the parts before it did, so
+    // the last message counts every part. The keys go in parts the server takes.
+    const u = S.undo; if (!u) return;
+    clearTimeout(tt); document.getElementById('toast').innerHTML = '';
+    const all = {revoked:[], alreadySent:[], inFlight:[]};
+    for (const k of Object.keys(all)) all[k].push(...((u.done || {})[k] || []));
+    for (let i = 0; i < u.keys.length; i += TAKE_BACK_MAX) {
+      const r = await act({action:'withdraw', keys:u.keys.slice(i, i + TAKE_BACK_MAX)});
+      if (!r) { forget(all); toast(lastError, {keys:u.keys.slice(i), done:all}); return; }
+      for (const k of Object.keys(all)) all[k].push(...(r[k] || []));
+    }
+    forget(all); delete S.done.approve; toast(takenBack(all, 'Taken back. Nothing was sent.')); await reload(); render(true);
+    return;
+  }
+  if (a === 'editfact') { S.editFact = d.n; return render(true); }
+  if (a === 'cancelfact') { S.editFact = null; return render(true); }
+  if (a === 'savefact') {
+    const v = document.getElementById('fed').value.trim();
+    if (!v) return toast('An answer can’t be empty.');
+    if (await act({action:'factSet', name:d.n, value:v})) { S.editFact = null; toast('Saved. I use this answer on the next forms.'); await reload(); render(true); }
+    return;
+  }
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'jq') { S.jq = e.target.value; S.jobShow = PAGE; document.getElementById('jlist').innerHTML = libList(); }
+  if (e.target.id === 'aq') { S.aq = e.target.value; S.more.aq = 0; document.getElementById('alist').innerHTML = appSections(); }
+});
+// A section the person opened stays open when the page draws again.
+document.addEventListener('toggle', (e) => { const s = e.target.dataset && e.target.dataset.sec; if (s) S.secOpen[s] = e.target.open; }, true);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !expired) refresh(); });
+render();
+refresh(true);
+setInterval(() => { if (document.visibilityState === 'visible' && !expired && !S.busy) refresh(); }, 5000);
+
+</script>
+</body>
+</html>

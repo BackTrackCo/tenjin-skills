@@ -14,6 +14,7 @@ const work = await import(`${S}work.mjs`);
 const warm = await import(`${S}warmpath.mjs`);
 const routed = await import(`${S}routed.mjs`);
 const router = await import(`${S}router.mjs`);
+const board = await import(`${S}board.mjs`);
 const jobsCli = await import('../../skills/job-search/scripts/jobs.mjs');
 const J = (...a) => runJobs(home, a);
 const EEO = 'Decline every voluntary demographic question (test placeholder).';
@@ -228,27 +229,28 @@ test('a referral hold a round stored ends when the person switches to fill-only:
   clean();
 });
 
-test('a referral hold a round stored, which the job\'s route now lets go, shows nowhere: not in the report', () => {
+test('a referral hold a round stored, which the job\'s route now lets go, shows nowhere: not on the board and not in the report', () => {
   const a = job(15, 'Acme Placeholder');
   reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));
   assert.equal(J('approve', a.key).code, 0);
   J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
   J('profile', 'set', JSON.stringify({ applyMode: 'fill_only' }));
-  const seen = () => [/## Waiting on you/.test(J('report').stdout), /## Waiting on you/.test(J('report', '--all').stdout)];
+  const seen = () => [board.boardView({ state: store.loadState(), profile: profileFile(), overlay: empty }).jobs.find((r) => r.key === a.key).stage, /## Waiting on you/.test(J('report').stdout), /## Waiting on you/.test(J('report', '--all').stdout)];
   const unheld = seen();
   store.updateState((s) => { work.park(s.jobs[a.key], ['referral_pending']); });
   assert.deepEqual(seen(), unheld, 'the stored hold changes nothing the person sees');
-  assert.deepEqual(unheld, [false, false]);
+  assert.deepEqual(unheld.slice(1), [false, false]);
   clean();
 });
 
-test('a job approved before its company was listed shows "Waiting for your referral" in the report', () => {
+test('a job approved before its company was listed shows "Waiting for your referral" on the board and in the report', () => {
   const a = job(14, 'Acme Placeholder');
   reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));
   assert.equal(J('approve', a.key).code, 0);
   assert.match(J('report').stdout, /Acme Placeholder, Berlin \| approved, applying next/);
   J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
   assert.ok(store.loadState().approvals[a.key], 'the yes stays on file');
+  assert.equal(board.boardView({ state: store.loadState(), profile: profileFile(), overlay: empty }).jobs.find((r) => r.key === a.key).stage, 'referral');
   assert.match(J('report').stdout, /Acme Placeholder, Berlin \| waiting for your referral/);
 });
 
@@ -280,7 +282,7 @@ test('adding and removing later come only from the person\'s words; setting the 
   assert.equal(profileFile().referrals['acme placeholder'].askedAt, undefined, 'listed again: a new ask, so no old clock');
   J('referral', 'asked', 'Acme Placeholder');
   J('referral', 'name', 'Acme Placeholder', 'Kim Placeholder');
-  assert.equal(profileFile().referrals['acme placeholder'].askedAt, undefined, 'a new referrer: a new ask');
+  assert.equal(profileFile().referrals['acme placeholder'].askedAt, undefined, 'a new referrer: a new ask, so the board shows the message again');
   J('referral', 'name', 'Acme Placeholder', 'Pat Placeholder');
   J('referral', 'in', 'Acme Placeholder');
   J('referral', 'list', 'set', '--words', 'Acme Placeholder; Beta Placeholder', '--json', '[{"company": "Acme Placeholder"}, {"company": "Beta Placeholder"}]');
@@ -534,11 +536,12 @@ test('the message names the role and the link of the best planned job, fits 300 
   fs.writeFileSync(file, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 0);
   assert.equal(J('referral', 'message', 'acme placeholder').json.text, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
-  // the opening the draft names closes: the message takes the built one for the next opening, with its link
+  // the opening the draft names closes: the board and the message take the built one for the next opening, with its link
   store.updateState((s) => { s.jobs[best.key].status = 'closed'; });
   const next = J('referral', 'message', 'acme placeholder').json;
   assert.equal(next.jobKey, other.key);
   assert.ok(next.text.includes(`the Data Engineer role at Acme Placeholder: ${other.key}.`), next.text);
+  assert.equal(board.asksOf(store.loadState(), profileFile(), Date.now(), empty).find((i) => i.id === 'referral:acme placeholder').text, next.text, 'the board copies the same message');
 });
 
 test('a referral is never emailed: J referral email is refused and the email list never holds a referral', () => {
