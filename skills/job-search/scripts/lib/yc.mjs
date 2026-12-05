@@ -50,7 +50,8 @@ export function parseListing(html) {
     const slug = Array.isArray(l) && typeof l[1] === 'string' ? l[1].split('/').pop() : null;
     if (slug && typeof l[0] === 'string' && !places.some((p) => p.slug === slug)) places.push({ slug, name: l[0].replace(/ jobs$/i, '') });
   }
-  return { postings: postings.map((j) => ({ title: j.title, company: j.companyName, url: j.url, companyUrl: j.companyUrl, location: j.location, type: typeof j.type === 'string' ? j.type : '' })), places };
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  return { postings: postings.map((j) => ({ title: j.title, company: j.companyName, url: j.url, companyUrl: j.companyUrl, location: j.location, type: str(j.type), salaryRange: str(j.salaryRange), minExperience: str(j.minExperience) })), places };
 }
 
 // The employer's website from a company page: exactly props.company.website, when props.company.name is the company asked for.
@@ -72,10 +73,22 @@ export function placeSlug(places, profile) {
   return profile.remote ? (places.find((p) => p.slug === 'remote') || {}).slug || null : null;
 }
 
+// The pay range of a listing ("$100K - $150K CAD", "\u20b9800K - \u20b92M INR") as the posting's salary by the year; null when it is not a range.
+// A dollar with no code is USD. The listing's own words go into the text too, so the review reads them as YC wrote them.
+const SIGN_CODE = { $: 'USD', '\u00a3': 'GBP', '\u20ac': 'EUR', '\u20b9': 'INR' };
+export function ycSalary(range) {
+  const m = /^([$\u00a3\u20ac\u20b9])?\s?(\d+(?:\.\d+)?)\s?([KM])?\s?(?:-|\u2013|to)\s?([$\u00a3\u20ac\u20b9])?\s?(\d+(?:\.\d+)?)\s?([KM])?(?:\s([A-Z]{3}))?$/i.exec(String(range || '').trim());
+  const currency = m && (m[7] || SIGN_CODE[m[1] || m[4]]);
+  if (!currency) return null;
+  const n = (v, u) => Math.round(Number(v) * ({ K: 1e3, M: 1e6 }[String(u || '').toUpperCase()] || 1));
+  return { min: n(m[2], m[3]), max: n(m[5], m[6]), currency: currency.toUpperCase(), period: 'year' };
+}
+// The listing keeps its whole place text (rawLocation: "Los Angeles, CA, US / Remote (US)"); the city is its first place, for display.
 export function toPosting(j, website) {
   const first = j.location.split('/')[0].split(',')[0].trim();
   const url = `${ORIGIN()}${j.url}`;
-  return { title: j.title, employer: j.company, employerWebsite: website || null, city: /^remote/i.test(first) ? '' : first, region: '', country: '', employmentType: j.type || '', remote: /\bremote\b/i.test(j.location), postedAt: null, salary: null, applyLinks: [{ url, publisher: 'Y Combinator' }], description: '', sourceUrl: url };
+  const text = [j.type, j.minExperience && `Experience: ${j.minExperience}`, j.salaryRange && `Pay: ${j.salaryRange}`].filter(Boolean).join('. ');
+  return { title: j.title, employer: j.company, employerWebsite: website || null, city: /^remote/i.test(first) ? '' : first, region: '', country: '', rawLocation: j.location, employmentType: j.type || '', remote: /\bremote\b/i.test(j.location), postedAt: null, salary: ycSalary(j.salaryRange), applyLinks: [{ url, publisher: 'Y Combinator' }], description: text ? `${text}.` : '', sourceUrl: url };
 }
 
 export const ycDue = (state, profile, now) => Boolean(profile.search && profile.search.role && profile.yc !== false && profile.freelance !== 'only' && ycRoleSlug(profile) && (!state.yc || !state.yc.lastAt || (state.yc.remaining || 0) > 0 || sourceDue(Date.parse(state.yc.lastAt), now, frequencyOf(profile))));
