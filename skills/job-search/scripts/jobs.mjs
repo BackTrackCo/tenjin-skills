@@ -2031,6 +2031,8 @@ const commands = {
         const refChanged = Boolean(prev && prev.referrer && referrer && prev.referrer.trim().toLowerCase() !== referrer.toLowerCase());
         const nextRec = { ...(prev || {}), company: (prev && prev.company) || id, status: 'pending', ...(referrer ? { referrer } : {}), listedAt: (prev && prev.listedAt) || nowIso };
         if (refChanged) delete nextRec.draft;
+        // A company listed again after "in" or "without" is a new ask: the old ask's clock does not carry over.
+        if (prev && prev.status !== 'pending') { delete nextRec.askedAt; delete nextRec.pendingAt; }
         p.referrals[k] = nextRec;
         if (!referralListAnswered(p)) p.referralList = { answeredAt: nowIso, words };
       });

@@ -276,6 +276,10 @@ test('adding and removing later come only from the person\'s words; setting the 
   assert.equal(handout().json.handout.key, a.key, 'released');
   clean();
   J('referral', 'add', 'Acme Placeholder', '--referrer', 'Pat Placeholder', '--words', 'back again');
+  J('referral', 'asked', 'Acme Placeholder');
+  J('referral', 'without', 'Acme Placeholder');
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder again');
+  assert.equal(profileFile().referrals['acme placeholder'].askedAt, undefined, 'listed again: a new ask, so no old clock');
   J('referral', 'in', 'Acme Placeholder');
   J('referral', 'list', 'set', '--words', 'Acme Placeholder; Beta Placeholder', '--json', '[{"company": "Acme Placeholder"}, {"company": "Beta Placeholder"}]');
   const p = profileFile();
