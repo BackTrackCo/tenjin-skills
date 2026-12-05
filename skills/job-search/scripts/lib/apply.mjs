@@ -122,9 +122,11 @@ export function companyExcluded(job, profile, overlay) {
 // ---- the unattended rules against one job ---------------------------------
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
-// A job the unattended gate will never take (not a fit job, or a score under the bar): in an auto mode it waits for the person's yes,
-// and that yes sends it through the attended path.
-export const unattendedNeedsYes = (job) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR;
+// A pay floor with no posted pay to compare it with (none, by the hour or month, or in another currency): the job waits for a yes.
+export const payUnknown = (job, profile = {}) => { const u = profile.unattended || {}; return typeof u.minPay === 'number' && maxPay(job.salary, u.minPayCurrency) === null; };
+// A job the unattended gate will never take (not a fit job, a score under the bar, or no pay to check against the floor): in an auto
+// mode it waits for the person's yes, and that yes sends it through the attended path.
+export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR || payUnknown(job, profile);
 const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
 export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
@@ -138,7 +140,7 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   if ((u.excludeLevels || []).some((l) => title.includes(String(l).toLowerCase()))) return 'level_excluded';
   const floor = u.minPay;
   if (typeof floor === 'number') {
-    const top = maxPay(job.salary);
+    const top = maxPay(job.salary, u.minPayCurrency);
     if (top !== null && top < floor) return 'below_pay_floor';
   }
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
@@ -156,6 +158,8 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
     if (l.effect === 'host_attended' && l.subject === job.ats) return 'lesson_host_attended';
     if (l.effect === 'company_attended' && String(job.company).toLowerCase() === String(l.subject).toLowerCase()) return 'lesson_company_attended';
   }
+  // With a pay floor, a job that posts no pay to check it against waits for the person's yes.
+  if (payUnknown(job, profile)) return 'pay_not_posted';
   return null;
 }
 

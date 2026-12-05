@@ -201,7 +201,7 @@ export function waitsForPerson(state, profile, item, overlay = { rules: [] }) {
     if (job.noChromeTools) return true; // held on its own reason: nothing for the model to do until Chrome is back
     const auto = String(profile.applyMode || '').startsWith('auto');
     if (auto && !consentStatus(state, profile, overlay).ok) return true; // an auto mode with no current consent waits for the person
-    return !((auto && !unattendedNeedsYes(job)) || profile.applyMode === 'fill_only' || job.fillOnly || state.approvals[item.key]);
+    return !((auto && !unattendedNeedsYes(job, profile)) || profile.applyMode === 'fill_only' || job.fillOnly || state.approvals[item.key]);
   }
   return false;
 }

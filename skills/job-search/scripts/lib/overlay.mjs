@@ -146,8 +146,22 @@ export function applyRulesToJob(job, overlay, now = Date.now()) {
   return { drops, warnings };
 }
 
-export function maxPay(salary) {
-  if (!salary) return null;
+// The top of a posted yearly pay, to compare with the person's floor. Null when there is nothing to compare: no number, pay by the hour,
+// day, week or month, or another currency than the floor's (when both name one). A code wins over a sign; "$" reads as US dollars.
+const CURRENCY_CODE = /\b(USD|EUR|GBP|CAD|AUD|NZD|CHF|SEK|NOK|DKK|PLN|CZK|HUF|INR|JPY|SGD|ILS|BRL|MXN)\b/i;
+const CURRENCY_SIGN = { '€': 'EUR', '£': 'GBP', '$': 'USD', '₹': 'INR', '¥': 'JPY' };
+const NOT_YEARLY = /\/\s*(?:h|hr|hour|day|week|wk|mo|month)\b|\bper\s+(?:hour|day|week|month)\b|\b(?:hourly|daily|weekly|monthly)\b|\ban?\s+(?:hour|day|week|month)\b/i;
+export function payCurrency(salary) {
+  const text = String(salary || '');
+  const code = CURRENCY_CODE.exec(text);
+  if (code) return code[1].toUpperCase();
+  const sign = Object.keys(CURRENCY_SIGN).find((c) => text.includes(c));
+  return sign ? CURRENCY_SIGN[sign] : null;
+}
+export function maxPay(salary, currency = null) {
+  if (!salary || NOT_YEARLY.test(String(salary))) return null;
+  const cur = payCurrency(salary);
+  if (currency && cur && cur !== currency) return null;
   const nums = String(salary).match(/\d[\d,]*(?:\.\d+)?k?/gi);
   if (!nums) return null;
   const vals = nums.map((n) => (/k$/i.test(n) ? parseFloat(n) * 1000 : parseFloat(n.replace(/,/g, ''))));

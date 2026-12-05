@@ -473,6 +473,8 @@ const jobOf = (k) => BYKEY.get(k) || null;
 const sentCount = () => V.apps.length;
 const sinceSent = () => (S.since ? V.apps.filter((a) => Date.parse(a.at) >= Date.parse(S.since)).length : 0);
 const ivApps = () => V.apps.filter((a) => a.status === 'interview' || a.status === 'offer');
+// With a pay floor in an auto mode, a job that posts no pay waits for the person's yes, and the board says why.
+const noPay = (j) => V.mode === 'auto' && typeof (V.settings.unattended || {}).minPay === 'number' && !j.pay;
 const isOpenJob = (j) => OPEN_ST.includes(j.status) && j.mark && !['approved','filled', ...WAITS].includes(j.stage);
 const newJobs = () => V.jobs.filter((j) => j.isNew && isOpenJob(j));
 const strong = (js) => js.filter((j) => j.mark === 'fit');
@@ -610,7 +612,7 @@ function approveBody(it) {
   if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
   if (cl.length) {
     const cos = cl.map((c) => c.company);
-    h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p><p>${V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes. They use only your saved answers.' : 'Uses only your saved answers.'}</p>
+    h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p><p>${V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes. They use only your saved answers.' : cl.every(noPay) ? (cl.length === 1 ? 'No pay posted, so it waits for your yes. It uses only your saved answers.' : 'These don’t post pay, so they wait for your yes. They use only your saved answers.') : 'Uses only your saved answers.'}</p>
       <div class="acts"><button class="b${fr.length ? '' : ' pri'}" data-a="sendclean">${cl.length === 1 ? `Send ${esc(cos[0])}` : `Send these ${num(cl.length)}`}</button><button class="b q" data-a="read" data-k="${esc(cl[0].key)}">Look first</button></div></div>`;
   }
   return h;
@@ -651,6 +653,7 @@ function stageLine(j) {
   if (!j.stage) return null;
   if (SENT_ST.includes(j.stage)) return {t: j.site && j.stage === 'submitted' ? `You applied on ${j.site}` : STAGE[j.stage], ok: !['rejected','withdrawn'].includes(j.stage)};
   if (j.stage === 'fact' || j.stage === 'where') return {t: askLine(j), attn: true};
+  if (j.stage === 'waiting' && noPay(j)) return {t: 'Waits for your yes · no pay posted', attn: true};
   return {t: STAGE[j.stage], attn: j.stage === 'waiting' || j.stage === 'stopped'};
 }
 function jobRow(j) {
@@ -721,7 +724,7 @@ function jobView() {
   if (c) SHOWN.set(c.key, c);
   const fields = c ? c.fields : d.fields, copyable = Boolean(d.site) || d.open || d.stage === 'stopped';
   let h = `<button class="back" data-go="${S.from}">‹ ${back}</button><div class="dt">
-    <h1>${esc(d.title)}</h1><div class="m">${fitTag(d)} <b class="co">${esc(d.company)}</b>${d.place ? ` · ${esc(d.place)}` : ''}${d.pay || d.posted ? `<br>${esc([d.pay, d.posted ? `posted ${when(d.posted)}` : ''].filter(Boolean).join(' · '))}` : ''}</div>
+    <h1>${esc(d.title)}</h1><div class="m">${fitTag(d)} <b class="co">${esc(d.company)}</b>${d.place ? ` · ${esc(d.place)}` : ''}<br>${esc([d.pay || 'Pay not posted', d.posted ? `posted ${when(d.posted)}` : ''].filter(Boolean).join(' · '))}</div>
     ${d.url ? `<a class="link ext" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open the posting ↗</a>` : ''}
     ${d.fitLine ? `<p class="why">${esc(d.fitLine)}</p>` : ''}${d.warnings.map((w) => `<p class="d">${esc(w)}</p>`).join('')}
     <div class="sh"><h2>Where it is</h2></div>${tl(jobSteps(d))}`;
@@ -806,7 +809,7 @@ function settingsView() {
   const s = V.settings, u = s.unattended;
   const groups = [
     ['s-apply','How I apply', `<p class="lead">It applies from the next round.</p><div role="radiogroup" aria-label="How I apply">${Object.entries(MODES).map(([k, m]) => { const on = V.mode === k; return `<button class="radio ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-mode="${k}"><i></i><span><b>${esc(m.name)}</b><small>${esc(m.help)}</small></span></button>`; }).join('')}</div>
-      ${V.mode === 'auto' && u ? `<div class="rules">${[['Roles', (u.roles || []).join(', ')], ['Places', (u.places || []).join(', ')], ['Remote jobs too', u.remote ? 'Yes' : 'No'], ['Minimum pay', u.minPay ? num(u.minPay) : 'Not set'], ['Skip these levels', (u.excludeLevels || []).join(', ')], ['Skip these companies', (u.excludeCompanies || []).join(', ')]].filter(([, v]) => v).map(([l, v]) => `<div class="fld"><div class="lab"><span>${l}</span></div><div class="val">${esc(v)}</div></div>`).join('')}<p class="info">Only strong fits. Possible jobs always wait for your yes. To change these rules, ask Claude Code.</p></div>` : ''}
+      ${V.mode === 'auto' && u ? `<div class="rules">${[['Roles', (u.roles || []).join(', ')], ['Places', (u.places || []).join(', ')], ['Remote jobs too', u.remote ? 'Yes' : 'No'], ['Minimum pay', u.minPay ? `${num(u.minPay)}${u.minPayCurrency ? ` ${u.minPayCurrency}` : ''}` : 'Not set', typeof u.minPay === 'number' ? 'Jobs that don’t post pay wait for your yes.' : ''], ['Skip these levels', (u.excludeLevels || []).join(', ')], ['Skip these companies', (u.excludeCompanies || []).join(', ')]].filter(([, v]) => v).map(([l, v, src]) => `<div class="fld"><div class="lab"><span>${l}</span></div><div class="val">${esc(v)}</div>${src ? `<div class="src">${esc(src)}</div>` : ''}</div>`).join('')}<p class="info">Only strong fits. Possible jobs always wait for your yes. To change these rules, ask Claude Code.</p></div>` : ''}
       ${S.autoNote ? `<p class="box">Ask Claude Code to turn this on. It shows you the rules first, and fills one form as a test before anything goes out on its own.</p>` : ''}`],
     ['s-look','What I look for', `${s.search ? `<div class="fld"><div class="lab"><span>Role</span></div><div class="val">${esc(s.search.role)}</div></div><div class="fld"><div class="lab"><span>Places</span></div><div class="val">${esc([s.search.place, s.search.remote ? 'remote' : ''].filter(Boolean).join(', or ') || 'Anywhere')}</div></div>` : ''}
       ${s.note ? `<div class="fld"><div class="lab"><span>Your note</span></div><div class="val">${esc(s.note)}</div><div class="src">I read this with every job.</div></div>` : ''}<p class="info">To change these, ask Claude Code. The next search uses them.</p>`],

@@ -318,6 +318,28 @@ test('under an auto mode Today lists every step that waits on the person, and se
   assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'referral_pending', 'writing_needs_yes']);
 });
 
+test('with a pay floor in an auto mode a job that posts no pay waits for a yes, and the board says why', async () => {
+  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70, minPay: 120000, minPayCurrency: 'USD' } };
+  const [none, paid] = [readyJob(81, { mark: 'fit', fit: 95, salary: null }), readyJob(82, { mark: 'fit', fit: 95, salary: '$150,000 - $170,000' })];
+  assert.deepEqual(board.asksOf(stateOf([none, paid]), auto, Date.now(), NO_RULES).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [none.key], 'only the job with no pay waits');
+  const pg = await openPage(stateOf([none, paid]), auto);
+  assert.ok(pg.html().includes('No pay posted, so it waits for your yes.'));
+  await pg.click({ go: 'jobs' });
+  assert.ok(pg.html().includes('Waits for your yes · no pay posted'));
+  await pg.click({ job: none.key });
+  assert.ok(pg.html().includes('Pay not posted'));
+  await pg.click({ go: 'settings' });
+  assert.ok(pg.html().includes('120,000 USD') && pg.html().includes('Jobs that don’t post pay wait for your yes.'));
+  const two = await openPage(stateOf([none, readyJob(83, { mark: 'fit', fit: 95, salary: null })]), auto);
+  assert.ok(two.html().includes('These don’t post pay, so they wait for your yes.'));
+  // with no auto mode the row says nothing about the pay; the job page still does
+  const ask = await openPage(stateOf([none]), { ...auto, applyMode: 'attended' });
+  await ask.click({ go: 'jobs' });
+  assert.ok(!ask.html().includes('no pay posted'));
+  await ask.click({ job: none.key });
+  assert.ok(ask.html().includes('Pay not posted'));
+});
+
 test('the referral list shows on Today in every mode until it is answered, with no button', async () => {
   for (const applyMode of ['attended', 'fill_only', 'open_only']) {
     const asks = board.asksOf(stateOf([]), { applyMode }, Date.now(), NO_RULES);

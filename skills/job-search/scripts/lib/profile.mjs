@@ -69,6 +69,7 @@ export function validateProfile(p) {
     else {
       for (const k of ['roles', 'places', 'excludeCompanies', 'excludeLevels', 'hosts']) if (u[k] !== undefined) need(strList(u[k]), `unattended.${k} must be a list of strings`);
       for (const k of ['minPay', 'minScore']) if (u[k] !== undefined) need(num(u[k]), `unattended.${k} must be a number`);
+      if (u.minPayCurrency !== undefined) need(typeof u.minPayCurrency === 'string' && /^[A-Z]{3}$/.test(u.minPayCurrency), 'unattended.minPayCurrency must be the currency code of the pay floor, such as USD or EUR');
       if (u.remote !== undefined) need(typeof u.remote === 'boolean', 'unattended.remote must be true or false');
     }
   }

@@ -52,7 +52,7 @@ const live = (j) => !graph().terminal.includes(j.status);
 // A yes counts only for the sheet it was given to, as the submit gate reads it: a sheet rebuilt after the yes needs a new one.
 const approvedNow = (state, j) => { const a = state.approvals[j.key]; return Boolean(a && j.sheet && j.sheet.passed === true && a.sheetHash === j.sheet.hash); };
 // The same test as the report: a yes is needed only when the mode asks for one.
-const yesNeeded = (state, profile, j) => !approvedNow(state, j) && !j.fillOnly && !['fill_only', 'open_only'].includes(profile.applyMode) && (!String(profile.applyMode || '').startsWith('auto') || unattendedNeedsYes(j));
+const yesNeeded = (state, profile, j) => !approvedNow(state, j) && !j.fillOnly && !['fill_only', 'open_only'].includes(profile.applyMode) && (!String(profile.applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile));
 const isReady = (state, profile, j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !j.parked && live(j) && yesNeeded(state, profile, j);
 const factItem = (j, base) => {
   const open = (j.sheet && j.sheet.unanswered) || [];
@@ -61,7 +61,7 @@ const factItem = (j, base) => {
 
 function card(j) {
   return {
-    key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash,
+    key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash, pay: j.salary || null,
     fresh: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: String(f.value ?? '') })),
     fields: fieldsOf(j),
     // A page the skill opened for the person (open-only mode, before a switch): they may have applied there already.
@@ -117,7 +117,7 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     // A new answer under an auto mode is read and approved in chat.
     if (j.parked && j.parked.reasons.some((r) => WRITING_HOLDS.includes(r)) && onlyHeldFor(j, COVERED)) { chat({ id: `chat:writing:${j.key}`, step: 'writing_needs_yes', ...base }); continue; }
     // An auto mode with no current consent sends nothing on its own: the jobs it would send wait for the person in chat.
-    if (!consent.ok && j.status === 'apply_ready' && path === 'employer' && !j.parked && !unattendedNeedsYes(j) && waitsForPerson(state, profile, { reason: 'apply_ready', key: j.key }, overlay)) chat({ id: 'chat:consent', step: consent.reason });
+    if (!consent.ok && j.status === 'apply_ready' && path === 'employer' && !j.parked && !unattendedNeedsYes(j, profile) && waitsForPerson(state, profile, { reason: 'apply_ready', key: j.key }, overlay)) chat({ id: 'chat:consent', step: consent.reason });
     if (j.fillReady) { later.filled.push({ id: `filled:${j.key}`, kind: 'filled', ...base }); continue; }
     if (j.status === 'submitted' && !j.followUpAsked && now - Date.parse(j.statusAt) > graph().followUpDays * DAY) {
       later.follow.push({ id: `follow:${j.key}`, kind: 'follow', ...base, at: j.statusAt });
