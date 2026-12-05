@@ -738,6 +738,16 @@ test('a page the person opened keeps "I applied" in its job after a switch to "A
   assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
 });
 
+test('Today offers "I applied" beside Send for a page the person opened before a switch to "Ask me before each send", and a group send leaves it out', async () => {
+  const [opened, other] = [readyJob(71, { openedAt: ago(DAY), fit: 95 }), readyJob(72, { fit: 85 })];
+  const pg = await openPage(stateOf([opened, other]), { applyMode: 'attended' });
+  await pg.press('Send Co72');
+  assert.deepEqual(pg.sent.map((b) => b.key), [other.key], 'the group send is only the job whose page was never opened');
+  pg.sent = [];
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent, [{ action: 'submitted', key: opened.key }]);
+});
+
 test('a job the chat recorded as applied offers no Send, even before the next poll', async () => {
   const j = readyJob(64);
   const st = stateOf([j]);

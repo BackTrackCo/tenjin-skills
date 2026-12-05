@@ -64,6 +64,8 @@ function card(j) {
     key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash,
     fresh: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: String(f.value ?? '') })),
     fields: fieldsOf(j),
+    // A page the skill opened for the person (open-only mode, before a switch): they may have applied there already.
+    opened: Boolean(j.openedAt),
   };
 }
 

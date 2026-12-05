@@ -473,7 +473,8 @@ const approveItem = () => V.asks.find((x) => x.kind === 'approve') || null;
 const readyList = () => { const a = approveItem(); return a ? a.jobs.map((x) => x.key) : []; };
 const cardOf = (k) => { const a = approveItem(); return a ? a.jobs.find((x) => x.key === k) : null; };
 const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn((S.edits[c.key] || {}), f.label));
-const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), clean: cards.filter((c) => !c.fresh.length)});
+// A job whose page the person opened gets its own card with "I applied", so a group send never sends one they may have applied to.
+const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), clean: cards.filter((c) => !c.fresh.length && !c.opened)});
 const oneTap = (it) => (it.kind === 'approve' ? !split(it.jobs).fresh.length : ONE_TAP.includes(it.kind));
 
 function label(it) {
@@ -577,18 +578,22 @@ function factBody(it) {
   const chat = it.inChat.length ? `<p class="note">Claude Code asks you about ${esc(both(it.inChat))} in chat.</p>` : '';
   return `${inputs}${it.facts.length ? `<div class="acts"><button class="b pri" data-a="facts" data-id="${esc(it.id)}">Save the answers</button><button class="b q" data-a="skipq" data-id="${esc(it.id)}">Skip this job</button></div>` : ''}${chat}`;
 }
-// Approval: an application with a new answer I wrote shows that answer in full and gets its own yes. The rest use only saved answers, so one tap sends them.
+// Approval: an application with a new answer I wrote shows that answer in full and gets its own yes, and so does one whose page the person
+// opened. The rest use only saved answers, so one tap sends them.
 function approveBody(it) {
-  const {fresh: fr, clean: cl} = split(it.jobs);
+  const {fresh: fr, opened: op, clean: cl} = split(it.jobs);
   let h = '';
   SHOWN_CLEAN = cl;
-  for (const c of [...fr.slice(0, 2), ...cl]) SHOWN.set(c.key, c);
+  for (const c of [...fr.slice(0, 2), ...op, ...cl]) SHOWN.set(c.key, c);
+  const applied = (c) => (c.opened ? `<button class="b" data-a="appliedcard" data-k="${esc(c.key)}">I applied</button>` : '');
   for (const c of fr.slice(0, 2)) {
     const ed = S.edits[c.key] || {};
     h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>Includes ${c.fresh.length === 1 ? '1 new answer' : `${num(c.fresh.length)} new answers`} I wrote. Please read ${c.fresh.length === 1 ? 'it' : 'them'} before sending.</p>
       ${c.fresh.map((a) => `<figure class="newans"><figcaption>${esc(a.label)}${Object.hasOwn(ed, a.label) ? ' · your words' : ''}</figcaption><blockquote>${esc(Object.hasOwn(ed, a.label) ? ed[a.label] : a.value)}</blockquote></figure>`).join('')}
-      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button><button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button>${applied(c)}<button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
   }
+  for (const c of op) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>You opened its page before. If you applied there, tell me, and I won’t send it.</p>
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Send</button>${applied(c)}<button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
   if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
   if (cl.length) {
     const cos = cl.map((c) => c.company);
@@ -975,6 +980,11 @@ document.addEventListener('click', async (e) => {
   if (a === 'more') { S.more[d.list] = Number(d.n) + PAGE; return render(true); }
   if (a === 'sendclean') return SHOWN_CLEAN.length ? send(SHOWN_CLEAN) : undefined;
   if (a === 'sendone') { const c = SHOWN.get(d.k); return c ? send([c]) : undefined; }
+  if (a === 'appliedcard') {
+    const c = SHOWN.get(d.k); if (!c || !await act({action:'submitted', key:c.key})) return;
+    if (readyList().some((k) => k !== c.key)) { toast(W.applied(c.company)); await reload(); return render(true); }
+    return settle('approve', c.company, 'You applied', W.applied(c.company));
+  }
   if (a === 'editnew') { const c = SHOWN.get(d.k) || cardOf(d.k); if (!c) return; goJob(d.k, 'today'); S.editing = c.fields.findIndex((x) => x.src === 'me'); return render(); }
   if (a === 'read') return goJob(d.k, 'today');
   if (a === 'copy') return copy('continue my job search', 'Copied: continue my job search');
