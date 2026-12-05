@@ -73,7 +73,7 @@ const loopLine = (state, profile, now) => {
   return 'Loop: not running (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a schedule).';
 };
 
-function renderShort(state, overlay, { since, now, profile, moneyText = [] }) {
+function renderShort(state, overlay, { since, now, profile, moneyText = [], askReferral = false }) {
   const jobs = Object.values(state.jobs);
   const L = [`# Job Search report, ${new Date(now).toISOString().slice(0, 10)}`, ''];
   if (profile.search && profile.search.role) {
@@ -122,7 +122,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [] }) {
       }
     }
   }
-  if (referralListWaiting(profile)) L.push('', REFERRAL_LIST_LINE);
+  if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
   { const oldNotice = oldRulesNotice(overlay); if (oldNotice) L.push('', oldNotice); }
   const held = state.held.filter((h) => PERSON_HELD.includes(h.reason));
   if (held.length) { L.push('', '## Needs you'); for (const h of held) L.push(`- ${h.reason.replace(/_/g, ' ')}${h.detail ? `: ${h.detail}` : ''}`); }
@@ -163,8 +163,9 @@ export function firstApplicationHosts(state) {
 }
 
 // The report is rendered from state and the overlay, never written by the model.
-export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [] } = {}) {
-  if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText });
+// askReferral: the referral question follows this report, so the line that says auto apply waits for it is left out.
+export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [], askReferral = false } = {}) {
+  if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText, askReferral });
   const jobs = Object.values(state.jobs);
   const fresh = jobs.filter((j) => j.status === 'new' || j.status === 'reviewed').filter((j) => !since || Date.parse(j.firstSeen) >= Date.parse(since));
   fresh.sort(byMarkThenScore);
@@ -283,7 +284,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
       }
     }
   }
-  if (referralListWaiting(profile)) L.push('', REFERRAL_LIST_LINE);
+  if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob);
   if (leads.length) {
     L.push('', `## People hiring (${leads.length})`);

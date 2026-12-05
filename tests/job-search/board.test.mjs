@@ -160,6 +160,8 @@ test('the server answers only its own page: the token, the host and the origin a
 
 // ---- the review's findings at 1ec60a2 ----------------------------------------------------------------------------------------
 const NO_RULES = { rules: [] };
+// A referral list answered (none): Today shows the question until it is.
+const LISTED = { referralList: { answeredAt: '2026-01-01T00:00:00.000Z', words: 'none' } };
 const EMAIL_FIELD = { label: 'Email', value: 'ada@example.test', tag: 'fact', required: true };
 const stateOf = (jobs, more = {}) => ({ ...store.emptyState(), jobs: Object.fromEntries(jobs.map((j) => [j.key, j])), ...more });
 const readyJob = (i, over = {}) => mkJob({ key: `https://boards.greenhouse.io/co${i}/jobs/${i}`, company: `Co${i}`, status: 'apply_ready', fit: 80, sheet: { hash: `h${i}`, passed: true, fields: [EMAIL_FIELD] }, ...over });
@@ -314,6 +316,17 @@ test('under an auto mode Today lists every step that waits on the person, and se
   assert.equal(asks.find((a) => a.kind === 'approve'), undefined, 'nothing here takes a yes on the board');
   assert.deepEqual(asks.filter((a) => a.kind === 'fact').map((a) => [a.key, a.facts.map((f) => f.name)]), [[fact.key, ['notice_period']]]);
   assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'referral_pending', 'writing_needs_yes']);
+});
+
+test('the referral list shows on Today in every mode until it is answered, with no button', async () => {
+  for (const applyMode of ['attended', 'fill_only', 'open_only']) {
+    const asks = board.asksOf(stateOf([]), { applyMode }, Date.now(), NO_RULES);
+    assert.deepEqual(asks.map((a) => a.id), ['chat:referral_list'], applyMode);
+  }
+  assert.deepEqual(board.asksOf(stateOf([]), { applyMode: 'attended', referralList: { answeredAt: ago(0), words: 'none' } }, Date.now(), NO_RULES), [], 'answered: gone');
+  const pg = await openPage(stateOf([]), { applyMode: 'attended' });
+  assert.ok(pg.html().includes('Which companies can you get a referral at?'));
+  assert.equal(pg.button('Copy those words'), null, 'the answer is typed in chat');
 });
 
 test('a new answer held under "only saved answers" shows in the chat report, and its approval there ends the hold', () => {
@@ -495,7 +508,7 @@ function buttonIn(html, text) {
   }
   return null;
 }
-async function openPage(state, profile = { applyMode: 'attended' }, { act = () => ({ code: 0, result: {} }) } = {}) {
+async function openPage(state, profile = { applyMode: 'attended', ...LISTED }, { act = () => ({ code: 0, result: {} }) } = {}) {
   const html = fs.readFileSync(board.PAGE, 'utf8');
   const src = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
   const els = {};
@@ -971,7 +984,7 @@ test('a job with no form yet shows no answers and no approval step; a job the pe
 test('a job that waits for a fact has its own stage, and the page says what its Today row says, not that it needs a yes', async () => {
   const j = readyJob(73, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], sheet: { hash: 'h73', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
   const st = stateOf([j]);
-  const profile = { applyMode: 'attended' };
+  const profile = { applyMode: 'attended', ...LISTED };
   assert.deepEqual(board.asksOf(st, profile, Date.now(), NO_RULES).map((a) => a.kind), ['fact']);
   assert.equal(board.boardView({ state: st, profile, overlay: NO_RULES, prefs: {} }).jobs[0].stage, 'fact');
   assert.equal(board.jobDetail(j.key, { state: st, profile, overlay: NO_RULES }).stage, 'fact');

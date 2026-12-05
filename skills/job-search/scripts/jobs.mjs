@@ -301,13 +301,6 @@ function changeNote(before) {
   return { ...budgetNote(), cost: { line: c.line, from: c.from, to: c.to }, ...(ask ? { moneyAsk: ask } : {}) };
 }
 const limitPayload = (la) => ({ ask: 'money', kind: 'limit', question: la.question, install: { say: 'I will raise only the limit named in the question', commands: la.commands }, next: 'ask it with the question tool; on a yes run each command with your own Bash call, then record J tenjin ask-done yes --kind limit; on a no record J tenjin ask-done no --kind limit' });
-// The referral question is a plain message at the first attended approval of any kind (one sheet, several sheets, or the pick), once.
-function referralOnce(prof) {
-  const st = loadState();
-  if (referralListAnswered(prof) || (st.start && st.start.referralAskedAt)) return null;
-  updateState((s) => { s.start = { ...(s.start || {}), referralAskedAt: new Date().toISOString() }; });
-  return qs.referralQuestion().plain;
-}
 function tenjinReady(feature = 'sources') {
   // The paid sources run only while that feature is on: with it off the free paths run, also with Tenjin ready. The hiring managers' and the other
   // calls the person asked for have their own switches.
@@ -1256,13 +1249,16 @@ const commands = {
     const all = flags.all === true;
     const money = moneyLines(s, readProfile(), loadOverlay(), Date.now());
     const writerLines = writingLines(s);
-    const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: [...money.lines, ...writerLines] };
+    // The referral question comes once, right after the first report, in every apply mode, while the list is unanswered.
+    const askReferral = !referralListAnswered(readProfile()) && !(s.start && s.start.referralAskedAt);
+    const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: [...money.lines, ...writerLines], askReferral };
     const full = renderReport(s, loadOverlay(), base);
     const text = all ? full : renderReport(s, loadOverlay(), { ...base, short: true });
     const dir = ensureDir(path.join(stateDir(), 'reports'));
     fs.appendFileSync(path.join(dir, `${new Date().toISOString().slice(0, 10)}.md`), `${full}\n\n`, { mode: 0o600 });
     updateState((st) => {
       st.lastReportAt = new Date().toISOString();
+      if (askReferral) st.start = { ...(st.start || {}), referralAskedAt: st.lastReportAt };
       if (all) {
         st.updateLines = [];
         st.uploadLines = [];
@@ -1278,6 +1274,7 @@ const commands = {
       if (!all) for (const k of Object.keys(st.shown || {})) if (k.startsWith('update:')) delete st.shown[k];
     });
     process.stdout.write(text + '\n');
+    if (askReferral) process.stdout.write(`\n${qs.referralQuestion().plain}\n`);
     if (all) flushHints(text); else takeHints(); // the short report carries no hint line: nothing is recorded as shown
     // The reply ends with one line on what Tenjin adds. It is not part of the report file. No price.
     if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also add more job-board listings and find people to write to. Ask me to set it up.\n');
@@ -1738,9 +1735,8 @@ const commands = {
     const nextProfile = { ...profile, applyMode: mode, frequency, frequencySource: 'person', apply: { where, source: 'person' }, ...(flags.freelance !== undefined ? { freelance: flags.freelance } : {}) };
     writeJsonAtomic(profileFile(), nextProfile);
     const now = new Date().toISOString();
-    // The referral question is a plain message that comes at the first attended approval (J ask approval), and in an auto mode as the
-    // referral_list item before the first unattended submit. The freelance question comes at the first freelance post (the post_review
-    // item carries it). Neither is asked at setup.
+    // The referral question is a plain message that comes once, right after the first report (J report), in every apply mode. The
+    // freelance question comes at the first freelance post (the post_review item carries it). Neither is asked at setup.
     updateState((s) => {
       s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
     });
@@ -1763,10 +1759,7 @@ const commands = {
         const ap = qs.approvalQuestions(job, applyPathOf(job, prof), { chromeOff: loadState().chrome === 'off', referral: mayBeRecordOf(prof, job.company) });
         const bad = ap.questions.length ? qs.validateAsk(ap) : [];
         if (bad.length) return out({ error: bad.join('; ') }, 2);
-        // The referral question comes with the first attended approval, as a plain message before the approval question, once.
-        const stNow = loadState();
-        const referral = referralOnce(prof);
-        return out(referral ? { ...ap, referral } : ap);
+        return out(ap);
       }
     }
     if (kind === 'facts') {
@@ -1793,7 +1786,7 @@ const commands = {
       for (const c of followUps) { const bad = qs.validateAsk({ questions: c.questions }); if (bad.length) return out({ error: bad.join('; ') }, 2); }
       return out({ count: rw.due.length, followUps, next: followUps.length ? 'make each call with the question tool in order; a fact and an approval never share a call. Record each answer: J referral in|notyet|without <id>' : 'no referral follow-up is due: nothing to ask' });
     }
-    if (kind === 'approve-pick') { const referral = referralOnce(readProfile()); return out({ groups: qs.approvePickQuestions(readySheets(loadState()), { chromeOff: loadState().chrome === 'off' }), ...(referral ? { referral } : {}) }); }
+    if (kind === 'approve-pick') return out({ groups: qs.approvePickQuestions(readySheets(loadState()), { chromeOff: loadState().chrome === 'off' }) });
     if (kind === 'applied') {
       const job = loadState().jobs[flags.key];
       if (!job || !job.siteShownAt) return out({ error: 'ask applied --key <job>: its job-site page was not shown yet' }, 2);
@@ -1839,7 +1832,6 @@ const commands = {
       const months = p.questions[i] && partMonths(part, loadState(), readProfile(), loadOverlay(), Date.now());
       if (months) p.questions[i].options.forEach((o, k) => { if (months[k] !== undefined) o.description = `${o.description} About ${dollars(months[k])} a month with Tenjin for what is running.`; });
     }
-    if (kind === 'approve') { const r = referralOnce(readProfile()); if (r) p.referral = r; } // a plain question: ask it in words, with the guess in its text
     const bad = qs.validateAsk(p);
     return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
   },

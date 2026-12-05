@@ -51,7 +51,7 @@ export const referralListAnswered = (profile) => Boolean(profile && profile.refe
 export const referralListWaiting = (profile) => String((profile && profile.applyMode) || '').startsWith('auto') && !referralListAnswered(profile);
 export const REFERRAL_LIST_LINE = 'Auto apply waits for one answer: which companies can you get a referral at, or none?';
 
-// The plain question at the start, in every apply mode: no options, a normal message.
+// The plain question right after the first report, in every apply mode: no options, a normal message.
 export const REFERRAL_QUESTION = 'Which companies can you get a referral at? List each one, with the name of the person who can refer you if you like, for example: Company A (their name); Company B. Say none if there are none. You can add or remove one any time by telling me.';
 
 // The list the model read from the person's own words: [{company, referrer}] with the referrer's name only when they gave one, and []

@@ -51,7 +51,7 @@ test('the list is the model\'s reading of the person\'s words: code checks its s
   assert.equal(ref.parseReferralList, undefined, 'no regex reading of the person\'s words');
 });
 
-test('the referral question comes with the first attended approval, once, as a plain message; J start record asks none', () => {
+test('the referral question comes right after the first report, once, in every mode, as a plain message; J start record and the approvals ask none', () => {
   reset([], {});
   for (const mode of ['attended', 'auto_no_new', 'auto_write', 'fill_only', 'open_only']) {
     const r = J('start', 'record', '--mode', mode, '--frequency', 'daily', '--where', 'employer');
@@ -62,21 +62,22 @@ test('the referral question comes with the first attended approval, once, as a p
   assert.equal(qs.referralQuestion().plain, ref.REFERRAL_QUESTION);
   reset([], {});
   assert.match(J('start', 'status').json.next, /show one plan for you to confirm or change/);
-  // the first attended approval prints it, once
   const a = job(1, 'Acme');
+  for (const applyMode of ['attended', 'fill_only', 'auto_write']) {
+    reset([a], { applyMode });
+    store.updateState((s) => { s.jobs[a.key].sheet = { hash: 'h1', passed: true, fields: [], answers: [] }; s.start = {}; });
+    assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, `${applyMode}: no approval asks it`);
+    assert.equal(J('ask', 'approve').json.referral, undefined);
+    const first = J('report').stdout;
+    assert.ok(first.includes(ref.REFERRAL_QUESTION), `${applyMode}: the first report asks it`);
+    assert.doesNotMatch(first, /Auto apply waits for one answer/, 'asked once, not also as the waiting line');
+    assert.ok(store.loadState().start.referralAskedAt, 'recorded');
+    assert.ok(!J('report').stdout.includes(ref.REFERRAL_QUESTION), `${applyMode}: once`);
+  }
   reset([a], {});
-  store.updateState((s) => { s.jobs[a.key].sheet = { hash: 'h1', passed: true, fields: [], answers: [] }; });
-  const first = J('ask', 'approval', '--key', a.key);
-  assert.equal(first.code, 0, first.stdout);
-  assert.match(first.json.referral, /^Which companies can you get a referral at\?/);
-  assert.doesNotMatch(JSON.stringify(first.json.questions), /referral at\?/);
-  assert.ok(store.loadState().start.referralAskedAt, 'recorded');
-  assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, 'once');
-  assert.equal(J('referral', 'list', 'set', '--words', 'none', '--json', '[]').code, 0);
-  reset([a], {});
+  store.updateState((s) => { s.start = {}; });
   J('referral', 'list', 'set', '--words', 'none', '--json', '[]');
-  store.updateState((s) => { s.jobs[a.key].sheet = { hash: 'h1', passed: true, fields: [], answers: [] }; });
-  assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, 'answered: never again');
+  assert.ok(!J('report').stdout.includes(ref.REFERRAL_QUESTION), 'answered: never asked');
 });
 
 test('auto apply is blocked until the list is answered: no handout, no may-submit, 30 days later too, and one waiting item that never wakes the model', () => {
@@ -412,19 +413,4 @@ test('a referral is never emailed: J referral email is refused and the email lis
   assert.deepEqual(J('email', 'batch').json.drafts, []);
   assert.equal(J('email', 'next').json.handout, null);
   assert.equal(profileFile().referrals['acme placeholder'].referrerEmail, undefined);
-});
-
-test('the referral question also prints on J ask approve and J ask approve-pick, once, whichever comes first', () => {
-  for (const kind of ['approve', 'approve-pick']) {
-    const a = job(1, 'Acme');
-    const b = job(2, 'Globex');
-    reset([a, b], {});
-    store.updateState((s) => { for (const j of [a, b]) s.jobs[j.key].sheet = { hash: `h-${j.key}`, passed: true, fields: [], answers: [] }; });
-    const first = J('ask', kind);
-    assert.equal(first.code, 0, first.stdout);
-    assert.match(first.json.referral, /^Which companies can you get a referral at\?/, kind);
-    assert.ok(store.loadState().start.referralAskedAt, 'recorded');
-    assert.equal(J('ask', kind).json.referral, undefined, 'once');
-    assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, 'and not again on a single sheet');
-  }
 });

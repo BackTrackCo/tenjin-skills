@@ -15,7 +15,7 @@ import { watcherStatus } from './lease.mjs';
 import { WRITING_HOLDS, applyPathOf, consentStatus, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
-import { referralListWaiting, referralWaiting } from './referral.mjs';
+import { referralListAnswered, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
@@ -140,7 +140,8 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
   }
   { const rw = referralWaiting(state, profile, overlay, now);
     for (const g of rw.due) if (waitsForPerson(state, profile, { reason: 'referral_pending' }, overlay)) chat({ id: `chat:referral:${g.id}`, step: 'referral_pending', company: g.company });
-    if (referralListWaiting(profile)) chat({ id: 'chat:referral_list', step: 'referral_list' }); }
+    // The referral list, while unanswered, in every mode: only an auto mode waits for it.
+    if (!referralListAnswered(profile)) chat({ id: 'chat:referral_list', step: 'referral_list' }); }
   { const mail = pendingEmails(state, now);
     if (mail.length && !itemStillLeft(state, 'email', profile, now) && waitsForPerson(state, profile, { reason: 'email_due' }, overlay)) chat({ id: 'chat:email', step: 'email_due', count: mail.length }); }
   if (approve.length) items.push({ id: 'approve', kind: 'approve', jobs: approve });

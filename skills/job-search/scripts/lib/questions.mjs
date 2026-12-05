@@ -21,7 +21,7 @@ export function chromeQ(header, question, options, { chromeOff = false, needs = 
   return q(header, noted ? `${question} ${CHROME_SENTENCE}` : question, options.map((o) => (chromeOff && needing(o.label, needs) ? { ...o, description: `${o.description} ${CHROME_NOTE}` } : o)), multiSelect);
 }
 const plain = (text) => ({ plain: text });
-// The referral question at the start: a plain message in every apply mode, never part of the question call, with no options.
+// The referral question right after the first report: a plain message in every apply mode, never part of the question call, with no options.
 export const referralQuestion = () => plain(REFERRAL_QUESTION);
 
 // The start, after the resume: one call, four questions. Remote Control is a reminder line, not a question.
