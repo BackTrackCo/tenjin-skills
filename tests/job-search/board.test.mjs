@@ -795,6 +795,15 @@ test('two imported roles at one careers link are two applications, and a saved j
   assert.deepEqual(apps.map((a) => [a.title.toLowerCase(), a.key]).sort(), [['data engineer', null], ['platform engineer', careers]]);
 });
 
+test('two imported roles at one company are two rows in Applications that name their roles', async () => {
+  const careers = 'https://acme.test/careers';
+  const imp = (title, i) => ({ key: careers, companyKey: `acme|${title}`, at: ago(i * DAY), source: 'import', importId: 'i1' });
+  const pg = await openPage(stateOf([], { applications: [imp('data engineer', 1), imp('platform engineer', 2)] }));
+  await pg.click({ go: 'apps' });
+  const rows = [...pg.html().matchAll(/<div class="wrow ">\s*<span>([^<]*)<\/span>/g)].map((m) => unesc(m[1]));
+  assert.deepEqual(rows, ['acme · data engineer', 'acme · platform engineer']);
+});
+
 test('Skip on a job-site row is the guarded skip', async () => {
   const j = readyJob(44, { siteLinks: INDEED, siteShownAt: ago(0), openedAt: ago(0), siteOpenedAt: ago(0) });
   const pg = await openPage(stateOf([j]), { applyMode: 'attended', apply: { where: 'site' } });

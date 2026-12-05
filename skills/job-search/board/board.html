@@ -761,7 +761,8 @@ function appSections() {
   const row = (a, b, cls = '', attr = '') => `<${attr ? 'button' : 'div'} class="wrow ${cls}"${attr}><span>${esc(a)}</span><span>${esc(b)}</span></${attr ? 'button' : 'div'}>`;
   // A list shows its first rows, then 40 more for each "Show more".
   const list = (id, xs, f, n = 5) => { const k = Math.max(n, S.more[id] || 0); return xs.slice(0, k).map(f).join('') + (xs.length > k ? `<button class="seeall" data-a="more" data-list="${id}" data-n="${k}">Show ${num(Math.min(PAGE, xs.length - k))} more</button>` : ''); };
-  const sentRow = (a) => { const st = appStage(a); return row(a.company, st.t, st.ok ? 'good' : '', jobOf(a.key) ? ` data-job="${esc(a.key)}"` : ''); };
+  // Each row names the role too: two applications at one company are two rows the person can tell apart.
+  const sentRow = (a) => { const st = appStage(a); return row(a.title ? `${a.company} · ${a.title}` : a.company, st.t, st.ok ? 'good' : '', jobOf(a.key) ? ` data-job="${esc(a.key)}"` : ''); };
   const aq = S.aq.trim().toLowerCase();
   if (aq) { const hits = V.apps.filter((a) => `${a.company} ${a.title}`.toLowerCase().includes(aq)); return hits.length ? `<section class="sec">${list('aq', hits, sentRow, 20)}</section>` : `<p class="empty">Nothing matches “${esc(S.aq.trim())}”.</p>`; }
   const q = queue().filter((x) => !x.done);
