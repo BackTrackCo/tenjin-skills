@@ -8,7 +8,7 @@ import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { guardedFetch } from './net.mjs';
 import { INDEX_HOSTS, NO_ZSTD, hasZstd, readJobIndex } from './jobindex.mjs';
-import { catchUpDays } from './sweep.mjs';
+import { catchUpDays, isFakeBoard, isFakeJob } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
 import { findBoardByName } from './watchlist.mjs';
 import { readJson, stateDir, writeJsonAtomic } from './paths.mjs';
@@ -153,11 +153,8 @@ export function rowMatches(row, w) {
 // ---- recruiter boards ----------------------------------------------------------------------------------------------------------
 export const isRecruiter = (token, company) => graph().recruiterBoards.some((r) => String(token || '').toLowerCase().includes(r) || String(company || '').toLowerCase().includes(r));
 const RECRUITER_WARNING = 'recruiter board: the company shown may not be the employer, and its remote mark may be wrong';
-// A vendor's demo board answers the public API like a real board (in a test, 6 of the 7 jobs that the web searches added were demo
-// jobs), and so does a board of paid studies, which are no jobs. A board on graph.json demoBoards or nonJobBoards, a token that starts
-// with "leverdemo" and a title that starts with "DEMO JOB" are never stored.
-export const isFakeBoard = (token) => { const t = String(token || '').toLowerCase(); return t.startsWith('leverdemo') || graph().demoBoards.includes(t) || graph().nonJobBoards.includes(t); };
-export const isFakeJob = (j) => isFakeBoard(String(j.board || '').split(':')[1]) || /^demo job\b/i.test(String(j.title || '').trim());
+// The demo and non-job boards (isFakeBoard, isFakeJob) live in sweep.mjs, which the watched boards read too.
+export { isFakeBoard, isFakeJob };
 
 // ---- the board lists (CSV) and the daily job file, each fetched at most one time a day, the last good copy kept ----------------
 export function parseCsv(text) {

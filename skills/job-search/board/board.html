@@ -917,7 +917,8 @@ async function act(body) {
   let r;
   try { r = (await api('/api/act', body)).data; } catch (e) { r = {code: 2, result: {error: e.fatal ? 'The board link is out of date. Ask Claude Code to open the board again.' : 'The board is not reachable.'}}; }
   S.busy = false; document.body.classList.remove('busy');
-  if (r.code !== 0) { lastError = (r.result && (r.result.error || r.result.why)) || 'That did not work. Nothing changed.'; toast(lastError); await reload(); render(true); return null; }
+  // A refusal keeps the Undo on screen: the yes it takes back is still on file.
+  if (r.code !== 0) { lastError = (r.result && (r.result.error || r.result.why)) || 'That did not work. Nothing changed.'; toast(lastError, S.undo); await reload(); render(true); return null; }
   return r.result || {};
 }
 // What a take-back did: the page says "nothing was sent" only when the skill says so for every job.
@@ -928,6 +929,8 @@ function takenBack(r, clean) {
     run.length ? `${co(run)} ${run.length > 1 ? 'were' : 'was'} being sent. If it went out, you’ll see it in Applications.` : '',
     (r.revoked || []).length ? 'The rest wait for your yes again.' : ''].filter(Boolean).join(' ');
 }
+// "I applied" on a job Chrome sent already records nothing new (`already`): the page says it went out, not that the person applied.
+const appliedWords = (r, co) => (r.already ? ['Already sent', `${co} was already sent.`] : ['You applied', W.applied(co)]);
 // A job still being sent stays watched, so its "sent" news still shows; the others are done.
 const forget = (r) => { for (const k of [...(r.revoked || []), ...(r.alreadySent || [])]) delete S.watch[k]; };
 async function settle(id, who, result, msg, undo = null) {
@@ -1024,16 +1027,17 @@ document.addEventListener('click', async (e) => {
   if (a === 'sendone') { const c = SHOWN.get(d.k); return c ? send([c]) : undefined; }
   if (a === 'appliedcard') {
     // An Undo for jobs sent before stays: they may still be waiting for the round.
-    const c = SHOWN.get(d.k); if (!c || !await act({action:'submitted', key:c.key})) return;
-    if (readyList().some((k) => k !== c.key)) { toast(W.applied(c.company), S.undo); await reload(); return render(true); }
-    return settle('approve', c.company, 'You applied', W.applied(c.company), S.undo);
+    const c = SHOWN.get(d.k), r = c && await act({action:'submitted', key:c.key}); if (!r) return;
+    const [result, msg] = appliedWords(r, c.company);
+    if (readyList().some((k) => k !== c.key)) { toast(msg, S.undo); await reload(); return render(true); }
+    return settle('approve', c.company, result, msg, S.undo);
   }
   if (a === 'editnew') { const c = SHOWN.get(d.k) || cardOf(d.k); if (!c) return; goJob(d.k, 'today'); S.editing = c.fields.findIndex((x) => x.src === 'me'); return render(); }
   if (a === 'read') return goJob(d.k, 'today');
   if (a === 'copy') return copy('continue my job search', 'Copied: continue my job search');
   if (a.startsWith('ref:')) return referral(it || (JD[S.job] || {}).referral, a.slice(4));
   if (a === 'where:employer' || a === 'where:site') { if (await act({action:'where', key:it.key, via:a.slice(6)})) await settle(it.id, it.company, a === 'where:site' ? `On ${it.site}` : 'Its own site', a === 'where:site' ? 'Saved.' : `Saved. I’ll apply on ${it.company}’s own site after your yes.`); return; }
-  if (a === 'submitted') { if (await act({action:'submitted', key:it.key})) await settle(it.id, it.company, 'You applied', W.applied(it.company)); return; }
+  if (a === 'submitted') { const r = await act({action:'submitted', key:it.key}); if (r) await settle(it.id, it.company, ...appliedWords(r, it.company)); return; }
   if (a === 'later') { S.hidden[it.id] = true; S.done[it.id] = {who:it.company, result:'Not yet'}; return render(true); }
   if (a === 'fu:none') { for (const k of it.keys) if (!await act({action:'outcome', key:k, status:'no_reply'})) return; return settle('fugroup', it.who, 'No word yet', 'Noted. None of them have replied yet.'); }
   if (a === 'fu:some') { S.expandFollow = true; S.open = it.ids[0]; return render(true); }
@@ -1072,9 +1076,10 @@ document.addEventListener('click', async (e) => {
   if (a === 'copyans') { const f = (SHOWN.get(S.job) || JD[S.job]).fields[Number(d.i)]; return copy(f.value, 'Copied.'); }
   if (a === 'appliedjob') {
     const k = S.job, dj = JD[k]; if (!dj) return;
-    if (!await act(dj.site ? {action:'siteApplied', key:k, answer:'yes'} : {action:'submitted', key:k})) return;
-    for (const id of [`filled:${k}`, `open:${k}`, `site:${k}`]) if (S.order.includes(id)) S.done[id] = {who:dj.company, result:'You applied'};
-    toast(W.applied(dj.company), S.undo); await reload(); await loadJob(k); return;
+    const r = await act(dj.site ? {action:'siteApplied', key:k, answer:'yes'} : {action:'submitted', key:k}); if (!r) return;
+    const [result, msg] = appliedWords(r, dj.company);
+    for (const id of [`filled:${k}`, `open:${k}`, `site:${k}`]) if (S.order.includes(id)) S.done[id] = {who:dj.company, result};
+    toast(msg, S.undo); await reload(); await loadJob(k); return;
   }
   if (a === 'copyintro') return copy(JD[S.job].contacts[Number(d.i)].intro, 'Copied the intro draft. You send it yourself.');
   if (a === 'notfor') { S.notFor = true; return render(true); }

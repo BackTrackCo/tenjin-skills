@@ -14,6 +14,8 @@ const work = await import(`${S}work.mjs`);
 const warm = await import(`${S}warmpath.mjs`);
 const routed = await import(`${S}routed.mjs`);
 const router = await import(`${S}router.mjs`);
+const board = await import(`${S}board.mjs`);
+const jobsCli = await import('../../skills/job-search/scripts/jobs.mjs');
 const J = (...a) => runJobs(home, a);
 const EEO = 'Decline every voluntary demographic question (test placeholder).';
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minScore: 50, hosts: ['*'] };
@@ -175,6 +177,63 @@ test('a listed company holds its jobs in every mode: no handout, no submit, no a
   J('batch', 'close');
 });
 
+test('"Submit it now" on a filled form is the skill\'s submit: a pending referral holds it when offered, recorded and sent', () => {
+  const a = job(6, 'Acme Placeholder', { fillReady: { at: new Date().toISOString() }, fillOnly: true });
+  reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
+  // the person's own submit in Chrome is never held, so the job stays filled and the report still asks for that submit
+  const rep = J('report').stdout;
+  assert.match(rep, /Acme Placeholder: the form is filled in an open tab\. Press submit in Chrome and tell me\. \(referral pending at Acme Placeholder\)/);
+  assert.doesNotMatch(rep, /Submit it now/, 'the skill\'s submit is not offered');
+  assert.equal(J('ask', 'approval', '--key', a.key).json.why, 'referral_pending', 'not offered');
+  const rec = J('approve', a.key, '--submit-now');
+  assert.equal(rec.json.why, 'referral_pending', 'not recorded');
+  assert.ok(!store.loadState().jobs[a.key].submitNow && !store.loadState().approvals[a.key]);
+  // picked before the company was listed: the last check and the hand-out hold it
+  store.updateState((s) => { const j = s.jobs[a.key]; s.approvals[a.key] = { sheetHash: 'h6', at: new Date().toISOString() }; j.submitNow = { sheetHash: 'h6', fillRules: '[]', at: new Date().toISOString() }; j.fillOnly = false; });
+  J('batch', 'open');
+  assert.deepEqual(J('apply', 'next').json.queue, [{ key: a.key, reason: 'referral_pending' }], 'not sent');
+  store.updateState((s) => { s.jobs[a.key].parked = null; s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: 'h6', at: new Date().toISOString() }; });
+  assert.equal(J('may-submit', a.key, 'h6').json.why, 'referral_pending');
+  // the referral is in: "Submit it now" goes on
+  J('referral', 'in', 'Acme Placeholder');
+  assert.equal(J('may-submit', a.key, 'h6').json.ok, true);
+  J('batch', 'close');
+});
+
+test('a referral hold a round stored ends when the person switches to fill-only: the fill goes out, and an auto mode holds it again', () => {
+  const a = job(13, 'Acme Placeholder');
+  auto([a], prof(ANSWERED));
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+  assert.deepEqual(handout().json.queue, [{ key: a.key, reason: 'referral_pending' }]);
+  assert.deepEqual(store.loadState().jobs[a.key].parked.reasons, ['referral_pending'], 'the round stored the hold');
+  J('batch', 'close');
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'fill_only' })).code, 0);
+  const list = work.buildWorkList(store.loadState(), empty, Date.now(), profileFile());
+  assert.ok(list.items.some((i) => i.key === a.key && i.reason === 'apply_ready'), 'the work list brings the fill');
+  J('batch', 'open');
+  const fill = J('apply', 'next');
+  J('batch', 'close');
+  assert.equal(fill.json.handout && fill.json.handout.key, a.key, 'the stored hold stops no fill');
+  assert.equal(fill.json.handout.submit, false);
+  assert.equal(store.loadState().jobs[a.key].parked, null, 'and it is cleared');
+  store.updateState((s) => { delete s.jobs[a.key].inFlight; });
+  J('profile', 'set', JSON.stringify({ applyMode: 'auto_write' }));
+  assert.deepEqual(handout().json.queue, [{ key: a.key, reason: 'referral_pending' }], 'the referral still holds a submit');
+  clean();
+});
+
+test('a job approved before its company was listed shows "Waiting for your referral" on the board and in the report', () => {
+  const a = job(14, 'Acme Placeholder');
+  reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));
+  assert.equal(J('approve', a.key).code, 0);
+  assert.match(J('report').stdout, /Acme Placeholder, Berlin \| approved, applying next/);
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+  assert.ok(store.loadState().approvals[a.key], 'the yes stays on file');
+  assert.equal(board.boardView({ state: store.loadState(), profile: profileFile(), overlay: empty }).jobs.find((r) => r.key === a.key).stage, 'referral');
+  assert.match(J('report').stdout, /Acme Placeholder, Berlin \| waiting for your referral/);
+});
+
 test('an unlisted company is asked nothing: no count, no referral work item, and the unattended handout passes', () => {
   const a = job(5, 'Acme Placeholder');
   auto([a], prof(ANSWERED));
@@ -283,6 +342,25 @@ test('the referral commands are refused in an unattended batch', () => {
   reset([job(11, 'Acme Placeholder')], prof(ANSWERED));
   J('batch', 'open', '--unattended');
   for (const args of [['list', 'set', '--words', 'none', '--json', '[]'], ['add', 'Acme Placeholder', '--words', 'x'], ['remove', 'Acme Placeholder', '--words', 'x']]) assert.equal(J('referral', ...args).code, 4, args[0]);
+});
+
+// One referral step run in this process; `between` runs after the step's first read of the profile and before its write, as a second
+// process would (the person's change in chat while the board sends a click).
+async function stepWith(args, between) {
+  const realWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = () => true;
+  try { await jobsCli.commands.referral(args, { get words() { between(); return undefined; } }); } finally { process.stdout.write = realWrite; process.exitCode = 0; }
+}
+test('a board step and a change in chat that overlap keep both: the step reads the profile and checks the batch again in the state lock', async () => {
+  reset([job(12, 'Acme Placeholder')], prof(ANSWERED));
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+  await stepWith(['notyet', 'acme placeholder'], () => J('referral', 'add', 'Beta Placeholder', '--words', 'add Beta Placeholder'));
+  const p = profileFile();
+  assert.ok(p.referrals['acme placeholder'].pendingAt, '"Not yet" is recorded');
+  assert.equal(p.referrals['beta placeholder'].status, 'pending', 'and the company added in chat is kept');
+  await assert.rejects(stepWith(['in', 'acme placeholder'], () => J('batch', 'open', '--unattended')), /refused while a batch is open/, 'a batch opened in the gap refuses a step that releases a job');
+  assert.equal(profileFile().referrals['acme placeholder'].status, 'pending');
+  J('batch', 'close');
 });
 
 // ---- the "also worked at" hints --------------------------------------------------------------------------------
@@ -421,6 +499,12 @@ test('the message names the role and the link of the best planned job, fits 300 
   fs.writeFileSync(file, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 0);
   assert.equal(J('referral', 'message', 'acme placeholder').json.text, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
+  // the opening the draft names closes: the board and the message take the built one for the next opening, with its link
+  store.updateState((s) => { s.jobs[best.key].status = 'closed'; });
+  const next = J('referral', 'message', 'acme placeholder').json;
+  assert.equal(next.jobKey, other.key);
+  assert.ok(next.text.includes(`the Data Engineer role at Acme Placeholder: ${other.key}.`), next.text);
+  assert.equal(board.asksOf(store.loadState(), profileFile(), Date.now(), empty).find((i) => i.id === 'referral:acme placeholder').text, next.text, 'the board copies the same message');
 });
 
 test('a referral is never emailed: J referral email is refused and the email list never holds a referral', () => {

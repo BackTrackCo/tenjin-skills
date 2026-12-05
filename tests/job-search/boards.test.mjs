@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ROOT, fakeFetch, fixture } from './helpers/env.mjs';
 import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl, payOf } from '../../skills/job-search/scripts/lib/boards.mjs';
 import { normalizeUrl } from '../../skills/job-search/scripts/lib/dedupe.mjs';
+import { maxPay } from '../../skills/job-search/scripts/lib/overlay.mjs';
 import { ALLOWED_HOSTS, guardedFetch } from '../../skills/job-search/scripts/lib/net.mjs';
 
 test('board URLs parse for each host, including gh_jid pages', () => {
@@ -197,6 +198,21 @@ test('a Lever pay that is not by the year names its period', () => {
   assert.equal(pay({ min: 98000, max: 115000, interval: 'per-year-salary', currency: 'USD' }), '98000-115000 USD', 'a pay by the year, as before');
 });
 
+test('a pay by the hour, day, week, two weeks or month keeps its period, and the pay floor never reads it as yearly', () => {
+  const gh = (text) => normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Toronto' }, content: `<p>${text}</p>` }] }, { token: 'acme', name: 'Acme', region: 'us' })[0].salary;
+  // the pay of two audited Greenhouse postings (2026-12-05), by the hour and by the month
+  const hourly = 'The base rate for this role is $85/hr. This range is posted in compliance with state and municipal law.';
+  const monthly = 'Because the format of this role is flexible, compensation will be set based on role, duration, and experience. Expected range for part-time/contract roles is $5,000 - $20,000/month, full time $150,000 - $250,000/annual commensurate with experience.';
+  assert.equal(gh(hourly), '$85 per hour');
+  assert.equal(gh(monthly), '$5,000 - $20,000 per month');
+  assert.equal(gh('Base pay: $5,000 monthly.'), '$5,000 per month', 'the m of monthly is not millions');
+  assert.equal(gh('Monthly salary: \u20ac5,000 - \u20ac6,000.'), '\u20ac5,000 - \u20ac6,000 per month', 'a pay word right before names it');
+  assert.equal(gh('Pay range: $4,000 - $5,000 every two weeks.'), '$4,000 - $5,000 per two weeks');
+  assert.equal(gh('Salary: $150,000 - $180,000 USD per year.'), '$150,000 - $180,000 USD', 'a pay by the year, as before');
+  for (const pay of [gh(hourly), gh(monthly), '24-28 USD per two weeks', '150000-190000 USD/1 month']) assert.equal(maxPay(pay, 'USD'), null, pay);
+  assert.equal(maxPay('150000-190000 USD/1 year', 'USD'), 190000);
+});
+
 test('a long posting keeps its pay line when the pay sits above a long closing text', () => {
   const filler = (w) => `<p>${`${w} `.repeat(200)}</p>`;
   const content = `${filler('Build')}<p>The annual base salary for this role is $180,000 to $220,000 USD.</p>${filler('Benefits')}`;
@@ -220,4 +236,8 @@ test('the kept pay line is the salary, not an earlier amount, and survives the e
   const edge = cutEnds(`${'x '.repeat(1000)}Base Pay Range: Toronto $93,500 to $110,000 CAD. ${'y '.repeat(480)}`);
   assert.match(edge, /\$93,500 to \$110,000 CAD/);
   assert.equal(edge.split(' ... ').length, 2);
+  // A range in thousands with no pay word near it is still the pay of the middle
+  const k = `${pad}The team is hiring for this role at $180k - $220k depending on level. ${pad}`;
+  assert.match(cutEnds(k), /\$180k - \$220k/);
+  assert.equal(payOf(k), '$180k - $220k');
 });

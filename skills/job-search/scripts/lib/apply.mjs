@@ -123,7 +123,8 @@ export function companyExcluded(job, profile, overlay) {
 // ---- the unattended rules against one job ---------------------------------
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
-// A pay floor with no posted pay to compare it with (none, by the hour or month, or in another currency): the job waits for a yes.
+// A pay floor with no posted pay to compare it with (none, by the hour or month, in another currency or in more than one): the job
+// waits for a yes.
 export const payUnknown = (job, profile = {}) => { const u = profile.unattended || {}; return typeof u.minPay === 'number' && maxPay(job.salary, u.minPayCurrency) === null; };
 // A job the unattended gate will never take (not a fit job, a score under the bar, or no pay to check against the floor): in an auto
 // mode it waits for the person's yes, and that yes sends it through the attended path.
@@ -246,7 +247,12 @@ export function applyPathOf(job, profile = {}) {
 // A job that waits for the person's referral, in every apply mode: one the skill would send, on the employer's form, at a listed company
 // whose referral is pending. It joins no approval and no round until the referral is in or the person applies without it. A job the person
 // submits or opens themselves (a filled form, fill-only, a page the skill opens for them, a job site) shows the note and never waits.
-export const referralHeld = (job, profile = {}, overlay = { rules: [] }) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && !job.fillReady && !openUrlOf(job, profile) && !isFillOnly(job, overlay, profile) && referralHold(profile, job) !== null;
+// "Submit it now" on a filled form makes the skill send it, so the hold applies again: stored on the job, or (`submitNow`) when it is
+// offered or recorded, before the yes lifts fill-only.
+export const referralHeld = (job, profile = {}, overlay = { rules: [] }, { submitNow = false } = {}) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && (submitNow || ((!job.fillReady || job.submitNow) && !isFillOnly(job, overlay, profile))) && !openUrlOf(job, profile) && referralHold(profile, job) !== null;
+// A stored stop, read where it is used: a referral hold that an earlier round stored counts only while the job's current route still holds
+// it, so a switch to fill-only or to an opened page lets the job go on (`J apply next` then clears it).
+export const parkedNow = (job, profile = {}, overlay = { rules: [] }) => Boolean(job.parked) && (job.parked.reasons || []).some((r) => r !== 'referral_pending' || referralHeld(job, profile, overlay));
 
 export function jobFailure({ job, state, profile, overlay, mode, now, writingOk = false }) {
   if (profile.applyMode === 'open_only') return 'open_only_mode'; // the page is opened for the person, never filled or submitted
@@ -259,7 +265,7 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (job.openConfirmed !== true) return 'not_confirmed_open';
   if (isNeverAutomated(ep.url)) return 'platform_url';
   if (!/^https:\/\//.test(String(ep.url || ''))) return 'host_not_allowed';
-  if (job.parked) return 'parked';
+  if (parkedNow(job, profile, overlay)) return 'parked';
   if (job.noChromeTools) return 'no_chrome_tools';
   if (!job.verifiedAt || now - Date.parse(job.verifiedAt) > graph().unattendedWindow.verifiedHours * HOUR) return 'not_verified_recently';
   if (!job.sheet || !job.sheet.passed) return 'sheet_not_checked';

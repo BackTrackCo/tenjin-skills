@@ -147,21 +147,28 @@ export function applyRulesToJob(job, overlay, now = Date.now()) {
 }
 
 // The top of a posted yearly pay, to compare with the person's floor. Null when there is nothing to compare: no number, pay by the hour,
-// day, week or month, or another currency than the floor's (when both name one). A code wins over a sign; "$" reads as US dollars.
-const CURRENCY_CODE = /\b(USD|EUR|GBP|CAD|AUD|NZD|CHF|SEK|NOK|DKK|PLN|CZK|HUF|INR|JPY|SGD|ILS|BRL|MXN)\b/i;
+// day, week or month, or (when the floor names a currency) pay in another currency or in more than one, such as the ranges of several
+// areas ("US: $158,000 - $216,500; Europe: \u20ac90,000 - \u20ac160,000"). A code before or after an amount names its currency, and a sign
+// next to that code adds none ("CAD $181,000"). A dollar sign with a country prefix names its dollar ("CA$160,000", as Ashby posts
+// Canadian pay); "$" with no dollar code reads as US dollars.
+const CURRENCY_CODE = /\b(USD|EUR|GBP|CAD|AUD|NZD|CHF|SEK|NOK|DKK|PLN|CZK|HUF|INR|JPY|SGD|ILS|BRL|MXN)\b/gi;
+const DOLLAR_PREFIX = /\b(CA|C|AU|A|NZ|SG|S|US)\$/g;
+const PREFIX_CODE = { CA: 'CAD', C: 'CAD', AU: 'AUD', A: 'AUD', NZ: 'NZD', SG: 'SGD', S: 'SGD', US: 'USD' };
 const CURRENCY_SIGN = { '€': 'EUR', '£': 'GBP', '$': 'USD', '₹': 'INR', '¥': 'JPY' };
-const NOT_YEARLY = /\/\s*(?:h|hr|hour|day|week|wk|mo|month)\b|\bper\s+(?:hour|day|week|month)\b|\b(?:hourly|daily|weekly|monthly)\b|\ban?\s+(?:hour|day|week|month)\b/i;
-export function payCurrency(salary) {
+const DOLLAR_CODES = ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'MXN'];
+// Any period but the year: by the hour, day, week, two weeks or month, or once ("/hr", "/1 month" from Ashby, "per two weeks" from Lever).
+const NOT_YEARLY = /\/\s*(?:\d+\s*)?(?:h|hr|hour|day|week|wk|mo|month)s?\b|\bper\s+(?:hour|day|week|two\s+weeks|month)\b|\b(?:hourly|daily|weekly|bi-?weekly|monthly|one[\s-]time)\b|\ban?\s+(?:hour|day|week|month)\b/i;
+export function payCurrencies(salary) {
   const text = String(salary || '');
-  const code = CURRENCY_CODE.exec(text);
-  if (code) return code[1].toUpperCase();
-  const sign = Object.keys(CURRENCY_SIGN).find((c) => text.includes(c));
-  return sign ? CURRENCY_SIGN[sign] : null;
+  const codes = [...text.matchAll(CURRENCY_CODE)].map((m) => m[1].toUpperCase()).concat([...text.matchAll(DOLLAR_PREFIX)].map((m) => PREFIX_CODE[m[1]]));
+  const bare = text.replace(DOLLAR_PREFIX, '');
+  const signs = Object.keys(CURRENCY_SIGN).filter((c) => bare.includes(c)).map((c) => CURRENCY_SIGN[c]).filter((c) => !(c === 'USD' ? codes.some((x) => DOLLAR_CODES.includes(x)) : codes.includes(c)));
+  return [...new Set([...codes, ...signs])];
 }
 export function maxPay(salary, currency = null) {
   if (!salary || NOT_YEARLY.test(String(salary))) return null;
-  const cur = payCurrency(salary);
-  if (currency && cur && cur !== currency) return null;
+  const curs = payCurrencies(salary);
+  if (currency && (curs.length > 1 || (curs.length === 1 && curs[0] !== currency))) return null;
   const nums = String(salary).match(/\d[\d,]*(?:\.\d+)*k?/gi);
   if (!nums) return null;
   // Dots between groups of three digits are thousands ("€205.000", "1.250.000"); any other dot is a decimal point.

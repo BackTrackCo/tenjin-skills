@@ -167,8 +167,9 @@ function stageOf(state, profile, j, readyKeys, overlay) {
   if (j.status === 'skipped') return 'skipped';
   if (j.status === 'closed') return 'closed';
   if (SENT.includes(j.status)) return j.status;
-  // A form that stopped after the yes (a read-back that failed, a sign-in) does not go out in the next round.
-  if (j.status === 'apply_ready' && approvedNow(state, j)) return j.parked ? 'stopped' : 'approved';
+  // A form that stopped after the yes (a read-back that failed, a sign-in) does not go out in the next round, and neither does one at a
+  // company listed for a referral after the yes.
+  if (j.status === 'apply_ready' && approvedNow(state, j)) return referralHeld(j, profile, overlay) ? 'referral' : j.parked ? 'stopped' : 'approved';
   if (j.fillReady) return 'filled';
   if (readyKeys.has(j.key)) return readyKeys.get(j.key);
   if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status) && referralHeld(j, profile, overlay)) return 'referral';

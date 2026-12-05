@@ -79,7 +79,8 @@ const LIVE = ['shortlisted', 'prepared', 'apply_ready'];
 const planned = (j) => LIVE.includes(j.status) && j.employerPosting && ['exact', 'confirmed'].includes(j.employerPosting.confidence);
 
 // The message the person sends to ask for the referral, built in code with no model: the role title and the job link of the best planned
-// job at the company, at most 300 characters (the title is cut to fit; the link never is). A draft the person asked for in chat replaces it.
+// job at the company, at most 300 characters (the title is cut to fit; the link never is). A draft the person asked for in chat replaces
+// it while its job is planned.
 export const MESSAGE_MAX = 300;
 const linkOf = (j) => (j.employerPosting && j.employerPosting.url) || j.url;
 export function referralMessage(record, job, firstName = '') {
@@ -94,11 +95,15 @@ export function referralMessage(record, job, firstName = '') {
 }
 // The best planned job at a listed company (by its key in profile.referrals): the one its message names.
 export const bestJobAt = (state, profile, key) => Object.values(state.jobs).filter((j) => planned(j) && (referralEntry(profile, j.company, { loose: true }) || {}).key === key).sort(byMarkThenScore)[0] || null;
-// What `J referral message` prints: the saved draft, else the built message.
+// What `J referral message` prints: the saved draft while the job it names (`jobKey`, none for a draft with no planned job) is still
+// planned, else the built message. A draft for an opening that closed would send its old link.
 export function messageOf(state, profile, key) {
   const r = profile.referrals[key];
   const job = bestJobAt(state, profile, key);
-  return { company: r.company || key, referrer: r.referrer || null, jobKey: job ? job.key : null, text: r.draft ? r.draft.text : referralMessage(r, job, String((profile.facts || {}).first_name || '').trim()) };
+  const named = r.draft && r.draft.jobKey ? state.jobs[r.draft.jobKey] : null;
+  const draft = r.draft && (r.draft.jobKey ? Boolean(named && planned(named)) : !job) ? r.draft : null;
+  const shown = draft ? named : job;
+  return { company: r.company || key, referrer: r.referrer || null, jobKey: shown ? shown.key : null, text: draft ? draft.text : referralMessage(r, job, String((profile.facts || {}).first_name || '').trim()) };
 }
 
 // The follow-up due: a pending referral at a company with a planned job, after the delay. The clock is pendingAt (the person asked, or

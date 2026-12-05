@@ -64,6 +64,8 @@ const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 const live = (j) => !graph().terminal.includes(j.status);
 // A job that waits for the person's referral needs no yes yet (referralHeld): it is listed as waiting for the referral.
 const yesNeeded = (state, profile, j, overlay) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile || {})) && !referralHeld(j, profile || {}, overlay);
+// A filled form waits for the person's submit. "Submit it now" is the skill's submit, so a pending referral takes that offer away.
+const filledLine = (j, profile, overlay) => `- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me${referralHeld(j, profile, overlay, { submitNow: true }) ? '.' : ', or say "Submit it now" and I submit it.'}${referralNote(profile, j) ? ` (${referralNote(profile, j)})` : ''}`;
 const mailLine = (state, profile, overlay, n) => (emailConsentCurrent(state, profile || {}, overlay)
   ? `${n} intro email draft${n > 1 ? 's' : ''} will be sent to the addresses the posters published (you gave consent for that).`
   : `${n} intro email draft${n > 1 ? 's' : ''} wait${n > 1 ? '' : 's'} for your yes (addresses the posters published; none goes without it).`);
@@ -97,7 +99,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
     const paid = ((state.search || {}).history || []).filter((h) => h.paid && Date.parse(h.at) >= since);
     if (paid.length) L.push(`${paid.length} paid search${paid.length === 1 ? '' : 'es'} in this period, about ${fmt(searchCostCents(paid))}.`);
   }
-  const stateOf = (j) => (j.status === 'apply_ready' ? (state.approvals[j.key] ? 'approved, applying next' : referralHeld(j, profile || {}, overlay) ? 'waiting for your referral' : yesNeeded(state, profile, j, overlay) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
+  const stateOf = (j) => (j.status === 'apply_ready' ? (referralHeld(j, profile || {}, overlay) ? 'waiting for your referral' : state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j, overlay) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
   if (planned.length || done.length) {
     L.push('', `## Planned to apply to (${planned.length + done.length})`);
     for (const j of planned) L.push(`- ${scoreOf(j)} | ${j.title}, ${j.company}${placeOf(j) ? `, ${placeOf(j)}` : ''}${j.salary ? ` | pay: ${j.salary}` : ''}${(j.warnings || []).length ? ` | warnings: ${j.warnings.join('; ')}` : ''} | ${stateOf(j)}`);
@@ -112,7 +114,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
     }
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
-  if (filled.length) { L.push('', `## Filled, waiting for your submit (${filled.length})`); for (const j of filled) L.push(`- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me, or say "Submit it now" and I submit it.${referralNote(profile || {}, j) ? ` (${referralNote(profile || {}, j)})` : ''}`); }
+  if (filled.length) { L.push('', `## Filled, waiting for your submit (${filled.length})`); for (const j of filled) L.push(filledLine(j, profile || {}, overlay)); }
   const stuck = jobs.filter((j) => j.parked && live(j));
   if (stuck.length) {
     L.push('', '## Waiting on you');
@@ -246,7 +248,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
   L.push('', `## Filled, waiting for your submit (${filled.length})`);
-  for (const j of filled) L.push(`- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me, or say "Submit it now" and I submit it.${referralNote(profile || {}, j) ? ` (${referralNote(profile || {}, j)})` : ''}`);
+  for (const j of filled) L.push(filledLine(j, profile || {}, overlay));
   const held = state.held.filter((h) => h.reason === 'source_empty');
   L.push('', '## Sources held this run');
   if (held.length) for (const h of held) L.push(`- ${h.detail}`);
