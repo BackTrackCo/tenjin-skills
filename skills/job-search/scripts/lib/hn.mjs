@@ -19,6 +19,10 @@ async function getJson(url, fetchImpl) {
 }
 
 const text = (html) => String(html || '').replace(/<[^>]*>/g, ' ').replace(/&#x2F;/g, '/').replace(/&[a-z#0-9]+;/g, ' ').replace(/\s+/g, ' ').trim();
+// HN shows a long link as cut text that ends in "..." and keeps the whole link only in the href. The text drops the cut link, so the
+// post's links are read from the hrefs, before the tags go (14 of 16 posts with board links had lost all of them).
+const hrefs = (html) => [...new Set([...String(html || '').matchAll(/href="([^"]+)"/g)].map((m) => m[1].replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/&amp;/g, '&')).filter((u) => /^https?:\/\//i.test(u)))];
+const withLinks = (html) => { const links = hrefs(html); return links.length ? { links } : {}; };
 
 // The newest "Ask HN: Who is hiring?" story of the whoishiring account.
 export async function latestHiringThread(fetchImpl) {
@@ -74,7 +78,7 @@ async function readThreadBy({ fetch, words, lastRead, threadSeen, threadOf, kind
     newest = Math.max(newest, h.created_at_i || 0);
     const body = text(h.comment_text);
     if (!body || !keep(body)) continue;
-    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind, foundBy });
+    kept.push({ url: `hn:${h.objectID}`, author: h.author || '', postedAt: h.created_at_i ? new Date(h.created_at_i * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), ...withLinks(h.comment_text), status: 'new', source: 'hn', kind, foundBy });
   }
   return { thread: thread.id, title: thread.title, createdAt: thread.createdAt, kept, lastRead: Math.max(newest, since) };
 }
@@ -105,7 +109,7 @@ export async function readJobStories({ fetch, seen = [], profile, sleep = (ms) =
     if (it && !it.deleted && !it.dead) {
       const body = text(`${it.title || ''} ${it.text || ''}`);
       if (body) {
-        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), status: 'new', source: 'hn', kind: 'job', foundBy };
+        const post = { url: `hn:${id}`, author: it.by || '', postedAt: it.time ? new Date(it.time * 1000).toISOString() : null, text: body.slice(0, 1000), ...(body.length > 1000 ? { body: body.slice(0, 6000) } : {}), ...withLinks(it.text), status: 'new', source: 'hn', kind: 'job', foundBy };
         kept.push(post);
         pendingKept.push(post);
       }

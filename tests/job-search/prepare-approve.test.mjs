@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SKILL, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+import { SKILL, fakeFetch, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const S = '../../skills/job-search/scripts/lib/';
@@ -15,7 +15,7 @@ const qs = await import(`${S}questions.mjs`);
 const empty = { rules: [], lessons: [] };
 const dir = () => path.join(process.env.TENJIN_SKILLS_DIR, 'job-search');
 const J = (...a) => runJobs(home, a);
-const reset = (jobs = [], profile = { facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', resumeText: 'Ada builds compilers.' }) => {
+const reset = (jobs = [], profile = { places: ['New York'], facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', resumeText: 'Ada builds compilers.' }) => {
   fs.rmSync(path.join(dir(), 'rules.json'), { force: true });
   fs.rmSync(path.join(dir(), 'profile.json'), { force: true });
   store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
@@ -43,8 +43,27 @@ test('a job the skill plans to apply to is prepared with no question and no shor
   assert.deepEqual((await prep.prepareInCode({ fetch: null, profile })).ready, []);
 });
 
+test('a planned job shortlisted in this pass gets its Greenhouse questions in the same pass; only a fetch that ran and failed goes to the model', async () => {
+  const a = planned(8, { questions: undefined });
+  const profile = reset([a]);
+  const gh = { questions: [['First name', 'first_name', 'input_text'], ['Email', 'email', 'input_text'], ['Resume', 'resume', 'input_file']].map(([label, name, type]) => ({ label, required: true, fields: [{ name, type }] })) };
+  const f = fakeFetch({ 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/1?questions=true': gh });
+  const r = await prep.prepareInCode({ fetch: f, profile });
+  assert.equal(f.calls.length, 1, 'the questions are fetched for the job this pass shortlists');
+  assert.deepEqual(r.ready, [a.key]);
+  const s = store.loadState().jobs[a.key];
+  assert.equal(s.status, 'apply_ready', 'a checked sheet, with no browser step');
+  assert.ok(s.sheet && s.sheet.passed);
+  assert.ok(!s.questionsTried);
+  reset([planned(9, { questions: undefined })]);
+  await prep.prepareInCode({ fetch: fakeFetch({}), profile });
+  const failed = store.loadState().jobs[planned(9).key];
+  assert.equal(failed.questionsTried, true, 'a failed fetch: the model step takes it');
+  assert.deepEqual(work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.filter((i) => i.key === failed.key).map((i) => i.reason), ['prepare_due']);
+});
+
 test('attended: a missing fact is asked inside the approval, with its fixed answers and "Skip this job"; the yes covers the completed sheet', async () => {
-  const j = planned(4, { questions: [...plain, citizen, { label: 'Do you hold a security clearance?', required: true, type: 'input_text' }] });
+  const j = planned(4, { city: 'New York', region: 'NY', questions: [...plain, citizen, { label: 'Do you hold a security clearance?', required: true, type: 'input_text' }] });
   const profile = reset([j]);
   await prep.prepareInCode({ fetch: null, profile });
   const held = store.loadState().jobs[j.key];
@@ -77,6 +96,21 @@ test('attended: a missing fact is asked inside the approval, with its fixed answ
   assert.notEqual(s.jobs[j.key].sheet.hash, before);
   assert.equal(s.approvals[j.key].sheetHash, s.jobs[j.key].sheet.hash, 'the yes covers the completed sheet');
   assert.equal(J('profile', 'get').json.facts.us_citizen, 'Yes');
+});
+
+test('attended: an answer to a field the writer left blank is on the next approval, which does not ask it again', async () => {
+  const tell = { label: 'Tell us', required: true, type: 'textarea' };
+  const j = planned(7, { city: 'New York', region: 'NY', questions: [...plain, tell], drafts: { 'Tell us': null }, mappedAt: new Date().toISOString() });
+  const profile = reset([j]);
+  await prep.prepareInCode({ fetch: null, profile });
+  const ask = J('ask', 'approval', '--key', j.key).json;
+  assert.equal(ask.step, 'facts first');
+  assert.deepEqual(ask.plain.map((p) => p.label), ['Tell us']);
+  assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'I like building compilers.', '--key', j.key).code, 0);
+  const ask2 = J('ask', 'approval', '--key', j.key).json;
+  assert.equal(ask2.questions[0].header, 'Apply', 'the answer is on the sheet: the approval is next');
+  assert.ok(ask2.application.includes('Tell us: I like building compilers. (answer)'));
+  assert.equal(J('approve', j.key).code, 0);
 });
 
 test('in an auto mode nobody is asked: a missing fact holds the job as needs_facts', async () => {

@@ -5,7 +5,7 @@ import { confirmedEvents } from './events.mjs';
 import { REFERRAL_LIST_LINE, referralListWaiting, referralNote } from './referral.mjs';
 import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
-import { WRITING_HOLDS, unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, parkReasons, parkedNow, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { liveRules, oldRulesNotice } from './overlay.mjs';
 import { checkBacklog } from './searchstate.mjs';
 import { fmt, searchCostCents } from './prices.mjs';
@@ -62,7 +62,10 @@ const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 // A job a sweep closed is no longer waiting on the person. A yes is needed only when the mode asks for one: in fill-only and the auto
 // modes none is, and in "Just open the pages" nothing is submitted.
 const live = (j) => !graph().terminal.includes(j.status);
-const yesNeeded = (state, profile, j) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j));
+// A job that waits for the person's referral needs no yes yet (referralHeld): it is listed as waiting for the referral.
+const yesNeeded = (state, profile, j, overlay) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile || {})) && !referralHeld(j, profile || {}, overlay);
+// A filled form waits for the person's submit. "Submit it now" is the skill's submit, so a pending referral takes that offer away.
+const filledLine = (j, profile, overlay) => `- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me${referralHeld(j, profile, overlay, { submitNow: true }) ? '.' : ', or say "Submit it now" and I submit it.'}${referralNote(profile, j) ? ` (${referralNote(profile, j)})` : ''}`;
 const mailLine = (state, profile, overlay, n) => (emailConsentCurrent(state, profile || {}, overlay)
   ? `${n} intro email draft${n > 1 ? 's' : ''} will be sent to the addresses the posters published (you gave consent for that).`
   : `${n} intro email draft${n > 1 ? 's' : ''} wait${n > 1 ? '' : 's'} for your yes (addresses the posters published; none goes without it).`);
@@ -73,7 +76,7 @@ const loopLine = (state, profile, now) => {
   return 'Loop: not running (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a schedule).';
 };
 
-function renderShort(state, overlay, { since, now, profile, moneyText = [] }) {
+function renderShort(state, overlay, { since, now, profile, moneyText = [], askReferral = false }) {
   const jobs = Object.values(state.jobs);
   const L = [`# Job Search report, ${new Date(now).toISOString().slice(0, 10)}`, ''];
   if (profile.search && profile.search.role) {
@@ -96,13 +99,13 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [] }) {
     const paid = ((state.search || {}).history || []).filter((h) => h.paid && Date.parse(h.at) >= since);
     if (paid.length) L.push(`${paid.length} paid search${paid.length === 1 ? '' : 'es'} in this period, about ${fmt(searchCostCents(paid))}.`);
   }
-  const stateOf = (j) => (j.status === 'apply_ready' ? (state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
+  const stateOf = (j) => (j.status === 'apply_ready' ? (referralHeld(j, profile || {}, overlay) ? 'waiting for your referral' : state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j, overlay) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
   if (planned.length || done.length) {
     L.push('', `## Planned to apply to (${planned.length + done.length})`);
     for (const j of planned) L.push(`- ${scoreOf(j)} | ${j.title}, ${j.company}${placeOf(j) ? `, ${placeOf(j)}` : ''}${j.salary ? ` | pay: ${j.salary}` : ''}${(j.warnings || []).length ? ` | warnings: ${j.warnings.join('; ')}` : ''} | ${stateOf(j)}`);
     for (const j of done) L.push(`- ${scoreOf(j)} | ${j.title}, ${j.company} | ${j.status}`);
   }
-  const readyYes = jobs.filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval)) && j.employerPosting && live(j) && yesNeeded(state, profile, j)).sort(byMarkThenScore);
+  const readyYes = jobs.filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval)) && j.employerPosting && live(j) && yesNeeded(state, profile, j, overlay)).sort(byMarkThenScore);
   if (readyYes.length) {
     L.push('', `## Need your yes (${readyYes.length})`);
     for (const j of readyYes) {
@@ -111,18 +114,20 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [] }) {
     }
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
-  if (filled.length) { L.push('', `## Filled, waiting for your submit (${filled.length})`); for (const j of filled) L.push(`- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me, or say "Submit it now" and I submit it.${referralNote(profile || {}, j) ? ` (${referralNote(profile || {}, j)})` : ''}`); }
-  const stuck = jobs.filter((j) => j.parked && live(j));
+  if (filled.length) { L.push('', `## Filled, waiting for your submit (${filled.length})`); for (const j of filled) L.push(filledLine(j, profile || {}, overlay)); }
+  // A stored stop counts only with the reasons that still hold (parkReasons), as on the board.
+  const stuck = jobs.filter((j) => parkedNow(j, profile, overlay) && live(j));
   if (stuck.length) {
     L.push('', '## Waiting on you');
     for (const j of stuck) {
-      L.push(`- ${j.company}, ${j.title}: ${j.parked.reasons.join(', ')}`);
-      if (j.parked.reasons.some((r) => WRITING_HOLDS.includes(r))) {
+      const why = parkReasons(j, profile, overlay);
+      L.push(`- ${j.company}, ${j.title}: ${why.join(', ')}`);
+      if (why.some((r) => WRITING_HOLDS.includes(r))) {
         for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
       }
     }
   }
-  if (referralListWaiting(profile)) L.push('', REFERRAL_LIST_LINE);
+  if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
   { const oldNotice = oldRulesNotice(overlay); if (oldNotice) L.push('', oldNotice); }
   const held = state.held.filter((h) => PERSON_HELD.includes(h.reason));
   if (held.length) { L.push('', '## Needs you'); for (const h of held) L.push(`- ${h.reason.replace(/_/g, ' ')}${h.detail ? `: ${h.detail}` : ''}`); }
@@ -163,8 +168,9 @@ export function firstApplicationHosts(state) {
 }
 
 // The report is rendered from state and the overlay, never written by the model.
-export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [] } = {}) {
-  if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText });
+// askReferral: the referral question follows this report, so the line that says auto apply waits for it is left out.
+export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [], askReferral = false } = {}) {
+  if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText, askReferral });
   const jobs = Object.values(state.jobs);
   const fresh = jobs.filter((j) => j.status === 'new' || j.status === 'reviewed').filter((j) => !since || Date.parse(j.firstSeen) >= Date.parse(since));
   fresh.sort(byMarkThenScore);
@@ -234,7 +240,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     L.push('', `## First application on a new site (${firstHosts.length})`);
     for (const h of firstHosts) L.push(`- first application on ${h.host}: ${h.title}, ${h.company}`);
   }
-  const readyYes = jobs.filter((j) => j.status === 'apply_ready' && j.sheet && j.employerPosting && live(j) && yesNeeded(state, profile, j)).sort(byMarkThenScore);
+  const readyYes = jobs.filter((j) => j.status === 'apply_ready' && j.sheet && j.employerPosting && live(j) && yesNeeded(state, profile, j, overlay)).sort(byMarkThenScore);
   if (readyYes.length) {
     L.push('', `## Ready for your yes (${readyYes.length})`);
     for (const j of readyYes) {
@@ -244,7 +250,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
   L.push('', `## Filled, waiting for your submit (${filled.length})`);
-  for (const j of filled) L.push(`- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me, or say "Submit it now" and I submit it.${referralNote(profile || {}, j) ? ` (${referralNote(profile || {}, j)})` : ''}`);
+  for (const j of filled) L.push(filledLine(j, profile || {}, overlay));
   const held = state.held.filter((h) => h.reason === 'source_empty');
   L.push('', '## Sources held this run');
   if (held.length) for (const h of held) L.push(`- ${h.detail}`);
@@ -272,18 +278,19 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     L.push('', '## Updates');
     for (const u of state.updateLines.slice(-3)) L.push(`- ${u}`);
   }
-  const stuck = jobs.filter((j) => live(j) && (j.parked || (j.status === 'apply_ready' && yesNeeded(state, profile, j))));
+  const why = (j) => parkReasons(j, profile || {}, overlay);
+  const stuck = jobs.filter((j) => live(j) && (why(j).length || (j.status === 'apply_ready' && yesNeeded(state, profile, j, overlay))));
   if (stuck.length) {
     L.push('', '## Waiting on you');
     for (const j of stuck) {
-      L.push(`- ${j.company}, ${j.title}: ${j.parked ? j.parked.reasons.join(', ') : 'needs your yes'}`);
+      L.push(`- ${j.company}, ${j.title}: ${why(j).length ? why(j).join(', ') : 'needs your yes'}`);
       // a draft held for the person's yes is shown in full: only the submit waits, the answer is already written
-      if (j.parked && j.parked.reasons.some((r) => WRITING_HOLDS.includes(r))) {
+      if (why(j).some((r) => WRITING_HOLDS.includes(r))) {
         for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
       }
     }
   }
-  if (referralListWaiting(profile)) L.push('', REFERRAL_LIST_LINE);
+  if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob);
   if (leads.length) {
     L.push('', `## People hiring (${leads.length})`);

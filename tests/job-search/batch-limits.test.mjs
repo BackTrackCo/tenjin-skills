@@ -36,6 +36,11 @@ test('the denied list names each of them, and nothing the batch needs', () => {
   for (const [c, s] of [['work'], ['apply', 'next'], ['sheet', 'check'], ['stop'], ['dryrun', 'record'], ['consent', 'revoke'], ['batch', 'close'], ['ingest'], ['hn'], ['report'], ['unpark']]) assert.equal(b.isBatchDenied(c, s), false, `${c} ${s}`);
 });
 
+test('an unattended round lets the referral clock through, and refuses what releases a job', () => {
+  for (const sub of ['asked', 'notyet', 'message']) assert.equal(b.isBatchDenied('referral', sub, 'unattended'), false, `referral ${sub}`);
+  for (const sub of ['in', 'without', 'add', 'remove']) assert.ok(b.isBatchDenied('referral', sub, 'unattended'), `referral ${sub}`);
+});
+
 test('each of those commands refuses while a batch is open, changes nothing, and exits 4', () => {
   runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
   const file = path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'profile.json');

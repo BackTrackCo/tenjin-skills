@@ -18,7 +18,7 @@ export function screenJob(job, profile, rules, now, { source = 'routed' } = {}) 
   }
   const hasPlacePref = (Array.isArray(profile.places) && profile.places.length > 0) || Boolean((profile.search || {}).place);
   if (hasPlacePref) {
-    const hay = `${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase().trim();
+    const hay = `${job.rawLocation || ''} ${job.city || ''} ${job.region || ''} ${job.country || ''}`.toLowerCase().trim();
     if (!hay && !job.remote) warnings.push('no place named');
   }
   const byRules = applyRulesToJob(job, rules, now);

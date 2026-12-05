@@ -63,6 +63,17 @@ test('the thread is searched by the caller\'s words: one request for each word, 
   assert.equal(r.lastRead, 1795000400);
 });
 
+test('a comment keeps the whole links that HN shows cut, so its board links reach the board step', async () => {
+  const { boardLinksOf } = await import('../../skills/job-search/scripts/lib/postinfo.mjs');
+  const f = fakeFetch({ [`${AL}/search_by_date?`]: { hits: [{ objectID: '50716606', title: 'Ask HN: Who is hiring? (December 2026)', created_at_i: 1796140000 }] }, [`${AL}/search?`]: fixture('algolia-comment-duckduckgo.json') });
+  const [post] = (await hn.readThread({ fetch: f, words: ['backend'] })).kept;
+  assert.equal(post.url, 'hn:50720036');
+  const links = boardLinksOf(post);
+  assert.equal(links.length, 7, 'the seven DuckDuckGo jobs on Ashby');
+  assert.ok(links.includes('https://jobs.ashbyhq.com/duck-duck-go/53022b02-da3d-4fda-8273-c897d27ed50d?utm_source=1DKZJgG9d9'));
+  assert.ok(post.links.includes('https://duckduckgo.com/hiring'));
+});
+
 test('only a comment that matches a word reaches review: the full thread is never read', async () => {
   const f = hnFetch();
   const r = await hn.readThread({ fetch: f, words: ['tokyo'] });

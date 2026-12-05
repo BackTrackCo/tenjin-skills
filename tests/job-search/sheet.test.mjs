@@ -4,7 +4,7 @@ import { fixture, mkJob, tmpHome } from './helpers/env.mjs';
 
 tmpHome();
 const s = await import('../../skills/job-search/scripts/lib/sheet.mjs');
-const profile = { resumePath: '/r.pdf', facts: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com', phone: '+4915112345678', location: 'Berlin', authorized_to_work: 'Yes' }, eeoText: 'Decline every voluntary demographic question (test placeholder).' };
+const profile = { resumePath: '/r.pdf', places: ['San Francisco'], facts: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com', phone: '+4915112345678', location: 'Berlin', authorized_to_work: 'Yes' }, eeoText: 'Decline every voluntary demographic question (test placeholder).' };
 // the skill's per-job match of the person's own text to this form's own options (judgment in the skill, recorded by J eeo answer)
 const matched = { gender: 'Female', 'veteran status': 'I am not a protected veteran' };
 const mkJobM = (over = {}) => mkJob({ eeoAnswers: matched, ...over });
@@ -41,9 +41,9 @@ test('a draft that fails the checks never enters the sheet', () => {
   assert.ok(s.checkDraft('', {}).includes('empty'));
 });
 
-test('a label asking for an ID, birth date or bank stops', () => {
+test('a required label asking for an ID, birth date or bank detail stops', () => {
   for (const label of ['Date of birth', 'Social Security Number', 'Passport number', 'Bank account number', 'Government ID', 'Password']) {
-    const sheet = s.buildSheet({ job: mkJobM(), questions: [{ label, required: false, type: 'input_text' }], profile });
+    const sheet = s.buildSheet({ job: mkJobM(), questions: [{ label, required: true, type: 'input_text' }], profile });
     assert.deepEqual(sheet.forbidden, [label]);
     assert.equal(s.checkSheet(sheet).ok, false);
   }
@@ -65,13 +65,14 @@ test('EEO is the person\'s own text: a form with the fields needs it, the match 
   assert.equal(matched.fields.find((f) => f.label === 'Gender').tag, 'fact');
 });
 
-test('a changed live form stops: a new required field, a new field, a forbidden one', () => {
+test('a changed live form stops on a new required field or a required forbidden one; a new optional field stays empty', () => {
   const sheet = s.buildSheet({ job: mkJobM(), questions: questions(), profile, drafts: { 'Why do you want to work here?': 'Fine.' } });
   const live = questions().map((q) => ({ label: q.label, required: q.required }));
   assert.equal(s.checkSheet(sheet, live).ok, true);
   assert.match(s.checkSheet(sheet, [...live, { label: 'Expected salary in euros', required: true }]).problems[0], /required field the sheet lacks/);
-  assert.match(s.checkSheet(sheet, [...live, { label: 'Favourite colour', required: false }]).problems[0], /field the sheet lacks/);
-  assert.match(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: false }]).problems[0], /asks for Date of birth/);
+  assert.equal(s.checkSheet(sheet, [...live, { label: 'Favourite colour', required: false }]).ok, true);
+  assert.match(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: true }]).problems[0], /asks for Date of birth/);
+  assert.equal(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: false }]).ok, true);
 });
 
 test('a read-back that does not match the sheet stops before submit', () => {
@@ -84,7 +85,7 @@ test('a read-back that does not match the sheet stops before submit', () => {
 });
 
 test('a saved answer is reused for the same question', () => {
-  const entries = [{ q: 'will you now or in the future require sponsorship', answer: 'No', how: 'typed', type: 'input_text', options: null }];
+  const entries = [{ q: 'will you now or in the future require sponsorship', answer: 'No', how: 'typed', type: 'input_text', options: null, country: 'de' }];
   const qs = [{ label: 'Will you now or in the future require sponsorship?', required: true, type: 'input_text' }];
   const sheet = s.buildSheet({ job: mkJobM(), questions: qs, profile: { ...profile, facts: {} }, answers: entries });
   assert.equal(sheet.fields[0].tag, 'answer');
@@ -94,4 +95,23 @@ test('the sheet hash changes when a value changes', () => {
   const a = s.buildSheet({ job: mkJob({ key: 'k' }), questions: questions(), profile, drafts: { 'Why do you want to work here?': 'One.' } });
   const b = s.buildSheet({ job: mkJob({ key: 'k' }), questions: questions(), profile, drafts: { 'Why do you want to work here?': 'Two.' } });
   assert.notEqual(a.hash, b.hash);
+});
+
+// The audited forms: Twilio 8258581 asks the applicant to confirm they read its AI policy; Nextdoor 2080930 and Datadog 8053714 ask for a
+// statement that the application is true.
+const TWILIO_AI = 'By checking this box, I confirm I have read, reviewed and understood the guidelines outlined in the Candidate AI Responsible Use Policy. I affirm that all the information and materials I submit throughout my application and candidacy will reflect my own work and experience.';
+const NEXTDOOR = 'I certify that all information provided in this application is true and accurate.';
+const DATADOG = 'I certify that the information provided in this application is true and correct to the best of my knowledge. I understand that any false statements or omissions may result in disqualification from employment consideration or, if employed, in termination.';
+test('only a statement that the application is true is an attestation the approval covers; a confirmation of a policy waits for the person\'s own yes', () => {
+  const twilio = { label: TWILIO_AI, required: true, type: 'multi_value_multi_select', options: ['Acknowledge'] };
+  const yesNo = (label) => ({ label, required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] });
+  assert.deepEqual([s.ackKind(TWILIO_AI), s.ackKind(NEXTDOOR), s.ackKind(DATADOG)], ['legal', 'attest', 'attest']);
+  const auto = { ...profile, applyMode: 'auto_write' };
+  const sheet = s.buildSheet({ job: mkJobM({ status: 'prepared' }), questions: [twilio, yesNo(NEXTDOOR), yesNo(DATADOG)], profile: auto });
+  assert.equal(sheet.fields.some((f) => f.label === TWILIO_AI), false, 'auto mode never ticks the policy confirmation');
+  assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ack]), [[TWILIO_AI, 'legal']]);
+  assert.deepEqual(sheet.fields.map((f) => [f.label, f.value]), [[NEXTDOOR, 'Yes'], [DATADOG, 'Yes']], 'the accuracy statements are covered by the approval');
+  // the live form adds the same field: it is asked, never ticked
+  const job = mkJobM({ status: 'prepared', sheet: s.buildSheet({ job: mkJobM(), questions: [], profile: auto }) });
+  assert.deepEqual(s.completeFromLive(job, [twilio], auto), [TWILIO_AI]);
 });

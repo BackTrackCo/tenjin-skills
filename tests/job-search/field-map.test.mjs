@@ -102,7 +102,9 @@ test('prepare: a sheet with unmapped fields waits for the round\'s writer, which
   const out = J('write-result', '--round', '--result', result);
   assert.equal(out.code, 0, out.stdout);
   const after = store.loadState().jobs[j.key];
-  assert.equal(after.status, 'stopped', 'a required field the writer cannot answer stops the job, never filled with the person\'s own email');
+  assert.notEqual(after.status, 'stopped');
+  assert.equal(after.sheet.fields.find((f) => f.label === 'Referrer\'s email'), undefined, 'never filled with the person\'s own email');
+  assert.deepEqual(after.sheet.unanswered.map((u) => [u.label, u.ask]), [['Referrer\'s email', true]], 'a required field the writer cannot answer is asked of the person');
   assert.ok(after.mappedAt);
   assert.deepEqual(after.fieldMap['how did you find us'], { source: 'heard_about', option: 'Job board', by: { heard: 'Greenhouse job board', referrer: null } });
   assert.equal(after.fieldMap['referrer s email'].source, 'none');

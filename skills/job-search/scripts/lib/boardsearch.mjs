@@ -8,7 +8,7 @@ import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { guardedFetch } from './net.mjs';
 import { INDEX_HOSTS, NO_ZSTD, hasZstd, readJobIndex } from './jobindex.mjs';
-import { catchUpDays } from './sweep.mjs';
+import { catchUpDays, isFakeBoard, isFakeJob } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
 import { findBoardByName } from './watchlist.mjs';
 import { readJson, stateDir, writeJsonAtomic } from './paths.mjs';
@@ -81,7 +81,7 @@ const formsOf = (countries) => {
   }
   return [...out];
 };
-export function countryOk(job, w, indexCountry = '', text = job.rawLocation ?? [job.city, job.region].filter(Boolean).join(' | ')) {
+export function countryOk(job, w, indexCountry = '', text = job.rawLocation ?? [job.city, job.region].filter(Boolean).join(', ')) {
   if (!w.countries.length) return true;
   const forms = formsOf(w.countries);
   const field = countryOf(job, indexCountry);
@@ -99,31 +99,38 @@ export function countryOk(job, w, indexCountry = '', text = job.rawLocation ?? [
   return hay.split(' ').every((x) => !x || noPlace().has(x));
 }
 const noPlace = () => new Set(graph().rows.noPlaceWords);
-// A two-letter code in the place text. The text is cut at " - " and at brackets into pieces, and a piece at `,` `|` `;` and `•` into
-// parts. In a piece of the form "A, CC" (exactly two parts, A not made of no-place words) CC is a state or a region
-// ("San Francisco, CA"), so it is not a match. In each other position (alone, "Remote, CC", "CC - Remote", "A, B, CC") the code is a
-// match, when the text has it in capital letters.
+// A two-letter code in the place text. The text is cut at " - ", at brackets and at the list marks `|` `;` `•` into pieces, and a piece
+// at `,` into parts. In a piece of the form "A, CC" (exactly two parts, A not made of no-place words) CC is a state or a region
+// ("San Francisco, CA", also in a list of places), so it is not a match. In a piece of the form "A, B, CC" (A such a name, not a code,
+// and CC a code) CC is the country and B is a state or a region ("San Francisco, CA, US" is not Canada). In each other position
+// (alone, "Remote, CC", "CC - Remote", the last part of "A, B, CC") the code is a match, when the text has it in capital letters.
 function codeInText(codes, text) {
   if (!codes.length) return false;
-  for (const piece of String(text).split(/\s+-\s+|[()[\]]/)) {
-    const parts = piece.split(/[,|;•]/).map((x) => x.trim()).filter(Boolean);
-    const stateForm = parts.length === 2 && !wordsOnly(parts[0]).split(' ').every((x) => !x || noPlace().has(x));
+  for (const piece of String(text).split(/\s+-\s+|[()[\]|;•]/)) {
+    const parts = piece.split(',').map((x) => x.trim()).filter(Boolean);
+    const named = parts.length > 1 && !wordsOnly(parts[0]).split(' ').every((x) => !x || noPlace().has(x));
+    const stateForm = named && parts.length === 2;
+    const regionForm = named && parts.length > 2 && !/^[A-Z]{2,3}$/.test(parts[0]) && /^[A-Z]{2}$/.test(parts.at(-1));
     for (const [i, part] of parts.entries()) {
-      if (stateForm && i === 1) continue;
+      if ((stateForm && i === 1) || (regionForm && i > 0 && i < parts.length - 1)) continue;
       if (codes.some((c) => new RegExp(`(^|[^A-Za-z0-9])${c.toUpperCase()}(?![A-Za-z0-9])`).test(part))) return true;
     }
   }
   return false;
 }
-// The place words read the whole place text of the board when the read gave it (`rawLocation`), as the index check reads `row.location`.
+// The place words read the whole place text of the board (`rawLocation`), as the index check reads `row.location`. A job stored before
+// it was kept has only its city and region.
 const placeHay = (job) => `${job.rawLocation ?? `${job.city || ''} ${job.region || ''}`} ${job.country || ''}`.toLowerCase();
 
+// A title word is in a title when it is in it with hyphens and spaces left out on both sides: "backend" is in "Back-End Engineer" and
+// in "Back End Engineer", and "back end" is in "Backend Engineer".
+const squash = (t) => String(t || '').toLowerCase().replace(/[\s-]+/g, '');
+const titleHas = (title, words) => { const t = squash(title); return words.some((x) => t.includes(squash(x))); };
 // A normalized board job against the box. The text filter reads the whole posting text when the read gave it (`fullText`, dropped
 // after the filter), else the text that the state keeps. Place rule: with place words, a job needs a place word or it is remote and
 // remote is allowed. With no place words and remote on, only remote jobs stay (and `countries` applies). With neither, any place.
 export function jobMatches(job, w, indexCountry = '') {
-  const title = String(job.title || '').toLowerCase();
-  if (!w.title.some((t) => title.includes(t))) return false;
+  if (!titleHas(job.title, w.title)) return false;
   if (w.text.length) {
     const d = String(job.fullText ?? job.desc ?? '').toLowerCase();
     if (!w.text.some((t) => d.includes(t))) return false;
@@ -134,7 +141,7 @@ export function jobMatches(job, w, indexCountry = '') {
 }
 // A row of the daily file against the box: loose on purpose, since the live read decides. The same place rule.
 export function rowMatches(row, w) {
-  if (row.stale || !w.title.some((t) => row.title.toLowerCase().includes(t))) return false;
+  if (row.stale || !titleHas(row.title, w.title)) return false;
   const isRemote = row.remote === true || /remote/i.test(row.location);
   const inCountry = () => countryOk({ country: row.country }, w, '', row.location);
   if (!w.place.length) return w.remote ? isRemote && inCountry() : true;
@@ -146,6 +153,8 @@ export function rowMatches(row, w) {
 // ---- recruiter boards ----------------------------------------------------------------------------------------------------------
 export const isRecruiter = (token, company) => graph().recruiterBoards.some((r) => String(token || '').toLowerCase().includes(r) || String(company || '').toLowerCase().includes(r));
 const RECRUITER_WARNING = 'recruiter board: the company shown may not be the employer, and its remote mark may be wrong';
+// The demo and non-job boards (isFakeBoard, isFakeJob) live in sweep.mjs, which the watched boards read too.
+export { isFakeBoard, isFakeJob };
 
 // ---- the board lists (CSV) and the daily job file, each fetched at most one time a day, the last good copy kept ----------------
 export function parseCsv(text) {
@@ -318,13 +327,13 @@ export const DROPPED_KEEP = 50;
 // Reads one board and filters it at once, so memory holds only the matching jobs and never the whole list of the board. The whole
 // posting text (`fullText`) is used by the text filter and dropped here.
 async function readOneBoard(b, { w, eff, overlay, fetch, now, countries = new Map() }) {
-  const res = await fetchBoard({ ...b, keepFull: w.text.length > 0, keepLocation: true }, fetch);
+  const res = await fetchBoard({ ...b, keepFull: w.text.length > 0 }, fetch);
   if (!res.ok) return { b, ok: false, reason: res.reason, take: [], dropped: [] };
   const ic = (j) => countries.get(normalizeUrl(j.url)) || '';
-  const hits = res.jobs.filter((j) => jobMatches(j, w, ic(j)));
+  const hits = res.jobs.filter((j) => !isFakeJob(j) && jobMatches(j, w, ic(j)));
   // how many jobs the country rule left out (they would match with no countries in the box)
   const countryOut = w.countries.length ? res.jobs.filter((j) => jobMatches(j, { ...w, countries: [] }, ic(j)) && !jobMatches(j, w, ic(j))).length : 0;
-  for (const j of res.jobs) { delete j.fullText; delete j.rawLocation; }
+  for (const j of res.jobs) delete j.fullText;
   const recruiter = isRecruiter(b.token, b.name);
   const mine = [];
   const dropped = [];
@@ -357,7 +366,7 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   const eff = effectiveProfile(profile, overlay);
   eff.windowDays = catchUpDays(state, now, profile.windowDays || 14);
   const at = new Date(now).toISOString();
-  const all = [...boards.values()];
+  const all = [...boards.values()].filter((b) => !isFakeBoard(b.token));
   const estimate = sweepEstimate(all.length);
   if (onSelected) onSelected(estimate);
   const notes = [...listNotes, ...idx.notes];
@@ -484,6 +493,7 @@ export function storeOne(state, job, { profile, overlay, now = Date.now() }) {
   const screen = screenJob(job, eff, overlay, now, { source: 'watched' });
   const at = new Date(now).toISOString();
   const recruiter = isRecruiter(job.board.split(':')[1], job.company);
+  if (isFakeJob(job)) return { added: 0, dropped: ['demo_board'] };
   if (screen.drop.length) return { added: 0, dropped: screen.drop };
   const added = mergeJobs(state, [{ ...job, slice: false, warnings: [...screen.warnings, ...(recruiter ? [RECRUITER_WARNING] : [])] }], at);
   return { added: added.length, dropped: [] };

@@ -61,6 +61,7 @@ export function validateProfile(p) {
     }
   }
   if (has('facts')) need(p.facts && typeof p.facts === 'object' && !Array.isArray(p.facts) && Object.values(p.facts).every((v) => ['string', 'number', 'boolean'].includes(typeof v)), 'facts must be an object of text, number or true/false values');
+  if (has('factCountry')) need(p.factCountry && typeof p.factCountry === 'object' && !Array.isArray(p.factCountry) && Object.values(p.factCountry).every((v) => v === null || (isStr(v) && /^[a-z]{2}$/.test(v))), 'factCountry must be an object of two-letter country codes (or null) by fact name');
   if (has('eeoSkipped')) need(strList(p.eeoSkipped), 'eeoSkipped must be a list of field labels the person skipped');
   if (has('eeoText')) need(isStr(p.eeoText), 'eeoText must be the person\'s own text');
   if (has('unattended')) {
@@ -69,6 +70,7 @@ export function validateProfile(p) {
     else {
       for (const k of ['roles', 'places', 'excludeCompanies', 'excludeLevels', 'hosts']) if (u[k] !== undefined) need(strList(u[k]), `unattended.${k} must be a list of strings`);
       for (const k of ['minPay', 'minScore']) if (u[k] !== undefined) need(num(u[k]), `unattended.${k} must be a number`);
+      if (u.minPayCurrency !== undefined) need(typeof u.minPayCurrency === 'string' && /^[A-Z]{3}$/.test(u.minPayCurrency), 'unattended.minPayCurrency must be the currency code of the pay floor, such as USD or EUR');
       if (u.remote !== undefined) need(typeof u.remote === 'boolean', 'unattended.remote must be true or false');
     }
   }
