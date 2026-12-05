@@ -239,6 +239,8 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
         open = ask('no referrer is recorded for this company');
       } else if (options.length) {
         open = ask('a choice the profile does not answer');
+      } else if (drafts[q.label] === null) {
+        open = ask('the writer could not answer it from the facts');
       } else if (drafts[q.label] !== undefined) {
         const problems = checkDraft(drafts[q.label], { limit: q.maxLength, profile });
         if (!problems.length) {

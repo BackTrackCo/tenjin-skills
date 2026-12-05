@@ -40,7 +40,7 @@ test('a hidden field (a place\'s longitude and latitude) is not a question, so a
   const state = { ...store.emptyState(), jobs: { [j.key]: j } };
   // the audit's writer: the hidden fields mapped to none, with no answer
   const res = prep.applyRoundDrafts(state, { [j.key]: { Longitude: null, Latitude: null } }, { places: ['Toronto'], facts: { first_name: 'Pat', last_name: 'Example', email: 'pat@example.test', location: 'Toronto, Ontario, Canada' } }, { [j.key]: { Longitude: 'none', Latitude: 'none', Location: 'location' } });
-  assert.equal(res.stopped, 0);
+  assert.equal(res.written, 1);
   assert.notEqual(state.jobs[j.key].status, 'stopped');
   assert.equal(state.jobs[j.key].sheet.fields.find((f) => f.label === 'Location').value, 'Toronto, Ontario, Canada');
   assert.equal(state.jobs[j.key].sheet.passed, true);
@@ -92,4 +92,48 @@ test('an optional field the skill never fills is left empty and does not stop th
   assert.equal(sheet.checkSheet(built([{ label: 'Date of birth', required: false, type: 'input_text' }])).ok, true);
   assert.equal(sheet.checkSheet(built([{ ...accommodation, required: true }])).ok, false);
   assert.equal(sheet.checkSheet(built([{ label: 'Date of birth', required: true, type: 'input_text' }])).ok, false);
+});
+
+// The writer returns null for a required field that needs a fact the profile lacks. The person is asked; the job does not stop.
+const { asksOf } = await import(`${S}board.mjs`);
+const { readProfile } = await import(`${S}watcher.mjs`);
+const ZIP = 'What is the zip code of your primary residence?';
+function zipJob() {
+  reset();
+  const form = fixture('greenhouse-real-forms.json');
+  const qs = sheet.parseGreenhouseQuestions({ questions: form.questions.filter((q) => /^(First Name|Last Name|Email)$/.test(q.label) || q.label === ZIP) });
+  const j = mkJob({ key: 'https://boards.greenhouse.io/samsara/jobs/3', status: 'shortlisted', company: 'Samsara', city: 'Toronto', region: 'ON', questions: qs, fieldMap: undefined, mappedAt: undefined });
+  store.updateState((s) => { s.jobs[j.key] = j; });
+  return j;
+}
+
+test('a required field the writer cannot answer (a zip code) is asked of the person, and the answer fills it; the job never stops', () => {
+  const j = zipJob();
+  const res = store.updateState((s) => prep.applyRoundDrafts(s, { [j.key]: { [ZIP]: null } }, readProfile(), { [j.key]: { [ZIP]: 'none' } }));
+  assert.equal(res.written, 1);
+  const st = store.loadState();
+  assert.equal(st.jobs[j.key].status, 'prepared');
+  assert.deepEqual(st.held, []);
+  assert.deepEqual(st.jobs[j.key].sheet.unanswered.map((u) => [u.label, u.ask]), [[ZIP, true]]);
+  assert.equal(prep.needsWriter(st.jobs[j.key].sheet), false, 'not sent back to the writer');
+  const asked = J('ask', 'facts').json;
+  assert.equal(asked.count, 1);
+  assert.match(asked.plain.message, /zip code of your primary residence\? \(For: Samsara/);
+  assert.equal(J('facts', 'answer', asked.plain.ids[0], 'M5V 2T6').code, 0);
+  const after = store.loadState().jobs[j.key].sheet;
+  assert.equal(after.fields.find((f) => f.label === ZIP).value, 'M5V 2T6');
+  assert.equal(after.passed, true);
+});
+
+test('a single-job writer result that is not JSON stops the job, and the stop names the fields left without an answer', () => {
+  const j = zipJob();
+  const qf = path.join(home, 'zip-qs.json');
+  const bad = path.join(home, 'zip-bad.txt');
+  fs.writeFileSync(qf, JSON.stringify(j.questions));
+  fs.writeFileSync(bad, 'I cannot answer this.');
+  assert.equal(J('write-result', j.key, '--questions', qf, '--result', bad).code, 4);
+  const st = store.loadState();
+  assert.equal(st.jobs[j.key].status, 'stopped');
+  assert.match(st.held[0].detail, /^Samsara: writing failed for .*"What is the zip code of your primary residence\?"/);
+  assert.ok(asksOf(st, readProfile()).some((a) => a.step === 'writing_failed' && a.key === j.key), 'the board still offers the stopped job to the person');
 });
