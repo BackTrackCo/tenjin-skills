@@ -258,8 +258,10 @@ export function applyPathOf(job, profile = {}) {
 // offered or recorded, before the yes lifts fill-only.
 export const referralHeld = (job, profile = {}, overlay = { rules: [] }, { submitNow = false } = {}) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && (submitNow || ((!job.fillReady || job.submitNow) && !isFillOnly(job, overlay, profile))) && !openUrlOf(job, profile) && referralHold(profile, job) !== null;
 // A stored stop, read where it is used: a referral hold that an earlier round stored counts only while the job's current route still holds
-// it, so a switch to fill-only or to an opened page lets the job go on (`J apply next` then clears it).
-export const parkedNow = (job, profile = {}, overlay = { rules: [] }) => Boolean(job.parked) && (job.parked.reasons || []).some((r) => r !== 'referral_pending' || referralHeld(job, profile, overlay));
+// it, so a switch to fill-only or to an opened page lets the job go on (`J apply next` then clears it). parkReasons gives the reasons
+// that still count; the work list, the board and the report read them.
+export const parkReasons = (job, profile = {}, overlay = { rules: [] }) => ((job.parked && job.parked.reasons) || []).filter((r) => r !== 'referral_pending' || referralHeld(job, profile, overlay));
+export const parkedNow = (job, profile = {}, overlay = { rules: [] }) => parkReasons(job, profile, overlay).length > 0;
 
 export function jobFailure({ job, state, profile, overlay, mode, now, writingOk = false }) {
   if (profile.applyMode === 'open_only') return 'open_only_mode'; // the page is opened for the person, never filled or submitted

@@ -223,6 +223,20 @@ test('a referral hold a round stored ends when the person switches to fill-only:
   clean();
 });
 
+test('a referral hold a round stored, which the job\'s route now lets go, shows nowhere: not on the board and not in the report', () => {
+  const a = job(15, 'Acme Placeholder');
+  reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));
+  assert.equal(J('approve', a.key).code, 0);
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+  J('profile', 'set', JSON.stringify({ applyMode: 'fill_only' }));
+  const seen = () => [board.boardView({ state: store.loadState(), profile: profileFile(), overlay: empty }).jobs.find((r) => r.key === a.key).stage, /## Waiting on you/.test(J('report').stdout), /## Waiting on you/.test(J('report', '--all').stdout)];
+  const unheld = seen();
+  store.updateState((s) => { work.park(s.jobs[a.key], ['referral_pending']); });
+  assert.deepEqual(seen(), unheld, 'the stored hold changes nothing the person sees');
+  assert.deepEqual(unheld.slice(1), [false, false]);
+  clean();
+});
+
 test('a job approved before its company was listed shows "Waiting for your referral" on the board and in the report', () => {
   const a = job(14, 'Acme Placeholder');
   reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));

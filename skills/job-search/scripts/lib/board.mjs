@@ -12,7 +12,7 @@ import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './pat
 import { byMarkThenScore, loadState } from './store.mjs';
 import { readProfile } from './watcher.mjs';
 import { watcherStatus } from './lease.mjs';
-import { WRITING_HOLDS, applyPathOf, consentStatus, payHold, referralHeld, unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, applyPathOf, consentStatus, parkReasons, payHold, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
 import { messageOf, referralEntry, referralListAnswered, referralListWaiting, referralWaiting } from './referral.mjs';
@@ -55,6 +55,13 @@ const valueOf = (f) => (f.tag === 'upload' ? 'Your resume' : f.tag === 'ack' ? '
 const fieldsOf = (j) => ((j.sheet && j.sheet.fields) || []).map((f) => ({ label: f.label, value: valueOf(f), src: srcOf(f.tag) }));
 const siteOf = (j) => ((j.siteLinks || [])[0] || {}).site || null;
 const live = (j) => !graph().terminal.includes(j.status);
+// A job as the board reads it: a stored stop keeps only the reasons that still count (apply.mjs parkReasons), so a referral hold the
+// job's route now lets go shows nowhere before `J apply next` clears it.
+const liveJob = (j, profile, overlay) => {
+  if (!j.parked) return j;
+  const reasons = parkReasons(j, profile, overlay);
+  return reasons.length === (j.parked.reasons || []).length ? j : { ...j, parked: reasons.length ? { ...j.parked, reasons } : null };
+};
 // A yes counts only for the sheet it was given to, as the submit gate reads it: a sheet rebuilt after the yes needs a new one.
 const approvedNow = (state, j) => { const a = state.approvals[j.key]; return Boolean(a && j.sheet && j.sheet.passed === true && a.sheetHash === j.sheet.hash); };
 // The same test as the report: a yes is needed only when the mode asks for one, and never while the job waits for a referral.
@@ -81,7 +88,7 @@ function card(j, profile) {
 // (an email batch, a new answer under an auto mode) is a row that sends the person to the chat.
 export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()) {
   const items = [];
-  const jobs = Object.values(state.jobs).sort(byMarkThenScore);
+  const jobs = Object.values(state.jobs).map((j) => liveJob(j, profile, overlay)).sort(byMarkThenScore);
   const held = (state.held || []).filter((h) => CHROME_HELD.includes(h.reason));
   if (held.length) items.push({ id: 'paused', kind: 'paused', reason: held[0].reason, detail: held[0].detail || null });
   const approve = [];
@@ -232,7 +239,7 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
   const asks = asksOf(state, profile, now, overlay);
   const readyKeys = waitStages(asks);
   const due = dueRefs(asks);
-  const jobs = Object.values(state.jobs).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since, overlay, due));
+  const jobs = Object.values(state.jobs).map((j) => liveJob(j, profile, overlay)).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since, overlay, due));
   const apps = appsOf(state);
   const ws = watcherStatus(state, now);
   const freq = frequencyOf(profile);
@@ -260,8 +267,8 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
 
 // One job in full: the row, the answers on its form, and the people the skill found for it.
 export function jobDetail(key, { state = loadState(), profile = readProfile(), overlay = loadOverlay() } = {}) {
-  const j = state.jobs[key];
-  if (!j) return null;
+  if (!state.jobs[key]) return null;
+  const j = liveJob(state.jobs[key], profile, overlay);
   const asks = asksOf(state, profile, Date.now(), overlay);
   const readyKeys = waitStages(asks);
   const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;

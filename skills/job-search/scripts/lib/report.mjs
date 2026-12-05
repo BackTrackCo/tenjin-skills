@@ -5,7 +5,7 @@ import { confirmedEvents } from './events.mjs';
 import { REFERRAL_LIST_LINE, referralListWaiting, referralNote } from './referral.mjs';
 import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
-import { WRITING_HOLDS, referralHeld, unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, parkReasons, parkedNow, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { liveRules, oldRulesNotice } from './overlay.mjs';
 import { checkBacklog } from './searchstate.mjs';
 import { fmt, searchCostCents } from './prices.mjs';
@@ -115,12 +115,14 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
   if (filled.length) { L.push('', `## Filled, waiting for your submit (${filled.length})`); for (const j of filled) L.push(filledLine(j, profile || {}, overlay)); }
-  const stuck = jobs.filter((j) => j.parked && live(j));
+  // A stored stop counts only with the reasons that still hold (parkReasons), as on the board.
+  const stuck = jobs.filter((j) => parkedNow(j, profile, overlay) && live(j));
   if (stuck.length) {
     L.push('', '## Waiting on you');
     for (const j of stuck) {
-      L.push(`- ${j.company}, ${j.title}: ${j.parked.reasons.join(', ')}`);
-      if (j.parked.reasons.some((r) => WRITING_HOLDS.includes(r))) {
+      const why = parkReasons(j, profile, overlay);
+      L.push(`- ${j.company}, ${j.title}: ${why.join(', ')}`);
+      if (why.some((r) => WRITING_HOLDS.includes(r))) {
         for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
       }
     }
@@ -276,13 +278,14 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     L.push('', '## Updates');
     for (const u of state.updateLines.slice(-3)) L.push(`- ${u}`);
   }
-  const stuck = jobs.filter((j) => live(j) && (j.parked || (j.status === 'apply_ready' && yesNeeded(state, profile, j, overlay))));
+  const why = (j) => parkReasons(j, profile || {}, overlay);
+  const stuck = jobs.filter((j) => live(j) && (why(j).length || (j.status === 'apply_ready' && yesNeeded(state, profile, j, overlay))));
   if (stuck.length) {
     L.push('', '## Waiting on you');
     for (const j of stuck) {
-      L.push(`- ${j.company}, ${j.title}: ${j.parked ? j.parked.reasons.join(', ') : 'needs your yes'}`);
+      L.push(`- ${j.company}, ${j.title}: ${why(j).length ? why(j).join(', ') : 'needs your yes'}`);
       // a draft held for the person's yes is shown in full: only the submit waits, the answer is already written
-      if (j.parked && j.parked.reasons.some((r) => WRITING_HOLDS.includes(r))) {
+      if (why(j).some((r) => WRITING_HOLDS.includes(r))) {
         for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
       }
     }
