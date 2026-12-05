@@ -122,6 +122,31 @@ test('an unchanged content hash skips review; a changed one asks again', () => {
   assert.equal(work.workList({ now: NOW }).items.find((i) => i.key === j.key).reason, 'review_due');
 });
 
+test('a board that drops a second place changes the job: the old place verdict goes, while an unchanged job keeps its hash and verdict', async () => {
+  const { contentHash } = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
+  const ap = await import('../../skills/job-search/scripts/lib/apply.mjs');
+  const read = (rawLocation) => ({ url: 'https://boards.greenhouse.io/acme/jobs/77', ats: 'greenhouse', board: 'greenhouse:acme', sourceId: '77', title: 'Backend Engineer', company: 'Acme', city: 'Toronto', region: '', country: '', remote: false, type: '', salary: null, desc: 'build things', rawLocation, place: 'Toronto|' });
+  const key = 'https://boards.greenhouse.io/acme/jobs/77';
+  const reviewed = (j, hash) => ({ ...j, key, hash, reviewedHash: hash, status: 'new', placeFit: 'yes', placeFitFor: ['Berlin'], firstSeen: new Date().toISOString(), warnings: [], parked: null });
+  // stored before the place text counted: the hash left it out
+  const legacy = contentHash({ ...read('Toronto | Berlin'), rawLocation: '' });
+  store.updateState((s) => { s.jobs = { [key]: reviewed(read('Toronto | Berlin'), legacy) }; require_merge(s, [read('Toronto | Berlin')]); });
+  let j = store.loadState().jobs[key];
+  assert.deepEqual([j.hash, j.placeFit], [legacy, 'yes'], 'the same place text: no new review after the upgrade');
+  // the board drops Berlin, the place that made the job fit
+  store.updateState((s) => require_merge(s, [read('Toronto')]));
+  j = store.loadState().jobs[key];
+  assert.notEqual(j.hash, legacy);
+  assert.equal(j.placeFit, undefined, 'the old verdict goes');
+  const u = { roles: ['engineer'], places: ['Berlin'], minScore: 50, hosts: ['*'] };
+  assert.equal(ap.unattendedRuleFailure({ ...j, fit: 95, mark: 'fit' }, { unattended: u }, { rules: [] }), 'place_not_in_rules', 'auto apply cannot use it');
+  assert.equal(work.workList({ now: NOW }).items.find((i) => i.key === key).reason, 'review_due', 'the job goes back to review');
+  // a read from a source with no place text keeps the stored one and changes nothing
+  const h = j.hash;
+  store.updateState((s) => require_merge(s, [{ ...read(undefined), rawLocation: undefined }]));
+  assert.equal(store.loadState().jobs[key].hash, h);
+});
+
 test('catch-up math: due after 20 hours on the first tick, capped at 14 days', () => {
   const s = store.emptyState();
   assert.equal(sweep.sweepDue(s, NOW), true);
