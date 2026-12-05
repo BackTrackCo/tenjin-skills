@@ -148,8 +148,9 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
   return items;
 }
 
-// The jobs that wait for the person's yes or answer: the approvals, the missing facts and the where choices.
-const waitingKeys = (asks) => new Set(asks.flatMap((x) => (x.kind === 'approve' ? x.jobs.map((c) => c.key) : ['fact', 'where'].includes(x.kind) ? [x.key] : [])));
+// The jobs that wait for the person, each with its stage: an approval waits for a yes ('waiting'), a missing fact for an answer
+// ('fact'), a where choice for a pick ('where'). The page words each stage as its Today row does.
+const waitStages = (asks) => new Map(asks.flatMap((x) => (x.kind === 'approve' ? x.jobs.map((c) => [c.key, 'waiting']) : ['fact', 'where'].includes(x.kind) ? [[x.key, x.kind]] : [])));
 
 // Where an application stands, as one word the page turns into a line.
 function stageOf(state, profile, j, readyKeys) {
@@ -160,7 +161,7 @@ function stageOf(state, profile, j, readyKeys) {
   // A form that stopped after the yes (a read-back that failed, a sign-in) does not go out in the next round.
   if (j.status === 'apply_ready' && approvedNow(state, j)) return j.parked ? 'stopped' : 'approved';
   if (j.fillReady) return 'filled';
-  if (readyKeys.has(j.key)) return 'waiting';
+  if (readyKeys.has(j.key)) return readyKeys.get(j.key);
   if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status)) return 'preparing';
   if (j.status === 'stopped' || j.parked) return 'stopped';
   return null;
@@ -203,7 +204,7 @@ function appsOf(state) {
 
 export function boardView({ state = loadState(), profile = readProfile(), overlay = loadOverlay(), prefs = loadPrefs(), since = null, now = Date.now() } = {}) {
   const asks = asksOf(state, profile, now, overlay);
-  const readyKeys = waitingKeys(asks);
+  const readyKeys = waitStages(asks);
   const jobs = Object.values(state.jobs).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since));
   const apps = appsOf(state);
   const ws = watcherStatus(state, now);
@@ -234,7 +235,7 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
   const j = state.jobs[key];
   if (!j) return null;
   const asks = asksOf(state, profile, Date.now(), overlay);
-  const readyKeys = waitingKeys(asks);
+  const readyKeys = waitStages(asks);
   const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
   const row = rowOf(state, profile, j, readyKeys, null);
   const open = OPEN.includes(j.status) && Boolean(openUrlOf(j, profile));

@@ -361,6 +361,8 @@ const W = {
   closed: 'This board closed after a quiet half hour. Ask Claude Code to open it again.',
 };
 const STAGE = {preparing:'Preparing answers', waiting:'Needs your approval', approved:'Approved, sends next round', filled:'Filled in, you submit', submitted:'Sent', confirmed:'Employer confirmed receipt', interview:'Interview', offer:'Offer', rejected:'They said no', withdrawn:'You withdrew', stopped:'Stopped, needs you', closed:'Closed', imported:'You applied before'};
+// The stages that wait for the person: a yes, a fact the form asks, the where choice. The last two say what their Today row says.
+const WAITS = ['waiting','fact','where'];
 const REASONS = [['work','The work'],['level','The level'],['place','The place'],['pay','The pay'],['company','The company'],['closed','It’s closed'],['notjob','Not a real job']];
 const REASON_SAID = {work:'the work', level:'the level', place:'the place', pay:'the pay', company:'the company', closed:'it’s closed', 'not a job':'not a real job'};
 const MODES = {
@@ -464,7 +466,7 @@ const jobOf = (k) => BYKEY.get(k) || null;
 const sentCount = () => V.apps.length;
 const sinceSent = () => (S.since ? V.apps.filter((a) => Date.parse(a.at) >= Date.parse(S.since)).length : 0);
 const ivApps = () => V.apps.filter((a) => a.status === 'interview' || a.status === 'offer');
-const isOpenJob = (j) => OPEN_ST.includes(j.status) && j.mark && !['approved','waiting','filled'].includes(j.stage);
+const isOpenJob = (j) => OPEN_ST.includes(j.status) && j.mark && !['approved','filled', ...WAITS].includes(j.stage);
 const newJobs = () => V.jobs.filter((j) => j.isNew && isOpenJob(j));
 const strong = (js) => js.filter((j) => j.mark === 'fit');
 const firstDay = () => !V.apps.length && !V.jobs.some((j) => j.mark || j.status === 'skipped');
@@ -634,12 +636,14 @@ function needs() {
 }
 // A strong fit gets a green badge (colour and words); a possible job gets plain words, so strong fits stand out.
 const fitTag = (j) => (j.mark === 'fit' ? '<span class="badge ok">Strong fit</span>' : j.mark === 'possible' ? '<span class="tag">Possible</span> ·' : '');
+const askLine = (j) => { const it = V.asks.find((a) => a.kind === j.stage && a.key === j.key); return it ? label(it).short : STAGE.waiting; };
 function stageLine(j) {
   if (j.stage === 'imported') return {t:STAGE.imported, ok:true};
   if (j.stage === 'skipped') { const r = String(j.skipReason || ''), w = Object.keys(REASON_SAID).find((x) => r.startsWith(x)); return {t:`Skipped ${ago(j.statusAt)}${w ? ` · ${REASON_SAID[w]}` : ''}`}; }
   if (j.status === 'new') return {t:'Not checked yet'};
   if (!j.stage) return null;
   if (SENT_ST.includes(j.stage)) return {t: j.site && j.stage === 'submitted' ? `You applied on ${j.site}` : STAGE[j.stage], ok: !['rejected','withdrawn'].includes(j.stage)};
+  if (j.stage === 'fact' || j.stage === 'where') return {t: askLine(j), attn: true};
   return {t: STAGE[j.stage], attn: j.stage === 'waiting' || j.stage === 'stopped'};
 }
 function jobRow(j) {
@@ -695,7 +699,7 @@ function jobSteps(d) {
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
   const approved = st === 'approved' || sent || d.yes, ready = Boolean(d.hash) && st !== 'preparing'; // a sheet exists
   return [found, [ready ? 'Answers ready' : STAGE.preparing, ready || approved ? 'done' : 'now'],
-    [approved ? 'Approved by you' : STAGE.waiting, approved ? 'done' : ready ? 'now' : 'todo'],
+    [approved ? 'Approved by you' : st === 'fact' || st === 'where' ? askLine(d) : STAGE.waiting, approved ? 'done' : ready ? 'now' : 'todo'],
     [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' ? STAGE.stopped : approved ? 'next round' : ''],
     [STAGE.confirmed, ['confirmed','interview','offer'].includes(st) ? 'done' : 'todo'], outcome];
 }
@@ -740,7 +744,7 @@ function jobView() {
 /* Jobs: a library of every job, so a skipped or applied job can be found again */
 const LIB = {all:'All', new:'New', fit:'Strong fits', possible:'Possible', applied:'Applied', skipped:'Skipped'};
 function libEntries(f) {
-  const going = V.jobs.filter((j) => ['approved','waiting','filled'].includes(j.stage));
+  const going = V.jobs.filter((j) => ['approved','filled', ...WAITS].includes(j.stage));
   const open = V.jobs.filter(isOpenJob);
   const applied = V.apps.map((a) => jobOf(a.key)).filter(Boolean);
   const skipped = V.jobs.filter((j) => j.status === 'skipped' && j.stage !== 'imported');
@@ -777,8 +781,8 @@ function appSections() {
   const wait = V.apps.filter((a) => ['submitted','confirmed'].includes(a.status)), iv = ivApps(), closed = V.apps.filter((a) => ['rejected','withdrawn','closed'].includes(a.status));
   let h = '';
   if (q.length) h += `<section class="sec"><div class="sh"><h2><i class="mk" aria-hidden="true"></i>Needs your input (${num(q.length)})</h2><button class="link" data-go="today">Answer on Today</button></div>${list('needs', q, (x) => { const L = x.kind === 'followgroup' ? x : label(x); return row(L.who, L.short); })}</section>`;
-  const going = V.jobs.filter((j) => j.stage === 'approved'), ready = V.jobs.filter((j) => j.stage === 'waiting'), filled = V.jobs.filter((j) => j.stage === 'filled'), prep = V.jobs.filter((j) => j.stage === 'preparing');
-  if (going.length || ready.length || filled.length || prep.length) h += `<section class="sec"><div class="sh"><h2>In progress</h2></div>${going.map((j) => row(j.company, STAGE.approved, '', ` data-job="${esc(j.key)}"`)).join('')}${list('ready', ready, (j) => row(j.company, STAGE.waiting, '', ` data-job="${esc(j.key)}"`), 3)}${filled.map((j) => row(j.company, STAGE.filled, '', ` data-job="${esc(j.key)}"`)).join('')}${list('prep', prep, (j) => row(j.company, STAGE.preparing, '', ` data-job="${esc(j.key)}"`), 3)}</section>`;
+  const going = V.jobs.filter((j) => j.stage === 'approved'), ready = V.jobs.filter((j) => WAITS.includes(j.stage)), filled = V.jobs.filter((j) => j.stage === 'filled'), prep = V.jobs.filter((j) => j.stage === 'preparing');
+  if (going.length || ready.length || filled.length || prep.length) h += `<section class="sec"><div class="sh"><h2>In progress</h2></div>${going.map((j) => row(j.company, STAGE.approved, '', ` data-job="${esc(j.key)}"`)).join('')}${list('ready', ready, (j) => row(j.company, stageLine(j).t, '', ` data-job="${esc(j.key)}"`), 3)}${filled.map((j) => row(j.company, STAGE.filled, '', ` data-job="${esc(j.key)}"`)).join('')}${list('prep', prep, (j) => row(j.company, STAGE.preparing, '', ` data-job="${esc(j.key)}"`), 3)}</section>`;
   if (iv.length) h += `<section class="sec"><div class="sh"><h2>Interviews (${num(iv.length)})</h2></div>${list('iv', iv, sentRow)}</section>`;
   h += `<section class="sec"><div class="sh"><h2>Sent, waiting to hear (${num(wait.length)})</h2></div>${list('wait', wait, sentRow)}<p class="note">After 2 weeks I ask you if you heard back. I never read your email.</p></section>`;
   if (closed.length) h += `<section class="sec"><details data-sec="closed"${S.secOpen.closed ? ' open' : ''}><summary>Closed (${num(closed.length)})</summary>${list('closed', closed, sentRow, PAGE)}</details></section>`;

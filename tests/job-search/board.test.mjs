@@ -367,6 +367,7 @@ test('a round that held a job for the where choice shows the choice, and the cho
   assert.equal(J('batch', 'close').code, 0);
   assert.deepEqual(store.loadState().jobs[job.key].parked.reasons, ['where_needs_answer']);
   assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key).kind, 'where');
+  assert.equal(board.boardView({ state: store.loadState(), profile: readProfile() }).jobs.find((j) => j.key === job.key).stage, 'where', 'the choice, not a yes');
   assert.equal((await real({ action: 'where', key: job.key, via: 'employer' })).code, 0);
   const s = store.loadState();
   assert.equal(s.jobs[job.key].parked, null, 'the choice ends the hold');
@@ -965,4 +966,22 @@ test('a job with no form yet shows no answers and no approval step; a job the pe
   const sd = board.jobDetail(site.key, { state: stateOf([site]), profile: { ...profile, apply: { where: 'site' } }, overlay: NO_RULES });
   assert.equal(sd.site, 'Indeed');
   assert.deepEqual(sd.fields.map((f) => f.value), ['Ada', 'ada@example.test'], 'the saved facts to copy on the job site');
+});
+
+test('a job that waits for a fact has its own stage, and the page says what its Today row says, not that it needs a yes', async () => {
+  const j = readyJob(73, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], sheet: { hash: 'h73', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const profile = { applyMode: 'attended' };
+  assert.deepEqual(board.asksOf(st, profile, Date.now(), NO_RULES).map((a) => a.kind), ['fact']);
+  assert.equal(board.boardView({ state: st, profile, overlay: NO_RULES, prefs: {} }).jobs[0].stage, 'fact');
+  assert.equal(board.jobDetail(j.key, { state: st, profile, overlay: NO_RULES }).stage, 'fact');
+  const pg = await openPage(st, profile);
+  const todayLine = /<span class="st attn">([^<]*)<\/span>/;
+  await pg.click({ go: 'jobs' });
+  const line = unesc(todayLine.exec(pg.html())[1]);
+  assert.notEqual(line, 'Needs your approval');
+  await pg.click({ go: 'today' });
+  assert.ok(unesc(pg.html()).includes(line), `Today says "${line}" too`);
+  await pg.click({ job: j.key });
+  assert.doesNotMatch(pg.html(), /Needs your approval/, 'the timeline says it too');
 });
