@@ -175,6 +175,29 @@ test('with a floor in one currency, pay in more than one currency or in another 
   assert.deepEqual(['C$90,000', 'A$90,000', 'AU$90,000', 'NZ$90,000', 'S$90,000', 'SG$90,000', 'US$90,000', '$90,000'].map((x) => ov.payCurrencies(x)[0]), ['CAD', 'AUD', 'AUD', 'NZD', 'SGD', 'SGD', 'USD', 'USD']);
 });
 
+test('pay in US and Canadian dollars waits for a yes: each range keeps its own currency, and a posting keeps all of its ranges', async () => {
+  const { payOf, normalizeAshby } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const floor = (minPay, minPayCurrency) => ({ ...profile(), unattended: { ...U, minPay, minPayCurrency } });
+  const fails = (salary, f) => ap.unattendedRuleFailure(ready({ salary }), f, empty());
+  // Ashby's Senior Product Manager (saved 2026-12-05): the US tier's bare "$" is not Canadian because the other tier says "CA$"
+  const tier = (title, tierSummary) => ({ title, tierSummary });
+  const compensation = { scrapeableCompensationSalarySummary: '$190K - $230K', compensationTierSummary: '$190K – $230K • Offers Equity • Multiple Ranges', compensationTiers: [tier('US Remote', '$190K – $230K • Offers Equity'), tier('Canada Remote', 'CA$160K – CA$200K • Offers Equity')] };
+  const [ashby] = normalizeAshby({ jobs: [{ id: '9599c771-a837-462f-8e03-39d18be54a51', title: 'Senior Product Manager', location: 'Remote - US', isListed: true, descriptionPlain: 'x', compensation }] }, { token: 'Ashby', name: 'Ashby' });
+  assert.deepEqual(ov.payCurrencies(ashby.salary), ['USD', 'CAD']);
+  assert.equal(fails(ashby.salary, floor(210000, 'CAD')), 'pay_not_posted', 'the US$230K top is not read as Canadian dollars');
+  // Granum's Sales Development Representative (Greenhouse, saved 2026-12-05): a pay for Canada, then one for the US
+  const granum = payOf('Compensation: Canada-based candidates: Base $55,000 CAD + $20,000 CAD on target commission (commissions are uncapped) US-based candidates: Base $50,000 USD + $30,000 USD on target commission (commissions are uncapped) #LI-Remote');
+  assert.match(granum, /\$55,000 CAD.*\$50,000 USD/);
+  assert.equal(fails(granum, floor(50000, 'CAD')), 'pay_not_posted');
+  // Brex's GTM Systems Lead (Greenhouse, saved 2026-12-05): the "CA" of "CA$" stays with the amount
+  const brex = payOf('Compensation The expected salary range for this role is CA$136,800 - CA$171,000. However, the starting base pay will depend on a number of factors including the candidate’s location, skills, experience, market demands, and internal pay parity.');
+  assert.equal(brex, 'CA$136,800 - CA$171,000');
+  assert.equal(fails(brex, floor(130000, 'USD')), 'pay_not_posted', 'Canadian dollars are not US dollars');
+  assert.equal(fails(brex, floor(160000, 'CAD')), null);
+  // the other ranges are kept only from the pay line: a life insurance sum far below in the benefits is not pay
+  assert.equal(payOf(`The estimated total compensation for this role is $115,500. ${'Benefits text. '.repeat(30)}Life insurance of 2x your salary (up to $525k).`), '$115,500');
+});
+
 test('unattended place verdicts: a remote job needs a yes, and a verdict judged against other places counts for nothing', () => {
   // (a) a "Remote - US only" job the review judged no for a person in Canada: allowing remote work never skips the verdict
   const usOnly = ready({ city: '', region: '', remote: true, placeFit: 'no', placeFitFor: ['Toronto'] });

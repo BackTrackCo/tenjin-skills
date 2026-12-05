@@ -204,7 +204,7 @@ test('a pay by the hour, day, week, two weeks or month keeps its period, and the
   const hourly = 'The base rate for this role is $85/hr. This range is posted in compliance with state and municipal law.';
   const monthly = 'Because the format of this role is flexible, compensation will be set based on role, duration, and experience. Expected range for part-time/contract roles is $5,000 - $20,000/month, full time $150,000 - $250,000/annual commensurate with experience.';
   assert.equal(gh(hourly), '$85 per hour');
-  assert.equal(gh(monthly), '$5,000 - $20,000 per month');
+  assert.equal(gh(monthly), '$5,000 - $20,000 per month; $150,000 - $250,000', 'both ranges of the pay line');
   assert.equal(gh('Base pay: $5,000 monthly.'), '$5,000 per month', 'the m of monthly is not millions');
   assert.equal(gh('Monthly salary: \u20ac5,000 - \u20ac6,000.'), '\u20ac5,000 - \u20ac6,000 per month', 'a pay word right before names it');
   assert.equal(gh('Pay range: $4,000 - $5,000 every two weeks.'), '$4,000 - $5,000 per two weeks');

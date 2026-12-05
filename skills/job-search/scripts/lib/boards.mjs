@@ -84,13 +84,14 @@ const decode = (t) => decodeOnce(decodeOnce(t));
 // after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. A code
 // before the amount stays with it ("CAD $181,000"), so the pay floor does not read those dollars as US dollars.
 const NUM = '\\d[\\d,.]*(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"
-const SIGN = '[$\\u20ac\\u00a3]';
+const SIGN = '(?:\\b(?:CA|AU|NZ|SG|US|C|A|S)(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800")
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
 const MONEY = new RegExp(`(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
 const CURRENCY = new RegExp(`${SIGN}|${CODE}`);
 const RANGE = /\d\s?[kK]?\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/; // two amounts, a k after the first too ("$180k - $220k")
 const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;
 const PAY_KEEP = 300;
+const PAY_TEXT_KEEP = 120;
 // The pay amount between `from` and `to`: {at, text}, or null.
 function payAt(t, from = 0, to = t.length) {
   let range = null;
@@ -113,6 +114,8 @@ function payLine(t, from, to) {
 // field (Greenhouse) has its pay only in the text. The board, the review and the pay floor read it, so only a salary counts: amounts
 // of 1,000 or more, or an hourly amount that the text names as hourly. A sum in millions ("$40B raised", "$500 M"), a "$40" stipend
 // or a "$0" fee is not one (on 23,370 saved Greenhouse jobs, half of the amounts the finder took were such). Null beats a wrong pay.
+// A posting can give a pay for each country or level ("Canada: Base $55,000 CAD ... US: Base $50,000 USD"), and the pay floor must see
+// each currency. So the pay is every such amount of the pay line (300 characters from the first), joined by "; ", up to 120 characters.
 // A period other than the year stays with the pay (" per hour", " per month"), so the pay floor never reads it as yearly: named right
 // after the amount ("$85/hr", "$5,000\u2013$20,000/month", "an hour") or by a pay word right before it ("Hourly rate:", "monthly salary").
 const PERIOD_AFTER = /^\s?(?:(?:\/\s*|(?:per|an?|each|every)\s+)(hr|hour|h|day|week|wk|two\s+weeks|month|mo|year|yr|annum)|(hourly|daily|weekly|bi-?weekly|monthly|yearly|annually))\b/i;
@@ -137,15 +140,16 @@ function salaryText(t, m) {
 }
 export const payOf = (raw) => {
   const t = String(raw || '');
-  let range = null;
+  const named = [];
+  const ranges = [];
   for (const m of t.matchAll(MONEY)) {
     if (!CURRENCY.test(m[0])) continue;
     const s = salaryText(t, m);
-    if (!s) continue;
-    if (PAY_WORD.test(t.slice(Math.max(0, m.index - 80), m.index))) return s;
-    if (!range && RANGE.test(m[0])) range = s;
+    if (s) (PAY_WORD.test(t.slice(Math.max(0, m.index - 80), m.index)) ? named : RANGE.test(m[0]) ? ranges : []).push({ at: m.index, s });
   }
-  return range;
+  const hits = named.length ? named : ranges;
+  const all = [...new Set(hits.filter((h) => h.at - hits[0].at <= PAY_KEEP).map((h) => h.s))];
+  return all.length ? all.reduce((a, s) => (a.length + s.length + 2 <= PAY_TEXT_KEEP ? `${a}; ${s}` : a)) : null;
 };
 // The same rule for any text a job record keeps: the start and the end, with a gap between them, and the pay line when the gap holds it.
 export const cutEnds = (t) => {
