@@ -996,4 +996,5 @@ test('the first board visit counts the last day as new, so the first view alread
   const jobs = board.boardView({ state: stateOf([j, old]), profile: { applyMode: 'attended' }, overlay: NO_RULES, prefs: {}, since }).jobs;
   assert.deepEqual(jobs.map((x) => [x.company, x.isNew]), [['Co74', true], ['Co75', false]]);
   assert.equal(board.lastSeen({ touch: true, now: now + 60000 }), since, 'a reload within the hour keeps the same start');
+  assert.equal(board.lastSeen({ now: now + 120000 }), since, 'a poll gets the same start, so an unchanged view keeps its ETag');
 });
