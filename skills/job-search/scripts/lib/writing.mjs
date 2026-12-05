@@ -90,18 +90,21 @@ export function buildContactMessageRequest({ jobs, profile, contacts, rulesText 
   return { model: WRITER_MODEL, description: 'Draft contact messages', prompt: parts.join('\n\n') };
 }
 
-// The writer's result must pass the draft checks before it can enter a sheet.
+// The writer's result must pass the draft checks before it can enter a sheet. `missing`: the required fields the result leaves out or
+// leaves empty, as the round's gap check reads them; an explicit null is the writer saying it cannot answer, which the person answers.
 export function parseWritingResult(text, questions, profile) {
   let obj;
   try {
     obj = JSON.parse(String(text).replace(/^```(?:json)?\s*|\s*```$/g, ''));
   } catch {
-    return { ok: false, drafts: {}, problems: { _: ['the result is not JSON'] } };
+    return { ok: false, drafts: {}, problems: { _: ['the result is not JSON'] }, missing: [] };
   }
   const drafts = {};
   const problems = {};
+  const missing = [];
   for (const q of questions) {
     const v = obj ? obj[q.label] : undefined;
+    if (q.required && (v === undefined || (typeof v === 'string' && !v.trim()))) missing.push(q.label);
     if (v === null || v === undefined) {
       if (q.required) problems[q.label] = ['no draft returned'];
       continue;
@@ -110,7 +113,7 @@ export function parseWritingResult(text, questions, profile) {
     if (p.length) problems[q.label] = p;
     else drafts[q.label] = v;
   }
-  return { ok: Object.keys(problems).length === 0, drafts, problems };
+  return { ok: Object.keys(problems).length === 0, drafts, problems, missing };
 }
 
 // One writer call per job writes the intros for all of that job's contacts that have a channel. Never sent.

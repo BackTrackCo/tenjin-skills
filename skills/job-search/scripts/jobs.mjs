@@ -1241,8 +1241,9 @@ const commands = {
     let r;
     const asked = loadQuestions(flags.questions);
     try { r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), asked, profile); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
-    // a paid writer's result that is not JSON, or has no draft at all, goes to Opus before any job changes state
-    if (wf.writer === 'neon' && !r.ok) return out({ ...unreadWriterResult(wf), incomplete: Object.entries(r.problems).map(([label, p]) => `${label}: ${p.join(', ')}`).slice(0, 10) }, 4);
+    // A paid writer's result that is not JSON, or leaves a required field out or empty, goes to Opus before any job changes state, as a
+    // round part does. An explicit null is the writer saying it cannot answer: the person is asked, as in a round.
+    if (wf.writer === 'neon' && (r.problems._ || r.missing.length)) return out({ ...unreadWriterResult(wf), incomplete: Object.entries(r.problems).filter(([label]) => label === '_' || r.missing.includes(label)).map(([label, p]) => `${label}: ${p.join(', ')}`).slice(0, 10) }, 4);
     // A field the writer left null, or drafted and failed, is asked of the person when the sheet is built. Only a result that is not JSON
     // stops the job, and the stop names the fields it leaves without an answer.
     const unread = Boolean(r.problems._);

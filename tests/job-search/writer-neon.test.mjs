@@ -422,6 +422,21 @@ test('a paid single-job result with one answer and a required one missing goes t
   assert.equal((s.writing || { rounds: [] }).rounds.length, 0);
 });
 
+test('a paid single-job result with an explicit null keeps the job: the field is asked of the person, as in a round, and no Opus retry runs', async () => {
+  const j = await fresh('ready', ['writing']);
+  const qf = path.join(home, 'qs3.json');
+  fs.writeFileSync(qf, JSON.stringify([text('Why this team?', { type: 'textarea', maxLength: 300 }), text('Your zip code?', { type: 'textarea', maxLength: 300 })]));
+  const part = path.join(home, 'null.json');
+  fs.writeFileSync(part, JSON.stringify({ 'Why this team?': 'I like compilers.', 'Your zip code?': null }));
+  const r = J('write-result', j.key, '--questions', qf, '--result', part, '--writer', 'neon', '--spent', '244059');
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(r.json.fallback, undefined, 'no Opus retry');
+  const s = store.loadState();
+  assert.deepEqual(s.jobs[j.key].drafts, { 'Why this team?': 'I like compilers.', 'Your zip code?': null }, 'the null field waits for the person');
+  assert.equal(s.jobs[j.key].status, 'shortlisted', 'the job is not stopped');
+  assert.deepEqual(s.writing.rounds.map((x) => [x.writer, x.cents]), [['neon', 24.4059]], 'the paid call is counted once');
+});
+
 test('J sources off for a person who already had funded Tenjin leaves no paid feature on: no runway ask and no top-up with $0.50 left', () => {
   store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status: 'ready', balanceCents: 50 }, money: { answer: 'pick', features: ['sources'] } }); });
   assert.deepEqual(money.runningFeatures(store.loadState()), ['sources'], 'the pick runs the sources');
