@@ -1590,7 +1590,7 @@ const commands = {
     }));
   },
   // The person's own yes to a form's legal acknowledgment (or, in fill-only, its attestation): the fill ticks it. `--decline`: the person
-  // declined an optional one, which takes the form's own decline option or stays empty.
+  // declined it, so it takes the form's own decline option; an optional one with no such option stays empty.
   async agree([key, ...label], flags = {}) {
     if (!key || !label.length) return out({ error: 'agree <key> <the acknowledgment\'s label> [--decline]' }, 2);
     return out(updateState((s) => {

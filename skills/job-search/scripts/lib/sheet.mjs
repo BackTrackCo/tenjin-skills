@@ -175,8 +175,8 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       if (!needsAsk || (job.acks || {})[nl]) {
         value = yes;
         tag = 'ack';
-      } else if (q.required !== true && (job.declined || {})[nl]) {
-        // The person declined an optional one: the form's own decline option, else the field stays empty.
+      } else if ((job.declined || {})[nl] && (decline || q.required !== true)) {
+        // The person declined: the form's own decline option, which a required field takes too; else an optional field stays empty.
         if (!decline) continue;
         value = decline;
         tag = 'ack';

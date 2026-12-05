@@ -223,12 +223,12 @@ export function roleQuestion({ guess = '' } = {}) {
 }
 
 // A form's own legal acknowledgement (a privacy notice, terms to accept): its own question, with the form's whole text and link,
-// because accepting terms needs the person's own yes. Never part of an approval. An optional one can also be declined: with the form's
-// own decline option (`decline`, such as "No"), else by leaving it blank.
+// because accepting terms needs the person's own yes. Never part of an approval. It can also be declined with the form's own decline
+// option (`decline`, such as "No"), required or not; an optional one with no such option can be left blank.
 export function acknowledgeQuestion({ company, text, link = null, optional = false, decline = null }) {
   return { questions: [q('Terms', `The ${company} form asks you to accept: ${String(text).trim()}${link ? ` (${link})` : ''}`, [
     { label: 'Yes, I accept', description: 'Records your own yes to that text for this form; I never accept terms for you.' },
-    ...(optional ? [decline ? { label: `Answer "${decline}"`, description: 'Gives the form\'s own answer that declines, and goes on with this job.' } : { label: 'Leave it blank', description: 'The field is optional: it stays empty, and this job goes on.' }] : []),
+    ...(decline ? [{ label: `Answer "${decline}"`, description: 'Gives the form\'s own answer that declines, and goes on with this job.' }] : optional ? [{ label: 'Leave it blank', description: 'The field is optional: it stays empty, and this job goes on.' }] : []),
     { label: 'Skip this job', description: 'Do not apply to this job.' },
   ])] };
 }
