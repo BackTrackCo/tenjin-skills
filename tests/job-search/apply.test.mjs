@@ -134,6 +134,9 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
 
 test('the pay floor reads the currency: pay in another currency waits for a yes, and a job with no pay to check never goes unattended', () => {
   const eur = { ...profile(), unattended: { ...U, minPay: 70000, minPayCurrency: 'EUR' } };
+  // The reason the board shows is the one the rule check holds on.
+  const hold = (salary) => [ap.payHold(ready({ salary }), eur), ap.unattendedRuleFailure(ready({ salary }), eur, empty())];
+  assert.deepEqual([null, 'Competitive', '€40/hr', 'PLN 300,000', '€80K – €95K'].map(hold), [['no_pay', 'pay_not_posted'], ['no_pay', 'pay_not_posted'], ['not_yearly', 'pay_not_posted'], ['other_currency', 'pay_not_posted'], [null, null]]);
   assert.equal(ap.unattendedRuleFailure(ready({ salary: 'PLN 300,000' }), eur, empty()), 'pay_not_posted', 'another currency is not compared');
   assert.equal(ap.unattendedRuleFailure(ready({ salary: '€60K – €65K' }), eur, empty()), 'below_pay_floor');
   assert.equal(ap.unattendedRuleFailure(ready({ salary: '€80K – €95K' }), eur, empty()), null);

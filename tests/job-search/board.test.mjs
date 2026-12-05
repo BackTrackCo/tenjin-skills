@@ -415,6 +415,20 @@ test('with a pay floor in an auto mode a job that posts no pay waits for a yes, 
   assert.ok(ask.html().includes('Pay not posted'));
 });
 
+test('in an auto mode a job whose pay the floor cannot check (another currency, by the hour) waits for a yes, and the board names the reason', async () => {
+  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70, minPay: 120000, minPayCurrency: 'USD' } };
+  const [cad, hourly, hourly2] = [readyJob(84, { mark: 'fit', fit: 95, salary: 'CA$170,000 - CA$190,000' }), readyJob(85, { mark: 'fit', fit: 95, salary: '$85/hr' }), readyJob(86, { mark: 'fit', fit: 95, salary: '$90/hr' })];
+  const pg = await openPage(stateOf([cad, hourly]), auto);
+  assert.deepEqual(JSON.parse(JSON.stringify(pg.P.view().asks.find((a) => a.kind === 'approve').jobs.map((c) => c.key))).sort(), [cad.key, hourly.key].sort(), 'both wait for a yes');
+  assert.ok(pg.html().includes('Uses only your saved answers.'), 'two reasons: the plain line');
+  await pg.click({ go: 'jobs' });
+  assert.ok(pg.html().includes('Waits for your yes · pay not in USD') && pg.html().includes('Waits for your yes · pay not yearly'));
+  for (const [jobs, line] of [[[cad], 'The pay isn’t in USD, so it waits for your yes.'], [[hourly], 'The pay isn’t yearly, so it waits for your yes.'], [[hourly, hourly2], 'Their pay isn’t yearly, so they wait for your yes.']]) {
+    const one = await openPage(stateOf(jobs), auto);
+    assert.ok(one.html().includes(line), line);
+  }
+});
+
 test('the referral list shows on Today in every mode until it is answered, with no button', async () => {
   for (const applyMode of ['attended', 'fill_only', 'open_only']) {
     const asks = board.asksOf(stateOf([]), { applyMode }, Date.now(), NO_RULES);

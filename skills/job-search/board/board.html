@@ -475,8 +475,14 @@ const jobOf = (k) => BYKEY.get(k) || null;
 const sentCount = () => V.apps.length;
 const sinceSent = () => (S.since ? V.apps.filter((a) => Date.parse(a.at) >= Date.parse(S.since)).length : 0);
 const ivApps = () => V.apps.filter((a) => a.status === 'interview' || a.status === 'offer');
-// With a pay floor in an auto mode, a job that posts no pay waits for the person's yes, and the board says why.
-const noPay = (j) => V.mode === 'auto' && typeof (V.settings.unattended || {}).minPay === 'number' && !j.pay;
+// With a pay floor in an auto mode, a job whose pay the floor cannot check waits for the person's yes, and the board says why: the
+// server sends the reason (payHold) for each job and card. [the row's words, one card's line, a group's line]
+const PAY_HOLD = {
+  no_pay: () => ['no pay posted', 'No pay posted, so it waits for your yes.', 'These don’t post pay, so they wait for your yes.'],
+  other_currency: (cur) => [`pay not in ${cur}`, `The pay isn’t in ${cur}, so it waits for your yes.`, `Their pay isn’t in ${cur}, so they wait for your yes.`],
+  not_yearly: () => ['pay not yearly', 'The pay isn’t yearly, so it waits for your yes.', 'Their pay isn’t yearly, so they wait for your yes.'],
+};
+const payHoldWords = (hold) => (PAY_HOLD[hold] ? PAY_HOLD[hold]((V.settings.unattended || {}).minPayCurrency) : null);
 const isOpenJob = (j) => OPEN_ST.includes(j.status) && j.mark && !['approved','filled', ...WAITS].includes(j.stage);
 const newJobs = () => V.jobs.filter((j) => j.isNew && isOpenJob(j));
 const strong = (js) => js.filter((j) => j.mark === 'fit');
@@ -607,6 +613,12 @@ function factBody(it) {
 }
 // Approval: an application with a new answer I wrote shows that answer in full and gets its own yes, and so does one whose page the person
 // opened. The rest use only saved answers, so one tap sends them.
+// The line under a group of saved-answer applications: the pay reason when every one waits for the same one, else the plain line.
+function payWait(cl) {
+  const w = new Set(cl.map((c) => c.payHold)).size === 1 && payHoldWords(cl[0].payHold);
+  if (!w) return 'Uses only your saved answers.';
+  return cl.length === 1 ? `${w[1]} It uses only your saved answers.` : `${w[2]} They use only your saved answers.`;
+}
 function approveBody(it) {
   const {fresh: fr, opened: op, clean: cl} = split(it.jobs);
   let h = '';
@@ -624,7 +636,7 @@ function approveBody(it) {
   if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
   if (cl.length) {
     const cos = cl.map((c) => c.company);
-    h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p><p>${V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes. They use only your saved answers.' : cl.every(noPay) ? (cl.length === 1 ? 'No pay posted, so it waits for your yes. It uses only your saved answers.' : 'These don’t post pay, so they wait for your yes. They use only your saved answers.') : 'Uses only your saved answers.'}</p>
+    h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p><p>${V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes. They use only your saved answers.' : payWait(cl)}</p>
       <div class="acts"><button class="b${fr.length ? '' : ' pri'}" data-a="sendclean">${cl.length === 1 ? `Send ${esc(cos[0])}` : `Send these ${num(cl.length)}`}</button><button class="b q" data-a="read" data-k="${esc(cl[0].key)}">Look first</button></div></div>`;
   }
   return h;
@@ -665,7 +677,7 @@ function stageLine(j) {
   if (!j.stage) return null;
   if (SENT_ST.includes(j.stage)) return {t: j.site && j.stage === 'submitted' ? `You applied on ${j.site}` : STAGE[j.stage], ok: !['rejected','withdrawn'].includes(j.stage)};
   if (j.stage === 'fact' || j.stage === 'where') return {t: askLine(j), attn: true};
-  if (j.stage === 'waiting' && noPay(j)) return {t: 'Waits for your yes · no pay posted', attn: true};
+  if (j.stage === 'waiting' && payHoldWords(j.payHold)) return {t: `Waits for your yes · ${payHoldWords(j.payHold)[0]}`, attn: true};
   if (j.stage === 'referral') return {t: [STAGE.referral, j.referrer].filter(Boolean).join(' · '), mute: true};
   return {t: STAGE[j.stage], attn: j.stage === 'waiting' || j.stage === 'stopped'};
 }

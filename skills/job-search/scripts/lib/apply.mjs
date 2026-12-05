@@ -123,9 +123,16 @@ export function companyExcluded(job, profile, overlay) {
 // ---- the unattended rules against one job ---------------------------------
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
-// A pay floor with no posted pay to compare it with (none, by the hour or month, in another currency or in more than one): the job
-// waits for a yes.
-export const payUnknown = (job, profile = {}) => { const u = profile.unattended || {}; return typeof u.minPay === 'number' && maxPay(job.salary, u.minPayCurrency) === null; };
+// Why a pay floor has no posted yearly pay to compare with, or null: 'no_pay' (no amount posted), 'not_yearly' (by the hour, day, week
+// or month) or 'other_currency' (in another currency than the floor's, or in more than one). Such a job waits for a yes. The rule check
+// below and the board read this one reason.
+export function payHold(job, profile = {}) {
+  const u = profile.unattended || {};
+  if (typeof u.minPay !== 'number' || maxPay(job.salary, u.minPayCurrency) !== null) return null;
+  if (!/\d/.test(String(job.salary || ''))) return 'no_pay';
+  return maxPay(job.salary) === null ? 'not_yearly' : 'other_currency';
+}
+export const payUnknown = (job, profile = {}) => payHold(job, profile) !== null;
 // A job the unattended gate will never take (not a fit job, a score under the bar, or no pay to check against the floor): in an auto
 // mode it waits for the person's yes, and that yes sends it through the attended path.
 export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR || payUnknown(job, profile);

@@ -12,7 +12,7 @@ import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './pat
 import { byMarkThenScore, loadState } from './store.mjs';
 import { readProfile } from './watcher.mjs';
 import { watcherStatus } from './lease.mjs';
-import { WRITING_HOLDS, applyPathOf, consentStatus, referralHeld, unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, applyPathOf, consentStatus, payHold, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
 import { messageOf, mayBeRecordOf, referralEntry, referralListAnswered, referralWaiting } from './referral.mjs';
@@ -40,6 +40,8 @@ const MODES = { attended: 'ask', fill_only: 'fill', open_only: 'open', auto_no_n
 const FREQUENCIES = ['every 3 hours', 'twice_daily', 'daily', 'weekly'];
 
 const modeOf = (profile) => MODES[profile.applyMode] || 'ask';
+// In an auto mode, why a job's pay keeps it for the person's yes (apply.mjs payHold), so the page can say it.
+const payHoldOf = (j, profile) => (String(profile.applyMode || '').startsWith('auto') ? payHold(j, profile) : null);
 const placeOf = (j) => {
   const at = [j.city, j.region].filter(Boolean).join(', ') || j.country || '';
   return j.remote ? (at ? `${at}, or remote` : 'Remote') : at;
@@ -59,9 +61,9 @@ const factItem = (j, base) => {
   return { id: `fact:${j.key}`, kind: 'fact', ...base, facts: open.filter((u) => u.factKey).map((u) => ({ name: u.factKey, label: u.label, options: u.options || [] })), inChat: open.filter((u) => !u.factKey).map((u) => u.label) };
 };
 
-function card(j) {
+function card(j, profile) {
   return {
-    key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash, pay: j.salary || null,
+    key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash, pay: j.salary || null, payHold: payHoldOf(j, profile),
     fresh: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: String(f.value ?? '') })),
     fields: fieldsOf(j),
     // A page the skill opened for the person (open-only mode, before a switch): they may have applied there already.
@@ -111,7 +113,7 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     // they complete the form there, so its Open comes first, as in the work list.
     if (path !== 'site' && needsFacts(j) && !(OPEN.includes(j.status) && openUrlOf(j, profile))) { later.fact.push(factItem(j, base)); continue; }
     if (isReady(state, profile, j, overlay) && path === 'employer') {
-      if (j.sheet.passed && offered) approve.push(card(j));
+      if (j.sheet.passed && offered) approve.push(card(j, profile));
       continue;
     }
     // A new answer under an auto mode is read and approved in chat.
@@ -189,6 +191,7 @@ function rowOf(state, profile, j, readyKeys, since, overlay) {
     stage, skipReason: j.skipReason || null, site: applyPathOf(j, profile) === 'site' ? siteOf(j) : null, employer: Boolean(j.employerPosting),
     isNew: Boolean(since && j.firstSeen && Date.parse(j.firstSeen) >= Date.parse(since)),
     referrer: stage === 'referral' ? (mayBeRecordOf(profile, j.company) || {}).referrer || null : null,
+    payHold: stage === 'waiting' ? payHoldOf(j, profile) : null,
   };
 }
 
