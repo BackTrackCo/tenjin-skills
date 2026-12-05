@@ -223,6 +223,17 @@ test('a referral hold a round stored ends when the person switches to fill-only:
   clean();
 });
 
+test('a job approved before its company was listed shows "Waiting for your referral" on the board and in the report', () => {
+  const a = job(14, 'Acme Placeholder');
+  reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));
+  assert.equal(J('approve', a.key).code, 0);
+  assert.match(J('report').stdout, /Acme Placeholder, Berlin \| approved, applying next/);
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+  assert.ok(store.loadState().approvals[a.key], 'the yes stays on file');
+  assert.equal(board.boardView({ state: store.loadState(), profile: profileFile(), overlay: empty }).jobs.find((r) => r.key === a.key).stage, 'referral');
+  assert.match(J('report').stdout, /Acme Placeholder, Berlin \| waiting for your referral/);
+});
+
 test('an unlisted company is asked nothing: no count, no referral work item, and the unattended handout passes', () => {
   const a = job(5, 'Acme Placeholder');
   auto([a], prof(ANSWERED));
