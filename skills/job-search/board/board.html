@@ -472,7 +472,10 @@ const paused = () => V.asks.some((x) => x.kind === 'paused');
 const approveItem = () => V.asks.find((x) => x.kind === 'approve') || null;
 const readyList = () => { const a = approveItem(); return a ? a.jobs.map((x) => x.key) : []; };
 const cardOf = (k) => { const a = approveItem(); return a ? a.jobs.find((x) => x.key === k) : null; };
-const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn((S.edits[c.key] || {}), f.label));
+// The person's own words for a card's new answers hold only for the sheet they were written on: once the job got its yes, went out or
+// its sheet changed, the page shows the record, never the old edit.
+const editsOf = (c) => { const e = c && S.edits[c.key]; return e && e.hash === c.hash ? e.words : {}; };
+const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn(editsOf(c), f.label));
 // A job whose page the person opened gets its own card with "I applied", so a group send never sends one they may have applied to.
 const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), clean: cards.filter((c) => !c.fresh.length && !c.opened)});
 const oneTap = (it) => (it.kind === 'approve' ? !split(it.jobs).fresh.length : ONE_TAP.includes(it.kind));
@@ -587,7 +590,7 @@ function approveBody(it) {
   for (const c of [...fr.slice(0, 2), ...op, ...cl]) SHOWN.set(c.key, c);
   const applied = (c) => (c.opened ? `<button class="b" data-a="appliedcard" data-k="${esc(c.key)}">I applied</button>` : '');
   for (const c of fr.slice(0, 2)) {
-    const ed = S.edits[c.key] || {};
+    const ed = editsOf(c);
     h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>Includes ${c.fresh.length === 1 ? '1 new answer' : `${num(c.fresh.length)} new answers`} I wrote. Please read ${c.fresh.length === 1 ? 'it' : 'them'} before sending.</p>
       ${c.fresh.map((a) => `<figure class="newans"><figcaption>${esc(a.label)}${Object.hasOwn(ed, a.label) ? ' · your words' : ''}</figcaption><blockquote>${esc(Object.hasOwn(ed, a.label) ? ed[a.label] : a.value)}</blockquote></figure>`).join('')}
       <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button>${applied(c)}<button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
@@ -669,8 +672,7 @@ function today() {
     <button class="pic" data-go="apps" aria-label="See all applications">${picture(n, sinceSent(), iv)}<small>${n ? `<span>${num(n)} sent</span>${iv ? `<span>${plural(iv, 'interview')}</span>` : ''}` : W.picHint}</small></button></div>`;
   return h + `<div class="cols"><div>${needs()}</div><div>${firstDay() ? lookingFor() : newJobsSection()}</div></div>`;
 }
-function answers(key, fields, {copy = false, editable = false} = {}) {
-  const ed = S.edits[key] || {};
+function answers(fields, {copy = false, editable = false, edits: ed = {}} = {}) {
   return fields.map((a, i) => {
     const mine = Object.hasOwn(ed, a.label), v = mine ? ed[a.label] : a.value, src = mine ? 'your words, sent with your yes' : SRC[a.src];
     if (S.editing === i) return `<div class="ans${a.src === 'me' ? ' new' : ''}"><div class="top"><span>${esc(a.label)}</span></div><textarea id="ed" rows="${v.length > 60 ? 4 : 2}" aria-label="${esc(a.label)}">${esc(v)}</textarea><div class="acts" style="margin-top:8px"><button class="b" data-a="saveans" data-i="${i}">Save</button><button class="b q" data-a="canceledit">Cancel</button></div></div>`;
@@ -712,14 +714,14 @@ function jobView() {
     ${d.fitLine ? `<p class="why">${esc(d.fitLine)}</p>` : ''}${d.warnings.map((w) => `<p class="d">${esc(w)}</p>`).join('')}
     <div class="sh"><h2>Where it is</h2></div>${tl(jobSteps(d))}`;
   if (!['skipped','closed','imported'].includes(d.stage)) {
-    if (fields.length) h += `<div class="sh"><h2>${copyable ? 'Answers to copy' : sent ? 'What I sent' : 'What I’ll send'}</h2><span class="aside">${fields.length} answers</span></div>${prov(fields)}${answers(d.key, fields, {copy: copyable, editable: ri >= 0})}`;
+    if (fields.length) h += `<div class="sh"><h2>${copyable ? 'Answers to copy' : sent ? 'What I sent' : 'What I’ll send'}</h2><span class="aside">${fields.length} answers</span></div>${prov(fields)}${answers(fields, {copy: copyable, editable: ri >= 0, edits: editsOf(c)})}`;
     else if (!sent) h += `<div class="sh"><h2>What I’ll send</h2></div><p class="empty">${d.status === 'new' ? 'I haven’t checked this job yet.' : 'I’m preparing the answers. You see them here before anything is sent.'}</p>`;
     if (d.contacts.length) h += `<div class="sh"><h2>Someone to write to</h2></div>${d.contacts.map((p, i) => `<div class="person"><b>${esc(p.name)}</b>${p.title ? `, ${esc(p.title)}` : ''}<p>${esc(p.how)}${p.notConfirmed ? ' Not confirmed.' : ''}</p>${p.intro ? `<div class="acts" style="margin-top:8px"><button class="b" data-a="copyintro" data-i="${i}">Copy the intro draft</button></div>` : ''}</div>`).join('')}<p class="note">You send it yourself.</p>`;
   }
   const recs = sent ? [['reply','They replied'],['interview','Interview'],['rejected','They said no'],['offer','An offer'],['withdrawn','I withdrew']].filter(([o]) => canRecord(d.status, o)) : [];
   if (recs.length) h += `<div class="sh"><h2>Record an update</h2></div><div class="chips">${recs.map(([o, l]) => `<button class="chip" data-a="rec:${o}">${l}</button>`).join('')}</div><p class="note">This is for your list. I never contact them.</p>`;
   h += `</div>`;
-  const fresh1 = c ? freshOf(c).length + Object.keys(S.edits[c.key] || {}).length : 0;
+  const fresh1 = c ? freshOf(c).length + Object.keys(editsOf(c)).length : 0;
   const skippable = OPEN_ST.includes(d.status) || d.status === 'new' || d.status === 'stopped';
   if (S.notFor) h += `<div class="bar"><p class="qh">Why not this one?</p><div class="chips">${REASONS.map(([r, l]) => `<button class="chip" data-a="nope" data-r="${r}">${l}</button>`).join('')}<button class="chip q" data-a="notfor-cancel">Cancel</button></div><p class="note">Your reason is kept with the job.</p></div>`;
   else if (ri >= 0 && !sent) h += `<div class="bar"><div class="acts"><button class="b pri" data-a="sendjob"${S.editing !== null ? ' disabled' : ''}>${fresh1 ? 'Approve and send' : 'Send'}</button>${d.opened && !d.site ? '<button class="b" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>${rl.length > 1 ? `<button class="link" data-a="nextready" style="margin-left:auto">Next ready (${ri + 1} of ${rl.length}) ›</button>` : ''}</div><p class="note">${S.editing !== null ? 'Save or cancel your edit first.' : fresh1 ? 'Your yes covers the new answer above.' : 'I send it with your saved answers above.'}</p></div>`;
@@ -915,7 +917,7 @@ async function send(cards) {
   const done = [];
   let refused = '';
   for (const c of cards) {
-    const r = await act({action:'approve', key:c.key, hash:c.hash, ...(S.edits[c.key] ? {edits:S.edits[c.key]} : {})});
+    const ed = editsOf(c), r = await act({action:'approve', key:c.key, hash:c.hash, ...(Object.keys(ed).length ? {edits:ed} : {})});
     if (!r) { refused = lastError; break; }
     done.push(c); delete S.edits[c.key]; S.watch[c.key] = true;
   }
@@ -1022,7 +1024,7 @@ document.addEventListener('click', async (e) => {
     const c = SHOWN.get(S.job) || cardOf(S.job); if (!c) return;
     const f = c.fields[Number(d.i)], v = document.getElementById('ed').value.trim();
     if (!v) return toast('An answer can’t be empty.');
-    S.edits[S.job] = {...(S.edits[S.job] || {}), [f.label]: v}; S.editing = null;
+    S.edits[S.job] = {hash:c.hash, words:{...editsOf(c), [f.label]: v}}; S.editing = null;
     toast('Saved. Your words replace mine when you send it.'); return render(true);
   }
   if (a === 'copyans') { const f = (SHOWN.get(S.job) || JD[S.job]).fields[Number(d.i)]; return copy(f.value, 'Copied.'); }

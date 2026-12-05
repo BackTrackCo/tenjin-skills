@@ -706,6 +706,30 @@ test('a job sent after Today drew its card shows what was sent, not the card\'s 
   assert.doesNotMatch(pg.html(), /The first draft\./);
 });
 
+test('an answer edited on the board shows only while the job waits for the sheet it was edited on', async () => {
+  const draft = (hash, value) => ({ hash, passed: true, fields: [EMAIL_FIELD, { label: 'Why us?', value, tag: 'new_writing' }] });
+  const j = readyJob(84, { sheet: draft('h84', 'The first draft.') });
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  const edit = async (words) => { await pg.press('Edit'); pg.inputs.ed = { value: words, focus() {} }; await pg.press('Save'); delete pg.inputs.ed; };
+  await pg.click({ job: j.key });
+  await edit('My words on the board.');
+  assert.match(pg.html(), /My words on the board\./);
+  // In chat the sheet is rebuilt with a new draft: the board's edit was for the old sheet.
+  st.jobs[j.key].sheet = draft('h84b', 'A second draft.');
+  await pg.tick();
+  assert.match(pg.html(), /A second draft\./);
+  assert.doesNotMatch(pg.html(), /My words on the board\./);
+  // An edit of the new draft, then in chat the person approves the draft as it is, and the round sends it.
+  await edit('My second words.');
+  assert.match(pg.html(), /My second words\./);
+  Object.assign(st.jobs[j.key], { status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: j.key, companyKey: 'co84|software engineer', at: ago(0), source: 'skill' });
+  await pg.tick();
+  assert.match(pg.html(), /What I sent[\s\S]*A second draft\./);
+  assert.doesNotMatch(pg.html(), /My second words\./);
+});
+
 test('a Settings editor open when three polls are lost does not keep the board closed after the polls work again', async () => {
   const pg = await openPage(stateOf([]), { applyMode: 'attended', facts: { city: 'Berlin' } });
   await pg.click({ go: 'settings' });
