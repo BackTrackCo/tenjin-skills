@@ -62,7 +62,7 @@ test('follow_up_due never wakes; the question tool asks what happened and J outc
   assert.ok(first.every((l) => !/follow_up_due/.test(l)), 'not a wake item');
   const p = runJobs(home, ['ask', 'follow_up', '--json', JSON.stringify({ company: 'Initech', title: 'Engineer' })]).json;
   assert.deepEqual(q.validateAsk(p), []);
-  assert.match(p.questions[0].options[0].label, /\(Recommended\)$/);
+  assert.ok(p.questions[0].options.every((o) => !/\(Recommended\)/.test(o.label)), 'only the person knows what happened: no option is marked');
   assert.equal(runJobs(home, ['outcome', j.key, '--status', 'interview']).json.status, 'interview');
   assert.ok(store.loadState().jobs[j.key].followUpAsked);
   assert.equal(store.loadState().signals.counts.interview, 1);

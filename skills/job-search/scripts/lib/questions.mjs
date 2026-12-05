@@ -1,6 +1,7 @@
 // The questions, as data for Claude Code's question tool (AskUserQuestion). In an attended turn, every question that has
 // choices goes through it, never as a list in prose: 1 to 4 questions per call, 2 to 4 options each, a short label and a
-// one-line description, the default first and labelled "(Recommended)" (or "(from your resume)" for a resume guess).
+// one-line description, the default first and labelled "(Recommended)" (or "(from your resume)" for a resume guess). A question
+// whose answer only the person knows has no default and no marker (NO_MARKER).
 // The tool adds its own free-text answer; no question or option text names it. A choice is only for a question whose options
 // usually hold the answer: a typed answer (a place, a phone, pay, an address, a name) is a plain question, `{plain}`, with the
 // guess in its text. Never in an unattended turn: nobody can answer there.
@@ -170,10 +171,10 @@ export function contactsCountQuestion() {
 }
 
 // A follow-up that is due: what happened with an application. Asked in an attended turn, never a wake. After "They replied",
-// one optional plain question asks what they said (`followUpDetail`).
+// one optional plain question asks what they said (`followUpDetail`). Only the person knows the answer, so no option is marked.
 export function followUpQuestion({ company, title }) {
   return { questions: [q('Follow-up', `Did you hear back about ${title} at ${company}?`, [
-    { label: 'No reply yet (Recommended)', description: 'Keep waiting; I will ask again in 14 days.' },
+    { label: 'No reply yet', description: 'Keep waiting; I will ask again in 14 days.' },
     { label: 'They replied', description: 'Record a reply; I then ask what they said.' },
     { label: 'Interview', description: 'Record an interview.' },
     { label: 'Rejected', description: 'Record a rejection and stop following up.' },
@@ -355,7 +356,8 @@ export function approvePickQuestions(sheets, { chromeOff = false } = {}) {
 // The question tool shows its own free-text option; no question or option text may name it ("type under Other"). A form's own
 // option that happens to start with "Other" (for example "Other job boards") is fine.
 const NAMES_OTHER = /\b(under|through|via|in|use|choose|pick|select|type|write|enter)\s+(?:\w+\s+){0,3}["']?Other["']?\b|\bOther:|\bor\s+["']?Other["']?\s*[.?]|\bOther\s+(?:option|field)\b/i;
-const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral']);
+// A question whose answer only the person knows (a fact, the terms, a referral, a follow-up) marks no option as the default.
+const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral', 'Follow-up']);
 export function validateAsk(p) {
   const bad = [];
   if (!p || !Array.isArray(p.questions) || p.questions.length < 1 || p.questions.length > 4) return ['1 to 4 questions per call'];
