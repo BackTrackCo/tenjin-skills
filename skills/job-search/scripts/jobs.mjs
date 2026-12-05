@@ -24,7 +24,8 @@ import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, w
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
-import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
+import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions, placeOf } from './lib/sheet.mjs';
+import { homeCountry } from './lib/country.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
 import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
@@ -1028,7 +1029,8 @@ const commands = {
     if (sub !== 'add') return out({ error: 'answer add --label L --value V [--key jobkey]' }, 2);
     const job = flags.key ? loadState().jobs[flags.key] : null;
     const q = ((job && job.questions) || []).find((x) => x.label === flags.label) || {};
-    return out(addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null }));
+    const where = placeOf(job, { ...q, label: flags.label });
+    return out(addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, ...(where ? { country: where.country } : {}) }));
   },
   async dryrun([sub, key, json]) {
     return out(updateState((s) => {
@@ -2116,7 +2118,10 @@ const commands = {
     const value = rest.join(' ').trim();
     if (!value) return out({ error: 'facts answer <id> <value>' }, 2);
     const profile = readProfile();
-    if (plan[id].factKey) {
+    // A place-bound answer becomes the profile fact only for the one country the person searches in; elsewhere it stays an answer for
+    // its own country.
+    const ownCountry = plan[id].country === undefined || (plan[id].country !== null && plan[id].country === homeCountry(profile));
+    if (plan[id].factKey && ownCountry) {
       const next = { ...profile, facts: { ...(profile.facts || {}), [plan[id].factKey]: value } };
       const bad = validateProfile(next);
       if (bad.length) return out({ error: bad.join('; ') }, 2);

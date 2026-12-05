@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+
+// An answer about the right to work, sponsorship or citizenship is true for one country: it never fills a job in another country.
+const home = tmpHome();
+const store = await import('../../skills/job-search/scripts/lib/store.mjs');
+const J = (...a) => runJobs(home, a);
+const dir = () => path.join(process.env.TENJIN_SKILLS_DIR, 'job-search');
+const SPONSOR = 'Will you now or in the future require sponsorship?'; // the test writer's map: requires_sponsorship
+const sel = (label) => ({ label, required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] });
+const TORONTO = { city: 'Toronto', region: 'ON' };
+const VANCOUVER = { city: 'Vancouver', region: 'BC' };
+const NEW_YORK = { city: 'New York', region: 'NY' };
+const reset = (profile) => {
+  fs.rmSync(path.join(dir(), 'answers.json'), { force: true });
+  fs.rmSync(path.join(dir(), 'profile.json'), { force: true });
+  store.updateState((s) => { Object.assign(s, store.emptyState()); });
+  J('profile', 'set', JSON.stringify({ eeoText: 'Decline every voluntary demographic question (test placeholder).', applyMode: 'attended', ...profile, facts: { first_name: 'Pat', last_name: 'Example', email: 'pat@example.test', ...(profile.facts || {}) } }));
+};
+function prepared(n, company, place) {
+  const j = mkJob({ key: `https://boards.greenhouse.io/co${n}/jobs/${n}`, status: 'prepared', company, title: 'Backend Engineer', ...place });
+  store.updateState((s) => { s.jobs[j.key] = j; });
+  const file = path.join(home, `q${n}.json`);
+  fs.writeFileSync(file, JSON.stringify([{ label: 'Email', required: true, type: 'input_text' }, sel(SPONSOR)]));
+  assert.equal(J('sheet', 'build', j.key, '--questions', file).code, 0);
+  J('sheet', 'check', j.key);
+  return j;
+}
+const field = (j) => store.loadState().jobs[j.key].sheet.fields.find((f) => f.label === SPONSOR);
+const asked = (r) => r.json.calls.flatMap((c) => c.questions.map((q, i) => ({ id: c.ids[i], text: q.question })));
+const profileFacts = () => JSON.parse(fs.readFileSync(path.join(dir(), 'profile.json'), 'utf8')).facts;
+
+test('a person who searches two countries is asked the sponsorship question per country, and the answer is reused only in its country', () => {
+  reset({ places: ['Toronto', 'New York'] });
+  const ca = prepared(1, 'Maple Placeholder', TORONTO);
+  const us = prepared(2, 'Hudson Placeholder', NEW_YORK);
+  const r = J('ask', 'facts');
+  assert.equal(r.code, 0, r.stdout);
+  const qs = asked(r);
+  assert.equal(qs.length, 2, 'one question per country, never one answer for both');
+  const caQ = qs.find((q) => /Maple Placeholder, Backend Engineer, Toronto/.test(q.text));
+  assert.ok(caQ, 'each question names the job title and place');
+  assert.doesNotMatch(caQ.text, /Hudson/);
+  assert.equal(J('facts', 'answer', caQ.id, 'No').code, 0);
+  assert.equal(field(ca).value, 'No');
+  assert.equal(store.loadState().jobs[ca.key].sheet.passed, true);
+  assert.equal(field(us), undefined, 'the US job is not filled with the Canada answer');
+  const left = asked(J('ask', 'facts'));
+  assert.equal(left.length, 1);
+  assert.match(left[0].text, /Hudson Placeholder, Backend Engineer, New York/);
+  assert.equal(profileFacts().requires_sponsorship, undefined, 'not saved as one fact for every country');
+  // a later Canada job takes the Canada answer
+  const ca2 = prepared(3, 'Cedar Placeholder', VANCOUVER);
+  assert.deepEqual([field(ca2).value, field(ca2).tag], ['No', 'answer']);
+  assert.equal(store.loadState().jobs[ca2.key].sheet.passed, true);
+});
+
+test('a person who searches one country keeps one question and one fact for it; a job in another country is asked on its own', () => {
+  reset({ places: ['Toronto'] });
+  const a = prepared(4, 'Maple Placeholder', TORONTO);
+  const b = prepared(5, 'Birch Placeholder', VANCOUVER);
+  const qs = asked(J('ask', 'facts'));
+  assert.equal(qs.length, 1, 'today\'s single question');
+  assert.match(qs[0].text, /Maple Placeholder, Backend Engineer, Toronto, ON; Birch Placeholder, Backend Engineer, Vancouver, BC/);
+  assert.equal(J('facts', 'answer', qs[0].id, 'No').code, 0);
+  assert.deepEqual([field(a).value, field(b).value], ['No', 'No']);
+  assert.equal(profileFacts().requires_sponsorship, 'No', 'saved as the profile fact, as before');
+  // the stored fact is for Canada: a US job is asked, never filled with it
+  const us = prepared(6, 'Hudson Placeholder', NEW_YORK);
+  assert.equal(field(us), undefined);
+  const left = asked(J('ask', 'facts'));
+  assert.equal(left.length, 1);
+  assert.match(left[0].text, /Hudson Placeholder/);
+  assert.equal(J('facts', 'answer', left[0].id, 'Yes').code, 0);
+  assert.equal(field(us).value, 'Yes');
+  assert.equal(profileFacts().requires_sponsorship, 'No', 'the US answer does not replace the Canada fact');
+  assert.equal(field(a).value, 'No');
+});
+
+test('two jobs whose country is not known are never merged, and an answer for one does not fill the other', () => {
+  reset({ places: ['Toronto'] });
+  const a = prepared(7, 'Remote One Placeholder', { city: 'Remote' });
+  const b = prepared(8, 'Remote Two Placeholder', { city: 'Remote' });
+  const qs = asked(J('ask', 'facts'));
+  assert.equal(qs.length, 2);
+  assert.equal(J('facts', 'answer', qs.find((q) => /Remote One/.test(q.text)).id, 'No').code, 0);
+  assert.equal(field(a).value, 'No');
+  assert.equal(field(b), undefined);
+  assert.equal(asked(J('ask', 'facts')).length, 1);
+});

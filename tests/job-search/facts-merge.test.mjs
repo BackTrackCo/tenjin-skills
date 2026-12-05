@@ -39,7 +39,7 @@ test('the same fact asked by two forms is one question that names both jobs and 
   assert.equal(r.code, 0, r.stdout);
   assert.equal(r.json.count, 1, 'one merged question');
   const m = r.json.plain.message;
-  assert.match(m, /Acme Placeholder, Beta Placeholder/);
+  assert.match(m, /Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/, 'each job by company, title and place');
   assert.equal(r.json.calls.length, 0, 'no fixed options: a plain message');
   const done = J('facts', 'answer', 'fact:current_company', 'Placeholder Corp');
   assert.equal(done.code, 0, done.stdout);
@@ -58,7 +58,7 @@ test('a fact the profile or an earlier answer already gives is never asked', () 
   const a = prepared(4, 'Acme Placeholder', [sel('Are you open to relocation?', ['Yes', 'No'])]);
   const asked = J('ask', 'facts');
   assert.equal(asked.json.count, 1);
-  const ans = J('facts', 'answer', 'q:are you open to relocation', 'Yes');
+  const ans = J('facts', 'answer', asked.json.calls[0].ids[0], 'Yes');
   assert.equal(ans.code, 0, ans.stdout);
   assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'answers.json'), 'utf8')).entries.length, 1, ans.stdout);
   const b = prepared(5, 'Beta Placeholder', [sel('Are you open to relocation?', ['Yes', 'No'])]);
@@ -76,7 +76,7 @@ test('a fixed-option question goes through the question tool with the form\'s ow
   assert.equal(r.json.calls.length, 1);
   assert.equal(only.header, 'Missing fact');
   assert.deepEqual(only.options.slice(0, 2).map((o) => o.label), ['Yes', 'No'], 'word for word');
-  assert.match(only.question, /Acme Placeholder, Beta Placeholder/);
+  assert.match(only.question, /Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/);
   assert.equal(r.json.plain, null);
   const id = r.json.calls[0].ids[0];
   const done = J('facts', 'answer', id, 'No');
@@ -104,8 +104,8 @@ test('questions with no fixed options come in one plain message, merged and nami
   assert.equal(r.json.calls.length, 0);
   assert.equal(r.json.count, 2);
   assert.equal(r.json.plain.ids.length, 2);
-  assert.match(r.json.plain.message, /1\. .*Acme Placeholder, Beta Placeholder/);
-  assert.match(r.json.plain.message, /2\. .*Acme Placeholder, Beta Placeholder/);
+  assert.match(r.json.plain.message, /1\. .*Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/);
+  assert.match(r.json.plain.message, /2\. .*Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/);
 });
 
 test('forms with different option lists: one list is shown, a form that does not hold it is asked on its own', () => {

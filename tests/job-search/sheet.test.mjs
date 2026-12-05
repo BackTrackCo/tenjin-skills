@@ -4,7 +4,7 @@ import { fixture, mkJob, tmpHome } from './helpers/env.mjs';
 
 tmpHome();
 const s = await import('../../skills/job-search/scripts/lib/sheet.mjs');
-const profile = { resumePath: '/r.pdf', facts: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com', phone: '+4915112345678', location: 'Berlin', authorized_to_work: 'Yes' }, eeoText: 'Decline every voluntary demographic question (test placeholder).' };
+const profile = { resumePath: '/r.pdf', places: ['San Francisco'], facts: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com', phone: '+4915112345678', location: 'Berlin', authorized_to_work: 'Yes' }, eeoText: 'Decline every voluntary demographic question (test placeholder).' };
 // the skill's per-job match of the person's own text to this form's own options (judgment in the skill, recorded by J eeo answer)
 const matched = { gender: 'Female', 'veteran status': 'I am not a protected veteran' };
 const mkJobM = (over = {}) => mkJob({ eeoAnswers: matched, ...over });
@@ -84,7 +84,7 @@ test('a read-back that does not match the sheet stops before submit', () => {
 });
 
 test('a saved answer is reused for the same question', () => {
-  const entries = [{ q: 'will you now or in the future require sponsorship', answer: 'No', how: 'typed', type: 'input_text', options: null }];
+  const entries = [{ q: 'will you now or in the future require sponsorship', answer: 'No', how: 'typed', type: 'input_text', options: null, country: 'de' }];
   const qs = [{ label: 'Will you now or in the future require sponsorship?', required: true, type: 'input_text' }];
   const sheet = s.buildSheet({ job: mkJobM(), questions: qs, profile: { ...profile, facts: {} }, answers: entries });
   assert.equal(sheet.fields[0].tag, 'answer');

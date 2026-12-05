@@ -32,7 +32,7 @@ const build = (job, qfile) => J('sheet', 'build', job.key, '--questions', qfile)
 const Q = (label, extra = {}) => ({ label, required: true, type: 'input_text', options: [], maxLength: null, ...extra });
 
 test('a required field with no answer is asked first and the job waits as needs_facts with no fill; unattended nobody is asked', () => {
-  reset();
+  reset({ places: ['Berlin'] }); // the stored right to work holds for the one country searched, the job's
   const job = withSheet([Q('Email'), Q('First name')]);
   build(job, file([Q('Email'), Q('First name')]));
   const live = [Q('Email'), Q('First name'), Q('Earliest start date'), Q('Work authorization', { type: 'multi_value_single_select', options: ['Yes', 'No'] })];

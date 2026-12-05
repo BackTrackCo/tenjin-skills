@@ -8,6 +8,7 @@ import { graph } from './graph.mjs';
 import { dollars, fmt, monthlyEstimate, planOverlay } from './prices.mjs';
 import { intervalWords } from './schedule.mjs';
 import { REFERRAL_QUESTION } from './referral.mjs';
+import { placeOf } from './sheet.mjs';
 const q = (header, question, options, multiSelect = false) => ({ header, question, multiSelect, options });
 
 // Options that need Claude in Chrome get a note when it is off in this session (`J chrome set off`), and the question says so
@@ -203,9 +204,12 @@ export function optionalWritingQuestion() {
 // A missing fact with fixed answers (for example work authorization): a choice only with the form's own options, word for
 // word, when they fit (at most 3, plus "Skip this job"); otherwise a plain question that lists them. One without fixed answers
 // (a phone number, pay) is always a plain question.
-export function factQuestion({ label, options = [] }) {
+// `country` is there only for a place-bound question (country.mjs): its answer is reused only for a job in the same country, never when
+// the country is not known (null).
+export function factQuestion({ label, options = [], country }) {
   const opts = options.filter(Boolean);
-  if (opts.length >= 2 && opts.length <= 3) return { questions: [q('Missing fact', `A form asks: ${label}`, [...opts.map((o) => ({ label: o, description: `Answer "${o}" for "${label}", and reuse it for the same question.` })), { label: 'Skip this job', description: 'Do not apply to this job.' }])] };
+  const reuse = country === undefined ? ', and reuse it for the same question' : country ? ', and reuse it for the same question for a job in the same country' : '';
+  if (opts.length >= 2 && opts.length <= 3) return { questions: [q('Missing fact', `A form asks: ${label}`, [...opts.map((o) => ({ label: o, description: `Answer "${o}" for "${label}"${reuse}.` })), { label: 'Skip this job', description: 'Do not apply to this job.' }])] };
   return plain(`A form asks: ${label}${opts.length ? ` Its options are: ${opts.join('; ')}.` : ''} What should I answer? Or say skip to leave the job.`);
 }
 
@@ -301,12 +305,13 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
     const form = (job.questions || []).find((x) => x.label === u.label) || {};
     const options = (form.options || u.options || []).filter(Boolean);
     // A legal acknowledgment (and the fill-only attestation) is its own yes, asked here with the job's other questions, before the fill.
-    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label }) : factQuestion({ label: u.label, options });
+    const where = placeOf(job, { ...form, label: u.label });
+    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label }) : factQuestion({ label: u.label, options, ...(where ? { country: where.country } : {}) });
     if (fq.questions) facts.push({ ...fq.questions[0], fact: u.factKey || null, ack: u.ack ? u.label : undefined });
     else plainFacts.push({ label: u.label, fact: u.factKey || null, plain: fq.plain });
   }
   if (facts.length || plainFacts.length) {
-    return { application, step: 'facts first', questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J agree <key> <label> records a yes to an acknowledgment)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
+    return { application, step: 'facts first', questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J answer add --label <label> --value <answer> --key <job> saves the answer to a question with no fact name; J agree <key> <label> records a yes to an acknowledgment)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
   }
   return { application, questions: asks, plain: [], next: 'show the application, then ask this one call; record with J approve <key> [--fill-only|--via employer|site]; say the state line it prints as given' };
 }

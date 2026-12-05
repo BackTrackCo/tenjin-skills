@@ -5,6 +5,7 @@ import { recordOf } from './referral.mjs';
 import { normLabel } from './store.mjs';
 import { matchAnswer } from './answers.mjs';
 import { hasParts, matchParts } from './parts.mjs';
+import { PLACE_KEYS, fieldCountry, homeCountry, placeBound } from './country.mjs';
 
 // Fail-closed stops by label, a layer under the writer's own mapping: a field stops when one of these matches OR the writer marks it
 // sensitive. They only ever stop or ask; they never fill a value.
@@ -57,6 +58,8 @@ export function normMap(questions, given, ctx) {
   return out;
 }
 export const sourceOf = (job, q) => (q.ghField && GREENHOUSE_FIELDS[q.ghField] ? { source: GREENHOUSE_FIELDS[q.ghField] } : validSource(((job && job.fieldMap) || {})[normLabel(q.label)], q));
+// A place-bound field (country.mjs) and the country its answer holds for (null: not known); null for any other field.
+export const placeOf = (job, q) => (placeBound(q.label, (sourceOf(job, q) || {}).source) ? { country: fieldCountry(job, q.label) } : null);
 
 // Where the skill found the job, from the URLs and the record it keeps (a fact): the answer to "where did you hear about us".
 export function recordedSource(job) {
@@ -116,7 +119,7 @@ export const TAGS = ['fact', 'upload', 'answer', 'record', 'ack', 'new_writing']
 //   fact: a profile value by the writer's mapped key, or the referrer's name the person gave (a voluntary demographic answer matched
 //         from the person's own text included)
 //   upload: the resume file
-//   answer: an earlier answer the person gave to the same normalized question (answers.mjs)
+//   answer: an earlier answer the person gave to the same normalized question (for a place-bound field, one given for the same country)
 //   record: where the skill found the job, as a phrase, or the form's own option the writer picked for it
 //   new_writing: drafted text the person has not approved for this exact question
 // A field nobody has mapped yet waits for the round's writer call while the job is being prepared (`unmapped`); after that, a required
@@ -131,6 +134,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
   const eeoFields = [];
   const preparing = !job.mappedAt && ['new', 'reviewed', 'shortlisted'].includes(job.status);
   const ctx = mapContext(job, profile);
+  const home = homeCountry(profile);
   for (const q of questions) {
     const m = sourceOf(job, q);
     if (FORBIDDEN.test(q.label)) {
@@ -180,7 +184,8 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       if (!m && preparing) { unmapped.push(q.label); continue; } // the writer says whether it takes the resume
       open = { label: q.label, why: 'a file field the skill has no file for', file: true };
     } else {
-      const earlier = matchAnswer(q, answers);
+      const where = placeOf(job, q);
+      const earlier = matchAnswer(q, answers, where && { country: where.country, job: job.key });
       const options = (q.options || []).filter(Boolean);
       // The referrer's name the person gave wins over an earlier answer, never a guess.
       if (m && m.source === 'referral' && ctx.referrer && !options.length) {
@@ -200,7 +205,10 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
         if (preparing) continue;
       } else if (FACT_KEYS.includes(m.source)) {
         const v = facts[m.source];
-        if (v === undefined || v === '') open = { label: q.label, why: 'no fact, earlier answer or checked draft', factKey: m.source, ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) };
+        // A stored right to work, sponsorship, citizenship or clearance is the person's answer for the one country they search in. A field
+        // for another country, or for one not known, is asked for its own country and never takes the stored value.
+        if (PLACE_KEYS.includes(m.source) && (!where.country || where.country !== home)) open = ask('the stored answer holds only for the one country the person searches in');
+        else if (v === undefined || v === '') open = { label: q.label, why: 'no fact, earlier answer or checked draft', factKey: m.source, ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) };
         else if (!options.length) { value = String(v); tag = 'fact'; }
         else {
           // The stored value, only when it is one of the form's own options; anything else is the person's choice, never a guess.
