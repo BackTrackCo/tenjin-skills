@@ -776,6 +776,16 @@ test('a Settings editor open when three polls are lost does not keep the board c
   assert.doesNotMatch(pg.html(), /The board is closed/);
 });
 
+test('Today says each item takes one tap only when the approval row has one button to press', async () => {
+  const late = readyJob(96, { status: 'submitted', statusAt: ago(20 * DAY) });
+  const [opened, clean] = [readyJob(95, { openedAt: ago(DAY), fit: 95 }), readyJob(97, { fit: 85 })];
+  const pg = await openPage(stateOf([opened, clean, late])); // the opened job's Send and the group's Send are two taps
+  assert.ok(pg.button('Send Co97'));
+  assert.match(pg.html(), /<p class="lead">1 takes one tap\.<\/p>/);
+  const one = await openPage(stateOf([clean, late]));
+  assert.match(one.html(), /<p class="lead">Each takes one tap\.<\/p>/);
+});
+
 test('a closed Today row keeps its buttons out of reach until it opens', async () => {
   const late = readyJob(40, { status: 'submitted', statusAt: ago(20 * DAY) });
   const pg = await openPage(stateOf([readyJob(39), late]));

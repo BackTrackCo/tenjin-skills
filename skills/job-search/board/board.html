@@ -478,7 +478,8 @@ const editsOf = (c) => { const e = c && S.edits[c.key]; return e && e.hash === c
 const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn(editsOf(c), f.label));
 // A job whose page the person opened gets its own card with "I applied", so a group send never sends one they may have applied to.
 const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), clean: cards.filter((c) => !c.fresh.length && !c.opened)});
-const oneTap = (it) => (it.kind === 'approve' ? !split(it.jobs).fresh.length : ONE_TAP.includes(it.kind));
+// An approval row takes one tap only when it has one button to press: no new answer to read, and one opened job or one group send.
+const oneTap = (it) => { if (it.kind !== 'approve') return ONE_TAP.includes(it.kind); const {fresh, opened, clean} = split(it.jobs); return !fresh.length && opened.length + (clean.length ? 1 : 0) === 1; };
 
 function label(it) {
   const co = it.company;
