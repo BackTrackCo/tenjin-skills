@@ -24,7 +24,7 @@ Apply only on the employer's own page that `J apply next` hands out (`exact` or 
 `apply.where` (set at start) is `employer`, `site` (a job site such as LinkedIn or Indeed) or `ask`:
 - **Job site (`site`):** in an attended turn, `J site show <key>` opens the job's page there with no question and prints the prepared answers and other job-site links; show them and the link in the reply. With no employer form, `answers` is empty: show the profile `facts` it prints and a short note from the resume. The skill does nothing on that site (no read, fetch, fill, click or sign-in). Woken turns open nothing and hold as `open_ready`. A job with no job-site link uses the employer site.
 - **Ask each job (`ask`):** `J ask approval --key <job>` offers `"Employer's site (I apply)"` (`J approve <key> --via employer`), `"<Site> (you apply)"` (`J approve <key> --via site`) and `"Skip this job"`. Unattended turns hold these.
-- **After the page opens:** it counts toward `period_max`. On the next attended turn ask once (`J ask applied --key <job>`) and record `J site applied <key> yes|not_yet|skip`; applied is recorded only on the person's word.
+- **After the page opens:** it counts toward `period_max`. On the next attended turn ask once (`J ask applied --key <job>`) and record `J site applied <key> yes|not_yet`, or skip the job with `J approve <key> --withdraw --skip "<reason>"`; applied is recorded only on the person's word.
 
 ## A complete sheet before any fill
 
