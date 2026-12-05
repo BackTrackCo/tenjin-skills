@@ -783,6 +783,12 @@ const commands = {
     if (flags.withdraw === true) {
       const gone = flags.all === true ? Object.keys(st.approvals) : keys;
       if (!gone.length) return out({ error: 'approve <key> --withdraw | --withdraw --all' }, 2);
+      // `--skip "<reason>"` (the board's "Not for me"): the take-back and the skip in one state lock, so `J may-submit` cannot pass
+      // between them. A job past its last submit check (`mayAt`) may be going out now: it keeps its status, so its result can still be
+      // recorded. Any other job loses its yes and its handout and ends at skipped with the reason.
+      const skip = flags.skip;
+      if (skip !== undefined && (skip === true || !String(skip).trim() || flags.all === true || keys.length !== 1)) return out({ error: 'approve <key> --withdraw --skip "<reason>" takes one job and a reason' }, 2);
+      if (skip !== undefined) releaseStage(keys[0]);
       // A job that already went out stays as it is: taking back its yes cannot take back the application. A job a browser has
       // loses its yes, so its last check (`J may-submit`) says no, unless the form was already sent. A job past that check (`mayAt`)
       // stays reported as being sent until its result is recorded, on every take-back.
@@ -790,7 +796,12 @@ const commands = {
       const running = [];
       const revoked = [];
       const names = {};
-      updateState((s) => {
+      const refused = updateState((s) => {
+        if (skip !== undefined) {
+          const j = s.jobs[keys[0]];
+          if (!j || !['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready', 'stopped'].includes(j.status) || inLedger(s, j)) return { why: 'status', error: 'This job can no longer be skipped.' };
+          if (j.mayAt && ['prepared', 'apply_ready'].includes(j.status)) return { why: 'sending', error: 'This application is being sent right now. Skip it after the result is in.' };
+        }
         for (const k of gone) {
           const j = s.jobs[k];
           if (j) names[k] = j.company;
@@ -799,12 +810,19 @@ const commands = {
           delete s.approvals[k];
           if (j) { j.fillOnly = false; j.inFlight = null; bump(j); }
         }
+        if (skip !== undefined) {
+          // the graph has no step from apply_ready to skipped: a ready job goes back to prepared first
+          if (s.jobs[keys[0]].status === 'apply_ready') applyOp(s, { op: 'transition', key: keys[0], to: 'prepared' });
+          applyOp(s, { op: 'transition', key: keys[0], to: 'skipped', reason: String(skip) });
+        }
+        return null;
       });
+      if (refused) return out({ error: refused.error, why: refused.why }, 4);
       const who = (ks) => ks.map((k) => names[k] || k).join(', ');
       const state = !sent.length && !running.length
         ? 'Submitted: none. Every yes you took back is waiting for a new approval; nothing will be submitted for it.'
         : [sent.length ? `Already submitted: ${who(sent)}.` : '', running.length ? `Being submitted when you took it back: ${who(running)}; it stops at its last check unless the form was already sent.` : '', revoked.length ? 'Every other yes you took back waits for a new approval.' : ''].filter(Boolean).join(' ');
-      return out({ withdrawn: running.length + revoked.length, revoked, alreadySent: sent, inFlight: running, state });
+      return out({ withdrawn: running.length + revoked.length, revoked, alreadySent: sent, inFlight: running, state, ...(skip !== undefined ? { skipped: keys[0] } : {}) });
     }
     // The board's yes, in one call under the state lock: the sheet still has the hash the page showed, each edit is to a new answer
     // and passes the draft checks, and the sheet built with the edits holds exactly what the page showed. Only then are the answers

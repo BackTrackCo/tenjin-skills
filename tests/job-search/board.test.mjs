@@ -209,6 +209,25 @@ test('"Not for me" waits while a submit that passed its last check has no result
   assert.equal(store.loadState().jobs[job.key].status, 'apply_ready', 'the result can still be recorded');
 });
 
+test('"Not for me" and a submit check that passes after the click never both win: the job stays where its result can be recorded', async () => {
+  const job = setup();
+  // Between the click and the skip, another tab gives the yes, the round hands the job to Chrome, and Chrome passes its last check.
+  let check = null;
+  const run = board.actionRunner((args) => {
+    if (!check) {
+      assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+      assert.equal(J('batch', 'open').code, 0);
+      assert.equal(J('apply', 'next').code, 0);
+      check = J('may-submit', job.key, job.sheet.hash);
+    }
+    return board.runJ(JOBS, args);
+  });
+  const r = await run({ action: 'skip', key: job.key, reason: 'pay' });
+  assert.equal(check.code, 0, 'the submit check passed');
+  assert.equal(store.loadState().jobs[job.key].status, 'apply_ready', 'the application Chrome may send can still be recorded');
+  assert.deepEqual([r.code, r.json.why], [4, 'sending']);
+});
+
 test('a second take-back still reports a job that passed its last check and has no result yet', async () => {
   const job = setup();
   assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);

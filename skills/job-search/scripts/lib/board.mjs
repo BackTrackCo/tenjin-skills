@@ -237,7 +237,6 @@ export function lastSeen({ touch = false, now = Date.now() } = {}) {
 // ---- actions: each one is a J command line, or a short fixed sequence of them --------------------------------------------------
 const isKey = (k) => typeof k === 'string' && k.length < 2000 && Boolean(loadState().jobs[k]);
 const isText = (s, max = 4000) => typeof s === 'string' && s.trim() !== '' && s.length <= max && !s.startsWith('--');
-const refuse = (error, why = 'refused') => ({ code: 4, json: { error, why } });
 
 // The yes is for the application the page showed: one `J approve <key> --hash`, which checks the hash and the person's edits to the
 // new answers, saves those answers and records the yes under one state lock, or refuses and writes nothing.
@@ -252,25 +251,9 @@ async function approveFlow(b, J) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-// A job past its last submit check (`J may-submit` set mayAt) may be going out now: a skip would leave no step to record it as sent.
-const sending = (j) => Boolean(j && j.mayAt && ['prepared', 'apply_ready'].includes(j.status));
-const SENDING = 'This application is being sent right now. Skip it after the result is in.';
-async function skipFlow(b, J) {
-  const st = loadState();
-  const job = st.jobs[b.key];
-  if (!job || !['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready', 'stopped'].includes(job.status)) return refuse('This job can no longer be skipped.', 'status');
-  if (sending(job)) return refuse(SENDING, 'sending');
-  if (st.approvals[b.key] || job.inFlight) {
-    const w = await J(['approve', b.key, '--withdraw']);
-    if (w.code) return w;
-    // With the yes and the handout gone no check can pass any more, so one that passed before the take-back is the last to look for.
-    if (sending(loadState().jobs[b.key])) return refuse(SENDING, 'sending');
-  }
-  const reason = b.reason ? `${SKIP_REASONS[b.reason]}: the person said not for me on the board` : 'the person skipped it on the board';
-  // A ready job goes back to prepared first: the graph has no step from apply_ready to skipped.
-  const ops = [...(job.status === 'apply_ready' ? [{ op: 'transition', key: b.key, to: 'prepared' }] : []), { op: 'transition', key: b.key, to: 'skipped', reason }];
-  return J(['ops', JSON.stringify(ops)]);
-}
+// "Not for me" is one `J approve <key> --withdraw --skip`: under one state lock it refuses a job past its last submit check (`mayAt`,
+// it may be going out now), else takes back the yes and the handout and skips the job. A submit check cannot pass in between.
+const skipFlow = (b, J) => J(['approve', b.key, '--withdraw', '--skip', b.reason ? `${SKIP_REASONS[b.reason]}: the person said not for me on the board` : 'the person skipped it on the board']);
 
 export const ACTIONS = {
   approve: { ok: (b) => isKey(b.key) && isText(b.hash, 200) && (b.edits === undefined || (b.edits && typeof b.edits === 'object' && !Array.isArray(b.edits) && Object.values(b.edits).every((v) => isText(v)))), run: approveFlow },
