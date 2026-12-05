@@ -745,6 +745,19 @@ test('"I applied" keeps the Undo of a job sent just before, on Today and in job 
   assert.deepEqual(undo(), [true, [sent.key]], 'on Today, for the last card');
 });
 
+test('"I applied" on a job Chrome already sent says it was already sent, on Today and in job detail', async () => {
+  const [a, b] = [readyJob(95, { openedAt: ago(DAY), fit: 90 }), readyJob(96, { openedAt: ago(DAY), fit: 80 })];
+  const act = (body) => ({ code: 0, result: body.action === 'submitted' ? { submitted: body.key, already: true } : {} });
+  const pg = await openPage(stateOf([a, b]), { applyMode: 'attended' }, { act });
+  await pg.press('I applied'); // Co95's card on Today
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: a.key });
+  assert.match(pg.toast(), /Co95 was already sent\./);
+  assert.doesNotMatch(pg.toast(), /Added/);
+  await pg.click({ job: b.key });
+  await pg.press('I applied');
+  assert.match(pg.toast(), /Co96 was already sent\./, 'in job detail');
+});
+
 test('a sent notice and a resume notice in one poll leave Undo for the job that has not gone out', async () => {
   const [a, b] = [readyJob(61), readyJob(62)];
   const st = stateOf([a, b], { held: [{ reason: 'chrome_disconnected', at: ago(0) }] });
