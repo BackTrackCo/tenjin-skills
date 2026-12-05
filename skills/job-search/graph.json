@@ -8,12 +8,16 @@
   ],
   "recruiterBoards": [
     "clera",
-    "jobgether"
+    "jobgether",
+    "hirehire"
   ],
   "demoBoards": [
     "leverdemo-8",
     "leverdemo-60",
     "olympicagency"
+  ],
+  "nonJobBoards": [
+    "prolificacademicltd"
   ],
   "applyHostNames": {
     "greenhouse": [

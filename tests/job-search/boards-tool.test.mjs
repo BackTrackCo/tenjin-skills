@@ -312,6 +312,19 @@ test('a demo board and a demo job are never read into the state: a listed board,
   assert.ok(!f.calls.some((c) => /leverdemo|olympicagency/.test(c.url)));
 });
 
+test('a board of paid studies is not read, and a job of a recruiting agency carries the recruiter warning', async () => {
+  reset();
+  const fake = JSON.parse(fs.readFileSync(path.join(FIX, 'fake-boards.json'), 'utf8'));
+  const st = store.emptyState();
+  st.search.boards = [{ name: 'Prolific', ats: 'greenhouse', token: 'prolificacademicltd', region: 'us', from: 'found', lastRead: null }, { name: 'hirehire', ats: 'ashby', token: 'hirehire', region: 'us', from: 'found', lastRead: null }];
+  const f = world({ files: false, lists: false, boards: { [`${GH}prolificacademicltd`]: fake['greenhouse:prolificacademicltd'], [`${AS}hirehire`]: fake['ashby:hirehire'] } });
+  const p = await bs.runBoxSweep({ state: st, profile: {}, overlay: empty, words: { title: ['accountant', 'designer'] }, fetch: f, now: NOW, zstd: true });
+  assert.deepEqual(p.jobs.map((j) => j.title), ['Senior Staff Product Designer - AI | Deel'], 'no paid study');
+  assert.ok(!f.calls.some((c) => /prolificacademicltd/.test(c.url)));
+  assert.match(p.jobs[0].warnings.join(' '), /recruiter board/);
+  assert.equal(p.counts[0].recruiter, true);
+});
+
 test('a recruiter board is marked in the job warnings, and the names are data in one place', async () => {
   reset();
   const st = store.emptyState();
@@ -322,7 +335,7 @@ test('a recruiter board is marked in the job warnings, and the names are data in
   assert.match(p.jobs[0].warnings.join(' '), /recruiter board/);
   assert.equal(bs.isRecruiter('clera', ''), true);
   assert.equal(bs.isRecruiter('acme', 'Acme'), false);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(FIX, '..', '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).recruiterBoards, ['clera', 'jobgether']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(FIX, '..', '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).recruiterBoards, ['clera', 'jobgether', 'hirehire']);
 });
 
 test('the short show line has pay, place and work mode', () => {
