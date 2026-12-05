@@ -407,6 +407,14 @@ test('under the positions rule Today does not offer a job the work list sends to
   assert.deepEqual(offered(st, profile), [a.key]);
 });
 
+test('under the positions rule a job on a job site and its own site whose form needs a fact shows the fact on Today', () => {
+  const j = readyJob(59, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], siteLinks: INDEED, sheet: { hash: 'h59', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const profile = { applyMode: 'attended', apply: { where: 'ask', source: 'person' } };
+  assert.deepEqual(work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile).bring, [], 'the incomplete sheet takes no place yet');
+  assert.deepEqual(board.asksOf(st, profile, Date.now(), ONE_A_ROUND).filter((a) => a.key === j.key).map((a) => [a.kind, a.facts.map((f) => f.name)]), [['fact', ['notice_period']]]);
+});
+
 test('a yes given to an earlier version of the sheet shows the job as waiting for a new yes', () => {
   const job = setup();
   store.updateState((s) => { s.approvals[job.key] = { sheetHash: 'earlier', at: ago(DAY) }; });
