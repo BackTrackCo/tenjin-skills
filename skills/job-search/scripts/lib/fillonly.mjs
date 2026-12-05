@@ -27,9 +27,14 @@ export function markFillReady(state, key, now = Date.now()) {
   return j.fillReady;
 }
 
-// "I submitted it": the job becomes applied.
+// Applied already: a sent status, or the skill's own entry in the ledger.
+const SENT = ['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'];
+export const alreadyApplied = (state, j) => SENT.includes(j.status) || (state.applications || []).some((a) => a.source !== 'import' && a.key === j.key);
+
+// "I submitted it": the job becomes applied. Said again for a job already applied, it changes nothing and returns 'already'.
 export function markSubmitted(state, key, applyOp, now = Date.now()) {
   const j = state.jobs[key];
+  if (j && alreadyApplied(state, j)) return 'already';
   if (!j || !(j.fillReady || j.openedAt)) throw new Error('the job is not filled and waiting, and its page was not opened for you');
   const at = new Date(now).toISOString();
   j.inFlight = null;
