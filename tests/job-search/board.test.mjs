@@ -15,6 +15,7 @@ const { readProfile } = await import(`${S}watcher.mjs`);
 const { answersFile, loadAnswers } = await import(`${S}answers.mjs`);
 const ap = await import(`${S}apply.mjs`);
 const work = await import(`${S}work.mjs`);
+const referral = await import(`${S}referral.mjs`);
 
 const J = (...a) => runJobs(home, a);
 const DAY = 86400000;
@@ -125,6 +126,9 @@ test('an unknown action or a bad field never reaches the skill', async () => {
     { action: 'skip', key: job.key, reason: 'boring' },
     { action: 'siteApplied', key: job.key, answer: 'skip' },
     { action: 'approve', key: job.key, hash: '' },
+    { action: 'referral', step: 'remove', company: 'quill' },
+    { action: 'referral', step: 'in', company: 'not listed' },
+    { action: 'referral', step: 'in', company: 'toString' },
   ]) assert.equal((await run(body)).code, 2, JSON.stringify(body));
   assert.deepEqual(calls, []);
 });
@@ -160,6 +164,8 @@ test('the server answers only its own page: the token, the host and the origin a
 
 // ---- the review's findings at 1ec60a2 ----------------------------------------------------------------------------------------
 const NO_RULES = { rules: [] };
+// A referral list answered (none): Today shows the question until it is.
+const LISTED = { referralList: { answeredAt: '2026-01-01T00:00:00.000Z', words: 'none' } };
 const EMAIL_FIELD = { label: 'Email', value: 'ada@example.test', tag: 'fact', required: true };
 const stateOf = (jobs, more = {}) => ({ ...store.emptyState(), jobs: Object.fromEntries(jobs.map((j) => [j.key, j])), ...more });
 const readyJob = (i, over = {}) => mkJob({ key: `https://boards.greenhouse.io/co${i}/jobs/${i}`, company: `Co${i}`, status: 'apply_ready', fit: 80, sheet: { hash: `h${i}`, passed: true, fields: [EMAIL_FIELD] }, ...over });
@@ -313,7 +319,193 @@ test('under an auto mode Today lists every step that waits on the person, and se
   const asks = board.asksOf(state, profile, Date.now(), NO_RULES);
   assert.equal(asks.find((a) => a.kind === 'approve'), undefined, 'nothing here takes a yes on the board');
   assert.deepEqual(asks.filter((a) => a.kind === 'fact').map((a) => [a.key, a.facts.map((f) => f.name)]), [[fact.key, ['notice_period']]]);
-  assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'referral_pending', 'writing_needs_yes']);
+  assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'writing_needs_yes']);
+  assert.deepEqual(asks.filter((a) => a.kind === 'referral').map((a) => [a.company, a.step]), [['Tidewater', 'ask']], 'the referral is a row of its own');
+});
+
+test('a held job’s referral is on Today with its message: Copy records the ask, the follow-up comes due, and It’s in releases the job', async (t) => {
+  t.after(() => J('profile', 'set', JSON.stringify({ referrals: {} })));
+  const job = readyJob(91, { company: 'Acme', title: 'Senior Backend Engineer', mark: 'fit', fit: 95, salary: '$150,000' });
+  store.updateState((s) => { Object.assign(s, stateOf([job])); });
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'attended', ...LISTED, referrals: {} })).code, 0);
+  assert.equal(J('referral', 'add', 'Acme', '--referrer', 'Jo Park', '--words', 'Jo Park can refer me at Acme').code, 0);
+  // The page reads an auto mode; the referral steps run as J commands on the saved profile.
+  const auto = () => ({ ...readProfile(), applyMode: 'auto_write', unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70 } });
+  let pg = null;
+  pg = await openPage(store.loadState(), auto(), { act: async (body) => { const r = await real(body); pg.profile = auto(); pg.state = store.loadState(); return { code: r.code, result: r.json }; } });
+  const text = J('referral', 'message', 'Acme').json.text;
+  const refs = () => JSON.parse(JSON.stringify(pg.P.view().asks.filter((a) => a.kind === 'referral')));
+  assert.deepEqual(refs().map((a) => [a.company, a.step, a.referrer, a.text]), [['Acme', 'ask', 'Jo Park', text]]);
+  assert.ok(pg.html().includes('Ask Jo Park for a referral'));
+  await pg.click({ go: 'jobs' });
+  assert.ok(pg.html().includes('Waiting for your referral · Jo Park'), 'the row says what the job waits for');
+  await pg.click({ job: job.key });
+  assert.ok(pg.html().includes('Jo Park can refer you at Acme.') && pg.button('Copy message'));
+  await pg.click({ go: 'settings' });
+  assert.ok(pg.html().includes('Acme · Jo Park · waiting'));
+  await pg.click({ go: 'today' });
+  await pg.press('Copy message');
+  assert.equal(pg.copied, text, 'the message is on the clipboard');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'asked', company: 'acme' });
+  assert.ok(readProfile().referrals.acme.askedAt, 'the ask is recorded, so the follow-up clock starts');
+  assert.match(pg.toast(), /Copied\. Send it to Jo however you like\./);
+  assert.deepEqual(refs(), [], 'nothing to ask until the follow-up is due');
+  // Nine days later the follow-up is due.
+  const rec = readProfile().referrals.acme;
+  assert.equal(J('profile', 'set', JSON.stringify({ referrals: { acme: { ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) } } })).code, 0);
+  pg.profile = auto();
+  await pg.P.reload();
+  assert.ok(pg.html().includes('Is your referral in?') && pg.html().includes('You asked Jo Park 9 days ago.'));
+  await pg.press('It’s in');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'in', company: 'acme' });
+  assert.equal(readProfile().referrals.acme.status, 'in');
+  assert.notEqual(pg.P.view().jobs.find((j) => j.key === job.key).stage, 'referral', 'the job no longer waits for the referral');
+});
+
+test('a held job shows its referral at the step Today shows: the message until the ask, then It’s in, with Not yet once the follow-up is due; a second ask keeps the first time', async (t) => {
+  t.after(() => J('profile', 'set', JSON.stringify({ referrals: {} })));
+  const job = readyJob(92, { company: 'Acme', title: 'Senior Backend Engineer', mark: 'fit', fit: 95 });
+  store.updateState((s) => { Object.assign(s, stateOf([job])); });
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'attended', ...LISTED, referrals: {} })).code, 0);
+  assert.equal(J('referral', 'add', 'Acme', '--referrer', 'Jo Park', '--words', 'Jo Park can refer me at Acme').code, 0);
+  let pg = null;
+  pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); pg.profile = readProfile(); pg.state = store.loadState(); return { code: r.code, result: r.json }; } });
+  const buttons = () => ['Copy message', 'It’s in', 'Not yet', 'Apply without it'].filter((b) => pg.button(b));
+  await pg.click({ job: job.key });
+  assert.deepEqual(buttons(), ['Copy message', 'Apply without it'], 'not asked yet: the message to copy');
+  await pg.press('Copy message');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'asked', company: 'acme' });
+  const first = readProfile().referrals.acme;
+  assert.ok(first.askedAt);
+  assert.deepEqual(buttons(), ['It’s in', 'Apply without it'], 'asked: no second copy, and no follow-up before the delay');
+  assert.ok(pg.html().includes('You asked Jo Park today.'));
+  assert.equal(J('referral', 'asked', 'Acme').code, 0);
+  const again = readProfile().referrals.acme;
+  assert.deepEqual([again.askedAt, again.pendingAt], [first.askedAt, first.pendingAt], 'a second ask does not start the clock again');
+  assert.equal(J('profile', 'set', JSON.stringify({ referrals: { acme: { ...again, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) } } })).code, 0);
+  pg.profile = readProfile();
+  await pg.P.reload();
+  await pg.click({ job: job.key });
+  assert.deepEqual(buttons(), ['It’s in', 'Not yet', 'Apply without it'], 'the follow-up is due');
+  assert.ok(pg.html().includes('You asked Jo Park 9 days ago.'));
+  await pg.press('Not yet');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'notyet', company: 'acme' });
+  assert.deepEqual(buttons(), ['It’s in', 'Apply without it'], 'Not yet waits for the next delay');
+});
+
+test('with a pay floor in an auto mode a job that posts no pay waits for a yes, and the board says why', async () => {
+  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70, minPay: 120000, minPayCurrency: 'USD' } };
+  const [none, paid] = [readyJob(81, { mark: 'fit', fit: 95, salary: null }), readyJob(82, { mark: 'fit', fit: 95, salary: '$150,000 - $170,000' })];
+  assert.deepEqual(board.asksOf(stateOf([none, paid]), auto, Date.now(), NO_RULES).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [none.key], 'only the job with no pay waits');
+  const pg = await openPage(stateOf([none, paid]), auto);
+  assert.ok(pg.html().includes('No pay posted, so it waits for your yes.'));
+  await pg.click({ go: 'jobs' });
+  assert.ok(pg.html().includes('Waits for your yes · no pay posted'));
+  await pg.click({ job: none.key });
+  assert.ok(pg.html().includes('Pay not posted'));
+  await pg.click({ go: 'settings' });
+  assert.ok(pg.html().includes('120,000 USD') && pg.html().includes('Jobs that don’t post pay wait for your yes.'));
+  const two = await openPage(stateOf([none, readyJob(83, { mark: 'fit', fit: 95, salary: null })]), auto);
+  assert.ok(two.html().includes('These don’t post pay, so they wait for your yes.'));
+  // with no auto mode the row says nothing about the pay; the job page still does
+  const ask = await openPage(stateOf([none]), { ...auto, applyMode: 'attended' });
+  await ask.click({ go: 'jobs' });
+  assert.ok(!ask.html().includes('no pay posted'));
+  await ask.click({ job: none.key });
+  assert.ok(ask.html().includes('Pay not posted'));
+});
+
+test('in an auto mode a job whose pay the floor cannot check (another currency, by the hour) waits for a yes, and the board names the reason', async () => {
+  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70, minPay: 120000, minPayCurrency: 'USD' } };
+  const [cad, hourly, hourly2] = [readyJob(84, { mark: 'fit', fit: 95, salary: 'CA$170,000 - CA$190,000' }), readyJob(85, { mark: 'fit', fit: 95, salary: '$85/hr' }), readyJob(86, { mark: 'fit', fit: 95, salary: '$90/hr' })];
+  const pg = await openPage(stateOf([cad, hourly]), auto);
+  assert.deepEqual(JSON.parse(JSON.stringify(pg.P.view().asks.find((a) => a.kind === 'approve').jobs.map((c) => c.key))).sort(), [cad.key, hourly.key].sort(), 'both wait for a yes');
+  assert.ok(pg.html().includes('Uses only your saved answers.'), 'two reasons: the plain line');
+  await pg.click({ go: 'jobs' });
+  assert.ok(pg.html().includes('Waits for your yes · pay not in USD') && pg.html().includes('Waits for your yes · pay not yearly'));
+  for (const [jobs, line] of [[[cad], 'The pay isn’t in USD, so it waits for your yes.'], [[hourly], 'The pay isn’t yearly, so it waits for your yes.'], [[hourly, hourly2], 'Their pay isn’t yearly, so they wait for your yes.']]) {
+    const one = await openPage(stateOf(jobs), auto);
+    assert.ok(one.html().includes(line), line);
+  }
+});
+
+test('in an auto mode a job held for a yes says "Waits for your yes" in its row, in Applications and in its steps; an attended mode says "Needs your approval"', async () => {
+  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70 } };
+  const j = readyJob(87, { mark: 'possible', fit: 95 });
+  const lines = async (profile) => {
+    const pg = await openPage(stateOf([j]), profile);
+    await pg.click({ go: 'jobs' });
+    const row = unesc(/<span class="st attn">([^<]*)<\/span>/.exec(pg.html())[1]);
+    await pg.click({ go: 'apps' });
+    const app = unesc(/<button class="wrow [^"]*" data-job="[^"]*"><span>Co87<\/span><span>([^<]*)<\/span>/.exec(pg.html())[1]);
+    await pg.click({ job: j.key });
+    const step = unesc(/<li class="now"><span>([^<]*)<\/span>/.exec(pg.html())[1]);
+    return [row, app, step];
+  };
+  assert.deepEqual(await lines(auto), ['Waits for your yes', 'Waits for your yes', 'Waits for your yes']);
+  assert.deepEqual(await lines({ applyMode: 'attended', ...LISTED }), ['Needs your approval', 'Needs your approval', 'Needs your approval']);
+});
+
+test('the referral list shows on Today until it is answered: in an auto mode at once, in the other modes once the first report asked it, with no button', async () => {
+  const asked = { start: { referralAskedAt: ago(0) } };
+  for (const applyMode of ['attended', 'fill_only', 'open_only']) {
+    assert.deepEqual(board.asksOf(stateOf([]), { applyMode }, Date.now(), NO_RULES), [], `${applyMode}: not before the first report`);
+    assert.deepEqual(board.asksOf(stateOf([], asked), { applyMode }, Date.now(), NO_RULES).map((a) => a.id), ['chat:referral_list'], applyMode);
+  }
+  assert.deepEqual(board.asksOf(stateOf([]), { applyMode: 'auto_write' }, Date.now(), NO_RULES).map((a) => a.id).filter((id) => id === 'chat:referral_list'), ['chat:referral_list'], 'an auto mode waits for it at once');
+  assert.deepEqual(board.asksOf(stateOf([], asked), { applyMode: 'attended', referralList: { answeredAt: ago(0), words: 'none' } }, Date.now(), NO_RULES), [], 'answered: gone');
+  const first = await openPage(stateOf([]), { applyMode: 'attended' });
+  assert.ok(first.html().includes('Looking for jobs') && !first.html().includes('Which companies can you get a referral at?'), 'a first run shows its steps');
+  const pg = await openPage(stateOf([], asked), { applyMode: 'attended' });
+  assert.ok(pg.html().includes('Which companies can you get a referral at?'));
+  assert.equal(pg.button('Copy those words'), null, 'the answer is typed in chat');
+});
+
+test('in an attended mode a job whose referral is pending stays out of "Send these", takes no yes, and It’s in brings it back', async (t) => {
+  t.after(() => J('profile', 'set', JSON.stringify({ referrals: {} })));
+  const [held, other] = [readyJob(93, { company: 'Acme', firstSeen: ago(10 * DAY) }), readyJob(94, { company: 'Pebble' })];
+  store.updateState((s) => { Object.assign(s, stateOf([held, other])); });
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'attended', ...LISTED, referrals: {} })).code, 0);
+  assert.equal(J('referral', 'add', 'Acme', '--words', 'I can get a referral at Acme').code, 0);
+  const rec = readProfile().referrals.acme;
+  assert.equal(J('profile', 'set', JSON.stringify({ referrals: { acme: { ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) } } })).code, 0);
+  let pg = null;
+  pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); pg.profile = readProfile(); pg.state = store.loadState(); return { code: r.code, result: r.json }; } });
+  const group = () => JSON.parse(JSON.stringify((pg.P.view().asks.find((a) => a.kind === 'approve') || { jobs: [] }).jobs.map((c) => c.key)));
+  assert.deepEqual(group(), [other.key], 'only the job with no referral to wait for');
+  assert.ok(pg.button('Send Pebble') && pg.html().includes('You asked for it 9 days ago.'));
+  const stale = await real({ action: 'approve', key: held.key, hash: 'h93' });
+  assert.deepEqual([stale.code, stale.json.why], [4, 'referral_pending'], 'a card drawn before the referral was listed takes no yes');
+  await pg.press('It’s in');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'in', company: 'acme' });
+  assert.deepEqual(group().sort(), [held.key, other.key].sort(), 'the job joins the approvals');
+  assert.ok(pg.button('Send these 2'));
+});
+
+test('a held job whose referral follow-up is due asks on its row whether the referral is in, in the needs-you colour', async () => {
+  const job = readyJob(98, { company: 'Acme', firstSeen: ago(10 * DAY) });
+  const rec = { company: 'Acme', status: 'pending', referrer: 'Sam Lee', listedAt: ago(10 * DAY) };
+  const row = async (r) => {
+    const pg = await openPage(stateOf([job]), { applyMode: 'attended', ...LISTED, referrals: { acme: r } });
+    await pg.click({ go: 'jobs' });
+    const [, cls, t] = /<span class="st ([a-z]+)">([^<]*)<\/span>/.exec(pg.html());
+    return [cls, unesc(t)];
+  };
+  assert.deepEqual(await row({ ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) }), ['attn', 'Is your referral in?'], 'due');
+  assert.deepEqual(await row({ ...rec, askedAt: ago(2 * DAY), pendingAt: ago(2 * DAY) }), ['mute', 'Waiting for your referral · Sam Lee'], 'not due yet');
+});
+
+test('Today asks whether a referral is in only after the person asked: with no ask on record the row keeps the message, and the chat follow-up still comes due', async () => {
+  const job = readyJob(97, { company: 'Hooli', firstSeen: ago(10 * DAY) });
+  const st = stateOf([job]);
+  const rec = { company: 'Hooli', status: 'pending', listedAt: ago(10 * DAY) };
+  const profile = (r) => ({ applyMode: 'attended', ...LISTED, referrals: { hooli: r } });
+  const row = (r) => board.asksOf(st, profile(r), Date.now(), NO_RULES).find((a) => a.kind === 'referral');
+  assert.equal(referral.referralWaiting(st, profile(rec), NO_RULES).due.length, 1, 'the chat follow-up comes due from the first planned job');
+  assert.equal(row(rec).step, 'ask', 'the board keeps the message to copy');
+  const pg = await openPage(st, profile(rec));
+  assert.ok(pg.button('Copy message') && !pg.button('It’s in') && !pg.html().includes('Is your referral in?'));
+  assert.equal(row({ ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) }).step, 'due', 'asked 9 days ago: the follow-up');
 });
 
 test('a new answer held under "only saved answers" shows in the chat report, and its approval there ends the hold', () => {
@@ -367,6 +559,7 @@ test('a round that held a job for the where choice shows the choice, and the cho
   assert.equal(J('batch', 'close').code, 0);
   assert.deepEqual(store.loadState().jobs[job.key].parked.reasons, ['where_needs_answer']);
   assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key).kind, 'where');
+  assert.equal(board.boardView({ state: store.loadState(), profile: readProfile() }).jobs.find((j) => j.key === job.key).stage, 'where', 'the choice, not a yes');
   assert.equal((await real({ action: 'where', key: job.key, via: 'employer' })).code, 0);
   const s = store.loadState();
   assert.equal(s.jobs[job.key].parked, null, 'the choice ends the hold');
@@ -494,7 +687,7 @@ function buttonIn(html, text) {
   }
   return null;
 }
-async function openPage(state, profile = { applyMode: 'attended' }, { act = () => ({ code: 0, result: {} }) } = {}) {
+async function openPage(state, profile = { applyMode: 'attended', ...LISTED }, { act = () => ({ code: 0, result: {} }) } = {}) {
   const html = fs.readFileSync(board.PAGE, 'utf8');
   const src = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
   const els = {};
@@ -521,7 +714,7 @@ async function openPage(state, profile = { applyMode: 'attended' }, { act = () =
   pg.document = { getElementById: (id) => (['pane', 'view', 'toast'].includes(id) ? el(id) : pg.inputs[id] || null), addEventListener: (t, f) => { on[t] = f; }, querySelectorAll: () => [], querySelector: (q) => { const m = /^\[data-row="(.*)"\]$/.exec(q); return m ? row(m[1]) : null; }, body: { classList: { add() {}, remove() {}, toggle() {} } }, activeElement: null, visibilityState: 'visible' };
   let poll = null;
   pg.tick = async () => { poll(); await idle(); };
-  const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: (f) => { poll = f; return 0; }, navigator: { clipboard: { writeText: async () => {} } }, CSS: { escape: (s) => s } });
+  const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: (f) => { poll = f; return 0; }, navigator: { clipboard: { writeText: async (t) => { pg.copied = t; } } }, CSS: { escape: (s) => s } });
   vm.runInContext(`${src}\nglobalThis.P = { S, picture, reload, view: () => V };`, ctx);
   pg.P = ctx.P;
   pg.html = () => el('view').innerHTML;
@@ -532,6 +725,23 @@ async function openPage(state, profile = { applyMode: 'attended' }, { act = () =
   await idle();
   return pg;
 }
+
+// The page's style rules, each as [selector, body]. A rule inside a media or container query counts as its own rule.
+const styleRules = () => { const css = fs.readFileSync(board.PAGE, 'utf8').split('<style>')[1].split('</style>')[0]; return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim(), m[2]]); };
+
+test('the referral block on a job page flows as a block: no rule makes it or its parts a grid or a row', () => {
+  const ref = styleRules().filter(([sel]) => /\.ref\b/.test(sel));
+  assert.ok(ref.length, 'the block has its own spacing');
+  for (const [sel, body] of ref) assert.doesNotMatch(body, /display:\s*(grid|flex)|grid-template/, sel);
+});
+
+test('on a touch screen the toast\'s Undo, the frequency buttons and the way back from a job are 44 px high too', () => {
+  const css = fs.readFileSync(board.PAGE, 'utf8');
+  const touch = /@media\s*\(pointer:\s*coarse\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(css);
+  assert.match(touch[2], /min-height:\s*44px/);
+  const sels = touch[1].split(/,(?![^(]*\))/).map((x) => x.trim());
+  for (const drawn of ['#toast button', '.seg button', '.back']) assert.ok(sels.includes(drawn), drawn);
+});
 
 test('the picture draws 1,000 applications with a flower for each of 92 interviews', async () => {
   const pg = await openPage(stateOf([]));
@@ -645,6 +855,32 @@ test('"I applied" keeps the Undo of a job sent just before, on Today and in job 
   await pg.press('I applied'); // Co94, the last card
   assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: c.key });
   assert.deepEqual(undo(), [true, [sent.key]], 'on Today, for the last card');
+});
+
+test('"I applied" on a job Chrome already sent says it was already sent, on Today and in job detail', async () => {
+  const [a, b] = [readyJob(95, { openedAt: ago(DAY), fit: 90 }), readyJob(96, { openedAt: ago(DAY), fit: 80 })];
+  const act = (body) => ({ code: 0, result: body.action === 'submitted' ? { submitted: body.key, already: true } : {} });
+  const pg = await openPage(stateOf([a, b]), { applyMode: 'attended' }, { act });
+  await pg.press('I applied'); // Co95's card on Today
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: a.key });
+  assert.match(pg.toast(), /Co95 was already sent\./);
+  assert.doesNotMatch(pg.toast(), /Added/);
+  await pg.click({ job: b.key });
+  await pg.press('I applied');
+  assert.match(pg.toast(), /Co96 was already sent\./, 'in job detail');
+});
+
+test('a refused "I applied" on another job keeps the Undo of a job approved just before', async () => {
+  const [sent, busy, other] = [readyJob(97, { fit: 95 }), readyJob(98, { openedAt: ago(DAY), fit: 90 }), readyJob(99, { openedAt: ago(DAY), fit: 85 })];
+  const act = (body) => (body.action === 'submitted' ? { code: 4, result: { error: 'This application is being sent right now. Look again after the result is in.', why: 'sending' } } : { code: 0, result: {} });
+  const pg = await openPage(stateOf([sent, busy, other]), { applyMode: 'attended' }, { act });
+  await pg.press('Send Co97');
+  assert.deepEqual([...pg.P.S.undo.keys], [sent.key]);
+  await pg.press('I applied'); // Co98's old card, while Chrome sends it
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: busy.key });
+  assert.match(pg.toast(), /being sent right now/);
+  assert.match(pg.toast(), />Undo</, 'the Undo for Co97 stays');
+  assert.deepEqual([...pg.P.S.undo.keys], [sent.key]);
 });
 
 test('a sent notice and a resume notice in one poll leave Undo for the job that has not gone out', async () => {
@@ -796,6 +1032,16 @@ test('a closed Today row keeps its buttons out of reach until it opens', async (
   assert.equal(pg.rows[id].nbody.inert, false, 'its buttons work once it is open');
 });
 
+test('Settings lists each referral once with who and where it stands, and says once how to change the list', async () => {
+  const referrals = { acme: { company: 'Acme', status: 'pending', referrer: 'Jo Park' }, umbrella: { company: 'Umbrella', status: 'in', referrer: 'Kim Wu' }, globo: { company: 'Globo', status: 'without' }, hooli: { company: 'Hooli', status: 'pending' } };
+  const pg = await openPage(stateOf([]), { applyMode: 'attended', ...LISTED, referrals });
+  await pg.click({ go: 'settings' });
+  const list = /<span>Referrals<\/span><\/div><div class="val">(.*?)<\/div>/.exec(pg.html())[1].split('<br>').map(unesc);
+  assert.deepEqual(list, ['Acme · Jo Park · waiting', 'Umbrella · Kim Wu · referral in', 'Globo · applying without one', 'Hooli · waiting']);
+  const companies = pg.html().slice(pg.html().indexOf('id="s-co"'));
+  assert.equal(companies.match(/ask Claude Code/g).length, 1, 'one line says how to add or remove one');
+});
+
 test('Settings shows "Every 3 hours" as chosen when the profile stores it', async () => {
   const pg = await openPage(stateOf([readyJob(41)]), { applyMode: 'attended', frequency: 'every_180m' });
   await pg.click({ go: 'settings' });
@@ -944,4 +1190,77 @@ test('an approved form that fails its read-back shows as stopped, not as going o
   await pg.click({ job: job.key });
   await pg.press('Take back my yes');
   assert.deepEqual(pg.sent, [{ action: 'withdraw', keys: [job.key] }]);
+});
+
+test('a job row names each place once, whatever its case', () => {
+  const place = (over) => board.boardView({ state: stateOf([mkJob({ key: 'https://boards.greenhouse.io/co78/jobs/78', status: 'reviewed', ...over })]), profile: { applyMode: 'attended' }, overlay: NO_RULES, prefs: {} }).jobs[0].place;
+  assert.deepEqual([{ city: 'Remote', remote: true }, { city: 'Toronto', region: 'toronto' }, { city: 'Toronto', remote: true }, { city: '', remote: true }, { city: 'Toronto', region: 'ON' }].map(place), ['Remote', 'Toronto', 'Toronto, or remote', 'Remote', 'Toronto, ON']);
+});
+
+test('a closed job ends its steps on the plain dot, as a skipped job does', async () => {
+  const [closed, skipped] = [mkJob({ key: 'https://boards.greenhouse.io/co76/jobs/76', company: 'Co76', status: 'closed', statusAt: ago(3 * DAY), fit: 82 }), mkJob({ key: 'https://boards.greenhouse.io/co77/jobs/77', company: 'Co77', status: 'skipped', statusAt: ago(2 * DAY), skipReason: 'pay: below the floor', fit: 60 })];
+  const pg = await openPage(stateOf([closed, skipped]));
+  const last = async (j) => { await pg.click({ job: j.key }); return [...pg.html().matchAll(/<li class="([a-z]*)"><span>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]).at(-1); };
+  assert.deepEqual(await last(closed), ['', 'Closed']);
+  assert.equal((await last(skipped))[0], '');
+});
+
+test('a job not planned yet shows no answers, no step under way and no "What I\'ll send"; its current step is its row\'s line; a job the person applies to on a job site still has the facts to copy', async () => {
+  const profile = { applyMode: 'attended', facts: { first_name: 'Ada', email: 'ada@example.test' } };
+  const rev = mkJob({ key: 'https://boards.greenhouse.io/co70/jobs/70', company: 'Co70', status: 'reviewed', fit: 80 });
+  const fresh = mkJob({ key: 'https://boards.greenhouse.io/co71/jobs/71', company: 'Co71', status: 'new' });
+  const st = stateOf([rev, fresh]);
+  for (const [j, rowLine] of [[rev, null], [fresh, 'Not checked yet']]) {
+    const d = board.jobDetail(j.key, { state: st, profile, overlay: NO_RULES });
+    assert.deepEqual([d.fields, d.hash], [[], null], `${j.status}: no answers before a sheet`);
+    const pg = await openPage(st, profile);
+    await pg.click({ go: 'jobs' });
+    const row = pg.html().split(`data-job="${j.key}">`)[1].split('</button>')[0];
+    assert.equal((/<span class="st[^"]*">([^<]*)</.exec(row) || [])[1] || null, rowLine, `${j.status}: the row's line`);
+    await pg.click({ job: j.key });
+    assert.doesNotMatch(pg.html(), /class="ans/, 'no profile facts listed as what is sent');
+    assert.doesNotMatch(pg.html(), /<li class="done"><span>Answers ready/);
+    assert.deepEqual([...pg.html().matchAll(/<li class="now"><span>([^<]*)</g)].map((m) => m[1]), rowLine ? [rowLine] : [], `${j.status}: the current step is the row's line`);
+    assert.doesNotMatch(pg.html(), /What I’ll send|class="empty"/, `${j.status}: nothing to send yet`);
+  }
+  const prep = mkJob({ key: 'https://boards.greenhouse.io/co79/jobs/79', company: 'Co79', status: 'shortlisted', fit: 80 });
+  const pp = await openPage(stateOf([prep]), profile);
+  await pp.click({ job: prep.key });
+  assert.match(pp.html(), /<li class="now"><span>Preparing answers/, 'a planned job is being prepared');
+  assert.match(pp.html(), /What I’ll send/);
+  const site = mkJob({ key: 'https://boards.greenhouse.io/co72/jobs/72', company: 'Co72', status: 'reviewed', fit: 80, siteLinks: INDEED });
+  const sd = board.jobDetail(site.key, { state: stateOf([site]), profile: { ...profile, apply: { where: 'site' } }, overlay: NO_RULES });
+  assert.equal(sd.site, 'Indeed');
+  assert.deepEqual(sd.fields.map((f) => f.value), ['Ada', 'ada@example.test'], 'the saved facts to copy on the job site');
+});
+
+test('a job that waits for a fact has its own stage, and the page says what its Today row says, not that it needs a yes', async () => {
+  const j = readyJob(73, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], sheet: { hash: 'h73', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const profile = { applyMode: 'attended', ...LISTED };
+  assert.deepEqual(board.asksOf(st, profile, Date.now(), NO_RULES).map((a) => a.kind), ['fact']);
+  assert.equal(board.boardView({ state: st, profile, overlay: NO_RULES, prefs: {} }).jobs[0].stage, 'fact');
+  assert.equal(board.jobDetail(j.key, { state: st, profile, overlay: NO_RULES }).stage, 'fact');
+  const pg = await openPage(st, profile);
+  const todayLine = /<span class="st attn">([^<]*)<\/span>/;
+  await pg.click({ go: 'jobs' });
+  const line = unesc(todayLine.exec(pg.html())[1]);
+  assert.notEqual(line, 'Needs your approval');
+  await pg.click({ go: 'today' });
+  assert.ok(unesc(pg.html()).includes(line), `Today says "${line}" too`);
+  await pg.click({ job: j.key });
+  assert.doesNotMatch(pg.html(), /Needs your approval/, 'the timeline says it too');
+});
+
+test('the first board visit counts the last day as new, so the first view already shows the news the next poll would', async () => {
+  const { stateDir } = await import(`${S}paths.mjs`);
+  fs.rmSync(path.join(stateDir(), 'board.json'), { force: true });
+  const now = Date.now();
+  const since = board.lastSeen({ touch: true, now });
+  const j = mkJob({ key: 'https://boards.greenhouse.io/co74/jobs/74', company: 'Co74', status: 'reviewed', fit: 80, firstSeen: ago(3600000) });
+  const old = mkJob({ key: 'https://boards.greenhouse.io/co75/jobs/75', company: 'Co75', status: 'reviewed', fit: 80, firstSeen: ago(3 * DAY) });
+  const jobs = board.boardView({ state: stateOf([j, old]), profile: { applyMode: 'attended' }, overlay: NO_RULES, prefs: {}, since }).jobs;
+  assert.deepEqual(jobs.map((x) => [x.company, x.isNew]), [['Co74', true], ['Co75', false]]);
+  assert.equal(board.lastSeen({ touch: true, now: now + 60000 }), since, 'a reload within the hour keeps the same start');
+  assert.equal(board.lastSeen({ now: now + 120000 }), since, 'a poll gets the same start, so an unchanged view keeps its ETag');
 });

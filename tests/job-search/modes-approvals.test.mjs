@@ -49,9 +49,9 @@ test('a place or a role is a plain question with the guess in its text; a fact u
   assert.match(qs.factQuestion({ label: 'Phone?' }).plain, /What should I answer/);
 });
 
-test('the follow-up has no "through Other" option and asks what they said in a plain question', () => {
+test('the follow-up has no "through Other" option, recommends no outcome, and asks what they said in a plain question', () => {
   const f = qs.followUpQuestion({ company: 'Acme', title: 'Engineer' });
-  assert.deepEqual(f.questions[0].options.map((o) => o.label), ['No reply yet (Recommended)', 'They replied', 'Interview', 'Rejected']);
+  assert.deepEqual(f.questions[0].options.map((o) => o.label), ['No reply yet', 'They replied', 'Interview', 'Rejected'], 'only the person knows what happened');
   assert.deepEqual(qs.validateAsk(f), []);
   assert.match(qs.followUpDetail({ company: 'Acme' }).plain, /What did Acme say/);
 });

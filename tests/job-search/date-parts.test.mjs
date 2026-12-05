@@ -51,7 +51,7 @@ test('a date, or a field with parts, is one plain line that asks for the parts b
   const built = facts.buildFactQuestions(facts.collectFacts(store.loadState()));
   assert.deepEqual(built.calls, [], 'no choice question');
   assert.equal(built.plain.ids.length, 1);
-  assert.match(built.plain.message, /When can you start a new role\? \(For: Acme Placeholder 2\) Give a month and a year\./);
+  assert.match(built.plain.message, /When can you start a new role\? \(For: Acme Placeholder 2, Software Engineer, Berlin\) Give a month and a year\./);
   assert.doesNotMatch(built.plain.message, /Options|\.\./);
   // a date with no parts is plain too; a real choice for a start date (Immediately, In 2 weeks) stays a choice
   const dateOnly = facts.buildFactQuestions([{ id: 'q:x', label: 'Available from', factKey: null, jobs: [{ key: 'k', company: 'C', title: 't', label: 'Available from', type: 'date', options: ['A', 'B'], required: true }], shown: ['A', 'B'] }]);

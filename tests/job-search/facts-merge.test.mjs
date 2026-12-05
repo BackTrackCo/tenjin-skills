@@ -39,7 +39,7 @@ test('the same fact asked by two forms is one question that names both jobs and 
   assert.equal(r.code, 0, r.stdout);
   assert.equal(r.json.count, 1, 'one merged question');
   const m = r.json.plain.message;
-  assert.match(m, /Acme Placeholder, Beta Placeholder/);
+  assert.match(m, /Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/, 'each job by company, title and place');
   assert.equal(r.json.calls.length, 0, 'no fixed options: a plain message');
   const done = J('facts', 'answer', 'fact:current_company', 'Placeholder Corp');
   assert.equal(done.code, 0, done.stdout);
@@ -58,7 +58,7 @@ test('a fact the profile or an earlier answer already gives is never asked', () 
   const a = prepared(4, 'Acme Placeholder', [sel('Are you open to relocation?', ['Yes', 'No'])]);
   const asked = J('ask', 'facts');
   assert.equal(asked.json.count, 1);
-  const ans = J('facts', 'answer', 'q:are you open to relocation', 'Yes');
+  const ans = J('facts', 'answer', asked.json.calls[0].ids[0], 'Yes');
   assert.equal(ans.code, 0, ans.stdout);
   assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'answers.json'), 'utf8')).entries.length, 1, ans.stdout);
   const b = prepared(5, 'Beta Placeholder', [sel('Are you open to relocation?', ['Yes', 'No'])]);
@@ -76,7 +76,7 @@ test('a fixed-option question goes through the question tool with the form\'s ow
   assert.equal(r.json.calls.length, 1);
   assert.equal(only.header, 'Missing fact');
   assert.deepEqual(only.options.slice(0, 2).map((o) => o.label), ['Yes', 'No'], 'word for word');
-  assert.match(only.question, /Acme Placeholder, Beta Placeholder/);
+  assert.match(only.question, /Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/);
   assert.equal(r.json.plain, null);
   const id = r.json.calls[0].ids[0];
   const done = J('facts', 'answer', id, 'No');
@@ -104,8 +104,8 @@ test('questions with no fixed options come in one plain message, merged and nami
   assert.equal(r.json.calls.length, 0);
   assert.equal(r.json.count, 2);
   assert.equal(r.json.plain.ids.length, 2);
-  assert.match(r.json.plain.message, /1\. .*Acme Placeholder, Beta Placeholder/);
-  assert.match(r.json.plain.message, /2\. .*Acme Placeholder, Beta Placeholder/);
+  assert.match(r.json.plain.message, /1\. .*Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/);
+  assert.match(r.json.plain.message, /2\. .*Acme Placeholder, Engineer, Berlin; Beta Placeholder, Engineer, Berlin/);
 });
 
 test('forms with different option lists: one list is shown, a form that does not hold it is asked on its own', () => {
@@ -155,13 +155,13 @@ test('every part of the push line is a plain phrase, never a bare reason code', 
 
 test('a 4-option question shows all 4 and no skip; a long list shows the first three and the decline option, never Other', () => {
   reset();
-  prepared(40, 'Acme Placeholder', [sel('Preferred contact time?', ['Morning', 'Noon', 'Afternoon', 'Evening']), sel('What are your pronouns?', ['She/Her/Hers', 'He/Him/His', 'They/Them/Theirs', 'Ze/Hir/Hirs', 'Prefer not to say', 'Other'])]);
+  prepared(40, 'Acme Placeholder', [sel('Preferred contact time?', ['Morning', 'Noon', 'Afternoon', 'Evening']), sel('Preferred team size?', ['Small', 'Medium', 'Large', 'Very large', 'Prefer not to say', 'Other'])]);
   const r = J('ask', 'facts');
   const qs = callsOf(r);
   const four = qs.find((x) => /contact time/.test(x.question));
   assert.deepEqual(four.options.map((o) => o.label), ['Morning', 'Noon', 'Afternoon', 'Evening'], 'all 4, no Skip');
-  const pron = qs.find((x) => /pronouns/.test(x.question));
-  assert.deepEqual(pron.options.map((o) => o.label), ['She/Her/Hers', 'He/Him/His', 'They/Them/Theirs', 'Prefer not to say']);
+  const team = qs.find((x) => /team size/.test(x.question));
+  assert.deepEqual(team.options.map((o) => o.label), ['Small', 'Medium', 'Large', 'Prefer not to say']);
   assert.equal(r.json.plain, null);
   for (const x of qs) assert.ok(x.options.length <= 4);
   assert.equal(facts.toolOptions(['A', 'B', 'C', 'D', 'E']).join(','), 'A,B,C,D', 'no decline option: the 4th');
@@ -171,18 +171,18 @@ test('a 4-option question shows all 4 and no skip; a long list shows the first t
 
 test('a typed answer that matches the form\'s full list fills it, and one that matches nothing is not guessed', () => {
   reset();
-  const a = prepared(41, 'Acme Placeholder', [sel('What are your pronouns?', ['She/Her/Hers', 'He/Him/His', 'They/Them/Theirs', 'Ze/Hir/Hirs', 'Prefer not to say', 'Other'])]);
-  const b = prepared(42, 'Beta Placeholder', [sel('What are your pronouns?', ['She/Her/Hers', 'He/Him/His', 'They/Them/Theirs', 'Ze/Hir/Hirs', 'Prefer not to say', 'Other'])]);
+  const a = prepared(41, 'Acme Placeholder', [sel('Preferred team size?', ['Small', 'Medium', 'Large', 'Very large', 'Prefer not to say', 'Other'])]);
+  const b = prepared(42, 'Beta Placeholder', [sel('Preferred team size?', ['Small', 'Medium', 'Large', 'Very large', 'Prefer not to say', 'Other'])]);
   const id = J('ask', 'facts').json.calls[0].ids[0];
-  const done = J('facts', 'answer', id, '  ze/hir/hirs ');
+  const done = J('facts', 'answer', id, '  very LARGE ');
   assert.equal(done.code, 0, done.stdout);
   assert.deepEqual(done.json.needsMapping, []);
-  assert.equal(store.loadState().jobs[a.key].sheet.fields.find((f) => /pronouns/.test(f.label)).value, 'Ze/Hir/Hirs', 'the form\'s own text');
+  assert.equal(store.loadState().jobs[a.key].sheet.fields.find((f) => /team size/.test(f.label)).value, 'Very large', 'the form\'s own text');
   assert.equal(store.loadState().jobs[b.key].sheet.passed, true);
   reset();
-  const c = prepared(43, 'Gamma Placeholder', [sel('What are your pronouns?', ['She/Her/Hers', 'He/Him/His', 'They/Them/Theirs', 'Ze/Hir/Hirs', 'Prefer not to say', 'Other'])]);
+  const c = prepared(43, 'Gamma Placeholder', [sel('Preferred team size?', ['Small', 'Medium', 'Large', 'Very large', 'Prefer not to say', 'Other'])]);
   const id2 = J('ask', 'facts').json.calls[0].ids[0];
-  const none = J('facts', 'answer', id2, 'Xe/Xem/Xyrs');
+  const none = J('facts', 'answer', id2, 'Huge');
   assert.deepEqual(none.json.needsMapping, [c.key]);
   assert.equal(store.loadState().jobs[c.key].sheet.passed, false, 'not guessed');
 });

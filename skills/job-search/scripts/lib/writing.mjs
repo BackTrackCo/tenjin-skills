@@ -90,18 +90,21 @@ export function buildContactMessageRequest({ jobs, profile, contacts, rulesText 
   return { model: WRITER_MODEL, description: 'Draft contact messages', prompt: parts.join('\n\n') };
 }
 
-// The writer's result must pass the draft checks before it can enter a sheet.
+// The writer's result must pass the draft checks before it can enter a sheet. `missing`: the required fields the result leaves out or
+// leaves empty, as the round's gap check reads them; an explicit null is the writer saying it cannot answer, which the person answers.
 export function parseWritingResult(text, questions, profile) {
   let obj;
   try {
     obj = JSON.parse(String(text).replace(/^```(?:json)?\s*|\s*```$/g, ''));
   } catch {
-    return { ok: false, drafts: {}, problems: { _: ['the result is not JSON'] } };
+    return { ok: false, drafts: {}, problems: { _: ['the result is not JSON'] }, missing: [] };
   }
   const drafts = {};
   const problems = {};
+  const missing = [];
   for (const q of questions) {
     const v = obj ? obj[q.label] : undefined;
+    if (q.required && (v === undefined || (typeof v === 'string' && !v.trim()))) missing.push(q.label);
     if (v === null || v === undefined) {
       if (q.required) problems[q.label] = ['no draft returned'];
       continue;
@@ -110,7 +113,7 @@ export function parseWritingResult(text, questions, profile) {
     if (p.length) problems[q.label] = p;
     else drafts[q.label] = v;
   }
-  return { ok: Object.keys(problems).length === 0, drafts, problems };
+  return { ok: Object.keys(problems).length === 0, drafts, problems, missing };
 }
 
 // One writer call per job writes the intros for all of that job's contacts that have a channel. Never sent.
@@ -159,7 +162,7 @@ export function buildLeadIntroRequest({ leads, profile, rulesText = readWritingR
 
 // What the writer maps a form field to, in its own words. A label's meaning is the writer's call; code then fills only the exact
 // stored value for the key it names.
-const MAP_RULE = `map: for each field under map, say what fills it: a profile fact key (${FACT_KEYS.join(', ')}) only when the field asks for that fact about the person themselves; "resume" for a resume or CV file; "referral" for who referred them; "heard_about" for where they heard of the job; "sensitive" for an ID number, birth date, bank detail, password, legal agreement or demographic question; "none" for anything else. A field about someone else (a referrer's email, an emergency contact's phone) or a different question near a fact (a relocation to a given office, a school district) is none, because code fills a fact key with the person's own stored value as it is. For a heard_about or referral field with options, give {"source": "...", "option": "<one option word for word>"} that fits heardFrom and referrer. Write an answer under answers for each field you map to none that has no options, as for the fields under fields.`;
+const MAP_RULE = `map: for each field under map, say what fills it: a profile fact key (${FACT_KEYS.join(', ')}) only when the field asks for that fact about the person themselves; "resume" for a resume or CV file; "referral" for who referred them; "heard_about" for where they heard of the job; "sensitive" only for an ID number, birth date, bank detail or password; "none" for anything else. A legal agreement, a consent or a demographic question is none with a null answer: code asks the person. A yes or no question that no fact key names (such as "Are you at least 18 years of age?") is none: the person is asked once. A field about someone else (a referrer's email, an emergency contact's phone) or a different question near a fact (a relocation to a given office, a school district) is none, because code fills a fact key with the person's own stored value as it is. A negated question ("Do you NOT require sponsorship?") or pay asked in a currency or unit that salary_expectation does not use is none with a null answer: the person is asked. For a heard_about or referral field with options, give {"source": "...", "option": "<one option word for word>"} that fits heardFrom and referrer. Write an answer under answers for each field you map to none that has no options, as for the fields under fields.`;
 
 // A field the writer maps to "none" is free text it writes in the same call, unless the field has options (a dropdown left for the person to
 // pick). The prompt shows a field's options exactly when it needs no answer, and the check of a result asks for an answer exactly when it

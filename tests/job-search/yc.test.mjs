@@ -199,6 +199,26 @@ test('the time budget leaves the rest for the next run', async () => {
   assert.equal(yc.ycDue(store.loadState(), profile, NOW + 1000), true, 'still due while reading');
 });
 
+test('a YC job keeps the pay, the whole place, the experience and the work type of its listing', async () => {
+  reset();
+  await yc.runYc({ fetch: ycFetch(), profile, sleep: paced(), now: NOW });
+  // the recorded listing: Karat Financial, "Los Angeles, CA, US / Remote (US)", "$120K - $170K", "6+ years", "Full-time"
+  const kar = Object.values(store.loadState().jobs).find((j) => j.company === 'Karat Financial');
+  assert.equal(kar.unresolved, 'yc_platform_only', 'a job that only YC lists');
+  assert.equal(kar.salary, '120000-170000 USD/year');
+  assert.equal(kar.rawLocation, 'Los Angeles, CA, US / Remote (US)');
+  assert.equal(kar.city, 'Los Angeles');
+  assert.match(kar.desc, /Full-time/);
+  assert.match(kar.desc, /6\+ years/);
+  assert.match(kar.desc, /\$120K - \$170K/);
+  // pay ranges of the YC role page read on 2026-12-05
+  assert.deepEqual(yc.ycSalary('$100K - $150K CAD'), { min: 100000, max: 150000, currency: 'CAD', period: 'year' });
+  assert.deepEqual(yc.ycSalary('\u00a390K - \u00a3140K GBP'), { min: 90000, max: 140000, currency: 'GBP', period: 'year' });
+  assert.deepEqual(yc.ycSalary('\u20b9800K - \u20b92M INR'), { min: 800000, max: 2000000, currency: 'INR', period: 'year' });
+  assert.equal(yc.ycSalary(''), null);
+  assert.equal(yc.ycSalary('$1'), null, 'no range');
+});
+
 test('no relative date is used: postings carry no date and the code never reads the page dates', () => {
   const l = yc.parseListing(ROLE);
   for (const j of l.postings) assert.equal(yc.toPosting(j, null).postedAt, null);

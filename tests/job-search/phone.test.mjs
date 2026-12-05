@@ -32,7 +32,7 @@ const build = (job, qfile) => J('sheet', 'build', job.key, '--questions', qfile)
 const Q = (label, extra = {}) => ({ label, required: true, type: 'input_text', options: [], maxLength: null, ...extra });
 
 test('a required field with no answer is asked first and the job waits as needs_facts with no fill; unattended nobody is asked', () => {
-  reset();
+  reset({ places: ['Berlin'] }); // the stored right to work holds for the one country searched, the job's
   const job = withSheet([Q('Email'), Q('First name')]);
   build(job, file([Q('Email'), Q('First name')]));
   const live = [Q('Email'), Q('First name'), Q('Earliest start date'), Q('Work authorization', { type: 'multi_value_single_select', options: ['Yes', 'No'] })];
@@ -85,6 +85,92 @@ test('a legal acknowledgment is asked before the fill and the fill ticks it; an 
   J('agree', job2.key, 'I confirm the information is accurate and complete');
   build(job2, file(live));
   assert.equal(J('sheet', 'check', job2.key, '--live', file(live)).code, 0);
+});
+
+// The audited consents: Stripe 8301379 asks about BrightHire recordings (required, Yes or No); Okta 8237524 asks an optional consent with
+// one option.
+const STRIPE_REC = 'To ensure we can focus fully on our conversation, we use BrightHire to record and transcribe interviews. This helps us get to know you better without the distraction of note-taking. We also use BrightHire to help us analyze interview notes and for internal Stripe interview quality training and assurance purposes. After the recruitment process ends, recordings may be shared internally for recruiter and interviewer training to help us improve our interview processes. Please confirm if you consent to BrightHire being enabled for this interview and for your personal data to be collected and processed for the purposes mentioned above, by responding below';
+const OKTA_DATA = 'By checking this box, you consent to Okta using your data to evaluate your candidacy for this role and any other current or future roles that may be a fit for your profile. You may request the removal of your data at any time by contacting greenhouse@okta.com.';
+test('a consent question shows the whole terms and offers the form\'s own decline answer, required or not; only an optional one can be left blank', () => {
+  reset();
+  const OPT_YES_NO = 'Do you consent to receive marketing emails about future roles?';
+  const live = [Q('Email'), Q(STRIPE_REC, { type: 'multi_value_single_select', options: ['Yes', 'No'] }), Q(OKTA_DATA, { required: false, type: 'multi_value_multi_select', options: ['Yes'] }), Q(OPT_YES_NO, { required: false, type: 'multi_value_single_select', options: ['Yes', 'No'] })];
+  const job = withSheet(live);
+  build(job, file(live));
+  const r = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(r.code, 4, r.stdout);
+  const ask = (label) => r.json.ask.questions.find((q) => q.ack === label);
+  assert.ok(ask(STRIPE_REC).question.includes('recordings may be shared internally for recruiter and interviewer training'), 'the person sees every term');
+  assert.deepEqual(ask(STRIPE_REC).options.map((o) => o.label), ['Yes, I accept', 'Answer "No"', 'Skip this job'], 'a required consent the form lets the person decline');
+  assert.deepEqual(ask(OKTA_DATA).options.map((o) => o.label), ['Yes, I accept', 'Leave it blank', 'Skip this job']);
+  assert.deepEqual(ask(OPT_YES_NO).options.map((o) => o.label), ['Yes, I accept', 'Answer "No"', 'Skip this job']);
+  assert.deepEqual(qs.validateAsk({ questions: r.json.ask.questions }), []);
+  assert.equal(J('agree', job.key, STRIPE_REC, '--decline').code, 0);
+  assert.equal(J('agree', job.key, OKTA_DATA, '--decline').code, 0);
+  assert.equal(J('agree', job.key, OPT_YES_NO, '--decline').code, 0);
+  build(job, file(live));
+  const ok = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(ok.code, 0, ok.stdout);
+  const fields = store.loadState().jobs[job.key].sheet.fields;
+  assert.equal(fields.some((f) => f.label === OKTA_DATA), false, 'the declined optional consent stays empty');
+  assert.equal(fields.find((f) => f.label === OPT_YES_NO).value, 'No', 'the form\'s own decline option');
+  assert.equal(fields.find((f) => f.label === STRIPE_REC).value, 'No', 'the required consent takes the form\'s No, and the job goes on');
+  // A required consent with no decline option (a checkbox) is never left empty: a decline keeps it asked.
+  const must = [Q('Email'), Q('I agree to the arbitration agreement', { type: 'checkbox' })];
+  const job2 = withSheet(must);
+  assert.equal(J('agree', job2.key, 'I agree to the arbitration agreement', '--decline').code, 0);
+  build(job2, file(must));
+  assert.deepEqual(store.loadState().jobs[job2.key].sheet.unanswered.map((u) => u.label), ['I agree to the arbitration agreement'], 'the sheet itself still lacks it');
+  const held = J('sheet', 'check', job2.key, '--live', file(must));
+  assert.deepEqual([held.code, held.json.ask.questions.find((q) => q.ack).options.map((o) => o.label)], [4, ['Yes, I accept', 'Skip this job']], held.stdout);
+});
+
+test('a required consent found only on the live form offers the form\'s own decline answer, as on a prepared form', () => {
+  reset();
+  const prepared = [Q('Email')];
+  const live = [Q('Email'), Q(STRIPE_REC, { type: 'multi_value_single_select', options: ['Yes', 'No'] })];
+  const job = withSheet(prepared);
+  build(job, file(prepared));
+  const r = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(r.code, 4, r.stdout);
+  assert.deepEqual(r.json.ask.questions.find((q) => q.ack === STRIPE_REC).options.map((o) => o.label), ['Yes, I accept', 'Answer "No"', 'Skip this job']);
+  assert.equal(J('agree', job.key, STRIPE_REC, '--decline').code, 0);
+  build(job, file(live));
+  const ok = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(ok.code, 0, ok.stdout);
+  assert.equal(store.loadState().jobs[job.key].sheet.fields.find((f) => f.label === STRIPE_REC).value, 'No');
+});
+
+test('a declined consent reads back only as its own answer, and the board shows the answer; only a ticked box reads back and shows as checked', async () => {
+  const board = await import(`${S}board.mjs`);
+  const declined = { label: STRIPE_REC, value: 'No', tag: 'ack', required: true };
+  const accepted = { label: 'Do you consent to receive marketing emails about future roles?', value: 'Yes', tag: 'ack', required: false };
+  const ticked = { label: 'I agree to the arbitration agreement', value: 'checked', tag: 'ack', required: true };
+  const sh = { fields: [declined, accepted, ticked] };
+  const read = (no) => [{ label: declined.label, value: no }, { label: accepted.label, value: 'Yes' }, { label: ticked.label, value: 'true' }];
+  assert.deepEqual(sheet.checkReadBack(sh, read('Yes')).fields, [{ label: STRIPE_REC, value: 'Yes' }], 'a live Yes is not the declined No');
+  assert.equal(sheet.checkReadBack(sh, read('No')).ok, true);
+  reset();
+  const job = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/61', status: 'apply_ready', company: 'Acme', sheet: { hash: 'h61', passed: true, fields: [declined, accepted, ticked] } });
+  store.updateState((s) => { s.jobs[job.key] = job; });
+  assert.deepEqual(board.jobDetail(job.key, { state: store.loadState(), profile: {}, overlay: empty }).fields.map((f) => f.value), ['No', 'Yes', 'Checked']);
+});
+
+test('a changed consent choice rebuilds the sheet at once, so the yes given to the old sheet no longer lets Chrome submit', () => {
+  reset();
+  const live = [Q('Email'), Q(STRIPE_REC, { type: 'multi_value_single_select', options: ['Yes', 'No'] })];
+  const job = withSheet(live);
+  build(job, file(live));
+  assert.equal(J('agree', job.key, STRIPE_REC).code, 0);
+  build(job, file(live));
+  assert.equal(J('sheet', 'check', job.key, '--live', file(live)).code, 0);
+  const hash = store.loadState().jobs[job.key].sheet.hash;
+  store.updateState((s) => { s.approvals[job.key] = { sheetHash: hash }; s.jobs[job.key].inFlight = { at: new Date().toISOString(), host: 'h', mode: 'attended', submit: true, sheetHash: hash }; });
+  const may = () => approval.maySubmit(store.loadState(), PROFILE, empty, job.key, hash, true);
+  assert.deepEqual(may(), { ok: true });
+  assert.equal(J('agree', job.key, STRIPE_REC, '--decline').code, 0);
+  assert.deepEqual(may(), { ok: false, why: 'sheet_changed' }, 'the declined consent is a new sheet, which needs its own yes');
+  assert.equal(store.loadState().approvals[job.key], undefined, 'the old approval is cleared, so the report asks again');
 });
 
 test('optional fields the profile or resume answers are filled', () => {
