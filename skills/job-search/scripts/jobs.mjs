@@ -936,7 +936,7 @@ const commands = {
     if (!list.length) return out({ error: 'every listed job waits for its where choice (J ask approval --key <job>)' }, 4);
     for (const k of list) if (!st.jobs[k] || !st.jobs[k].sheet || !st.jobs[k].sheet.passed) return out({ error: `${k} has no complete sheet yet: answer its missing facts (J ask approval <key>)` }, 4);
     // "Fill it, I submit" is the person's own submit, which a pending referral never holds.
-    if (flags['fill-only'] !== true) for (const k of list) if (referralHeld(st.jobs[k], readProfile(), loadOverlay())) return out({ error: heldForReferral(st.jobs[k]), why: 'referral_pending' }, 4);
+    if (flags['fill-only'] !== true) for (const k of list) if (referralHeld(st.jobs[k], readProfile(), loadOverlay(), { submitNow: flags['submit-now'] === true })) return out({ error: heldForReferral(st.jobs[k]), why: 'referral_pending' }, 4);
     // The yes is for the sheet the person was shown: a sheet that changed since `ask approval` needs its question again.
     for (const k of list) { const shownHash = st.jobs[k].approvalShown && st.jobs[k].approvalShown.hash; if (shownHash && shownHash !== st.jobs[k].sheet.hash) return out({ error: `${k}: the sheet changed after it was shown; ask again with J ask approval --key ${k}` }, 4); }
     if (flags['submit-now'] === true) for (const k of list) if (!st.jobs[k].fillReady) return out({ error: `${k} is not filled and waiting` }, 4);
@@ -1764,7 +1764,7 @@ const commands = {
     if (kind === 'approval') {
       const job = loadState().jobs[flags.key];
       if (!job || !job.sheet) return out({ error: 'ask approval --key <job>: prepare its sheet first' }, 2);
-      if (referralHeld(job, readProfile(), loadOverlay())) return out({ error: heldForReferral(job), why: 'referral_pending' }, 4);
+      if (referralHeld(job, readProfile(), loadOverlay(), { submitNow: Boolean(job.fillReady) })) return out({ error: heldForReferral(job), why: 'referral_pending' }, 4); // a filled form offers "Submit it now"
       updateState((st) => { markShown(st, [`yes:${flags.key}`]); st.jobs[flags.key].approvalShown = { hash: job.sheet.hash, at: new Date().toISOString() }; }); // the application is shown with this call: no push repeats it
       {
         const prof = readProfile();

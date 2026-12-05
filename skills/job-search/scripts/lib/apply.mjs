@@ -246,7 +246,9 @@ export function applyPathOf(job, profile = {}) {
 // A job that waits for the person's referral, in every apply mode: one the skill would send, on the employer's form, at a listed company
 // whose referral is pending. It joins no approval and no round until the referral is in or the person applies without it. A job the person
 // submits or opens themselves (a filled form, fill-only, a page the skill opens for them, a job site) shows the note and never waits.
-export const referralHeld = (job, profile = {}, overlay = { rules: [] }) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && !job.fillReady && !openUrlOf(job, profile) && !isFillOnly(job, overlay, profile) && referralHold(profile, job) !== null;
+// "Submit it now" on a filled form makes the skill send it, so the hold applies again: stored on the job, or (`submitNow`) when it is
+// offered or recorded, before the yes lifts fill-only.
+export const referralHeld = (job, profile = {}, overlay = { rules: [] }, { submitNow = false } = {}) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && (submitNow || ((!job.fillReady || job.submitNow) && !isFillOnly(job, overlay, profile))) && !openUrlOf(job, profile) && referralHold(profile, job) !== null;
 
 export function jobFailure({ job, state, profile, overlay, mode, now, writingOk = false }) {
   if (profile.applyMode === 'open_only') return 'open_only_mode'; // the page is opened for the person, never filled or submitted

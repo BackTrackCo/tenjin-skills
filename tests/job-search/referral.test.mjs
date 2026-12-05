@@ -175,6 +175,30 @@ test('a listed company holds its jobs in every mode: no handout, no submit, no a
   J('batch', 'close');
 });
 
+test('"Submit it now" on a filled form is the skill\'s submit: a pending referral holds it when offered, recorded and sent', () => {
+  const a = job(6, 'Acme Placeholder', { fillReady: { at: new Date().toISOString() }, fillOnly: true });
+  reset([a], prof({ ...ANSWERED, applyMode: 'attended' }));
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
+  // the person's own submit in Chrome is never held, so the job stays filled and the report still asks for that submit
+  const rep = J('report').stdout;
+  assert.match(rep, /Acme Placeholder: the form is filled in an open tab\. Press submit in Chrome and tell me\. \(referral pending at Acme Placeholder\)/);
+  assert.doesNotMatch(rep, /Submit it now/, 'the skill\'s submit is not offered');
+  assert.equal(J('ask', 'approval', '--key', a.key).json.why, 'referral_pending', 'not offered');
+  const rec = J('approve', a.key, '--submit-now');
+  assert.equal(rec.json.why, 'referral_pending', 'not recorded');
+  assert.ok(!store.loadState().jobs[a.key].submitNow && !store.loadState().approvals[a.key]);
+  // picked before the company was listed: the last check and the hand-out hold it
+  store.updateState((s) => { const j = s.jobs[a.key]; s.approvals[a.key] = { sheetHash: 'h6', at: new Date().toISOString() }; j.submitNow = { sheetHash: 'h6', fillRules: '[]', at: new Date().toISOString() }; j.fillOnly = false; });
+  J('batch', 'open');
+  assert.deepEqual(J('apply', 'next').json.queue, [{ key: a.key, reason: 'referral_pending' }], 'not sent');
+  store.updateState((s) => { s.jobs[a.key].parked = null; s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: 'h6', at: new Date().toISOString() }; });
+  assert.equal(J('may-submit', a.key, 'h6').json.why, 'referral_pending');
+  // the referral is in: "Submit it now" goes on
+  J('referral', 'in', 'Acme Placeholder');
+  assert.equal(J('may-submit', a.key, 'h6').json.ok, true);
+  J('batch', 'close');
+});
+
 test('an unlisted company is asked nothing: no count, no referral work item, and the unattended handout passes', () => {
   const a = job(5, 'Acme Placeholder');
   auto([a], prof(ANSWERED));
