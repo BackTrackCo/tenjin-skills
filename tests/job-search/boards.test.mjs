@@ -178,6 +178,15 @@ test('an Ashby job with a pay range for each area keeps every range, named by it
   assert.equal(j.salary, 'US Premium (NYC, SF, LA, Seattle): $158,000 \u2013 $216,500; All Other US Locations: $142,200 \u2013 $194,850; Europe: \u20ac90,000 \u2013 \u20ac160,000');
 });
 
+test('a Lever pay that is not by the year names its period', () => {
+  // salaryRange of real Lever postings (anavationllc, lyrahealth, cscgeneration-2, 15five; 2026-12-05)
+  const pay = (salaryRange) => normalizeLever([{ id: 'x', text: 'T', categories: {}, descriptionPlain: 'x', salaryRange }], { token: 'acme', name: 'Acme', region: 'us' })[0].salary;
+  assert.equal(pay({ interval: 'per-hour-wage', currency: 'USD', min: 20, max: 25 }), '20-25 USD per hour');
+  assert.equal(pay({ max: 17000, min: 15000, currency: 'MXN', interval: 'per-month-salary' }), '15000-17000 MXN per month');
+  assert.equal(pay({ min: 24, max: 28, currency: 'USD', interval: 'bi-week-salary' }), '24-28 USD per two weeks');
+  assert.equal(pay({ min: 98000, max: 115000, interval: 'per-year-salary', currency: 'USD' }), '98000-115000 USD', 'a pay by the year, as before');
+});
+
 test('a long posting keeps its pay line when the pay sits above a long closing text', () => {
   const filler = (w) => `<p>${`${w} `.repeat(200)}</p>`;
   const content = `${filler('Build')}<p>The annual base salary for this role is $180,000 to $220,000 USD.</p>${filler('Benefits')}`;
