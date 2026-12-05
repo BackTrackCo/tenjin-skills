@@ -125,6 +125,9 @@ test('an unknown action or a bad field never reaches the skill', async () => {
     { action: 'skip', key: job.key, reason: 'boring' },
     { action: 'siteApplied', key: job.key, answer: 'skip' },
     { action: 'approve', key: job.key, hash: '' },
+    { action: 'referral', step: 'remove', company: 'quill' },
+    { action: 'referral', step: 'in', company: 'not listed' },
+    { action: 'referral', step: 'in', company: 'toString' },
   ]) assert.equal((await run(body)).code, 2, JSON.stringify(body));
   assert.deepEqual(calls, []);
 });
@@ -315,7 +318,47 @@ test('under an auto mode Today lists every step that waits on the person, and se
   const asks = board.asksOf(state, profile, Date.now(), NO_RULES);
   assert.equal(asks.find((a) => a.kind === 'approve'), undefined, 'nothing here takes a yes on the board');
   assert.deepEqual(asks.filter((a) => a.kind === 'fact').map((a) => [a.key, a.facts.map((f) => f.name)]), [[fact.key, ['notice_period']]]);
-  assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'referral_pending', 'writing_needs_yes']);
+  assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'writing_needs_yes']);
+  assert.deepEqual(asks.filter((a) => a.kind === 'referral').map((a) => [a.company, a.step]), [['Tidewater', 'due']], 'the referral follow-up is a row of its own');
+});
+
+test('a held job’s referral is on Today with its message: Copy records the ask, the follow-up comes due, and It’s in releases the job', async (t) => {
+  t.after(() => J('profile', 'set', JSON.stringify({ referrals: {} })));
+  const job = readyJob(91, { company: 'Acme', title: 'Senior Backend Engineer', mark: 'fit', fit: 95, salary: '$150,000' });
+  store.updateState((s) => { Object.assign(s, stateOf([job])); });
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'attended', ...LISTED, referrals: {} })).code, 0);
+  assert.equal(J('referral', 'add', 'Acme', '--referrer', 'Jo Park', '--words', 'Jo Park can refer me at Acme').code, 0);
+  // The page reads an auto mode; the referral steps run as J commands on the saved profile.
+  const auto = () => ({ ...readProfile(), applyMode: 'auto_write', unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70 } });
+  let pg = null;
+  pg = await openPage(store.loadState(), auto(), { act: async (body) => { const r = await real(body); pg.profile = auto(); pg.state = store.loadState(); return { code: r.code, result: r.json }; } });
+  const text = J('referral', 'message', 'Acme').json.text;
+  const refs = () => JSON.parse(JSON.stringify(pg.P.view().asks.filter((a) => a.kind === 'referral')));
+  assert.deepEqual(refs().map((a) => [a.company, a.step, a.referrer, a.text]), [['Acme', 'ask', 'Jo Park', text]]);
+  assert.ok(pg.html().includes('Ask Jo Park for a referral'));
+  await pg.click({ go: 'jobs' });
+  assert.ok(pg.html().includes('Waiting for your referral · Jo Park'), 'the row says what the job waits for');
+  await pg.click({ job: job.key });
+  assert.ok(pg.html().includes('Jo Park can refer you at Acme.') && pg.button('Copy message'));
+  await pg.click({ go: 'settings' });
+  assert.ok(pg.html().includes('Acme (Jo Park), waiting'));
+  await pg.click({ go: 'today' });
+  await pg.press('Copy message');
+  assert.equal(pg.copied, text, 'the message is on the clipboard');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'asked', company: 'acme' });
+  assert.ok(readProfile().referrals.acme.askedAt, 'the ask is recorded, so the follow-up clock starts');
+  assert.match(pg.toast(), /Copied\. Send it to Jo however you like\./);
+  assert.deepEqual(refs(), [], 'nothing to ask until the follow-up is due');
+  // Nine days later the follow-up is due.
+  const rec = readProfile().referrals.acme;
+  assert.equal(J('profile', 'set', JSON.stringify({ referrals: { acme: { ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) } } })).code, 0);
+  pg.profile = auto();
+  await pg.P.reload();
+  assert.ok(pg.html().includes('Is your referral in?') && pg.html().includes('You asked Jo Park 9 days ago.'));
+  await pg.press('It’s in');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'in', company: 'acme' });
+  assert.equal(readProfile().referrals.acme.status, 'in');
+  assert.notEqual(pg.P.view().jobs.find((j) => j.key === job.key).stage, 'referral', 'the job no longer waits for the referral');
 });
 
 test('with a pay floor in an auto mode a job that posts no pay waits for a yes, and the board says why', async () => {
@@ -557,7 +600,7 @@ async function openPage(state, profile = { applyMode: 'attended', ...LISTED }, {
   pg.document = { getElementById: (id) => (['pane', 'view', 'toast'].includes(id) ? el(id) : pg.inputs[id] || null), addEventListener: (t, f) => { on[t] = f; }, querySelectorAll: () => [], querySelector: (q) => { const m = /^\[data-row="(.*)"\]$/.exec(q); return m ? row(m[1]) : null; }, body: { classList: { add() {}, remove() {}, toggle() {} } }, activeElement: null, visibilityState: 'visible' };
   let poll = null;
   pg.tick = async () => { poll(); await idle(); };
-  const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: (f) => { poll = f; return 0; }, navigator: { clipboard: { writeText: async () => {} } }, CSS: { escape: (s) => s } });
+  const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: (f) => { poll = f; return 0; }, navigator: { clipboard: { writeText: async (t) => { pg.copied = t; } } }, CSS: { escape: (s) => s } });
   vm.runInContext(`${src}\nglobalThis.P = { S, picture, reload, view: () => V };`, ctx);
   pg.P = ctx.P;
   pg.html = () => el('view').innerHTML;

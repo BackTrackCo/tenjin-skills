@@ -242,6 +242,10 @@ export function applyPathOf(job, profile = {}) {
   return 'employer';
 }
 
+// A job that waits for the person's referral: one the skill sends on its own (an auto mode), on the employer's form, at a listed company
+// whose referral is pending. A job the person submits or opens themselves (fill-only, open-only, a job site) shows the note and never waits.
+export const referralHeld = (job, profile = {}, overlay = { rules: [] }) => AUTO_MODES.includes(profile.applyMode) && applyPathOf(job, profile) === 'employer' && !isFillOnly(job, overlay, profile) && referralHold(profile, job) !== null;
+
 export function jobFailure({ job, state, profile, overlay, mode, now, writingOk = false }) {
   if (profile.applyMode === 'open_only') return 'open_only_mode'; // the page is opened for the person, never filled or submitted
   const path = applyPathOf(job, profile);

@@ -12,10 +12,10 @@ import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './pat
 import { byMarkThenScore, loadState } from './store.mjs';
 import { readProfile } from './watcher.mjs';
 import { watcherStatus } from './lease.mjs';
-import { WRITING_HOLDS, applyPathOf, consentStatus, unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, applyPathOf, consentStatus, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
-import { referralListAnswered, referralWaiting } from './referral.mjs';
+import { messageOf, mayBeRecordOf, referralEntry, referralListAnswered, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
@@ -28,7 +28,7 @@ const OPEN = ['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready'];
 const SENT = ['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'];
 // A paused search: Chrome is gone. The other held reason that waits on the person, `stopped`, is a job whose answer writing failed.
 const CHROME_HELD = ['chrome_disconnected', 'no_chrome_tools'];
-// A hold another row covers: the facts form, the new answer read in chat, the referral question in chat.
+// A hold another row covers: the facts form, the new answer read in chat, the referral row, the referral question in chat.
 const COVERED = ['needs_facts', ...WRITING_HOLDS, 'referral_pending', 'referral_list_unanswered'];
 export const PAGE = path.join(SKILL_DIR, 'board', 'board.html');
 const seenFile = () => path.join(stateDir(), 'board.json');
@@ -69,17 +69,17 @@ function card(j) {
   };
 }
 
-// What waits on the person, in a fixed order: the paused loop, approvals, missing facts, questions for the chat, the where choice,
-// filled forms, follow-ups, job-site applications, pages to open, and stopped jobs. Each item comes from the state and the skill's own
-// waiting checks (work.mjs waitsForPerson, the referral and email lists); none is made up by the page. A step the board cannot take
-// (a referral answer, an email batch, a new answer under an auto mode) is a row that sends the person to the chat.
+// What waits on the person, in a fixed order: the paused loop, approvals, missing facts, referrals, questions for the chat, the where
+// choice, filled forms, follow-ups, job-site applications, pages to open, and stopped jobs. Each item comes from the state and the skill's
+// own waiting checks (work.mjs waitsForPerson, the referral and email lists); none is made up by the page. A step the board cannot take
+// (an email batch, a new answer under an auto mode) is a row that sends the person to the chat.
 export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()) {
   const items = [];
   const jobs = Object.values(state.jobs).sort(byMarkThenScore);
   const held = (state.held || []).filter((h) => CHROME_HELD.includes(h.reason));
   if (held.length) items.push({ id: 'paused', kind: 'paused', reason: held[0].reason, detail: held[0].detail || null });
   const approve = [];
-  const later = { fact: [], chat: [], where: [], filled: [], follow: [], site: [], open: [], stop: [] };
+  const later = { fact: [], referral: [], chat: [], where: [], filled: [], follow: [], site: [], open: [], stop: [] };
   const chat = (x) => { if (!later.chat.some((c) => c.id === x.id)) later.chat.push({ kind: 'chat', ...x }); };
   // A failed answer writing is held by company; its row is the stopped job's, so it goes when the job is skipped.
   const writingFailed = new Set((state.held || []).filter((h) => h.reason === 'stopped').map((h) => String(h.detail || '').replace(/: writing failed$/, '')));
@@ -138,14 +138,22 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     }
     if (j.parked && !j.parked.reasons.every((r) => COVERED.includes(r))) later.stop.push({ id: `stop:${j.key}`, kind: 'stop', ...base, why: j.parked.reasons[0] });
   }
-  { const rw = referralWaiting(state, profile, overlay, now);
-    for (const g of rw.due) if (waitsForPerson(state, profile, { reason: 'referral_pending' }, overlay)) chat({ id: `chat:referral:${g.id}`, step: 'referral_pending', company: g.company });
+  // One row for each listed company with a planned job and a pending referral: the message to copy until the person asked, then the
+  // follow-up once it is due (with no ask on record, it comes due from the first planned job there).
+  { const due = new Set(referralWaiting(state, profile, overlay, now).due.map((g) => g.id));
+    for (const [ref, r] of Object.entries(profile.referrals || {})) {
+      if (!r || r.status !== 'pending') continue;
+      const m = messageOf(state, profile, ref);
+      const base = { id: `referral:${ref}`, kind: 'referral', ref, company: m.company, referrer: m.referrer };
+      if (due.has(ref)) later.referral.push({ ...base, step: 'due', askedAt: r.askedAt || null });
+      else if (m.jobKey && !r.askedAt) later.referral.push({ ...base, step: 'ask', text: m.text });
+    }
     // The referral list, while unanswered, in every mode: only an auto mode waits for it.
     if (!referralListAnswered(profile)) chat({ id: 'chat:referral_list', step: 'referral_list' }); }
   { const mail = pendingEmails(state, now);
     if (mail.length && !itemStillLeft(state, 'email', profile, now) && waitsForPerson(state, profile, { reason: 'email_due' }, overlay)) chat({ id: 'chat:email', step: 'email_due', count: mail.length }); }
   if (approve.length) items.push({ id: 'approve', kind: 'approve', jobs: approve });
-  for (const k of ['fact', 'chat', 'where', 'filled', 'follow', 'site', 'open', 'stop']) items.push(...later[k]);
+  for (const k of ['fact', 'referral', 'chat', 'where', 'filled', 'follow', 'site', 'open', 'stop']) items.push(...later[k]);
   return items;
 }
 
@@ -154,7 +162,7 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
 const waitStages = (asks) => new Map(asks.flatMap((x) => (x.kind === 'approve' ? x.jobs.map((c) => [c.key, 'waiting']) : ['fact', 'where'].includes(x.kind) ? [[x.key, x.kind]] : [])));
 
 // Where an application stands, as one word the page turns into a line.
-function stageOf(state, profile, j, readyKeys) {
+function stageOf(state, profile, j, readyKeys, overlay) {
   if (j.status === 'skipped' && j.appliedImport) return 'imported'; // an import's match: applied before, not skipped by the person
   if (j.status === 'skipped') return 'skipped';
   if (j.status === 'closed') return 'closed';
@@ -163,17 +171,20 @@ function stageOf(state, profile, j, readyKeys) {
   if (j.status === 'apply_ready' && approvedNow(state, j)) return j.parked ? 'stopped' : 'approved';
   if (j.fillReady) return 'filled';
   if (readyKeys.has(j.key)) return readyKeys.get(j.key);
+  if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status) && referralHeld(j, profile, overlay)) return 'referral';
   if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status)) return 'preparing';
   if (j.status === 'stopped' || j.parked) return 'stopped';
   return null;
 }
 
-function rowOf(state, profile, j, readyKeys, since) {
+function rowOf(state, profile, j, readyKeys, since, overlay) {
+  const stage = stageOf(state, profile, j, readyKeys, overlay);
   return {
     key: j.key, title: j.title, company: j.company, place: placeOf(j), pay: j.salary || null, posted: j.posted || null,
     mark: j.mark || null, fitLine: j.fitLine || '', warnings: j.warnings || [], status: j.status, statusAt: j.statusAt || null,
-    stage: stageOf(state, profile, j, readyKeys), skipReason: j.skipReason || null, site: applyPathOf(j, profile) === 'site' ? siteOf(j) : null, employer: Boolean(j.employerPosting),
+    stage, skipReason: j.skipReason || null, site: applyPathOf(j, profile) === 'site' ? siteOf(j) : null, employer: Boolean(j.employerPosting),
     isNew: Boolean(since && j.firstSeen && Date.parse(j.firstSeen) >= Date.parse(since)),
+    referrer: stage === 'referral' ? (mayBeRecordOf(profile, j.company) || {}).referrer || null : null,
   };
 }
 
@@ -206,7 +217,7 @@ function appsOf(state) {
 export function boardView({ state = loadState(), profile = readProfile(), overlay = loadOverlay(), prefs = loadPrefs(), since = null, now = Date.now() } = {}) {
   const asks = asksOf(state, profile, now, overlay);
   const readyKeys = waitStages(asks);
-  const jobs = Object.values(state.jobs).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since));
+  const jobs = Object.values(state.jobs).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since, overlay));
   const apps = appsOf(state);
   const ws = watcherStatus(state, now);
   const freq = frequencyOf(profile);
@@ -227,6 +238,7 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
       facts: Object.entries(profile.facts || {}).filter(([, v]) => typeof v === 'string' || typeof v === 'number').map(([name, value]) => ({ name, value: String(value), ...(name === 'account' ? { readOnly: true } : {}) })),
       watch: (profile.watch || []).map((w) => (typeof w === 'string' ? w : w.name || w.company || w.board || '')).filter(Boolean),
       never: liveRules(overlay).filter((r) => r.effect === 'exclude_company').map((r) => String(r.value || r.words)),
+      referrals: Object.values(profile.referrals || {}).filter(Boolean).map((r) => ({ company: r.company, referrer: r.referrer || null, status: r.status })),
     },
   };
 }
@@ -238,7 +250,8 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
   const asks = asksOf(state, profile, Date.now(), overlay);
   const readyKeys = waitStages(asks);
   const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
-  const row = rowOf(state, profile, j, readyKeys, null);
+  const row = rowOf(state, profile, j, readyKeys, null, overlay);
+  const ref = row.stage === 'referral' ? referralEntry(profile, j.company, { loose: true }).key : null;
   const open = OPEN.includes(j.status) && Boolean(openUrlOf(j, profile));
   return {
     ...row,
@@ -252,6 +265,8 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
     // A yes on file for this sheet, so a stopped form keeps its take-back.
     yes: approvedNow(state, j),
     contacts: (state.contacts[key] || []).map((c) => ({ name: c.name, title: c.title || '', how: c.how || '', notConfirmed: c.notConfirmed === true, intro: c.intro ? c.intro.text : null })),
+    // The referral this job waits for, with the message to copy (the same one Today shows).
+    referral: ref ? { ref, ...messageOf(state, profile, ref) } : null,
   };
 }
 
@@ -305,6 +320,8 @@ export const ACTIONS = {
   factSet: { ok: (b) => typeof b.name === 'string' && /^[a-z][a-z0-9_]{0,59}$/.test(b.name) && b.name !== 'account' && isText(b.value, 500), run: (b, J) => J(['fact', 'set', b.name, b.value]) },
   mode: { ok: (b) => ['attended', 'fill_only', 'open_only'].includes(b.mode), run: (b, J) => J(['profile', 'set', JSON.stringify({ applyMode: b.mode })]) },
   frequency: { ok: (b) => FREQUENCIES.includes(b.value), run: (b, J) => J(['frequency', 'set', ...b.value.split(' ')]) },
+  // A step on a listed company's referral, by its key: the person asked (they copied the message), it is in, not yet, or apply without it.
+  referral: { ok: (b) => ['asked', 'in', 'notyet', 'without'].includes(b.step) && isText(b.company, 300) && Object.hasOwn(readProfile().referrals || {}, b.company), run: (b, J) => J(['referral', b.step, b.company]) },
 };
 
 export function runJ(jobsPath, args) {
