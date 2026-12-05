@@ -7,7 +7,7 @@ Finds upcoming meetups, talks, hackathons, office hours, demo days and recruitin
 - **Free, in code:** `J events run` reads public event pages, logged out.
 - **With Tenjin:** `J events route` also searches the web, X posts and LinkedIn posts through the router. Links code cannot read wait in `pages`.
 - **Without Tenjin:** one Agent `model: "haiku"` step runs the queries from `J events plan`.
-- **Pages to read** (`pages`, event pages the free search found, or a company's own events page): skip any host on the deny list (SKILL.md gate 4). Read each for date, place and host, then `J events add --json <file>` (`[{name, url, start, end, place, company, online}]`), or save its HTML and run `J events page --html <file> --company <name>`.
+- **Pages to read** (`pages`, event pages the free search found, or a company's own events page): skip any host on the deny list (SKILL.md gate 4) and clear it with `J events clear-pages <url>`, or it keeps the events item open. Read each for date, place and host, then `J events add --json <file>` (`[{name, url, start, end, place, company, online}]`), or save its HTML and run `J events page --html <file> --company <name>`.
 
 ## Judge (`J events judge <id> yes|no`)
 
