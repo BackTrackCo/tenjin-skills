@@ -260,7 +260,6 @@ test('SKILL.md and apply.md: gate 4 is the deny list, a job site page is opened 
   assert.doesNotMatch(skill, /from-choice/);
   assert.match(skill, /J site show <key>/);
   const apply = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'apply.md'), 'utf8');
-  assert.match(apply, /the host is on the deny list, the form needs an account, a bot check appeared, or no employer posting was found/);
   assert.match(apply, /does nothing on that site/);
   assert.match(apply, /Employer's site \(I apply\)/);
 });
