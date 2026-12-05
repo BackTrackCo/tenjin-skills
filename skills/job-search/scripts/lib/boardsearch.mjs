@@ -101,15 +101,18 @@ export function countryOk(job, w, indexCountry = '', text = job.rawLocation ?? [
 const noPlace = () => new Set(graph().rows.noPlaceWords);
 // A two-letter code in the place text. The text is cut at " - ", at brackets and at the list marks `|` `;` `•` into pieces, and a piece
 // at `,` into parts. In a piece of the form "A, CC" (exactly two parts, A not made of no-place words) CC is a state or a region
-// ("San Francisco, CA", also in a list of places), so it is not a match. In each other position (alone, "Remote, CC", "CC - Remote",
-// "A, B, CC") the code is a match, when the text has it in capital letters.
+// ("San Francisco, CA", also in a list of places), so it is not a match. In a piece of the form "A, B, CC" (A such a name, not a code,
+// and CC a code) CC is the country and B is a state or a region ("San Francisco, CA, US" is not Canada). In each other position
+// (alone, "Remote, CC", "CC - Remote", the last part of "A, B, CC") the code is a match, when the text has it in capital letters.
 function codeInText(codes, text) {
   if (!codes.length) return false;
   for (const piece of String(text).split(/\s+-\s+|[()[\]|;•]/)) {
     const parts = piece.split(',').map((x) => x.trim()).filter(Boolean);
-    const stateForm = parts.length === 2 && !wordsOnly(parts[0]).split(' ').every((x) => !x || noPlace().has(x));
+    const named = parts.length > 1 && !wordsOnly(parts[0]).split(' ').every((x) => !x || noPlace().has(x));
+    const stateForm = named && parts.length === 2;
+    const regionForm = named && parts.length > 2 && !/^[A-Z]{2,3}$/.test(parts[0]) && /^[A-Z]{2}$/.test(parts.at(-1));
     for (const [i, part] of parts.entries()) {
-      if (stateForm && i === 1) continue;
+      if ((stateForm && i === 1) || (regionForm && i > 0 && i < parts.length - 1)) continue;
       if (codes.some((c) => new RegExp(`(^|[^A-Za-z0-9])${c.toUpperCase()}(?![A-Za-z0-9])`).test(part))) return true;
     }
   }

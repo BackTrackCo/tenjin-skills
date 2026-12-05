@@ -734,7 +734,7 @@ test('a remote job with no country field is judged by its place text: the person
   assert.equal(bs.rowMatches(row('Remote', 'US'), box), false);
 });
 
-test('a two-letter country code in the place text: "A, CC" is a state or a region, every other position is a match; USA and CAN are forms of US and CA', () => {
+test('a two-letter country code in the place text: "A, CC" and the B of "A, B, CC" are a state or a region, every other position is a match; USA and CAN are forms of US and CA', () => {
   // a job in the shape that the board readers produce: city and region cut from the text, the whole text as rawLocation
   const at = (countries, place, country = '') => { const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: `${place} (Remote)` === 'x' ? '' : place } }] }, { token: 'x', region: 'us', name: 'Co' }); return bs.jobMatches({ ...j, remote: true, country }, bs.parseWords({ title: ['engineer'], remote: true, countries })); };
   const stored = (countries, city, region) => bs.jobMatches({ title: 'Engineer', city, region, country: '', remote: true }, bs.parseWords({ title: ['engineer'], remote: true, countries })); // an old stored job: no whole text
@@ -744,6 +744,9 @@ test('a two-letter country code in the place text: "A, CC" is a state or a regio
   assert.equal(at(ca, 'Remote, CA'), true);
   assert.equal(at(ca, 'CA - Remote'), true);
   assert.equal(at(ca, 'Toronto, ON, CA'), true, 'three parts');
+  assert.equal(at(ca, 'San Francisco, CA, US'), false, 'three parts: the state before the country code is not Canada');
+  assert.equal(at(['US', 'United States'], 'San Francisco, CA, US'), true);
+  assert.equal(at(ca, 'US, CA, MX'), true, 'a list of country codes');
   assert.equal(at(ca, 'Toronto, ON, Canada'), true);
   assert.equal(at(ca, 'Remote - USA | CAN'), true, 'CAN is a form of CA');
   const de = ['DE', 'Germany'];
