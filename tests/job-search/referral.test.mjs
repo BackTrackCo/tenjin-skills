@@ -14,6 +14,7 @@ const work = await import(`${S}work.mjs`);
 const warm = await import(`${S}warmpath.mjs`);
 const routed = await import(`${S}routed.mjs`);
 const router = await import(`${S}router.mjs`);
+const board = await import(`${S}board.mjs`);
 const jobsCli = await import('../../skills/job-search/scripts/jobs.mjs');
 const J = (...a) => runJobs(home, a);
 const EEO = 'Decline every voluntary demographic question (test placeholder).';
@@ -487,6 +488,12 @@ test('the message names the role and the link of the best planned job, fits 300 
   fs.writeFileSync(file, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 0);
   assert.equal(J('referral', 'message', 'acme placeholder').json.text, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
+  // the opening the draft names closes: the board and the message take the built one for the next opening, with its link
+  store.updateState((s) => { s.jobs[best.key].status = 'closed'; });
+  const next = J('referral', 'message', 'acme placeholder').json;
+  assert.equal(next.jobKey, other.key);
+  assert.ok(next.text.includes(`the Data Engineer role at Acme Placeholder: ${other.key}.`), next.text);
+  assert.equal(board.asksOf(store.loadState(), profileFile(), Date.now(), empty).find((i) => i.id === 'referral:acme placeholder').text, next.text, 'the board copies the same message');
 });
 
 test('a referral is never emailed: J referral email is refused and the email list never holds a referral', () => {

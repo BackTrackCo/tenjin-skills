@@ -2073,9 +2073,11 @@ const commands = {
     const text = String(fs.readFileSync(flags.text, 'utf8')).trim();
     if (wf.writer === 'neon' && (!text || /^\{[\s\S]*\}$/.test(text))) return out(unreadWriterResult(wf), 4);
     if (!text || text.length > MESSAGE_MAX || /\[[^\]]*\]|\bTODO\b|lorem ipsum|\{\{/i.test(text)) return out({ error: `the draft must be plain text of at most ${MESSAGE_MAX} characters, with no placeholder` }, 2);
-    save((p) => { p.referrals[key] = { ...p.referrals[key], draft: { text, at: nowIso } }; });
+    // The draft names the best planned job now (the one its prompt named): it stands only while that job is planned (messageOf).
+    const job = bestJobAt(loadState(), profile, key);
+    save((p) => { p.referrals[key] = { ...p.referrals[key], draft: { text, at: nowIso, jobKey: job ? job.key : null } }; });
     updateState((s) => { noteWriter(s, wf, { intros: 1 }); });
-    return out({ saved: true, draft: text, next: 'show it as a draft; it replaces the built message (J referral message <company>). The person sends it themselves, in any channel (LinkedIn, a text, Slack, email). The skill never sends it.' });
+    return out({ saved: true, draft: text, next: 'show it as a draft; it replaces the built message (J referral message <company>) while the job it names is still planned. The person sends it themselves, in any channel (LinkedIn, a text, Slack, email). The skill never sends it.' });
   },
   // The answer to one merged fact question, recorded for every job it names (and as the profile fact when it is one).
   async facts([sub, id, ...rest]) {
