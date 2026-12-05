@@ -166,6 +166,18 @@ test('Ashby is asked for the pay, and a posting gives it as salary', () => {
   assert.equal(mk(undefined).salary, null, 'no compensation: no pay, never a guess');
 });
 
+test('an Ashby job with a pay range for each area keeps every range, named by its area', () => {
+  // the compensation of ClickHouse's Langfuse Senior Product Designer in Germany (2026-12-05): the summary names only the US range
+  const tier = (title, tierSummary, currencyCode, minValue, maxValue) => ({ title, tierSummary, components: [{ compensationType: 'EquityPercentage', interval: 'NONE' }, { compensationType: 'Salary', currencyCode, minValue, maxValue, interval: '1 YEAR' }] });
+  const compensation = {
+    scrapeableCompensationSalarySummary: '$142,200 - $216,500', compensationTierSummary: '$142.2K \u2013 $216.5K \u2022 Offers Equity \u2022 Multiple Ranges',
+    compensationTiers: [tier('US Premium (NYC, SF, LA, Seattle)', '$158,000 \u2013 $216,500 \u2022 Offers Equity', 'USD', 158000, 216500), tier('All Other US Locations', '$142,200 \u2013 $194,850 \u2022 Offers Equity', 'USD', 142200, 194850), tier('Europe', '\u20ac90,000 \u2013 \u20ac160,000 \u2022 Offers Equity', 'EUR', 90000, 160000)],
+    summaryComponents: [{ compensationType: 'Salary', minValue: 142200, maxValue: 216500, currencyCode: 'USD', interval: '1 YEAR' }],
+  };
+  const [j] = normalizeAshby({ jobs: [{ id: '2d3f9ad1-4471-4bf6-a13f-8a5636cacbc2', title: 'Langfuse - Senior Product Designer', location: 'Germany', isListed: true, descriptionPlain: 'x', compensation }] }, { token: 'clickhouse', name: 'ClickHouse' });
+  assert.equal(j.salary, 'US Premium (NYC, SF, LA, Seattle): $158,000 \u2013 $216,500; All Other US Locations: $142,200 \u2013 $194,850; Europe: \u20ac90,000 \u2013 \u20ac160,000');
+});
+
 test('a long posting keeps its pay line when the pay sits above a long closing text', () => {
   const filler = (w) => `<p>${`${w} `.repeat(200)}</p>`;
   const content = `${filler('Build')}<p>The annual base salary for this role is $180,000 to $220,000 USD.</p>${filler('Benefits')}`;

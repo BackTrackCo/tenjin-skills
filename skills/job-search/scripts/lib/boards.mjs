@@ -177,9 +177,13 @@ export function normalizeLever(json, entry) {
   });
 }
 
-// Ashby gives the pay only when asked (`includeCompensation=true`): its own summary text, else the salary component.
+// Ashby gives the pay only when asked (`includeCompensation=true`): its own summary text, else the salary component. A job with a pay
+// range for each area has several tiers, and the summary names only one (often in another currency than the job's place): then every
+// tier is kept, with its name ("Europe: \u20ac90,000 \u2013 \u20ac160,000"), so the review sees the range of the person's area.
 function ashbyPay(c) {
   if (!c || typeof c !== 'object') return null;
+  const tiers = (Array.isArray(c.compensationTiers) ? c.compensationTiers : []).filter((t) => t && typeof t.tierSummary === 'string' && /\d/.test(t.tierSummary)).map((t) => `${t.title ? `${String(t.title).trim()}: ` : ''}${t.tierSummary.split(' \u2022 ')[0].trim()}`);
+  if (tiers.length > 1) return tiers.join('; ').slice(0, 300);
   const text = c.scrapeableCompensationSalarySummary || c.compensationTierSummary;
   if (typeof text === 'string' && text.trim()) return text.trim().slice(0, 120);
   const s = (Array.isArray(c.summaryComponents) ? c.summaryComponents : []).find((x) => x && x.compensationType === 'Salary' && (x.minValue || x.maxValue));
