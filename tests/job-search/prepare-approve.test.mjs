@@ -98,6 +98,21 @@ test('attended: a missing fact is asked inside the approval, with its fixed answ
   assert.equal(J('profile', 'get').json.facts.us_citizen, 'Yes');
 });
 
+test('attended: an answer to a field the writer left blank is on the next approval, which does not ask it again', async () => {
+  const tell = { label: 'Tell us', required: true, type: 'textarea' };
+  const j = planned(7, { city: 'New York', region: 'NY', questions: [...plain, tell], drafts: { 'Tell us': null }, mappedAt: new Date().toISOString() });
+  const profile = reset([j]);
+  await prep.prepareInCode({ fetch: null, profile });
+  const ask = J('ask', 'approval', '--key', j.key).json;
+  assert.equal(ask.step, 'facts first');
+  assert.deepEqual(ask.plain.map((p) => p.label), ['Tell us']);
+  assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'I like building compilers.', '--key', j.key).code, 0);
+  const ask2 = J('ask', 'approval', '--key', j.key).json;
+  assert.equal(ask2.questions[0].header, 'Apply', 'the answer is on the sheet: the approval is next');
+  assert.ok(ask2.application.includes('Tell us: I like building compilers. (answer)'));
+  assert.equal(J('approve', j.key).code, 0);
+});
+
 test('in an auto mode nobody is asked: a missing fact holds the job as needs_facts', async () => {
   const j = planned(5, { questions: [...plain, citizen] });
   const profile = reset([j], { facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', applyMode: 'auto_no_new' });

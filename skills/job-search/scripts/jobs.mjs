@@ -328,11 +328,11 @@ function releaseStage(key) {
 }
 
 // A fact the records already give (the profile, an earlier answer) is filled with no question: the sheets that still miss a fact are
-// rebuilt from them before any question is made.
-function refreshSheets(state, profile) {
+// rebuilt from them before any question is made (only the jobs in `keys`, when given).
+function refreshSheets(state, profile, keys = null) {
   const answers = loadAnswers().entries;
   for (const job of Object.values(state.jobs)) {
-    if (!['shortlisted', 'prepared', 'apply_ready'].includes(job.status) || !job.sheet || !job.questions || !(job.sheet.unanswered || []).length) continue;
+    if ((keys && !keys.includes(job.key)) || !['shortlisted', 'prepared', 'apply_ready'].includes(job.status) || !job.sheet || !job.questions || !(job.sheet.unanswered || []).length) continue;
     const sheet = buildSheet({ job, questions: job.questions, profile, answers, drafts: job.drafts || {} });
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
@@ -1033,7 +1033,10 @@ const commands = {
     const job = flags.key ? loadState().jobs[flags.key] : null;
     const q = ((job && job.questions) || []).find((x) => x.label === flags.label) || {};
     const where = placeOf(job, { ...q, label: flags.label });
-    return out(addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, ...(where ? { country: where.country } : {}) }));
+    const entry = addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, ...(where ? { country: where.country } : {}) });
+    // The job's sheet is built and checked again with the answer, so the next approval shows it and does not ask again.
+    if (job) updateState((s) => refreshSheets(s, readProfile(), [flags.key]));
+    return out(entry);
   },
   async dryrun([sub, key, json]) {
     return out(updateState((s) => {
