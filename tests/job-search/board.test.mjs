@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 import { JOBS, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
@@ -406,6 +407,14 @@ test('under the positions rule Today does not offer a job the work list sends to
   assert.deepEqual(offered(st, profile), [a.key]);
 });
 
+test('under the positions rule a job on a job site and its own site whose form needs a fact shows the fact on Today', () => {
+  const j = readyJob(59, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], siteLinks: INDEED, sheet: { hash: 'h59', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const profile = { applyMode: 'attended', apply: { where: 'ask', source: 'person' } };
+  assert.deepEqual(work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile).bring, [], 'the incomplete sheet takes no place yet');
+  assert.deepEqual(board.asksOf(st, profile, Date.now(), ONE_A_ROUND).filter((a) => a.key === j.key).map((a) => [a.kind, a.facts.map((f) => f.name)]), [['fact', ['notice_period']]]);
+});
+
 test('a yes given to an earlier version of the sheet shows the job as waiting for a new yes', () => {
   const job = setup();
   store.updateState((s) => { s.approvals[job.key] = { sheetHash: 'earlier', at: ago(DAY) }; });
@@ -555,6 +564,31 @@ test('a round limit lowered while Today shows two cards lets "Send these" approv
   } finally { J('rules', 'add', '--effect', 'period_max', '--value', 'none', '--words', 'no limit'); }
 });
 
+test('a round limit lowered in chat while a board yes waits for the state lock refuses the yes beyond it', (t) => {
+  const brought = mkJob({ key: 'https://boards.greenhouse.io/harbor/jobs/9', company: 'Harbor', status: 'submitted', statusAt: ago(0), broughtAt: ago(0), fit: 88 });
+  const job = setup([brought]);
+  // The chat's rule change takes the lock first: the preload runs it at the yes's first try for the lock, after the command started.
+  const dir = fs.mkdtempSync(path.join(home, 'lock-'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); J('rules', 'add', '--effect', 'period_max', '--value', 'none', '--words', 'no limit'); });
+  const preload = path.join(dir, 'rule-first.mjs');
+  fs.writeFileSync(preload, `
+    import fs from 'node:fs';
+    import { spawnSync } from 'node:child_process';
+    const open = fs.openSync;
+    let ran = false;
+    fs.openSync = (file, flags, ...rest) => {
+      if (!ran && String(file).endsWith('state.lock')) {
+        ran = true;
+        spawnSync(process.execPath, [${JSON.stringify(JOBS)}, 'rules', 'add', '--effect', 'period_max', '--value', '1', '--words', 'one a round']);
+      }
+      return open(file, flags, ...rest);
+    };
+  `);
+  const r = spawnSync(process.execPath, ['--import', preload, JOBS, 'approve', job.key, '--hash', job.sheet.hash], { encoding: 'utf8' });
+  assert.deepEqual([r.status, JSON.parse(r.stdout).why], [4, 'limit'], r.stdout);
+  assert.equal(store.loadState().approvals[job.key], undefined);
+});
+
 test('a job\'s send button waits while its new answer is being edited', async () => {
   const j = readyJob(34, { sheet: { hash: 'h34', passed: true, fields: [EMAIL_FIELD, { label: 'Why us?', value: 'I use it every day.', tag: 'new_writing' }] } });
   const pg = await openPage(stateOf([j]));
@@ -586,6 +620,31 @@ test('Undo after sending 250 takes the yes back in parts the server accepts, kee
   assert.deepEqual(pg.sent.filter((b) => b.action === 'withdraw').map((b) => b.keys.length), [200, 50, 50]);
   assert.match(pg.toast(), /Co1000 was already sent\./, 'the first part found one sent');
   assert.doesNotMatch(pg.toast(), /Nothing was sent/);
+});
+
+test('"I applied" keeps the Undo of a job sent just before, on Today and in job detail', async () => {
+  const [sent, a, b, c] = [readyJob(91, { fit: 95 }), ...[92, 93, 94].map((i) => readyJob(i, { openedAt: ago(DAY), fit: 184 - i }))];
+  const st = stateOf([sent, a, b, c]);
+  const act = (body) => {
+    if (body.action === 'approve') st.approvals[body.key] = { sheetHash: body.hash, at: ago(0) };
+    if (body.action === 'submitted') Object.assign(st.jobs[body.key], { status: 'submitted', statusAt: ago(0) });
+    return { code: 0, result: {} };
+  };
+  const pg = await openPage(st, { applyMode: 'attended' }, { act });
+  const undo = () => [/>Undo</.test(pg.toast()), pg.P.S.undo && [...pg.P.S.undo.keys]];
+  await pg.press('Send Co91');
+  assert.deepEqual(undo(), [true, [sent.key]]);
+  await pg.press('I applied'); // Co92, while two more cards wait
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: a.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'on Today, with more cards left');
+  await pg.click({ job: b.key });
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: b.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'in job detail');
+  await pg.click({ go: 'today' });
+  await pg.press('I applied'); // Co94, the last card
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: c.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'on Today, for the last card');
 });
 
 test('a sent notice and a resume notice in one poll leave Undo for the job that has not gone out', async () => {
@@ -680,6 +739,30 @@ test('a job sent after Today drew its card shows what was sent, not the card\'s 
   assert.doesNotMatch(pg.html(), /The first draft\./);
 });
 
+test('an answer edited on the board shows only while the job waits for the sheet it was edited on', async () => {
+  const draft = (hash, value) => ({ hash, passed: true, fields: [EMAIL_FIELD, { label: 'Why us?', value, tag: 'new_writing' }] });
+  const j = readyJob(84, { sheet: draft('h84', 'The first draft.') });
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  const edit = async (words) => { await pg.press('Edit'); pg.inputs.ed = { value: words, focus() {} }; await pg.press('Save'); delete pg.inputs.ed; };
+  await pg.click({ job: j.key });
+  await edit('My words on the board.');
+  assert.match(pg.html(), /My words on the board\./);
+  // In chat the sheet is rebuilt with a new draft: the board's edit was for the old sheet.
+  st.jobs[j.key].sheet = draft('h84b', 'A second draft.');
+  await pg.tick();
+  assert.match(pg.html(), /A second draft\./);
+  assert.doesNotMatch(pg.html(), /My words on the board\./);
+  // An edit of the new draft, then in chat the person approves the draft as it is, and the round sends it.
+  await edit('My second words.');
+  assert.match(pg.html(), /My second words\./);
+  Object.assign(st.jobs[j.key], { status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: j.key, companyKey: 'co84|software engineer', at: ago(0), source: 'skill' });
+  await pg.tick();
+  assert.match(pg.html(), /What I sent[\s\S]*A second draft\./);
+  assert.doesNotMatch(pg.html(), /My second words\./);
+});
+
 test('a Settings editor open when three polls are lost does not keep the board closed after the polls work again', async () => {
   const pg = await openPage(stateOf([]), { applyMode: 'attended', facts: { city: 'Berlin' } });
   await pg.click({ go: 'settings' });
@@ -691,6 +774,16 @@ test('a Settings editor open when three polls are lost does not keep the board c
   await pg.tick();
   await pg.tick(); // and the one after it is a 304
   assert.doesNotMatch(pg.html(), /The board is closed/);
+});
+
+test('Today says each item takes one tap only when the approval row has one button to press', async () => {
+  const late = readyJob(96, { status: 'submitted', statusAt: ago(20 * DAY) });
+  const [opened, clean] = [readyJob(95, { openedAt: ago(DAY), fit: 95 }), readyJob(97, { fit: 85 })];
+  const pg = await openPage(stateOf([opened, clean, late])); // the opened job's Send and the group's Send are two taps
+  assert.ok(pg.button('Send Co97'));
+  assert.match(pg.html(), /<p class="lead">1 takes one tap\.<\/p>/);
+  const one = await openPage(stateOf([clean, late]));
+  assert.match(one.html(), /<p class="lead">Each takes one tap\.<\/p>/);
 });
 
 test('a closed Today row keeps its buttons out of reach until it opens', async () => {
@@ -746,6 +839,23 @@ test('Today offers "I applied" beside Send for a page the person opened before a
   pg.sent = [];
   await pg.press('I applied');
   assert.deepEqual(pg.sent, [{ action: 'submitted', key: opened.key }]);
+});
+
+test('"I applied" on an old Today card after Chrome passed its last submit check records nothing, and the board says why', async () => {
+  const job = setup([], { job: { openedAt: ago(DAY) } });
+  const pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); return { code: r.code, result: r.json }; } });
+  // After the card was drawn, the chat gives the yes, the round hands the job to Chrome, and Chrome passes its last check.
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  assert.equal(J('batch', 'open').code, 0);
+  try {
+    assert.equal(J('apply', 'next').code, 0);
+    assert.equal(J('may-submit', job.key, job.sheet.hash).code, 0);
+    await pg.press('I applied');
+    const s = store.loadState();
+    assert.equal(s.jobs[job.key].status, 'apply_ready', 'Chrome\'s result can still be recorded');
+    assert.deepEqual(s.applications, []);
+    assert.match(pg.toast(), /being sent right now/);
+  } finally { J('batch', 'close'); }
 });
 
 test('a job the chat recorded as applied offers no Send, even before the next poll', async () => {

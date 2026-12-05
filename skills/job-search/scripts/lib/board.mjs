@@ -101,8 +101,12 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     const base = { key: j.key, company: j.company, title: j.title };
     const path = applyPathOf(j, profile);
     if (j.status === 'stopped' && writingFailed.has(j.company)) { chat({ id: `chat:writing_failed:${j.key}`, step: 'writing_failed', ...base }); continue; }
-    // Where to apply: a job ready for its yes, or one a round held for that choice.
-    if (path === 'ask' && (isReady(state, profile, j) || onlyHeldFor(j, ['where_needs_answer']))) { if (offered || j.parked) later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) }); continue; }
+    // Where to apply: a job ready for its yes, or one a round held for that choice. A choice the positions rule withholds still lets a
+    // fact the form needs show below: a fact takes no place in the round, and the work list brings the job only once its sheet is complete.
+    if (path === 'ask' && (isReady(state, profile, j) || onlyHeldFor(j, ['where_needs_answer']))) {
+      if (offered || j.parked) { later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) }); continue; }
+      if (!needsFacts(j)) continue;
+    }
     // A page the person applies on themselves ("Open the page, I apply myself", or a form the skill must not fill) needs no saved fact:
     // they complete the form there, so its Open comes first, as in the work list.
     if (path !== 'site' && needsFacts(j) && !(OPEN.includes(j.status) && openUrlOf(j, profile))) { later.fact.push(factItem(j, base)); continue; }

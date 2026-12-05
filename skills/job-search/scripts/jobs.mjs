@@ -833,7 +833,6 @@ const commands = {
       const edits = flags.edits ? readJsonArg(String(flags.edits)) : {};
       if (!edits || typeof edits !== 'object' || Array.isArray(edits)) return out({ error: '--edits is a JSON object of label to text' }, 2);
       const profile = readProfile();
-      const overlay = loadOverlay();
       const changed = { refused: 'changed', error: 'This application changed after the board showed it. Look at it again.' };
       const r = updateState((s) => {
         const j = s.jobs[key];
@@ -843,9 +842,9 @@ const commands = {
         if (route === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
         // A yes is for the employer's own form: a card still open after the person chose the job site is refused.
         if (route !== 'employer') return { refused: 'site', error: 'You chose to apply on the job site for this one, so I don’t send it.' };
-        // The positions rule, read again here: a job not brought before takes a place in this round only while one is left, so a limit
-        // lowered after the board drew its cards refuses the yes beyond it.
-        if (!j.broughtAt && periodRoom(s, profile, overlay) === 0) return { refused: 'limit', error: 'This round already has as many applications as you set. This one waits for the next round.' };
+        // The positions rule, read here under the lock: a job not brought before takes a place in this round only while one is left, so a
+        // limit lowered after the board drew its cards, or while this yes waited for the lock, refuses the yes beyond it.
+        if (!j.broughtAt && periodRoom(s, profile, loadOverlay()) === 0) return { refused: 'limit', error: 'This round already has as many applications as you set. This one waits for the next round.' };
         const fresh = j.sheet.fields.filter((f) => f.tag === 'new_writing');
         for (const l of Object.keys(edits)) if (!fresh.some((f) => f.label === l) || typeof edits[l] !== 'string') return { refused: 'bad_edit', error: `Only a new answer can be edited here: ${l}` };
         let sheet = j.sheet;
@@ -874,7 +873,7 @@ const commands = {
         return { approved: 1, key, sheetHash: j.sheet.hash };
       });
       if (r.refused) return out({ error: r.error, why: r.refused }, 4);
-      return out({ ...r, state: stateLine(loadState(), profile, overlay, [key]) });
+      return out({ ...r, state: stateLine(loadState(), profile, loadOverlay(), [key]) });
     }
     // "Ask me each job": the choice joins the approval. A job site means the person applies there; nothing is approved.
     // `--choice-only` (the board) saves the choice alone: the job then shows its sheet for the yes as usual.
@@ -1606,7 +1605,9 @@ const commands = {
         return { submitted: key, via: 'referral link' };
       }));
     }
-    return out(updateState((s) => (markSubmitted(s, key, applyOp) === 'already' ? { submitted: key, already: true } : { submitted: key })));
+    const r = updateState((s) => markSubmitted(s, key, applyOp));
+    if (r === 'sending') return out({ error: 'This application is being sent right now. Look again after the result is in.', why: 'sending' }, 4);
+    return out(r === 'already' ? { submitted: key, already: true } : { submitted: key });
   },
 
   // The search. With Tenjin ready and paid sources on, the parent plans the round from `facts` and hands in what the subagents find;
