@@ -734,6 +734,18 @@ test('a remote job with no country field is judged by its place text: the person
   assert.equal(bs.rowMatches(row('Remote', 'US'), box), false);
 });
 
+test('a title word matches with hyphens and spaces left out on both sides, in the live read and in the index rows', () => {
+  // real titles of the affirm, anthropic and capco boards (2026-12-05)
+  const titles = ['Senior Software Engineer, Back-end (Fraud)', 'Front End Engineer, Marketing', 'Senior Software Engineer, Full-stack', 'Staff Software Engineer, Full Stack (App Experience)', 'Front-end Developer'];
+  const hits = (words) => titles.filter((title) => bs.jobMatches({ title, remote: false }, bs.parseWords({ title: words })));
+  assert.deepEqual(hits(['backend']), ['Senior Software Engineer, Back-end (Fraud)']);
+  assert.deepEqual(hits(['frontend']), ['Front End Engineer, Marketing', 'Front-end Developer']);
+  assert.deepEqual(hits(['full stack']), ['Senior Software Engineer, Full-stack', 'Staff Software Engineer, Full Stack (App Experience)']);
+  const row = (title) => ({ title, company: 'C', location: 'Berlin', country: '', remote: false, stale: false });
+  assert.equal(bs.rowMatches(row('Senior Software Engineer, Back-end (Fraud)'), bs.parseWords({ title: ['backend'] })), true, 'the board is selected too');
+  assert.equal(bs.rowMatches(row('Front-end Developer'), bs.parseWords({ title: ['backend'] })), false);
+});
+
 test('a two-letter country code in the place text: "A, CC" and the B of "A, B, CC" are a state or a region, every other position is a match; USA and CAN are forms of US and CA', () => {
   // a job in the shape that the board readers produce: city and region cut from the text, the whole text as rawLocation
   const at = (countries, place, country = '') => { const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: `${place} (Remote)` === 'x' ? '' : place } }] }, { token: 'x', region: 'us', name: 'Co' }); return bs.jobMatches({ ...j, remote: true, country }, bs.parseWords({ title: ['engineer'], remote: true, countries })); };

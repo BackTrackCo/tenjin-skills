@@ -122,12 +122,15 @@ function codeInText(codes, text) {
 // it was kept has only its city and region.
 const placeHay = (job) => `${job.rawLocation ?? `${job.city || ''} ${job.region || ''}`} ${job.country || ''}`.toLowerCase();
 
+// A title word is in a title when it is in it with hyphens and spaces left out on both sides: "backend" is in "Back-End Engineer" and
+// in "Back End Engineer", and "back end" is in "Backend Engineer".
+const squash = (t) => String(t || '').toLowerCase().replace(/[\s-]+/g, '');
+const titleHas = (title, words) => { const t = squash(title); return words.some((x) => t.includes(squash(x))); };
 // A normalized board job against the box. The text filter reads the whole posting text when the read gave it (`fullText`, dropped
 // after the filter), else the text that the state keeps. Place rule: with place words, a job needs a place word or it is remote and
 // remote is allowed. With no place words and remote on, only remote jobs stay (and `countries` applies). With neither, any place.
 export function jobMatches(job, w, indexCountry = '') {
-  const title = String(job.title || '').toLowerCase();
-  if (!w.title.some((t) => title.includes(t))) return false;
+  if (!titleHas(job.title, w.title)) return false;
   if (w.text.length) {
     const d = String(job.fullText ?? job.desc ?? '').toLowerCase();
     if (!w.text.some((t) => d.includes(t))) return false;
@@ -138,7 +141,7 @@ export function jobMatches(job, w, indexCountry = '') {
 }
 // A row of the daily file against the box: loose on purpose, since the live read decides. The same place rule.
 export function rowMatches(row, w) {
-  if (row.stale || !w.title.some((t) => row.title.toLowerCase().includes(t))) return false;
+  if (row.stale || !titleHas(row.title, w.title)) return false;
   const isRemote = row.remote === true || /remote/i.test(row.location);
   const inCountry = () => countryOk({ country: row.country }, w, '', row.location);
   if (!w.place.length) return w.remote ? isRemote && inCountry() : true;
