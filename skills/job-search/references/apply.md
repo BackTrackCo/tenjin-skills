@@ -29,7 +29,7 @@ Apply only on the employer's own page that `J apply next` hands out (`exact` or 
 ## A complete sheet before any fill
 
 The person may answer from their phone and cannot touch Chrome, so every required field has an answer before any fill.
-- **Unknown required field:** a required field on the sheet with no fact is held by `J sheet check` as `needs_facts`; follow its `next`. A required field found only while filling (not on the sheet) is gate 2's stop.
+- **Unknown required field:** a required live field that the sheet lacks is added by `J sheet check --live`, which holds the job as `needs_facts`; follow its `next`. Ask a fact the sheet already lacks with `J ask facts` (questions.md). A required field found only while filling follows gate 2.
 - **Optional fields:** follow the optional-writing preference; fill optional fields the profile or resume already answers.
 
 ## The browser subagent (Agent `model: "haiku"`, one per application)

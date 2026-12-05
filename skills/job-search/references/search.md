@@ -20,7 +20,7 @@ Start with `J search facts` for the note, profile, `need`, `counts.awaitingCheck
 
 ### Paid searches
 Write the file for `J search paid --file <file>` as `[{"tool": "<id from paid.tools>", "input": {"query": "...", "host": "boards", "remote": true, "country": "us", "days": 7}}]`: `host` only for `exa-search` (a host, a list, or `"boards"`), `country` only for `openwebninja-jsearch` (two letters), `days` for look-back. A query never names the person (no name, email, phone or handle).
-- **Queries:** keep them short (long JSearch queries return empty and still charge). X posts are for startup, freelance, design and product leads: one or two searches per round are enough, low yield for backend roles. LinkedIn posts: low yield; skip them or use them sparingly. Posts and pages go to `post_review`; board links are read directly.
+- **Queries:** keep them short (long JSearch queries return empty and still charge). Use X and LinkedIn post searches only for startup or freelance hunts. Posts and pages go to `post_review`; board links are read directly.
 - **Results:** `ok` (`keys`, `knownKeys`), `empty` (valid zero-hit), `not_run` (nothing paid; retry `router_busy` once), `held` (paid and failed), `needs_approval` (stops the file: tell the person and send no more paid searches).
 
 ## 2. Subagent prompts
@@ -51,7 +51,8 @@ J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read the post review batch <path
 - **Mode:** `also` adds these slices to a normal round. `only` skips board sweeps (they return permanent roles that merely mention contract work) and permanent-role searches; one check wave reads each job that the round found (`J work --check <n>` for all of them: lists are small and most score 40 to 79); stop on low yield even if `need > 0`.
 - **JSearch:** 2-3 role words + one contract word; set location only via `"jobs in <city>"` or `remote`/`country`.
 - **Exa:** pass `host` as a list of freelance/contract sites: `upwork.com`, `toptal.com`, `arc.dev`, `contra.com`, `gun.io`, `freelancermap.com`, `a.team`, `flexiple.com`, `weworkremotely.com`, `remoteok.com`, `dice.com`, `wellfound.com` (plus `dribbble.com` and `workingnotworking.com` for design). Skip the three board hosts and Reddit; never apply on freelance marketplaces.
-- **X:** use a client ask with a quoted role (`"looking for" (freelance OR contractor) "product designer"`) or skill + contract OR-groups (`(golang OR "go developer") (freelance OR contractor OR "contract role") remote`). Avoid `hiring <skill> contractor` phrasing.
+- **X:** one or two searches per round are enough; useful for design and product leads, low yield for backend roles. Use a client ask with a quoted role (`"looking for" (freelance OR contractor) "product designer"`) or skill + contract OR-groups (`(golang OR "go developer") (freelance OR contractor OR "contract role") remote`). Avoid `hiring <skill> contractor` phrasing.
+- **LinkedIn posts:** low yield; skip them or use them sparingly.
 - **Hacker News:** pair a contract word with a role word in one two-word entry (`"contract designer"`).
 
 ## Free sources run in code
@@ -86,7 +87,7 @@ Its prompt says: fill `company`, `place` and `remote` for job-platform results f
 
 ## 4. Model fallback for an unmapped need (`need_due`)
 
-If Tenjin's `request` tool is unavailable, run `J routed skip <why>` or `J leave need:<kind> --reason no_web_search`. Otherwise state the need in plain words naming no seller (`job_postings`), leaving `needs_approval`, funding, limits and failures to the router. Never resend a need already paid by the router. Write one ingest file (reading `fullResultPath` if fields are missing), run `J ingest <file>`, then `J search done <kind>`:
+Searches wait while an unattended apply batch is open. If Tenjin's `request` tool is unavailable, run `J routed skip <why>` or `J leave need:<kind> --reason no_web_search`. Otherwise state the need in plain words naming no seller (`job_postings`), leaving `needs_approval`, funding, limits and failures to the router. Never resend a need already paid by the router. Write one ingest file (reading `fullResultPath` if fields are missing), run `J ingest <file>`, then `J search done <kind>`:
 
 ```json
 {"need":"job_postings","query":{"role":"..","place":"..","remote":false,"since":"2026-11-16"},
