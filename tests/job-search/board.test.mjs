@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 import { JOBS, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
@@ -553,6 +554,31 @@ test('a round limit lowered while Today shows two cards lets "Send these" approv
     assert.deepEqual(Object.keys(store.loadState().approvals), [a.key], 'one yes, within the limit');
     assert.match(pg.toast(), /waits for the next round/);
   } finally { J('rules', 'add', '--effect', 'period_max', '--value', 'none', '--words', 'no limit'); }
+});
+
+test('a round limit lowered in chat while a board yes waits for the state lock refuses the yes beyond it', (t) => {
+  const brought = mkJob({ key: 'https://boards.greenhouse.io/harbor/jobs/9', company: 'Harbor', status: 'submitted', statusAt: ago(0), broughtAt: ago(0), fit: 88 });
+  const job = setup([brought]);
+  // The chat's rule change takes the lock first: the preload runs it at the yes's first try for the lock, after the command started.
+  const dir = fs.mkdtempSync(path.join(home, 'lock-'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); J('rules', 'add', '--effect', 'period_max', '--value', 'none', '--words', 'no limit'); });
+  const preload = path.join(dir, 'rule-first.mjs');
+  fs.writeFileSync(preload, `
+    import fs from 'node:fs';
+    import { spawnSync } from 'node:child_process';
+    const open = fs.openSync;
+    let ran = false;
+    fs.openSync = (file, flags, ...rest) => {
+      if (!ran && String(file).endsWith('state.lock')) {
+        ran = true;
+        spawnSync(process.execPath, [${JSON.stringify(JOBS)}, 'rules', 'add', '--effect', 'period_max', '--value', '1', '--words', 'one a round']);
+      }
+      return open(file, flags, ...rest);
+    };
+  `);
+  const r = spawnSync(process.execPath, ['--import', preload, JOBS, 'approve', job.key, '--hash', job.sheet.hash], { encoding: 'utf8' });
+  assert.deepEqual([r.status, JSON.parse(r.stdout).why], [4, 'limit'], r.stdout);
+  assert.equal(store.loadState().approvals[job.key], undefined);
 });
 
 test('a job\'s send button waits while its new answer is being edited', async () => {
