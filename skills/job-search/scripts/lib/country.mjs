@@ -1,5 +1,6 @@
 // A place-bound question asks about the right to work, sponsorship, a visa, citizenship, a clearance, relocation or work at an office.
 // Its answer is true for one country only: it is kept and reused for that country, and never for a job whose country is not known.
+// A stored fact keeps its country too (factHolds below).
 export const PLACE_KEYS = ['authorized_to_work', 'requires_sponsorship', 'us_citizen', 'security_clearance'];
 const BOUND = /sponsor|\bvisa|authori[sz]ed to work|work authori[sz]ation|(eligible|entitled) to work|right to work|work permit|citizen|relocat|in[- ]office|on[- ]?site|\boffices?\b|in[- ]person|commut|hybrid|clearance|this country/i;
 export const placeBound = (label, source) => PLACE_KEYS.includes(source) || BOUND.test(String(label || ''));
@@ -41,8 +42,31 @@ export function fieldCountry(job, label) {
   const named = found(label, false);
   return named.size ? one(named) : jobCountry(job);
 }
-// The one country the person searches in (profile.places, else search.place); null when the places name none or more than one.
-export function homeCountry(profile = {}) {
-  const places = Array.isArray(profile.places) && profile.places.length ? profile.places : [(profile.search || {}).place].filter(Boolean);
-  return one(new Set(places.map(placeCountry).filter(Boolean)));
+// The countries the person searches in (profile.places, else search.place), and the one country when the places name exactly one.
+const searchCountries = (profile = {}) => new Set((Array.isArray(profile.places) && profile.places.length ? profile.places : [(profile.search || {}).place].filter(Boolean)).map(placeCountry).filter(Boolean));
+export const homeCountry = (profile = {}) => one(searchCountries(profile));
+
+// A stored place-bound fact keeps the country it holds for in profile.factCountry: a code, or null for a country not known. It fills only a
+// field in that country. A fact with no country there was given while no other country was known: it fills only the one country the search
+// covers, and when the search's countries change it is pinned to the old one (null when the old search named several).
+export function factHolds(profile, key, country) {
+  const fc = profile.factCountry || {};
+  return Boolean(country) && (Object.hasOwn(fc, key) ? fc[key] === country : country === homeCountry(profile));
+}
+// The profile with one fact saved. `country` is where the answer holds: the job's country (null: not known), or undefined with no job: the
+// one country the search covers then, else no country.
+export function withFact(profile, key, value, country) {
+  const next = { ...profile, facts: { ...(profile.facts || {}), [key]: value } };
+  if (!PLACE_KEYS.includes(key)) return next;
+  const c = country === undefined ? homeCountry(profile) : country;
+  const { [key]: _, ...fc } = profile.factCountry || {};
+  return { ...next, factCountry: c === null && country === undefined ? fc : { ...fc, [key]: c } };
+}
+export function pinFacts(prev, next) {
+  const before = searchCountries(prev);
+  const after = searchCountries(next);
+  if (!before.size || (before.size === after.size && [...before].every((c) => after.has(c)))) return next;
+  const fc = { ...(next.factCountry || {}) };
+  for (const k of PLACE_KEYS) if ((next.facts || {})[k] !== undefined && !Object.hasOwn(fc, k)) fc[k] = homeCountry(prev);
+  return { ...next, factCountry: fc };
 }

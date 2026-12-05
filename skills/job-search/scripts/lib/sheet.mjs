@@ -5,7 +5,7 @@ import { recordOf } from './referral.mjs';
 import { normLabel } from './store.mjs';
 import { matchAnswer } from './answers.mjs';
 import { hasParts, matchParts } from './parts.mjs';
-import { PLACE_KEYS, fieldCountry, homeCountry, placeBound } from './country.mjs';
+import { PLACE_KEYS, factHolds, fieldCountry, homeCountry, placeBound } from './country.mjs';
 
 // Fail-closed stops by label, a layer under the writer's own mapping: a required field stops when one of these matches OR the writer marks
 // it sensitive; an optional one is left empty. They only ever stop or ask; they never fill a value.
@@ -220,10 +220,12 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
         else open = ask('no one said what fills this field');
         if (preparing) continue;
       } else if (FACT_KEYS.includes(m.source)) {
-        const v = facts[m.source];
-        // A stored right to work, sponsorship, citizenship or clearance is the person's answer for the one country they search in. A field
-        // for another country, or for one not known, is asked for its own country and never takes the stored value.
-        if (PLACE_KEYS.includes(m.source) && (!where.country || where.country !== home)) open = ask('the stored answer holds only for the one country the person searches in');
+        // A stored right to work, sponsorship, citizenship or clearance holds for the one country it was given for (country.mjs). In the one
+        // country the search covers, a field it does not hold for asks for the fact again; a field for any other country, or for one not
+        // known, is asked for its own country and never takes the stored value.
+        const held = !PLACE_KEYS.includes(m.source) || factHolds(profile, m.source, where.country);
+        const v = held ? facts[m.source] : undefined;
+        if (!held && !(where.country && where.country === home)) open = ask('the stored answer holds only for the country it was given for');
         else if (v === undefined || v === '') open = { label: q.label, why: 'no fact, earlier answer or checked draft', factKey: m.source, ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) };
         else if (!options.length) { value = String(v); tag = 'fact'; }
         else {

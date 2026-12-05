@@ -25,7 +25,7 @@ import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions, placeOf } from './lib/sheet.mjs';
-import { homeCountry } from './lib/country.mjs';
+import { fieldCountry, homeCountry, jobCountry, pinFacts, withFact } from './lib/country.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
 import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
@@ -536,7 +536,8 @@ const commands = {
       if (!given || typeof given !== 'object' || Array.isArray(given)) return out({ error: 'profile set takes a JSON object, for example {"remote": true}' }, 2);
       // A field from an earlier version is never converted: it is refused with its name, and removed with null.
       const prev = readProfile();
-      const next = { ...prev, ...given };
+      // A stored right to work or sponsorship with no country stays with the countries the search had (country.mjs).
+      const next = pinFacts(prev, { ...prev, ...given });
       for (const o of oldFields(given)) {
         if (given[o.field] === null) delete next[o.field];
       }
@@ -907,7 +908,10 @@ const commands = {
       if (keys.length !== 1) return out({ error: 'approve <key> --facts <json> takes one job' }, 2);
       const given = readJsonArg(String(flags.facts));
       const profile = readProfile();
-      const next = { ...profile, facts: { ...(profile.facts || {}), ...given } };
+      // A right to work or sponsorship holds for the country of the field it answers on this job (country.mjs).
+      const job0 = st.jobs[keys[0]];
+      const at = (k) => { const u = ((job0 && job0.sheet && job0.sheet.unanswered) || []).find((x) => x.factKey === k); return job0 ? (u ? fieldCountry(job0, u.label) : jobCountry(job0)) : undefined; };
+      const next = Object.entries(given && typeof given === 'object' ? given : {}).reduce((p, [k, v]) => withFact(p, k, v, at(k)), profile);
       const bad = validateProfile(next);
       if (bad.length) return out({ error: bad.join('; ') }, 2);
       writeJsonAtomic(profileFile(), next);
@@ -2085,11 +2089,11 @@ const commands = {
     const value = rest.join(' ').trim();
     if (!value) return out({ error: 'facts answer <id> <value>' }, 2);
     const profile = readProfile();
-    // A place-bound answer becomes the profile fact only for the one country the person searches in; elsewhere it stays an answer for
-    // its own country.
+    // A place-bound answer becomes the profile fact, with its country, only for the one country the person searches in; elsewhere it
+    // stays an answer for its own country.
     const ownCountry = plan[id].country === undefined || (plan[id].country !== null && plan[id].country === homeCountry(profile));
     if (plan[id].factKey && ownCountry) {
-      const next = { ...profile, facts: { ...(profile.facts || {}), [plan[id].factKey]: value } };
+      const next = withFact(profile, plan[id].factKey, value, plan[id].country);
       const bad = validateProfile(next);
       if (bad.length) return out({ error: bad.join('; ') }, 2);
       writeJsonAtomic(profileFile(), next);
@@ -2107,7 +2111,7 @@ const commands = {
     const profile = readProfile();
     // `account` is a list of hosts where the person has an account: each call adds one.
     const value = name === 'account' ? [...new Set([...String((profile.facts || {}).account || '').split(/[\s,]+/).filter(Boolean), ...rest.join(' ').split(/[\s,]+/).filter(Boolean)])].join(' ') : rest.join(' ');
-    const next = { ...profile, facts: { ...(profile.facts || {}), [name]: value } };
+    const next = withFact(profile, name, value);
     const bad = validateProfile(next);
     if (bad.length) return out({ error: bad.join('; ') }, 2);
     writeJsonAtomic(profileFile(), next);

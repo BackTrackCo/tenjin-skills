@@ -91,3 +91,47 @@ test('two jobs whose country is not known are never merged, and an answer for on
   assert.equal(field(b), undefined);
   assert.equal(asked(J('ask', 'facts')).length, 1);
 });
+
+// A stored fact keeps the country it was given for: a person who moves their search to another country is asked again there.
+const rebuild = (j) => { assert.equal(J('sheet', 'build', j.key, '--questions', path.join(home, `q${j.key.split('/').pop()}.json`)).code, 0); return field(j); };
+test('a fact answered while searching Canada never fills a US form after the search moves to the US; the Canada sheet still holds', () => {
+  reset({ places: ['Toronto'] });
+  const ca = prepared(10, 'Maple Placeholder', TORONTO);
+  assert.equal(J('facts', 'answer', asked(J('ask', 'facts'))[0].id, 'No').code, 0);
+  assert.equal(field(ca).value, 'No');
+  assert.equal(J('profile', 'set', JSON.stringify({ places: ['New York'] })).code, 0);
+  const us = prepared(11, 'Hudson Placeholder', NEW_YORK);
+  assert.equal(field(us), undefined, 'the Canada answer does not fill the US form');
+  assert.equal(rebuild(ca).value, 'No', 'the Canada sheet is the same when it is built again');
+  const left = asked(J('ask', 'facts'));
+  assert.equal(left.length, 1);
+  assert.equal(J('facts', 'answer', left[0].id, 'Yes').code, 0);
+  assert.equal(profileFacts().requires_sponsorship, 'Yes', 'the US answer is the fact now');
+  assert.equal(field(prepared(12, 'Liberty Placeholder', NEW_YORK)).value, 'Yes', 'and fills the next US form');
+  assert.equal(rebuild(ca).value, 'No', 'the Canada job keeps its own answer');
+});
+
+test('a fact saved with no country fills only the one country searched: J fact set records it, and a search change pins it to the old country', () => {
+  // given while no other country was known: today's single-country fill
+  reset({ places: ['Toronto'], facts: { requires_sponsorship: 'No' } });
+  assert.equal(field(prepared(13, 'Maple Placeholder', TORONTO)).value, 'No');
+  J('profile', 'set', JSON.stringify({ places: ['New York'] }));
+  assert.equal(field(prepared(14, 'Hudson Placeholder', NEW_YORK)), undefined, 'pinned to Canada when the search moved');
+  // J fact set while searching the US: the fact holds for the US
+  assert.equal(J('fact', 'set', 'requires_sponsorship', 'Yes').code, 0);
+  assert.equal(field(prepared(15, 'Liberty Placeholder', NEW_YORK)).value, 'Yes');
+  // set while the search named two countries: it fills neither, before or after the search narrows to one
+  reset({ places: ['Toronto', 'New York'] });
+  assert.equal(J('fact', 'set', 'requires_sponsorship', 'No').code, 0);
+  J('profile', 'set', JSON.stringify({ places: ['New York'] }));
+  assert.equal(field(prepared(16, 'Hudson Placeholder', NEW_YORK)), undefined);
+});
+
+test('a fact given in one job\'s approval holds for that job\'s country only', () => {
+  reset({ places: ['Toronto'], facts: { requires_sponsorship: 'No' } });
+  const us = prepared(17, 'Hudson Placeholder', NEW_YORK);
+  const r = J('approve', us.key, '--facts', JSON.stringify({ requires_sponsorship: 'Yes' }));
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(field(us).value, 'Yes');
+  assert.equal(field(prepared(18, 'Maple Placeholder', TORONTO)), undefined, 'the US answer never fills a Canada form');
+});
