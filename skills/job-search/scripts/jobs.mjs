@@ -328,11 +328,11 @@ function releaseStage(key) {
 }
 
 // A fact the records already give (the profile, an earlier answer) is filled with no question: the sheets that still miss a fact are
-// rebuilt from them before any question is made (only the jobs in `keys`, when given).
-function refreshSheets(state, profile, keys = null) {
+// rebuilt from them before any question is made (only the jobs in `keys`, when given). `always` rebuilds a complete sheet too.
+function refreshSheets(state, profile, keys = null, { always = false } = {}) {
   const answers = loadAnswers().entries;
   for (const job of Object.values(state.jobs)) {
-    if ((keys && !keys.includes(job.key)) || !['shortlisted', 'prepared', 'apply_ready'].includes(job.status) || !job.sheet || !job.questions || !(job.sheet.unanswered || []).length) continue;
+    if ((keys && !keys.includes(job.key)) || !['shortlisted', 'prepared', 'apply_ready'].includes(job.status) || !job.sheet || !job.questions || !(always || (job.sheet.unanswered || []).length)) continue;
     const sheet = buildSheet({ job, questions: job.questions, profile, answers, drafts: job.drafts || {} });
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
@@ -1610,6 +1610,8 @@ const commands = {
       const nl = normLabelFn(label.join(' '));
       (job[to] ||= {})[nl] = new Date().toISOString();
       if (job[from]) delete job[from][nl];
+      // The sheet is rebuilt in the same change, so a sheet approved with the old choice no longer matches and its yes no longer counts.
+      refreshSheets(s, readProfile(), [key], { always: true });
       bump(job);
       return { [flags.decline === true ? 'declined' : 'acknowledged']: label.join(' '), next: `rebuild and check the sheet against the live form: J sheet build ${key} --questions <live file>, then J sheet check ${key} --live <file>` };
     }));
