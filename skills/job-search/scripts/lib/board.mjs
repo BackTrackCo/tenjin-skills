@@ -15,7 +15,7 @@ import { watcherStatus } from './lease.mjs';
 import { WRITING_HOLDS, applyPathOf, consentStatus, payHold, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
-import { messageOf, mayBeRecordOf, referralEntry, referralListAnswered, referralListWaiting, referralWaiting } from './referral.mjs';
+import { messageOf, referralEntry, referralListAnswered, referralListWaiting, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
@@ -184,14 +184,16 @@ function stageOf(state, profile, j, readyKeys, overlay) {
   return null;
 }
 
-function rowOf(state, profile, j, readyKeys, since, overlay) {
+function rowOf(state, profile, j, readyKeys, since, overlay, due) {
   const stage = stageOf(state, profile, j, readyKeys, overlay);
+  const ref = stage === 'referral' ? referralEntry(profile, j.company, { loose: true }) : null;
   return {
     key: j.key, title: j.title, company: j.company, place: placeOf(j), pay: j.salary || null, posted: j.posted || null,
     mark: j.mark || null, fitLine: j.fitLine || '', warnings: j.warnings || [], status: j.status, statusAt: j.statusAt || null,
     stage, skipReason: j.skipReason || null, site: applyPathOf(j, profile) === 'site' ? siteOf(j) : null, employer: Boolean(j.employerPosting),
     isNew: Boolean(since && j.firstSeen && Date.parse(j.firstSeen) >= Date.parse(since)),
-    referrer: stage === 'referral' ? (mayBeRecordOf(profile, j.company) || {}).referrer || null : null,
+    // A job that waits for a referral whose follow-up Today asks now says so on its row.
+    referrer: ref ? ref.record.referrer || null : null, referralDue: Boolean(ref && due.has(ref.key)),
     payHold: stage === 'waiting' ? payHoldOf(j, profile) : null,
   };
 }
@@ -225,7 +227,8 @@ function appsOf(state) {
 export function boardView({ state = loadState(), profile = readProfile(), overlay = loadOverlay(), prefs = loadPrefs(), since = null, now = Date.now() } = {}) {
   const asks = asksOf(state, profile, now, overlay);
   const readyKeys = waitStages(asks);
-  const jobs = Object.values(state.jobs).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since, overlay));
+  const due = dueRefs(asks);
+  const jobs = Object.values(state.jobs).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since, overlay, due));
   const apps = appsOf(state);
   const ws = watcherStatus(state, now);
   const freq = frequencyOf(profile);
@@ -258,7 +261,7 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
   const asks = asksOf(state, profile, Date.now(), overlay);
   const readyKeys = waitStages(asks);
   const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
-  const row = rowOf(state, profile, j, readyKeys, null, overlay);
+  const row = rowOf(state, profile, j, readyKeys, null, overlay, dueRefs(asks));
   const ref = row.stage === 'referral' ? referralEntry(profile, j.company, { loose: true }).key : null;
   const open = OPEN.includes(j.status) && Boolean(openUrlOf(j, profile));
   return {

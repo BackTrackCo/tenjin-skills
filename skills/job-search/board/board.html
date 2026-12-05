@@ -681,7 +681,7 @@ function stageLine(j) {
   if (SENT_ST.includes(j.stage)) return {t: j.site && j.stage === 'submitted' ? `You applied on ${j.site}` : STAGE[j.stage], ok: !['rejected','withdrawn'].includes(j.stage)};
   if (j.stage === 'fact' || j.stage === 'where') return {t: askLine(j), attn: true};
   if (j.stage === 'waiting') return {t: yesLine(j), attn: true};
-  if (j.stage === 'referral') return {t: [STAGE.referral, j.referrer].filter(Boolean).join(' · '), mute: true};
+  if (j.stage === 'referral') return j.referralDue ? {t: 'Is your referral in?', attn: true} : {t: [STAGE.referral, j.referrer].filter(Boolean).join(' · '), mute: true};
   return {t: STAGE[j.stage], attn: j.stage === 'waiting' || j.stage === 'stopped'};
 }
 function jobRow(j) {

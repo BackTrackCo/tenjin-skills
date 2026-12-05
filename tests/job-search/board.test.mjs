@@ -482,6 +482,19 @@ test('in an attended mode a job whose referral is pending stays out of "Send the
   assert.ok(pg.button('Send these 2'));
 });
 
+test('a held job whose referral follow-up is due asks on its row whether the referral is in, in the needs-you colour', async () => {
+  const job = readyJob(98, { company: 'Acme', firstSeen: ago(10 * DAY) });
+  const rec = { company: 'Acme', status: 'pending', referrer: 'Sam Lee', listedAt: ago(10 * DAY) };
+  const row = async (r) => {
+    const pg = await openPage(stateOf([job]), { applyMode: 'attended', ...LISTED, referrals: { acme: r } });
+    await pg.click({ go: 'jobs' });
+    const [, cls, t] = /<span class="st ([a-z]+)">([^<]*)<\/span>/.exec(pg.html());
+    return [cls, unesc(t)];
+  };
+  assert.deepEqual(await row({ ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) }), ['attn', 'Is your referral in?'], 'due');
+  assert.deepEqual(await row({ ...rec, askedAt: ago(2 * DAY), pendingAt: ago(2 * DAY) }), ['mute', 'Waiting for your referral · Sam Lee'], 'not due yet');
+});
+
 test('Today asks whether a referral is in only after the person asked: with no ask on record the row keeps the message, and the chat follow-up still comes due', async () => {
   const job = readyJob(97, { company: 'Hooli', firstSeen: ago(10 * DAY) });
   const st = stateOf([job]);
