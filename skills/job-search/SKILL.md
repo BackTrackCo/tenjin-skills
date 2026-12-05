@@ -44,7 +44,7 @@ On wake or user request, run `J work --commit` (`--unattended` on wake), handle 
 | `open_ready`, `site_ready`, `site_applied` | The person applies: no browser subagent. `site_ready`: `J site show <key>`; `site_applied`: `J ask applied --key <key>`. | `references/apply.md` |
 | `referral_pending`, `referral_list` | `J ask referral` serves `referral_pending` only; the list is a plain message. | `references/questions.md` |
 | `contacts_requested`, `events_due` | Contacts: with Tenjin, `J contacts route` first; free ways: Agent `model: "haiku"`. | `references/contacts.md`, `references/events.md` |
-| `email_due` | Email only an address published word for word in the hiring post, or one the person typed for a referral request; send only what `J email next` handed out. | `references/contacts.md` |
+| `email_due` | Email only an address published word for word in the hiring post; send only what `J email next` handed out. | `references/contacts.md` |
 | `follow_up_due` | Attended only. | `references/track.md` |
 
 Every handled item ends with its J outcome command (`J ops`, `J ingest`, `J leave <key...> --reason <low_score|no_match|no_careers_page|sign_in|other_system|not_a_job|duplicate>`; `references/setup.md`), or the watcher shows it again.

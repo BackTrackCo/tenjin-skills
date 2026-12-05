@@ -1962,16 +1962,6 @@ const commands = {
       savedProfile = next;
       return r;
     };
-    const dropReferralEmails = (s, keysToDrop) => {
-      const drop = new Set(keysToDrop);
-      if (!drop.size) return;
-      s.referralEmails = (s.referralEmails || []).filter((x) => !drop.has(x.id));
-      if (s.emails && s.emails.drafts) {
-        for (const [did, d] of Object.entries(s.emails.drafts)) {
-          if (d && !em.FINAL.includes(d.status) && typeof d.ref === 'string' && d.ref.startsWith('referral:') && drop.has(d.ref.slice(9))) delete s.emails.drafts[did];
-        }
-      }
-    };
     const words = typeof flags.words === 'string' ? flags.words.trim() : '';
     if (sub === 'list' && (id === undefined || id === 'show')) {
       return out({ answered: referralListAnswered(profile), words: (profile.referralList || {}).words || null, companies: Object.values(profile.referrals || {}).map((r) => ({ company: r.company, status: r.status, ...(r.referrer ? { referrer: r.referrer } : {}) })) });
@@ -1980,9 +1970,8 @@ const commands = {
       if (!words || flags.json === undefined || flags.json === true) return out({ error: 'referral list set --words "<their words>" --json \'[{"company","referrer"}]\': the list you read from the person\'s own answer, [] for none' }, 2);
       let parsed;
       try { parsed = referralListOf(readJsonArg(String(flags.json))); } catch (e) { return out({ error: e.message }, 2); }
-      const { kept, changedEmails } = save((p) => {
+      save((p) => {
         const old = p.referrals || {};
-        const changed = [];
         p.referrals = {};
         for (const it of parsed) {
           const k = referralKey(it.company);
@@ -1990,21 +1979,15 @@ const commands = {
           if (prev) {
             const refChanged = Boolean(prev.referrer && it.referrer && prev.referrer.trim().toLowerCase() !== it.referrer.trim().toLowerCase());
             const rec = { ...prev, company: it.company, ...(it.referrer ? { referrer: it.referrer } : {}) };
-            if (refChanged) { delete rec.referrerEmail; delete rec.draft; changed.push(k); }
+            if (refChanged) delete rec.draft;
             p.referrals[k] = rec;
           } else {
             p.referrals[k] = { company: it.company, status: 'pending', ...(it.referrer ? { referrer: it.referrer } : {}), listedAt: nowIso };
           }
         }
         p.referralList = { answeredAt: nowIso, words };
-        const dropped = Object.keys(old).filter((k) => !(k in p.referrals));
-        return { kept: Object.keys(p.referrals), changedEmails: [...dropped, ...changed] };
       });
-      updateState((s) => {
-        dropReferralEmails(s, changedEmails);
-        s.referralEmails = (s.referralEmails || []).filter((x) => kept.includes(x.id));
-        syncReferralState(s, savedProfile);
-      });
+      updateState((s) => syncReferralState(s, savedProfile));
       return out({ saved: true, companies: parsed, next: parsed.length ? 'read the list back in one line and say they can add or remove a company any time; ask for each referrer\'s name only if they want a request drafted' : 'say in one line that no company is listed, so nothing waits for a referral' });
     }
     if (sub === 'add') {
@@ -2013,19 +1996,15 @@ const commands = {
       const hit = referralEntry(profile, id);
       const k = hit ? hit.key : referralKey(id);
       const referrer = typeof flags.referrer === 'string' ? flags.referrer.trim() : '';
-      let refChanged = false;
       save((p) => {
         const prev = (p.referrals || {})[k];
-        refChanged = Boolean(prev && prev.referrer && referrer && prev.referrer.trim().toLowerCase() !== referrer.toLowerCase());
+        const refChanged = Boolean(prev && prev.referrer && referrer && prev.referrer.trim().toLowerCase() !== referrer.toLowerCase());
         const nextRec = { ...(prev || {}), company: (prev && prev.company) || id, status: 'pending', ...(referrer ? { referrer } : {}), listedAt: (prev && prev.listedAt) || nowIso };
-        if (refChanged) { delete nextRec.referrerEmail; delete nextRec.draft; }
+        if (refChanged) delete nextRec.draft;
         p.referrals[k] = nextRec;
         if (!referralListAnswered(p)) p.referralList = { answeredAt: nowIso, words };
       });
-      updateState((s) => {
-        if (refChanged) dropReferralEmails(s, [k]);
-        syncReferralState(s, savedProfile);
-      });
+      updateState((s) => syncReferralState(s, savedProfile));
       return out({ added: id, next: 'unattended submits at this company now hold until the referral is in; say so in one line' });
     }
     if (sub === 'remove') {
@@ -2035,10 +2014,7 @@ const commands = {
       if (!hit) return out({ error: `${id} is not on the referral list` }, 2);
       const k = hit.key;
       save((p) => { delete p.referrals[k]; });
-      updateState((s) => {
-        dropReferralEmails(s, [k]);
-        syncReferralState(s, savedProfile);
-      });
+      updateState((s) => syncReferralState(s, savedProfile));
       return out({ removed: id, next: 'the jobs at this company go on under the apply mode' });
     }
     if (sub === 'wait') {
@@ -2046,7 +2022,7 @@ const commands = {
       if (!job) return out({ error: `unknown job: ${id}` }, 2);
       return out({ key: id, waiting: true, next: 'nothing is applied now; the follow-up asks when the referral is due' });
     }
-    if (!['name', 'in', 'notyet', 'without', 'draft', 'draft-save', 'email'].includes(sub) || !id) return out({ error: 'referral list [set --words "<their words>"] | add <company> [--referrer <name>] --words w | remove <company> --words w | name <company> <name> | in|notyet|without <company> | draft <company> | draft-save <company> --text file | email <company> <address> | wait <job key>' }, 2);
+    if (!['name', 'in', 'notyet', 'without', 'draft', 'draft-save'].includes(sub) || !id) return out({ error: 'referral list [set --words "<their words>"] | add <company> [--referrer <name>] --words w | remove <company> --words w | name <company> <name> | in|notyet|without <company> | draft <company> | draft-save <company> --text file | wait <job key>' }, 2);
     const hit = referralEntry(profile, id);
     if (!hit) return out({ error: `${id} is not on the referral list: J referral add <company> --words "<their words>" only from the person's own message` }, 2);
     const key = hit.key;
@@ -2058,14 +2034,11 @@ const commands = {
       const refChanged = Boolean(rec.referrer && rec.referrer.trim().toLowerCase() !== name.toLowerCase());
       save((p) => {
         const nextRec = { ...p.referrals[key], referrer: name };
-        if (refChanged) { delete nextRec.referrerEmail; delete nextRec.draft; }
+        if (refChanged) delete nextRec.draft;
         p.referrals[key] = nextRec;
       });
-      updateState((s) => {
-        if (refChanged) dropReferralEmails(s, [key]);
-        syncReferralState(s, savedProfile);
-      });
-      return out({ recorded: 'referrer', ...(refChanged ? { clearedEmail: true } : {}), next: 'a form\'s referral field is filled with this name; J referral draft <company> drafts a request to send' });
+      updateState((s) => syncReferralState(s, savedProfile));
+      return out({ recorded: 'referrer', ...(refChanged ? { clearedDraft: true } : {}), next: 'a form\'s referral field is filled with this name; J referral draft <company> drafts a request to send' });
     }
     if (sub === 'in') {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'in', inAt: nowIso }; });
@@ -2077,15 +2050,6 @@ const commands = {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'without' }; });
       updateState((s) => syncReferralState(s, savedProfile));
       return out({ recorded: 'without' });
-    }
-    if (sub === 'email') {
-      // The referrer's address, only as the person typed it in this session. It makes the draft an email the person approves with their own yes.
-      const address = String(rest[0] || '').trim();
-      if (!rec.draft) return out({ error: 'save the draft first: J referral draft-save <company> --text <file>' }, 2);
-      if (!/^[^\s@<>"']+@[^\s@<>"']+\.[A-Za-z]{2,}$/.test(address)) return out({ error: 'referral email <company> <address>: the address the person typed for the referrer' }, 2);
-      save((p) => { p.referrals[key] = { ...p.referrals[key], referrerEmail: { address, at: nowIso, source: 'person_typed' } }; });
-      updateState((s) => { s.referralEmails = [...(s.referralEmails || []).filter((x) => x.id !== key), { id: key, to: address, subject: `Referral request: ${company}`, text: rec.draft.text, company }]; });
-      return out({ saved: true, next: 'it is an email draft now: J email batch lists it, and it goes only after the person\'s own yes (J email approve), never under the email consent' });
     }
     if (sub === 'draft') {
       if (!rec.referrer) return out({ error: 'a draft needs the referrer\'s name first: J referral name <company> <name>' }, 2);
@@ -2099,8 +2063,8 @@ const commands = {
     const wordCount = text.split(/\s+/).filter(Boolean).length;
     if (!text || wordCount > 120 || /\[[^\]]*\]|\bTODO\b|lorem ipsum|\{\{/i.test(text)) return out({ error: 'the draft must be plain text of at most 120 words, with no placeholder' }, 2);
     save((p) => { p.referrals[key] = { ...p.referrals[key], draft: { text, at: nowIso } }; });
-    updateState((s) => { s.referralEmails = (s.referralEmails || []).map((x) => (x.id === key ? { ...x, text } : x)); noteWriter(s, wf, { intros: 1 }); });
-    return out({ saved: true, draft: text, next: 'show it as a draft; the person sends it, or gives the referrer\'s address for the email flow: J referral email <company> <address>. Nothing is sent without that yes.' });
+    updateState((s) => { noteWriter(s, wf, { intros: 1 }); });
+    return out({ saved: true, draft: text, next: 'show it as a draft; the person sends it themselves, in any channel (LinkedIn, a text, Slack, email). The skill never sends it.' });
   },
   // The answer to one merged fact question, recorded for every job it names (and as the profile fact when it is one).
   async facts([sub, id, ...rest]) {

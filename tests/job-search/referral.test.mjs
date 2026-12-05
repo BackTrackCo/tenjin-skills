@@ -362,7 +362,6 @@ test('the request draft is saved as a draft and never sent: no email draft or ha
   fs.writeFileSync(file, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
   const saved = J('referral', 'draft-save', 'acme placeholder', '--text', file);
   assert.equal(saved.code, 0, saved.stdout);
-  assert.match(saved.json.next, /Nothing is sent without that yes/);
   assert.match(profileFile().referrals['acme placeholder'].draft.text, /refer me/);
   fs.writeFileSync(file, 'Hi [name], please refer me.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 2, 'a placeholder is refused');
@@ -370,25 +369,16 @@ test('the request draft is saved as a draft and never sent: no email draft or ha
   assert.equal(J('email', 'next').json.handout, null);
 });
 
-test('the referral request goes through the email flow only to an address the person typed, with its own yes, never under the consent or unattended', () => {
+test('a referral is never emailed: J referral email is refused and the email list never holds a referral', () => {
   reset([job(30, 'Acme Placeholder')], prof(ANSWERED));
   J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
-  assert.equal(J('referral', 'email', 'acme placeholder', 'person@example.test').code, 2, 'save the draft first');
   const file = path.join(home, 'draft2.txt');
   fs.writeFileSync(file, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
-  J('referral', 'draft-save', 'acme placeholder', '--text', file);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'not an address').code, 2);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'person@example.test').code, 0);
-  const b = J('email', 'batch');
-  assert.deepEqual(b.json.drafts.map((d) => d.to), ['person@example.test']);
-  J('email', 'connector', 'send');
-  J('consent', 'record', 'email');
-  assert.equal(J('email', 'next', '--unattended').json.handout, null, 'the consent and an unattended turn never send it');
-  assert.equal(J('email', 'next').json.handout, null, 'not without its own yes');
-  J('email', 'approve', b.json.drafts[0].id);
-  const h = J('email', 'next').json.handout;
-  assert.equal(h.to, 'person@example.test');
-  assert.match(h.text, /refer me/);
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 0);
+  assert.equal(J('referral', 'email', 'acme placeholder', 'person@example.test').code, 2);
+  assert.deepEqual(J('email', 'batch').json.drafts, []);
+  assert.equal(J('email', 'next').json.handout, null);
+  assert.equal(profileFile().referrals['acme placeholder'].referrerEmail, undefined);
 });
 
 test('the referral question also prints on J ask approve and J ask approve-pick, once, whichever comes first', () => {
