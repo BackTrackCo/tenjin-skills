@@ -290,6 +290,16 @@ test('search_due with Tenjin is the plan of the round: due when the need is abov
   assert.equal(free.title, 'Daily free search');
 });
 
+test('the free search runs the free board sweep first, then the web searches', () => {
+  const st = { ...store.emptyState(), held: [{ reason: 'tenjin_missing', detail: 'missing' }] };
+  const free = work.buildWorkList(st, empty, NOW, profile).items.find((i) => i.reason === 'search_due');
+  assert.equal(free.routed, false);
+  const sweep = free.gate.indexOf('J boards sweep --words <file>');
+  assert.ok(sweep >= 0, 'the item hands out the sweep');
+  assert.ok(sweep < free.gate.indexOf('J search plan'), 'the sweep comes before the web searches');
+  assert.equal(free.query.role, 'backend engineer', 'the item carries what the words file is made from');
+});
+
 // ---- several processes at the same time ---------------------------------------------------------------------------------------
 test('hand-ins from several processes at the same time lose no job', async () => {
   const h = tmpHome();

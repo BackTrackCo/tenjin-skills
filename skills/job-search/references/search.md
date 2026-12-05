@@ -63,12 +63,16 @@ J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read the post review batch <path
 
 ## Company boards by words (`J boards`, agent-triggered only, never scheduled)
 
+The free search runs a sweep as its first step (section 3); a slice runs one when its prompt names a words file.
+
 - **Box JSON:** `{"title": [...], "place": [...], "remote": true, "countries": ["DE", "Germany"], "text": [...], "perCompany": 3}`. `title` is required. With `place`, matching place text keeps a job regardless of `countries`; `countries` only judges a job that stays because it is remote and remote is allowed. With no `place` and `remote: true`, only remote jobs stay (filtered by `countries`); with neither, any location stays. Give each country as code and name (codes match whole, names match whole words; postings without a country field, such as Greenhouse, match full place text or stay when place is blank). `text` matches the full posting before truncation.
 - **`J boards sweep --words <file> [--show] [--past-limit]`:** selects matching boards and reads each live (free); over 13,000 boards needs `--past-limit`. With `--show` it prints one line per kept job, ending in its key. Same-period reruns skip already-read boards (`skipped`) and retry only failures; never removes or closes jobs. Give wide boxes a long timeout or run in background.
 - **Other commands:** `J boards add --file <file>` adds companies (names or `{"name", "board"}`) and lists unmatched names; `J boards read <url>` reads and stores one live board job; `J boards list` counts `state.search.boards` (`data`, `model`, `found`). Recruiter boards (such as Clera and Jobgether) carry a warning: their employer and remote fields may be wrong.
 - **Index source:** a public dataset (Stapply), fetched at most once a day, selects boards by title, place and link only; each job is then read live from the employer's board.
 
 ## 3. Free web searches (when paid job sources are off or Tenjin is not ready)
+
+**Board sweep first:** the free search starts with `J boards sweep --words <file>` (section "Company boards by words"). Write the words file from the item's `query`: the role and its title variants in `title`, the city in `place`, `remote` and `countries` when the person can work remote. It is free and reads only public board APIs. Skip it in the freelance `only` mode. Then run the web searches below.
 
 **Ask first:** in an attended turn, `J search plan`, `J work` (`employer_page`) and `J leave contacts:<key> --reason none_found` can carry an `ask: "money"` object (`kind`, `next`) before anything else. Follow its `next`; references/setup.md ("Money") has the rules. After a "Not now", run the free path. An unattended turn never asks and runs the free path.
 
