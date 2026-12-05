@@ -75,23 +75,38 @@ export function parseCareersUrl(raw) {
 // holds the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, so it is decoded once first.
 export const TEXT_KEEP = 2000;
 const decode = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&amp;/g, '&');
-// A pay range, or one amount after a pay word. Many boards put the pay above a long legal and benefits text, so the end alone misses it
-// (on six large Greenhouse boards, 820 of 1,097 postings that showed pay lost it in the cut).
-const AMOUNT = '[$\u20ac\u00a3]\\s?\\d[\\d,.]*\\s?[kK]?';
-const PAY_RANGE = new RegExp(`${AMOUNT}\\s?(?:-|\u2013|\u2014|to)\\s?(?:[A-Z]{3}\\s?)?${AMOUNT}`);
-const PAY_WORD = new RegExp(`(?:salary|pay|compensation|base|rate|OTE)\\b[^.$\u20ac\u00a3]{0,60}${AMOUNT}`, 'i');
+// The pay line of a long posting. Many boards put the pay above a long legal and benefits text, so the end alone misses it (on six
+// large Greenhouse boards, the cut lost the salary of most postings that named one). An amount carries a currency sign or code; one
+// after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range.
+const NUM = '\\d[\\d,.]*\\s?[kKmM]?';
+const SIGN = '[$\\u20ac\\u00a3]';
+const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
+const MONEY = new RegExp(`(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
+const CURRENCY = new RegExp(`${SIGN}|${CODE}`);
+const RANGE = /\d\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/;
+const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;
 const PAY_KEEP = 300;
-function payPart(mid) {
-  const m = PAY_RANGE.exec(mid) || PAY_WORD.exec(mid);
-  if (!m) return '';
-  const from = Math.max(mid.lastIndexOf('. ', m.index) + 2, m.index - 120, 0);
-  return mid.slice(from, Math.min(from + PAY_KEEP, mid.length)).trim();
+// Where the pay line of the cut middle starts and ends in the whole text, or null. A line may run on into the kept end.
+function payLine(t, from, to) {
+  let range = -1;
+  const at = (i) => { const s = Math.max(t.lastIndexOf('. ', i) + 2, i - 120, from); return { from: s, to: Math.min(s + PAY_KEEP, t.length) }; };
+  for (const m of t.slice(from, to).matchAll(MONEY)) {
+    if (!CURRENCY.test(m[0])) continue;
+    const i = from + m.index;
+    if (PAY_WORD.test(t.slice(Math.max(0, i - 80), i))) return at(i);
+    if (range < 0 && RANGE.test(m[0])) range = i;
+  }
+  return range < 0 ? null : at(range);
 }
 // The same rule for any text a job record keeps: the start and the end, with a gap between them, and the pay line when the gap holds it.
 export const cutEnds = (t) => {
   if (t.length <= TEXT_KEEP) return t;
-  const pay = payPart(t.slice(TEXT_KEEP / 2, -(TEXT_KEEP / 2)));
-  return `${t.slice(0, TEXT_KEEP / 2).trimEnd()} ... ${pay ? `${pay} ... ` : ''}${t.slice(-(TEXT_KEEP / 2)).trimStart()}`;
+  const head = t.slice(0, TEXT_KEEP / 2).trimEnd();
+  const tailAt = t.length - TEXT_KEEP / 2;
+  const pay = payLine(t, TEXT_KEEP / 2, tailAt);
+  if (!pay) return `${head} ... ${t.slice(tailAt).trimStart()}`;
+  if (pay.to >= tailAt) return `${head} ... ${t.slice(pay.from).trimStart()}`;
+  return `${head} ... ${t.slice(pay.from, pay.to).trim()} ... ${t.slice(tailAt).trimStart()}`;
 };
 export const strip = (h, full = false) => {
   const t = decode(String(h || '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
