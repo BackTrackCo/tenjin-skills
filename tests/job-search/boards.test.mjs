@@ -200,14 +200,16 @@ test('a Lever pay that is not by the year names its period', () => {
 
 test('a pay by the hour, day, week, two weeks or month keeps its period, and the pay floor never reads it as yearly', () => {
   const gh = (text) => normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Toronto' }, content: `<p>${text}</p>` }] }, { token: 'acme', name: 'Acme', region: 'us' })[0].salary;
-  // the pay the audit found by the hour and by the month
-  assert.equal(gh('Pay: $85/hr for this contract.'), '$85 per hour');
-  assert.equal(gh('Compensation: $5,000\u2013$20,000/month, depending on scope.'), '$5,000\u2013$20,000 per month');
+  // the pay of two audited Greenhouse postings (2026-12-05), by the hour and by the month
+  const hourly = 'The base rate for this role is $85/hr. This range is posted in compliance with state and municipal law.';
+  const monthly = 'Because the format of this role is flexible, compensation will be set based on role, duration, and experience. Expected range for part-time/contract roles is $5,000 - $20,000/month, full time $150,000 - $250,000/annual commensurate with experience.';
+  assert.equal(gh(hourly), '$85 per hour');
+  assert.equal(gh(monthly), '$5,000 - $20,000 per month');
   assert.equal(gh('Base pay: $5,000 monthly.'), '$5,000 per month', 'the m of monthly is not millions');
   assert.equal(gh('Monthly salary: \u20ac5,000 - \u20ac6,000.'), '\u20ac5,000 - \u20ac6,000 per month', 'a pay word right before names it');
   assert.equal(gh('Pay range: $4,000 - $5,000 every two weeks.'), '$4,000 - $5,000 per two weeks');
   assert.equal(gh('Salary: $150,000 - $180,000 USD per year.'), '$150,000 - $180,000 USD', 'a pay by the year, as before');
-  for (const pay of [gh('Pay: $85/hr for this contract.'), gh('Compensation: $5,000\u2013$20,000/month, depending on scope.'), '24-28 USD per two weeks', '150000-190000 USD/1 month']) assert.equal(maxPay(pay, 'USD'), null, pay);
+  for (const pay of [gh(hourly), gh(monthly), '24-28 USD per two weeks', '150000-190000 USD/1 month']) assert.equal(maxPay(pay, 'USD'), null, pay);
   assert.equal(maxPay('150000-190000 USD/1 year', 'USD'), 190000);
 });
 
