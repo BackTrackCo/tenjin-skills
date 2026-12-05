@@ -473,7 +473,8 @@ const approveItem = () => V.asks.find((x) => x.kind === 'approve') || null;
 const readyList = () => { const a = approveItem(); return a ? a.jobs.map((x) => x.key) : []; };
 const cardOf = (k) => { const a = approveItem(); return a ? a.jobs.find((x) => x.key === k) : null; };
 const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn((S.edits[c.key] || {}), f.label));
-const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), clean: cards.filter((c) => !c.fresh.length)});
+// A job whose page the person opened gets its own card with "I applied", so a group send never sends one they may have applied to.
+const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), clean: cards.filter((c) => !c.fresh.length && !c.opened)});
 const oneTap = (it) => (it.kind === 'approve' ? !split(it.jobs).fresh.length : ONE_TAP.includes(it.kind));
 
 function label(it) {
@@ -577,18 +578,22 @@ function factBody(it) {
   const chat = it.inChat.length ? `<p class="note">Claude Code asks you about ${esc(both(it.inChat))} in chat.</p>` : '';
   return `${inputs}${it.facts.length ? `<div class="acts"><button class="b pri" data-a="facts" data-id="${esc(it.id)}">Save the answers</button><button class="b q" data-a="skipq" data-id="${esc(it.id)}">Skip this job</button></div>` : ''}${chat}`;
 }
-// Approval: an application with a new answer I wrote shows that answer in full and gets its own yes. The rest use only saved answers, so one tap sends them.
+// Approval: an application with a new answer I wrote shows that answer in full and gets its own yes, and so does one whose page the person
+// opened. The rest use only saved answers, so one tap sends them.
 function approveBody(it) {
-  const {fresh: fr, clean: cl} = split(it.jobs);
+  const {fresh: fr, opened: op, clean: cl} = split(it.jobs);
   let h = '';
   SHOWN_CLEAN = cl;
-  for (const c of [...fr.slice(0, 2), ...cl]) SHOWN.set(c.key, c);
+  for (const c of [...fr.slice(0, 2), ...op, ...cl]) SHOWN.set(c.key, c);
+  const applied = (c) => (c.opened ? `<button class="b" data-a="appliedcard" data-k="${esc(c.key)}">I applied</button>` : '');
   for (const c of fr.slice(0, 2)) {
     const ed = S.edits[c.key] || {};
     h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>Includes ${c.fresh.length === 1 ? '1 new answer' : `${num(c.fresh.length)} new answers`} I wrote. Please read ${c.fresh.length === 1 ? 'it' : 'them'} before sending.</p>
       ${c.fresh.map((a) => `<figure class="newans"><figcaption>${esc(a.label)}${Object.hasOwn(ed, a.label) ? ' · your words' : ''}</figcaption><blockquote>${esc(Object.hasOwn(ed, a.label) ? ed[a.label] : a.value)}</blockquote></figure>`).join('')}
-      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button><button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button>${applied(c)}<button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
   }
+  for (const c of op) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>You opened its page before. If you applied there, tell me, and I won’t send it.</p>
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Send</button>${applied(c)}<button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
   if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
   if (cl.length) {
     const cos = cl.map((c) => c.company);
@@ -695,7 +700,10 @@ function jobView() {
   const d = JD[S.job];
   const back = {jobs:'Jobs', apps:'Applications', today:'Today'}[S.from] || 'Today';
   if (!d) return `<div class="col"><button class="back" data-go="${S.from}">‹ ${back}</button><p class="empty">Loading…</p></div>`;
-  const rl = readyList(), ri = rl.indexOf(d.key), c = cardOf(d.key), sent = SENT_ST.includes(d.stage);
+  // Today's card counts only while the loaded job still waits for that card's sheet: once it went out, got its yes or changed, the page
+  // shows the loaded record, never the old card's draft.
+  const card = cardOf(d.key), c = card && d.stage === 'waiting' && d.hash === card.hash ? card : null;
+  const rl = readyList(), ri = c ? rl.indexOf(d.key) : -1, sent = SENT_ST.includes(d.stage);
   if (c) SHOWN.set(c.key, c);
   const fields = c ? c.fields : d.fields, copyable = Boolean(d.site) || d.open || d.stage === 'stopped';
   let h = `<button class="back" data-go="${S.from}">‹ ${back}</button><div class="dt">
@@ -758,7 +766,8 @@ function appSections() {
   const row = (a, b, cls = '', attr = '') => `<${attr ? 'button' : 'div'} class="wrow ${cls}"${attr}><span>${esc(a)}</span><span>${esc(b)}</span></${attr ? 'button' : 'div'}>`;
   // A list shows its first rows, then 40 more for each "Show more".
   const list = (id, xs, f, n = 5) => { const k = Math.max(n, S.more[id] || 0); return xs.slice(0, k).map(f).join('') + (xs.length > k ? `<button class="seeall" data-a="more" data-list="${id}" data-n="${k}">Show ${num(Math.min(PAGE, xs.length - k))} more</button>` : ''); };
-  const sentRow = (a) => { const st = appStage(a); return row(a.company, st.t, st.ok ? 'good' : '', jobOf(a.key) ? ` data-job="${esc(a.key)}"` : ''); };
+  // Each row names the role too: two applications at one company are two rows the person can tell apart.
+  const sentRow = (a) => { const st = appStage(a); return row(a.title ? `${a.company} · ${a.title}` : a.company, st.t, st.ok ? 'good' : '', jobOf(a.key) ? ` data-job="${esc(a.key)}"` : ''); };
   const aq = S.aq.trim().toLowerCase();
   if (aq) { const hits = V.apps.filter((a) => `${a.company} ${a.title}`.toLowerCase().includes(aq)); return hits.length ? `<section class="sec">${list('aq', hits, sentRow, 20)}</section>` : `<p class="empty">Nothing matches “${esc(S.aq.trim())}”.</p>`; }
   const q = queue().filter((x) => !x.done);
@@ -805,7 +814,8 @@ let pending;
 function render(keep = false) {
   clearTimeout(pending);
   const p = document.getElementById('pane'), y = p.scrollTop;
-  if (gone) { document.getElementById('view').innerHTML = `<div class="body"><div class="calm" style="margin-top:24px"><span class="ckc">${CHECK}</span><div><h2>The board is closed.</h2><p>${esc(W.closed)}</p></div></div></div>`; return; }
+  // The closed notice takes the place of any open editor, so the editor's flag goes with it: a poll that works draws the page again.
+  if (gone) { S.editing = null; S.editFact = null; document.getElementById('view').innerHTML = `<div class="body"><div class="calm" style="margin-top:24px"><span class="ckc">${CHECK}</span><div><h2>The board is closed.</h2><p>${esc(W.closed)}</p></div></div></div>`; return; }
   if (!V) { document.getElementById('view').innerHTML = `<div class="body"><p class="empty" style="margin-top:24px">Loading your search…</p></div>`; return; }
   SHOWN = new Map(); SHOWN_CLEAN = []; undrawn = false;
   const v = {today, job:jobView, jobs:jobsView, apps:appsView, settings:settingsView}[S.view]();
@@ -903,15 +913,17 @@ async function settle(id, who, result, msg, undo = null) {
 /* ---------- approve: the board records the yes (J approve); the loop sends it in its next round; Undo takes the yes back ---------- */
 async function send(cards) {
   const done = [];
+  let refused = '';
   for (const c of cards) {
     const r = await act({action:'approve', key:c.key, hash:c.hash, ...(S.edits[c.key] ? {edits:S.edits[c.key]} : {})});
-    if (!r) break;
+    if (!r) { refused = lastError; break; }
     done.push(c); delete S.edits[c.key]; S.watch[c.key] = true;
   }
   if (!done.length) return;
   const cos = done.map((c) => c.company), keys = done.map((c) => c.key);
   const left = readyList().filter((k) => !keys.includes(k));
-  const msg = W.approved(cos.length > 3 ? [plural(cos.length, 'application')] : cos);
+  // A refusal after some yeses (a round limit reached, a changed form) stays in the message, so the person sees why the rest wait.
+  const msg = W.approved(cos.length > 3 ? [plural(cos.length, 'application')] : cos) + (refused ? ` ${refused}` : '');
   if (!left.length) return settle('approve', both(cos.length > 3 ? [plural(cos.length, 'application')] : cos), STAGE.approved, msg, {keys});
   toast(msg, {keys}); await reload(); render(true);
 }
@@ -960,12 +972,19 @@ document.addEventListener('click', async (e) => {
   }
   if (d.freq) { if (await act({action:'frequency', value:d.freq})) { toast('Saved. It applies from the next round.'); await reload(); render(true); } return; }
   const a = d.a; if (!a) return;
-  const q = queue(), it = q.find((x) => x.id === d.id);
+  const q = queue(), it = q.find((x) => x.id === d.id && !x.done);
+  // A row a later view removed (answered in chat, changed) has nothing left to act on: the page draws the newest view instead.
+  if (d.id && !it) return render(true);
   if (a === 'showall') { S.showAll = true; return render(true); }
   if (a === 'morejobs') { S.jobShow += PAGE; return render(true); }
   if (a === 'more') { S.more[d.list] = Number(d.n) + PAGE; return render(true); }
   if (a === 'sendclean') return SHOWN_CLEAN.length ? send(SHOWN_CLEAN) : undefined;
   if (a === 'sendone') { const c = SHOWN.get(d.k); return c ? send([c]) : undefined; }
+  if (a === 'appliedcard') {
+    const c = SHOWN.get(d.k); if (!c || !await act({action:'submitted', key:c.key})) return;
+    if (readyList().some((k) => k !== c.key)) { toast(W.applied(c.company)); await reload(); return render(true); }
+    return settle('approve', c.company, 'You applied', W.applied(c.company));
+  }
   if (a === 'editnew') { const c = SHOWN.get(d.k) || cardOf(d.k); if (!c) return; goJob(d.k, 'today'); S.editing = c.fields.findIndex((x) => x.src === 'me'); return render(); }
   if (a === 'read') return goJob(d.k, 'today');
   if (a === 'copy') return copy('continue my job search', 'Copied: continue my job search');

@@ -10,7 +10,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { verdictPlaces, markShown, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
+import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -19,7 +19,7 @@ import { buildRoundRequest, mapNoneNeedsAnswer, parseRoundResult, roundLimitCent
 import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
-import { applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, revokeConsent } from './lib/apply.mjs';
+import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
@@ -833,6 +833,7 @@ const commands = {
       const edits = flags.edits ? readJsonArg(String(flags.edits)) : {};
       if (!edits || typeof edits !== 'object' || Array.isArray(edits)) return out({ error: '--edits is a JSON object of label to text' }, 2);
       const profile = readProfile();
+      const overlay = loadOverlay();
       const changed = { refused: 'changed', error: 'This application changed after the board showed it. Look at it again.' };
       const r = updateState((s) => {
         const j = s.jobs[key];
@@ -842,6 +843,9 @@ const commands = {
         if (route === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
         // A yes is for the employer's own form: a card still open after the person chose the job site is refused.
         if (route !== 'employer') return { refused: 'site', error: 'You chose to apply on the job site for this one, so I don’t send it.' };
+        // The positions rule, read again here: a job not brought before takes a place in this round only while one is left, so a limit
+        // lowered after the board drew its cards refuses the yes beyond it.
+        if (!j.broughtAt && periodRoom(s, profile, overlay) === 0) return { refused: 'limit', error: 'This round already has as many applications as you set. This one waits for the next round.' };
         const fresh = j.sheet.fields.filter((f) => f.tag === 'new_writing');
         for (const l of Object.keys(edits)) if (!fresh.some((f) => f.label === l) || typeof edits[l] !== 'string') return { refused: 'bad_edit', error: `Only a new answer can be edited here: ${l}` };
         let sheet = j.sheet;
@@ -870,7 +874,7 @@ const commands = {
         return { approved: 1, key, sheetHash: j.sheet.hash };
       });
       if (r.refused) return out({ error: r.error, why: r.refused }, 4);
-      return out({ ...r, state: stateLine(loadState(), profile, loadOverlay(), [key]) });
+      return out({ ...r, state: stateLine(loadState(), profile, overlay, [key]) });
     }
     // "Ask me each job": the choice joins the approval. A job site means the person applies there; nothing is approved.
     // `--choice-only` (the board) saves the choice alone: the job then shows its sheet for the yes as usual.
@@ -879,9 +883,13 @@ const commands = {
       const job = st.jobs[keys[0]];
       if (!job) return out({ error: `unknown job: ${keys[0]}` }, 2);
       if (flags.via === 'site' && !(job.siteLinks || []).length) return out({ error: 'that job has no job-site link' }, 2);
-      updateState((s) => {
+      const refused = updateState((s) => {
         const j = s.jobs[keys[0]];
+        // A job past its last submit check (`mayAt`) may be going out on the employer's site now: its route stays until the result is in.
+        if (j.mayAt && ['prepared', 'apply_ready'].includes(j.status)) return { why: 'sending', error: 'This application is being sent right now. Change where to apply after the result is in.' };
         j.applyVia = flags.via;
+        // On a job site the person applies: an employer yes on file sends nothing there, so it goes, and the board shows their own steps.
+        if (flags.via === 'site') delete s.approvals[keys[0]];
         // The choice answers a round that held the job for it (where_needs_answer): the job goes on as chosen.
         if (j.parked && j.parked.reasons.includes('where_needs_answer')) {
           const rest = j.parked.reasons.filter((r) => r !== 'where_needs_answer');
@@ -889,7 +897,9 @@ const commands = {
           else unpark(j);
         }
         bump(j);
+        return null;
       });
+      if (refused) return out({ error: refused.error, why: refused.why }, 4);
       if (flags.via === 'site') return out({ key: keys[0], via: 'site', next: 'J site show <key>: it opens the job\'s page in the person\'s Chrome and prints the answers; you do nothing on the site' });
       if (flags['choice-only'] === true) return out({ key: keys[0], via: 'employer', approved: 0, next: `the sheet waits for the person's yes: J ask approval --key ${keys[0]}` });
       st = loadState();
@@ -1011,7 +1021,7 @@ const commands = {
       const j = s.jobs[key];
       const sheet = buildSheet({ job: j, questions: j.questions, profile, answers: loadAnswers().entries, drafts: j.drafts || {} });
       j.sheet = { ...sheet, passed: checkSheet(sheet).ok };
-      if (j.parked && j.parked.reasons.includes('writing_needs_yes')) unpark(j);
+      if (j.parked && j.parked.reasons.some((r) => WRITING_HOLDS.includes(r))) unpark(j);
       return { approved: approved.length, tags: sheet.fields.filter((f) => f.tag === 'new_writing').length, passed: j.sheet.passed };
     }));
   },
@@ -2466,7 +2476,7 @@ async function main() {
   const oldState = readOldStateFields();
   if (oldState.length) return out({ error: oldStateError(oldState) }, 2);
   // A command that changes what a submit may do is refused while a batch is open, whoever calls it.
-  if (batch.isBatchDenied(cmd, pos[0], batch.batchMode()) && batch.isActive()) return out({ error: `${cmd} ${pos[0] || ''} is refused while a batch is open; close it in an attended session first`.replace('  ', ' ') }, 4);
+  if (batch.isBatchDenied(cmd, pos[0], batch.batchMode(), flags) && batch.isActive()) return out({ error: `${cmd} ${pos[0] || ''} is refused while a batch is open; close it in an attended session first`.replace('  ', ' ') }, 4);
   if (!['watch', 'arm'].includes(cmd)) costStart = costBefore();
   try {
     await commands[cmd](pos, flags);

@@ -12,6 +12,9 @@ import { companyExcludedBy } from './employer.mjs';
 import { activeLessons, canonical, maxPay, rulesHash, ruleValue } from './overlay.mjs';
 
 export const WRITING_SCOPE = 'application_free_text';
+// The holds on a new answer that waits for the person's yes: no current writing consent, or "only saved answers" (auto_no_new).
+// `J writing approve` saves the answer, which ends either one.
+export const WRITING_HOLDS = ['writing_needs_yes', 'new_answer_needs_yes'];
 
 const HOUR = 3600000;
 
