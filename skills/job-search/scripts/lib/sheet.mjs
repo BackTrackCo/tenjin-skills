@@ -305,12 +305,14 @@ export function checkSheet(sheet, live = null) {
   return { ok: problems.length === 0, problems };
 }
 
-// Before submit: the values read back from the page must equal the sheet.
-export function checkReadBack(sheet, read) {
+// Before submit: the values read back from the page must equal the sheet, less the fields the fill left empty (`skip`: the handout's
+// skipFields, kept on the job while it is handed out), so the fill and the read-back use one list of fields.
+export function checkReadBack(sheet, read, skip = []) {
   const problems = [];
   const fields = [];
   const by = new Map(read.map((r) => [normLabel(r.label), String(r.value ?? '').trim()]));
-  for (const f of sheet.fields) {
+  const filled = sheet.fields.filter((f) => !skip.includes(f.label));
+  for (const f of filled) {
     if (f.value === '<resume>') continue;
     if (Array.isArray(f.parts) && f.parts.length) {
       // Each part's control is compared with its own value; a read of the whole field is compared with the parts joined.
@@ -326,8 +328,8 @@ export function checkReadBack(sheet, read) {
     const got = by.get(normLabel(f.label));
     if (got !== String(f.value).trim() && !(f.tag === 'ack' && /^(true|checked|yes|on)$/i.test(got || ''))) { problems.push(`read-back differs: ${f.label}`); fields.push({ label: f.label, value: got === undefined ? null : got }); }
   }
-  // A field the form holds that is not on the sheet, with a value in it, was filled by something other than the sheet.
-  const known = new Set(sheet.fields.map((f) => normLabel(f.label)));
+  // A field the form holds that the fill did not write, with a value in it, was filled by something other than the sheet.
+  const known = new Set(filled.map((f) => normLabel(f.label)));
   for (const r of read) if (r && !known.has(normLabel(r.label)) && String(r.value ?? '').trim() !== '') { problems.push(`a field the sheet does not hold has a value: ${r.label}`); fields.push({ label: r.label, value: String(r.value).trim(), extra: true }); }
   return { ok: problems.length === 0, problems, fields };
 }
