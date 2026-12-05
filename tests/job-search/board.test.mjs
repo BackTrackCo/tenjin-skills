@@ -619,6 +619,34 @@ test('the poll timer goes on through lost polls and opens the board again; only 
   assert.equal(pg.polls, polls, 'no poll after the link expired');
 });
 
+test('Save on a Today question that a later view removed draws the newest view and sends nothing', async () => {
+  const j = readyJob(81, { parked: { key: 'k', reasons: ['needs_facts'] }, sheet: { hash: 'h81', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  const save = pg.button('Save the answers');
+  assert.ok(save);
+  pg.document.activeElement = { tagName: 'INPUT' };
+  Object.assign(st.jobs[j.key], { status: 'skipped', parked: null }); // answered another way while the person typed
+  await pg.P.reload();
+  pg.document.activeElement = null;
+  await pg.click(save.data);
+  assert.deepEqual(pg.sent, []);
+  assert.equal(pg.button('Save the answers'), null, 'the row is gone from the screen');
+});
+
+test('a job sent after Today drew its card shows what was sent, not the card\'s draft', async () => {
+  const draft = (value, tag) => ({ hash: `h-${tag}`, passed: true, fields: [EMAIL_FIELD, { label: 'Why us?', value, tag }] });
+  const j = readyJob(82, { sheet: draft('The first draft.', 'new_writing') });
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  // In chat the person changed the answer and said yes, and the round sent it, before the next poll.
+  Object.assign(st.jobs[j.key], { sheet: draft('The words I chose.', 'answer'), status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: j.key, companyKey: 'co82|software engineer', at: ago(0), source: 'skill' });
+  await pg.click({ job: j.key });
+  assert.match(pg.html(), /What I sent[\s\S]*The words I chose\./);
+  assert.doesNotMatch(pg.html(), /The first draft\./);
+});
+
 test('a Settings editor open when three polls are lost does not keep the board closed after the polls work again', async () => {
   const pg = await openPage(stateOf([]), { applyMode: 'attended', facts: { city: 'Berlin' } });
   await pg.click({ go: 'settings' });
