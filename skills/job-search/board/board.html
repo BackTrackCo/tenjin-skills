@@ -737,7 +737,9 @@ function jobSteps(d) {
   const outcome = {interview:['Interview', 'done'], offer:['Offer', 'done'], rejected:['They said no', 'done'], withdrawn:['You withdrew', 'done']}[st] || ['Waiting to hear back', sent ? 'now' : 'todo'];
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
   const approved = st === 'approved' || sent || d.yes, ready = Boolean(d.hash) && st !== 'preparing'; // a sheet exists
-  return [found, [ready ? 'Answers ready' : STAGE.preparing, ready || approved ? 'done' : 'now'],
+  // A job not planned yet (no stage, no form) has no step under way: its current step is its row's line, when the row has one.
+  const planned = Boolean(st || d.hash), line = !planned && stageLine(d);
+  return [found, ...(line ? [[line.t, 'now']] : []), [ready ? 'Answers ready' : STAGE.preparing, ready || approved ? 'done' : planned ? 'now' : 'todo'],
     [approved ? 'Approved by you' : st === 'fact' || st === 'where' ? askLine(d) : st === 'referral' ? STAGE.referral : yesLine(d), approved ? 'done' : ready ? 'now' : 'todo'],
     [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' ? STAGE.stopped : approved ? 'next round' : ''],
     [STAGE.confirmed, ['confirmed','interview','offer'].includes(st) ? 'done' : 'todo'], outcome];
@@ -759,7 +761,7 @@ function jobView() {
     <div class="sh"><h2>Where it is</h2></div>${tl(jobSteps(d))}`;
   if (!['skipped','closed','imported'].includes(d.stage)) {
     if (fields.length) h += `<div class="sh"><h2>${copyable ? 'Answers to copy' : sent ? 'What I sent' : 'What I’ll send'}</h2><span class="aside">${fields.length} answers</span></div>${prov(fields)}${answers(fields, {copy: copyable, editable: ri >= 0, edits: editsOf(c)})}`;
-    else if (!sent) h += `<div class="sh"><h2>What I’ll send</h2></div><p class="empty">${d.status === 'new' ? 'I haven’t checked this job yet.' : 'I’m preparing the answers. You see them here before anything is sent.'}</p>`;
+    else if (!sent && (d.stage || d.hash)) h += `<div class="sh"><h2>What I’ll send</h2></div><p class="empty">I’m preparing the answers. You see them here before anything is sent.</p>`;
     if (d.contacts.length) h += `<div class="sh"><h2>Someone to write to</h2></div>${d.contacts.map((p, i) => `<div class="person"><b>${esc(p.name)}</b>${p.title ? `, ${esc(p.title)}` : ''}<p>${esc(p.how)}${p.notConfirmed ? ' Not confirmed.' : ''}</p>${p.intro ? `<div class="acts" style="margin-top:8px"><button class="b" data-a="copyintro" data-i="${i}">Copy the intro draft</button></div>` : ''}</div>`).join('')}<p class="note">You send it yourself.</p>`;
   }
   const recs = sent ? [['reply','They replied'],['interview','Interview'],['rejected','They said no'],['offer','An offer'],['withdrawn','I withdrew']].filter(([o]) => canRecord(d.status, o)) : [];

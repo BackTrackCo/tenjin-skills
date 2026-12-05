@@ -1205,21 +1205,29 @@ test('a closed job ends its steps on the plain dot, as a skipped job does', asyn
   assert.equal((await last(skipped))[0], '');
 });
 
-test('a job with no form yet shows no answers and no approval step; a job the person applies to on a job site still has the facts to copy', async () => {
+test('a job not planned yet shows no answers, no step under way and no "What I\'ll send"; its current step is its row\'s line; a job the person applies to on a job site still has the facts to copy', async () => {
   const profile = { applyMode: 'attended', facts: { first_name: 'Ada', email: 'ada@example.test' } };
   const rev = mkJob({ key: 'https://boards.greenhouse.io/co70/jobs/70', company: 'Co70', status: 'reviewed', fit: 80 });
   const fresh = mkJob({ key: 'https://boards.greenhouse.io/co71/jobs/71', company: 'Co71', status: 'new' });
   const st = stateOf([rev, fresh]);
-  for (const j of [rev, fresh]) {
+  for (const [j, rowLine] of [[rev, null], [fresh, 'Not checked yet']]) {
     const d = board.jobDetail(j.key, { state: st, profile, overlay: NO_RULES });
     assert.deepEqual([d.fields, d.hash], [[], null], `${j.status}: no answers before a sheet`);
     const pg = await openPage(st, profile);
+    await pg.click({ go: 'jobs' });
+    const row = pg.html().split(`data-job="${j.key}">`)[1].split('</button>')[0];
+    assert.equal((/<span class="st[^"]*">([^<]*)</.exec(row) || [])[1] || null, rowLine, `${j.status}: the row's line`);
     await pg.click({ job: j.key });
     assert.doesNotMatch(pg.html(), /class="ans/, 'no profile facts listed as what is sent');
     assert.doesNotMatch(pg.html(), /<li class="done"><span>Answers ready/);
-    assert.doesNotMatch(pg.html(), /<li class="now"><span>Needs your approval/);
-    assert.match(pg.html(), /<p class="empty">/, 'the empty-answers line shows');
+    assert.deepEqual([...pg.html().matchAll(/<li class="now"><span>([^<]*)</g)].map((m) => m[1]), rowLine ? [rowLine] : [], `${j.status}: the current step is the row's line`);
+    assert.doesNotMatch(pg.html(), /What I’ll send|class="empty"/, `${j.status}: nothing to send yet`);
   }
+  const prep = mkJob({ key: 'https://boards.greenhouse.io/co79/jobs/79', company: 'Co79', status: 'shortlisted', fit: 80 });
+  const pp = await openPage(stateOf([prep]), profile);
+  await pp.click({ job: prep.key });
+  assert.match(pp.html(), /<li class="now"><span>Preparing answers/, 'a planned job is being prepared');
+  assert.match(pp.html(), /What I’ll send/);
   const site = mkJob({ key: 'https://boards.greenhouse.io/co72/jobs/72', company: 'Co72', status: 'reviewed', fit: 80, siteLinks: INDEED });
   const sd = board.jobDetail(site.key, { state: stateOf([site]), profile: { ...profile, apply: { where: 'site' } }, overlay: NO_RULES });
   assert.equal(sd.site, 'Indeed');
