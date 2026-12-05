@@ -15,7 +15,7 @@ Apply only on the employer's own page that `J apply next` hands out (`exact` or 
 
 ## Open the batch
 
-1. **Before:** finish every prepare step (`J sheet build`, EEO, facts) before you open an unattended batch: it refuses commands that change sheets, and new approvals. "Not for me" (`J approve <key> --withdraw --skip "<reason>"`) can still take a queued job out until its last submit check passes. Auto modes hold for referrals (questions.md, "Referrals"); attended approvals are not held.
+1. **Before:** finish every prepare step (`J sheet build`, EEO, facts) before you open an unattended batch: it refuses commands that change sheets, and new approvals. "Not for me" (`J approve <key> --withdraw --skip "<reason>"`) can still take a queued job out until its last submit check passes. A pending referral holds its jobs in every mode (questions.md, "Referrals").
 2. **Open:** `J batch open [--unattended] [--upload <resume>]`.
 3. **Dispatch in parallel:** `J apply next --all [--unattended]` returns `handouts`, one job per host (the others wait as `host_busy`). Start browser subagents for the whole set in one message as parallel Agent calls, each in its own tab. Run `J apply next --all` again as hosts free up. The round's writer call (`J write-prompt --round`), `tenjin mcp` search needs and board API reads still run in turn.
 

@@ -150,6 +150,7 @@ test('R3 #2: referral without, remove and name rebuild sheets and drop stale app
   const a = mkReadyJob(3, 'Acme Placeholder', { status: 'prepared', questions: qs, via: 'routed', fieldMap });
   reset([a], { eeoText: EEO, applyMode: 'attended', facts: { first_name: 'Ada' } });
   J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
+  J('referral', 'in', 'Acme Placeholder'); // a pending referral holds the job from any yes
   const qFile = path.join(home, 'q-r3-2.json');
   fs.writeFileSync(qFile, JSON.stringify(qs));
   assert.equal(J('sheet', 'build', a.key, '--questions', qFile).code, 0);
@@ -336,40 +337,29 @@ test('R3 #6: busy router.lock records held router_busy without stamping lastSear
   }
 });
 
-// ---- Finding 7: changing referrer clears stale email & draft -----------------------------------------------------
-test('R3 #7: changing referrer via referral name or referral list set clears queued email, draft and pending email batch', () => {
+// ---- Finding 7: changing referrer clears the stale draft -----------------------------------------------------------
+test('R3 #7: changing referrer via referral name or referral list set clears the saved draft', () => {
   reset([mkReadyJob(7, 'Acme Placeholder')]);
   J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
   const draftFile = path.join(home, 'alice-draft.txt');
   fs.writeFileSync(draftFile, 'Hi Alice, could you refer me for the engineering role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'alice@example.test').code, 0);
-  const b1 = J('email', 'batch');
-  assert.deepEqual(b1.json.drafts.map((d) => d.to), ['alice@example.test']);
 
   // Change referrer Alice -> Bob.
   const rn = J('referral', 'name', 'acme placeholder', 'Bob');
   assert.equal(rn.code, 0, rn.stdout);
-  assert.equal(rn.json.clearedEmail, true);
+  assert.equal(rn.json.clearedDraft, true);
   let p = profileFile();
   assert.equal(p.referrals['acme placeholder'].referrer, 'Bob');
-  assert.equal(p.referrals['acme placeholder'].referrerEmail, undefined);
   assert.equal(p.referrals['acme placeholder'].draft, undefined);
-  assert.deepEqual(store.loadState().referralEmails, []);
-  assert.deepEqual(J('email', 'batch').json.drafts, []);
-  assert.equal(J('email', 'next').json.handout, null);
 
-  // Set draft & email for Bob, then change Bob -> Carol via `referral list set`.
+  // Save a draft for Bob, then change Bob -> Carol via `referral list set`.
   fs.writeFileSync(draftFile, 'Hi Bob, could you refer me for the engineering role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'bob@example.test').code, 0);
-  assert.equal(J('email', 'batch').json.drafts.length, 1);
   assert.equal(J('referral', 'list', 'set', '--words', 'Acme Placeholder (Carol)', '--json', '[{"company": "Acme Placeholder", "referrer": "Carol"}]').code, 0);
   p = profileFile();
   assert.equal(p.referrals['acme placeholder'].referrer, 'Carol');
-  assert.equal(p.referrals['acme placeholder'].referrerEmail, undefined);
   assert.equal(p.referrals['acme placeholder'].draft, undefined);
-  assert.deepEqual(J('email', 'batch').json.drafts, []);
 });
 
 // ---- Finding 8: routeWarmPaths caches past-employer company_lookup across targets & runs -------------------------

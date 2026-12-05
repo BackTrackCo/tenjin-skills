@@ -22,7 +22,7 @@ export function chromeQ(header, question, options, { chromeOff = false, needs = 
   return q(header, noted ? `${question} ${CHROME_SENTENCE}` : question, options.map((o) => (chromeOff && needing(o.label, needs) ? { ...o, description: `${o.description} ${CHROME_NOTE}` } : o)), multiSelect);
 }
 const plain = (text) => ({ plain: text });
-// The referral question at the start: a plain message in every apply mode, never part of the question call, with no options.
+// The referral question right after the first report: a plain message in every apply mode, never part of the question call, with no options.
 export const referralQuestion = () => plain(REFERRAL_QUESTION);
 
 // The start, after the resume: one call, four questions. Remote Control is a reminder line, not a question.
@@ -295,7 +295,6 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
     : chromeQ('Apply', `Apply to ${job.title} at ${job.company} with the application shown above?`, [
       { label: 'Yes, apply (Recommended)', description: 'Records your yes for this exact application, then fills it and submits it in one pass.' },
       fill,
-      ...(referral && referral.status === 'pending' ? [{ label: 'Wait for the referral', description: `Your referral at ${job.company} is pending${referral.referrer ? ` (${referral.referrer})` : ''}: nothing is applied now, and I ask again when it is due.` }] : []),
       { label: 'Not this one', description: 'Skip this job.' },
     ], { chromeOff, needs })];
   // A fact the form needs: its own options word for word (at most 3, plus Skip) in a choice, else a plain question listing them.

@@ -51,7 +51,7 @@ test('the list is the model\'s reading of the person\'s words: code checks its s
   assert.equal(ref.parseReferralList, undefined, 'no regex reading of the person\'s words');
 });
 
-test('the referral question comes with the first attended approval, once, as a plain message; J start record asks none', () => {
+test('the referral question comes right after the first report, once, in every mode, as a plain message; J start record and the approvals ask none', () => {
   reset([], {});
   for (const mode of ['attended', 'auto_no_new', 'auto_write', 'fill_only', 'open_only']) {
     const r = J('start', 'record', '--mode', mode, '--frequency', 'daily', '--where', 'employer');
@@ -62,21 +62,22 @@ test('the referral question comes with the first attended approval, once, as a p
   assert.equal(qs.referralQuestion().plain, ref.REFERRAL_QUESTION);
   reset([], {});
   assert.match(J('start', 'status').json.next, /show one plan for you to confirm or change/);
-  // the first attended approval prints it, once
   const a = job(1, 'Acme');
+  for (const applyMode of ['attended', 'fill_only', 'auto_write']) {
+    reset([a], { applyMode });
+    store.updateState((s) => { s.jobs[a.key].sheet = { hash: 'h1', passed: true, fields: [], answers: [] }; s.start = {}; });
+    assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, `${applyMode}: no approval asks it`);
+    assert.equal(J('ask', 'approve').json.referral, undefined);
+    const first = J('report').stdout;
+    assert.ok(first.includes(ref.REFERRAL_QUESTION), `${applyMode}: the first report asks it`);
+    assert.doesNotMatch(first, /Auto apply waits for one answer/, 'asked once, not also as the waiting line');
+    assert.ok(store.loadState().start.referralAskedAt, 'recorded');
+    assert.ok(!J('report').stdout.includes(ref.REFERRAL_QUESTION), `${applyMode}: once`);
+  }
   reset([a], {});
-  store.updateState((s) => { s.jobs[a.key].sheet = { hash: 'h1', passed: true, fields: [], answers: [] }; });
-  const first = J('ask', 'approval', '--key', a.key);
-  assert.equal(first.code, 0, first.stdout);
-  assert.match(first.json.referral, /^Which companies can you get a referral at\?/);
-  assert.doesNotMatch(JSON.stringify(first.json.questions), /referral at\?/);
-  assert.ok(store.loadState().start.referralAskedAt, 'recorded');
-  assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, 'once');
-  assert.equal(J('referral', 'list', 'set', '--words', 'none', '--json', '[]').code, 0);
-  reset([a], {});
+  store.updateState((s) => { s.start = {}; });
   J('referral', 'list', 'set', '--words', 'none', '--json', '[]');
-  store.updateState((s) => { s.jobs[a.key].sheet = { hash: 'h1', passed: true, fields: [], answers: [] }; });
-  assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, 'answered: never again');
+  assert.ok(!J('report').stdout.includes(ref.REFERRAL_QUESTION), 'answered: never asked');
 });
 
 test('auto apply is blocked until the list is answered: no handout, no may-submit, 30 days later too, and one waiting item that never wakes the model', () => {
@@ -126,7 +127,7 @@ test('"none" in any wording saves an empty answered list, and unattended handout
   assert.equal(J('referral', 'list', 'set', '--words', 'none').code, 2, 'and the list read from them');
 });
 
-test('a listed company holds unattended submits only; an attended approval offers to wait; fill-only and open-only show the note and never hold', () => {
+test('a listed company holds its jobs in every mode: no handout, no submit, no approval, no work item; fill-only and open-only show the note and never hold', () => {
   const a = job(4, 'Acme Placeholder');
   auto([a]);
   const set = J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
@@ -140,17 +141,38 @@ test('a listed company holds unattended submits only; an attended approval offer
   assert.equal(J('may-submit', a.key, 'h4').json.why, 'referral_pending');
   clean();
   const q = qs.approvalQuestions(a, 'employer', { referral: ref.recordOf(profileFile(), a.company) });
-  assert.ok(q.questions[0].options.some((o) => o.label === 'Wait for the referral'));
+  assert.ok(q.application.includes('referral pending at Acme Placeholder: Pat Placeholder'));
+  assert.deepEqual(q.questions[0].options.map((o) => o.label), ['Yes, apply (Recommended)', 'Fill it, I submit', 'Not this one'], 'no option to wait: the hold is the referral\'s own');
   for (const applyMode of ['fill_only', 'open_only']) {
     const p = { ...profileFile(), applyMode };
     assert.equal(ref.referralNote(p, a), 'referral pending at Acme Placeholder: Pat Placeholder', applyMode);
   }
-  // an attended submit with a recorded yes passes may-submit
+  // attended: no approval, no work item, and a yes given before the referral was listed stops at the last submit check
   reset([a], prof({ applyMode: 'attended' }));
   J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
+  assert.equal(J('ask', 'approval', '--key', a.key).json.why, 'referral_pending');
+  assert.equal(J('approve', a.key).json.why, 'referral_pending');
+  assert.equal(J('approve', '--all').code, 2, 'nothing to approve');
+  const list = work.buildWorkList(store.loadState(), empty, Date.now(), profileFile());
+  assert.ok(!list.items.some((i) => i.key === a.key), 'no apply_ready item asks the model for a yes');
+  assert.deepEqual(list.inventory.filter((i) => i.key === a.key).map((i) => i.waits), ['referral_pending']);
+  assert.ok(!(`yes:${a.key}` in work.waitingSetRaw(store.loadState())), 'no push says it waits for a yes');
+  const report = J('report').stdout;
+  assert.match(report, /Acme Placeholder, Berlin \| waiting for your referral/);
+  assert.doesNotMatch(report, /Need your yes/);
   store.updateState((s) => { s.approvals[a.key] = { sheetHash: 'h4', at: new Date().toISOString() }; s.jobs[a.key].sheet = { hash: 'h4', passed: true, fields: [], eeoMissing: false }; s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: 'h4', at: new Date().toISOString() }; });
-  const m = J('may-submit', a.key, 'h4');
-  assert.notEqual(m.json.why, 'referral_pending', JSON.stringify(m.json));
+  J('batch', 'open');
+  assert.equal(J('may-submit', a.key, 'h4').json.why, 'referral_pending');
+  store.updateState((s) => { delete s.jobs[a.key].inFlight; });
+  assert.deepEqual(J('apply', 'next').json.queue, [{ key: a.key, reason: 'referral_pending' }], 'an attended round hands it to no browser');
+  // "Fill it, I submit" is the person's own submit: it is never held
+  assert.equal(J('approve', a.key, '--fill-only').code, 0);
+  store.updateState((s) => { s.jobs[a.key].fillOnly = false; });
+  // the referral is in: the hold ends and the job goes on under the apply mode
+  assert.equal(J('referral', 'in', 'Acme Placeholder').code, 0);
+  store.updateState((s) => { s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: 'h4', at: new Date().toISOString() }; });
+  assert.equal(J('may-submit', a.key, 'h4').json.ok, true);
+  J('batch', 'close');
 });
 
 test('an unlisted company is asked nothing: no count, no referral work item, and the unattended handout passes', () => {
@@ -187,7 +209,7 @@ test('adding and removing later come only from the person\'s words; setting the 
   assert.equal(J('referral', 'remove', 'Gamma Placeholder', '--words', 'x').code, 2, 'not on the list');
 });
 
-test('the follow-up comes 7 days after the first planned job, or after the person\'s own delay, and "Not yet" restarts the clock', () => {
+test('the follow-up comes 7 days after the first planned job, or after the person\'s own delay, and "Not yet" and "I asked" restart the clock', () => {
   const t0 = Date.parse('2026-11-01T00:00:00Z');
   const a = job(7, 'Acme Placeholder', { firstSeen: new Date(t0).toISOString() });
   const b = job(8, 'Acme Placeholder', { firstSeen: new Date(t0 + 3 * 86400000).toISOString() });
@@ -204,6 +226,14 @@ test('the follow-up comes 7 days after the first planned job, or after the perso
   assert.ok(at >= before - 1000);
   assert.equal(waiting(at + 6 * 86400000), 0, 'restarted');
   assert.equal(waiting(at + 8 * 86400000), 1);
+  // "I asked" starts the clock again from now, and is kept
+  const t1 = Date.now();
+  assert.equal(J('referral', 'asked', 'Acme Placeholder').code, 0);
+  const rec = profileFile().referrals['acme placeholder'];
+  assert.ok(Date.parse(rec.askedAt) >= t1 - 1000 && rec.pendingAt === rec.askedAt, JSON.stringify(rec));
+  assert.equal(waiting(Date.parse(rec.askedAt) + 6 * 86400000), 0, 'a week from the ask, not from the job');
+  assert.equal(waiting(Date.parse(rec.askedAt) + 7 * 86400000), 1);
+  assert.equal(J('referral', 'wait', a.key).code, 2, 'J referral wait is gone');
   const f = ref.followUpQuestion('Acme Placeholder').questions[0];
   assert.deepEqual(f.options.map((o) => o.label), ['Yes, apply now', 'Not yet', 'Apply without it']);
   const ask = J('ask', 'referral');
@@ -357,12 +387,10 @@ test('the request draft is saved as a draft and never sent: no email draft or ha
   assert.equal(J('referral', 'draft', 'acme placeholder').code, 2, 'the name comes first');
   J('referral', 'name', 'acme placeholder', 'Pat Placeholder');
   const d = J('referral', 'draft', 'acme placeholder');
-  assert.match(d.json.prompt, /at most 90 words/);
   const file = path.join(home, 'draft.txt');
   fs.writeFileSync(file, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
   const saved = J('referral', 'draft-save', 'acme placeholder', '--text', file);
   assert.equal(saved.code, 0, saved.stdout);
-  assert.match(saved.json.next, /Nothing is sent without that yes/);
   assert.match(profileFile().referrals['acme placeholder'].draft.text, /refer me/);
   fs.writeFileSync(file, 'Hi [name], please refer me.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 2, 'a placeholder is refused');
@@ -370,38 +398,39 @@ test('the request draft is saved as a draft and never sent: no email draft or ha
   assert.equal(J('email', 'next').json.handout, null);
 });
 
-test('the referral request goes through the email flow only to an address the person typed, with its own yes, never under the consent or unattended', () => {
-  reset([job(30, 'Acme Placeholder')], prof(ANSWERED));
-  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
-  assert.equal(J('referral', 'email', 'acme placeholder', 'person@example.test').code, 2, 'save the draft first');
-  const file = path.join(home, 'draft2.txt');
-  fs.writeFileSync(file, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
-  J('referral', 'draft-save', 'acme placeholder', '--text', file);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'not an address').code, 2);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'person@example.test').code, 0);
-  const b = J('email', 'batch');
-  assert.deepEqual(b.json.drafts.map((d) => d.to), ['person@example.test']);
-  J('email', 'connector', 'send');
-  J('consent', 'record', 'email');
-  assert.equal(J('email', 'next', '--unattended').json.handout, null, 'the consent and an unattended turn never send it');
-  assert.equal(J('email', 'next').json.handout, null, 'not without its own yes');
-  J('email', 'approve', b.json.drafts[0].id);
-  const h = J('email', 'next').json.handout;
-  assert.equal(h.to, 'person@example.test');
-  assert.match(h.text, /refer me/);
+test('the message names the role and the link of the best planned job, fits 300 characters, and a saved draft replaces it', () => {
+  const best = job(40, 'Acme Placeholder', { title: 'Senior Backend Engineer', fit: 95 });
+  const other = job(41, 'Acme Placeholder', { title: 'Data Engineer', fit: 80 });
+  reset([best, other, job(42, 'Beta Placeholder')], prof({ ...ANSWERED, facts: { first_name: 'Ada' } }));
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Jo Park); Beta Placeholder', '--json', '[{"company": "Acme Placeholder", "referrer": "Jo Park"}, {"company": "Beta Placeholder"}]');
+  const m = J('referral', 'message', 'acme placeholder');
+  assert.equal(m.code, 0, m.stdout);
+  assert.deepEqual([m.json.company, m.json.referrer, m.json.jobKey], ['Acme Placeholder', 'Jo Park', best.key]);
+  assert.equal(m.json.text, `Hi Jo, I'm applying for the Senior Backend Engineer role at Acme Placeholder: ${best.key}. Would you be open to referring me? Happy to send my resume. Thanks, Ada`);
+  assert.match(J('referral', 'message', 'beta placeholder').json.text, /^Hi, I'm applying for the Software Engineer role at Beta Placeholder: /, 'no name: a plain greeting');
+  // a long title is cut to fit; the link never is
+  const long = ref.referralMessage({ company: 'Acme Placeholder' }, { ...best, title: 'Principal '.repeat(40) });
+  assert.ok(long.length <= 300 && long.includes(`: ${best.key}. `), long);
+  // the draft prompt for a custom message has the same limit, the title and the link
+  const d = J('referral', 'draft', 'acme placeholder');
+  assert.match(d.json.prompt, /at most 300 characters/);
+  assert.ok(d.json.prompt.includes('Senior Backend Engineer') && d.json.prompt.includes(best.key), d.json.prompt);
+  const file = path.join(home, 'draft3.txt');
+  fs.writeFileSync(file, `Hi Jo, ${'could you refer me? '.repeat(15)}`);
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 2, 'over 300 characters');
+  fs.writeFileSync(file, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 0);
+  assert.equal(J('referral', 'message', 'acme placeholder').json.text, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
 });
 
-test('the referral question also prints on J ask approve and J ask approve-pick, once, whichever comes first', () => {
-  for (const kind of ['approve', 'approve-pick']) {
-    const a = job(1, 'Acme');
-    const b = job(2, 'Globex');
-    reset([a, b], {});
-    store.updateState((s) => { for (const j of [a, b]) s.jobs[j.key].sheet = { hash: `h-${j.key}`, passed: true, fields: [], answers: [] }; });
-    const first = J('ask', kind);
-    assert.equal(first.code, 0, first.stdout);
-    assert.match(first.json.referral, /^Which companies can you get a referral at\?/, kind);
-    assert.ok(store.loadState().start.referralAskedAt, 'recorded');
-    assert.equal(J('ask', kind).json.referral, undefined, 'once');
-    assert.equal(J('ask', 'approval', '--key', a.key).json.referral, undefined, 'and not again on a single sheet');
-  }
+test('a referral is never emailed: J referral email is refused and the email list never holds a referral', () => {
+  reset([job(30, 'Acme Placeholder')], prof(ANSWERED));
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
+  const file = path.join(home, 'draft2.txt');
+  fs.writeFileSync(file, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 0);
+  assert.equal(J('referral', 'email', 'acme placeholder', 'person@example.test').code, 2);
+  assert.deepEqual(J('email', 'batch').json.drafts, []);
+  assert.equal(J('email', 'next').json.handout, null);
+  assert.equal(profileFile().referrals['acme placeholder'].referrerEmail, undefined);
 });

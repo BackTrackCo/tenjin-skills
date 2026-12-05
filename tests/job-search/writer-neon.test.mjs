@@ -231,7 +231,7 @@ test('writing on and Tenjin ready: every writer path prints the paid writer\'s c
     assert.ok(r.parts[0].estimateCents <= writing.roundLimitCents(), name);
     assert.equal(r.opus.model, 'opus', name);
     assert.match(r.next, /\{neon: \{prompt, description\}\} and no other field/, name);
-    if (name === 'referral') assert.match(r.prompt, /at most 90 words/, 'the referral prompt stays in the output');
+    if (name === 'referral') assert.match(r.prompt, /at most 300 characters/, 'the referral prompt stays in the output');
     else assert.ok(r.parts[0].prompt, name);
   }
 });

@@ -13,7 +13,8 @@ const DS_OFF = { enabled: false };
 const empty = () => ({ rules: [], lessons: [] });
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minPay: 100000, excludeCompanies: ['Evilcorp'], excludeLevels: ['intern', 'junior'], minScore: 70, hosts: ['greenhouse', 'lever'] };
 const profile = () => ({ eeoText: 'Decline every voluntary demographic question (test placeholder).', unattended: { ...U }, referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
-const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 92, mark: 'fit', placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
+// Pay above the floor of U, so a case about something else is not held for the pay.
+const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 92, mark: 'fit', salary: '110000-130000 EUR', placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
 const stateWith = (...jobs) => { const s = store.emptyState(); for (const j of jobs) s.jobs[j.key] = j; return s; };
 const run = (state, o = {}) => ap.applyNext({ state, profile: profile(), overlay: empty(), mode: 'attended', now: NOW, batchOpen: true, ...o });
 
@@ -110,7 +111,10 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['a yes with no place list', { placeFitFor: undefined }, 'place_not_in_rules'],
     ['level', { title: 'Junior Engineer' }, 'level_excluded'],
     ['pay floor, pay shown', { salary: '60000-80000 EUR' }, 'below_pay_floor'],
-    ['pay floor, no pay shown', { salary: null }, null],
+    ['pay floor, no pay shown: waits for the person', { salary: null }, 'pay_not_posted'],
+    ['pay floor, pay by the hour: no yearly pay to check', { salary: '$85/hr' }, 'pay_not_posted'],
+    ['pay floor, pay by the month', { salary: '9000-11000 EUR/month' }, 'pay_not_posted'],
+    ['pay floor, pay by the hour in words', { salary: '$28 \u2014 $32 USD per hour' }, 'pay_not_posted'],
     ['excluded company', { company: 'Evilcorp' }, 'company_excluded'],
     ['score below the person\'s own floor', { fit: 69 }, 'score_below_rule'],
     ['no score', { fit: undefined }, 'score_below_rule'],
@@ -126,6 +130,29 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     const j = ready(over);
     assert.equal(ap.unattendedRuleFailure(j, profile(), empty()), expected, name);
   }
+});
+
+test('the pay floor reads the currency: pay in another currency waits for a yes, and a job with no pay to check never goes unattended', () => {
+  const eur = { ...profile(), unattended: { ...U, minPay: 70000, minPayCurrency: 'EUR' } };
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: 'PLN 300,000' }), eur, empty()), 'pay_not_posted', 'another currency is not compared');
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€60K – €65K' }), eur, empty()), 'below_pay_floor');
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€80K – €95K' }), eur, empty()), null);
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '80000-95000 EUR/year' }), eur, empty()), null);
+  // dots as thousands separators
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€205.000 \u2014 €265.000 EUR' }), eur, empty()), null);
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€1.250.000 EUR' }), eur, empty()), null);
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€55.000 \u2014 €65.000 EUR' }), eur, empty()), 'below_pay_floor');
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: null }), { ...profile(), unattended: { ...U, minPay: undefined } }, empty()), null, 'no floor: no pay is fine');
+  // a fit job at 95 with no pay waits for the person in an auto mode: it is never woken for, and a yes sends it
+  const j = ready({ fit: 95, salary: null });
+  assert.equal(ap.unattendedNeedsYes(j, eur), true);
+  assert.equal(ap.unattendedNeedsYes(ready({ fit: 95 }), eur), false);
+  const paid = ready({ fit: 95 });
+  const st = stateWith(j, paid);
+  const auto = { ...eur, applyMode: 'auto_write' };
+  st.consent.unattended = { rulesHash: ov.rulesHash(auto, empty()), optionalWriting: 'skip', limits: ap.limitsOf(empty()) };
+  assert.equal(work.waitsForPerson(st, auto, { reason: 'apply_ready', key: paid.key }, empty()), false, 'a job with pay goes on its own');
+  assert.equal(work.waitsForPerson(st, auto, { reason: 'apply_ready', key: j.key }, empty()), true);
 });
 
 test('unattended place verdicts: a remote job needs a yes, and a verdict judged against other places counts for nothing', () => {
