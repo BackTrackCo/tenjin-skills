@@ -20,14 +20,17 @@ import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
 import { loadPrefs } from './prefs.mjs';
+import { collectFacts } from './facts.mjs';
 
 const DAY = 86400000;
 const OPEN = ['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready'];
 const SENT = ['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'];
 // A paused search: Chrome is gone. The other held reason that waits on the person, `stopped`, is a job whose answer writing failed.
 const CHROME_HELD = ['chrome_disconnected', 'no_chrome_tools'];
+// The holds for a new answer the person reads in chat: an auto mode with no writing consent, and "only saved answers" (auto_no_new).
+const WRITING_HOLDS = ['writing_needs_yes', 'new_answer_needs_yes'];
 // A hold another row covers: the facts form, the new answer read in chat, the referral question in chat.
-const COVERED = ['needs_facts', 'writing_needs_yes', 'referral_pending', 'referral_list_unanswered'];
+const COVERED = ['needs_facts', ...WRITING_HOLDS, 'referral_pending', 'referral_list_unanswered'];
 export const PAGE = path.join(SKILL_DIR, 'board', 'board.html');
 const seenFile = () => path.join(stateDir(), 'board.json');
 
@@ -77,24 +80,31 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
   const approve = [];
   const later = { fact: [], chat: [], where: [], filled: [], follow: [], site: [], open: [], stop: [] };
   const chat = (x) => { if (!later.chat.some((c) => c.id === x.id)) later.chat.push({ kind: 'chat', ...x }); };
-  for (const h of state.held || []) if (h.reason === 'stopped') { const co = String(h.detail || '').replace(/: writing failed$/, ''); chat({ id: `chat:writing_failed:${co}`, step: 'writing_failed', company: co }); }
+  // A failed answer writing is held by company; its row is the stopped job's, so it goes when the job is skipped.
+  const writingFailed = new Set((state.held || []).filter((h) => h.reason === 'stopped').map((h) => String(h.detail || '').replace(/: writing failed$/, '')));
   const auto = String(profile.applyMode || '').startsWith('auto');
   const consent = auto ? consentStatus(state, profile, overlay) : { ok: true };
+  // A form that asks a fact the profile lacks, in any mode: the shared fact check (facts.mjs), the approval's own missing facts, or a
+  // hold for facts alone. It comes before the approval filter, which leaves out the modes that need no yes.
+  const askFacts = new Set(collectFacts(state).flatMap((g) => g.jobs.map((x) => x.key)));
+  const onlyHeldFor = (j, rs) => Boolean(j.parked && j.parked.reasons.every((r) => rs.includes(r)));
+  const needsFacts = (j) => Boolean(j.sheet) && (onlyHeldFor(j, ['needs_facts']) || (!j.parked && ['prepared', 'apply_ready'].includes(j.status) && (askFacts.has(j.key) || (j.awaitingApproval && (j.missingFacts || []).length > 0))));
   for (const j of jobs) {
     if (!live(j)) {
       continue;
     }
     const base = { key: j.key, company: j.company, title: j.title };
     const path = applyPathOf(j, profile);
-    if (isReady(state, profile, j) && path !== 'site') {
-      if (path === 'ask') later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) });
-      else if (j.awaitingApproval && (j.missingFacts || []).length) later.fact.push(factItem(j, base));
-      else if (j.sheet.passed) approve.push(card(j));
+    if (j.status === 'stopped' && writingFailed.has(j.company)) { chat({ id: `chat:writing_failed:${j.key}`, step: 'writing_failed', ...base }); continue; }
+    // Where to apply: a job ready for its yes, or one a round held for that choice.
+    if (path === 'ask' && (isReady(state, profile, j) || onlyHeldFor(j, ['where_needs_answer']))) { later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) }); continue; }
+    if (path !== 'site' && needsFacts(j)) { later.fact.push(factItem(j, base)); continue; }
+    if (isReady(state, profile, j) && path === 'employer') {
+      if (j.sheet.passed) approve.push(card(j));
       continue;
     }
-    // Held for a fact (an auto mode, or a question the live form added) and for a new answer under an auto mode.
-    if (j.parked && j.sheet && j.parked.reasons.every((r) => r === 'needs_facts')) { later.fact.push(factItem(j, base)); continue; }
-    if (j.parked && j.parked.reasons.includes('writing_needs_yes') && j.parked.reasons.every((r) => COVERED.includes(r))) { chat({ id: `chat:writing:${j.key}`, step: 'writing_needs_yes', ...base }); continue; }
+    // A new answer under an auto mode is read and approved in chat.
+    if (j.parked && j.parked.reasons.some((r) => WRITING_HOLDS.includes(r)) && onlyHeldFor(j, COVERED)) { chat({ id: `chat:writing:${j.key}`, step: 'writing_needs_yes', ...base }); continue; }
     // An auto mode with no current consent sends nothing on its own: the jobs it would send wait for the person in chat.
     if (!consent.ok && j.status === 'apply_ready' && path === 'employer' && !j.parked && !unattendedNeedsYes(j) && waitsForPerson(state, profile, { reason: 'apply_ready', key: j.key }, overlay)) chat({ id: 'chat:consent', step: consent.reason });
     if (j.fillReady) { later.filled.push({ id: `filled:${j.key}`, kind: 'filled', ...base }); continue; }
@@ -136,7 +146,8 @@ function stageOf(state, profile, j, readyKeys) {
   if (j.status === 'skipped') return 'skipped';
   if (j.status === 'closed') return 'closed';
   if (SENT.includes(j.status)) return j.status;
-  if (j.status === 'apply_ready' && approvedNow(state, j)) return 'approved';
+  // A form that stopped after the yes (a read-back that failed, a sign-in) does not go out in the next round.
+  if (j.status === 'apply_ready' && approvedNow(state, j)) return j.parked ? 'stopped' : 'approved';
   if (j.fillReady) return 'filled';
   if (readyKeys.has(j.key)) return 'waiting';
   if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status)) return 'preparing';
@@ -219,6 +230,8 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
     // The person applies on the page themselves: a page the skill opens for them (open), or the job site it showed (siteShown).
     // A filled form waits for their submit. Each keeps "I applied" in the job, whatever they said on Today.
     open: OPEN.includes(j.status) && Boolean(openUrlOf(j, profile)), opened: Boolean(j.openedAt), siteShown: Boolean(j.siteShownAt), filled: Boolean(j.fillReady),
+    // A yes on file for this sheet, so a stopped form keeps its take-back.
+    yes: approvedNow(state, j),
     contacts: (state.contacts[key] || []).map((c) => ({ name: c.name, title: c.title || '', how: c.how || '', notConfirmed: c.notConfirmed === true, intro: c.intro ? c.intro.text : null })),
   };
 }

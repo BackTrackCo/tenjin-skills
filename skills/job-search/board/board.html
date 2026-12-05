@@ -685,10 +685,10 @@ function jobSteps(d) {
   if (st === 'closed') return [found, ['Closed', 'done', ago(d.statusAt)]];
   const outcome = {interview:['Interview', 'done'], offer:['Offer', 'done'], rejected:['They said no', 'done'], withdrawn:['You withdrew', 'done']}[st] || ['Waiting to hear back', sent ? 'now' : 'todo'];
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
-  const approved = st === 'approved' || sent, ready = d.fields.length && st !== 'preparing';
+  const approved = st === 'approved' || sent || d.yes, ready = d.fields.length && st !== 'preparing';
   return [found, [ready ? 'Answers ready' : STAGE.preparing, ready || approved ? 'done' : 'now'],
     [approved ? 'Approved by you' : STAGE.waiting, approved ? 'done' : ready ? 'now' : 'todo'],
-    [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : approved ? 'next round' : ''],
+    [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' ? STAGE.stopped : approved ? 'next round' : ''],
     [STAGE.confirmed, ['confirmed','interview','offer'].includes(st) ? 'done' : 'todo'], outcome];
 }
 function jobView() {
@@ -716,6 +716,7 @@ function jobView() {
   if (S.notFor) h += `<div class="bar"><p class="qh">Why not this one?</p><div class="chips">${REASONS.map(([r, l]) => `<button class="chip" data-a="nope" data-r="${r}">${l}</button>`).join('')}<button class="chip q" data-a="notfor-cancel">Cancel</button></div><p class="note">Your reason is kept with the job.</p></div>`;
   else if (ri >= 0) h += `<div class="bar"><div class="acts"><button class="b pri" data-a="sendjob"${S.editing !== null ? ' disabled' : ''}>${fresh1 ? 'Approve and send' : 'Send'}</button><button class="b q" data-a="notfor">Not for me</button>${rl.length > 1 ? `<button class="link" data-a="nextready" style="margin-left:auto">Next ready (${ri + 1} of ${rl.length}) ›</button>` : ''}</div><p class="note">${S.editing !== null ? 'Save or cancel your edit first.' : fresh1 ? 'Your yes covers the new answer above.' : 'I send it with your saved answers above.'}</p></div>`;
   else if (d.stage === 'approved') h += `<div class="bar"><div class="acts"><button class="b" data-a="withdraw">Take back my yes</button></div><p class="note">It goes out in the next round unless you take it back.</p></div>`;
+  else if (d.stage === 'stopped' && d.yes) h += `<div class="bar"><div class="acts"><button class="b" data-a="withdraw">Take back my yes</button><button class="b q" data-a="notfor">Not for me</button></div><p class="note">I stopped at its form, so it does not go out now. Your yes stays until you take it back.</p></div>`;
   else if (skippable) {
     // The person applies themselves: "I applied" stays here once the page was opened, the site shown or the form filled, whatever
     // they said on Today.

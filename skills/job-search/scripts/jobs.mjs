@@ -877,7 +877,17 @@ const commands = {
       const job = st.jobs[keys[0]];
       if (!job) return out({ error: `unknown job: ${keys[0]}` }, 2);
       if (flags.via === 'site' && !(job.siteLinks || []).length) return out({ error: 'that job has no job-site link' }, 2);
-      updateState((s) => { s.jobs[keys[0]].applyVia = flags.via; bump(s.jobs[keys[0]]); });
+      updateState((s) => {
+        const j = s.jobs[keys[0]];
+        j.applyVia = flags.via;
+        // The choice answers a round that held the job for it (where_needs_answer): the job goes on as chosen.
+        if (j.parked && j.parked.reasons.includes('where_needs_answer')) {
+          const rest = j.parked.reasons.filter((r) => r !== 'where_needs_answer');
+          if (rest.length) j.parked = { ...j.parked, reasons: rest };
+          else unpark(j);
+        }
+        bump(j);
+      });
       if (flags.via === 'site') return out({ key: keys[0], via: 'site', next: 'J site show <key>: it opens the job\'s page in the person\'s Chrome and prints the answers; you do nothing on the site' });
       if (flags['choice-only'] === true) return out({ key: keys[0], via: 'employer', approved: 0, next: `the sheet waits for the person's yes: J ask approval --key ${keys[0]}` });
       st = loadState();

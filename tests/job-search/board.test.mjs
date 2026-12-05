@@ -12,6 +12,8 @@ const store = await import(`${S}store.mjs`);
 const board = await import(`${S}board.mjs`);
 const { readProfile } = await import(`${S}watcher.mjs`);
 const { answersFile, loadAnswers } = await import(`${S}answers.mjs`);
+const ap = await import(`${S}apply.mjs`);
+const work = await import(`${S}work.mjs`);
 
 const J = (...a) => runJobs(home, a);
 const DAY = 86400000;
@@ -25,7 +27,7 @@ const QUESTIONS = [
 const DRAFT = { 'Why do you want to work here?': 'I build the developer tools this team makes.' };
 
 // A person with a saved profile and one job whose checked sheet waits for a yes. The sheet carries one new answer.
-function setup(extra = [], { job: over = {}, profile = {}, questions = QUESTIONS, drafts = DRAFT } = {}) {
+function setup(extra = [], { job: over = {}, profile = {}, questions = QUESTIONS, drafts = DRAFT, passes = true } = {}) {
   J('profile', 'set', JSON.stringify({ eeoText: 'Decline every voluntary demographic question.', referralList: { answeredAt: ago(DAY), words: 'none' }, resumePath: '/r.pdf', facts: { first_name: 'Ada', email: 'ada@example.test' }, applyMode: 'attended', ...profile }));
   const job = mkJob({ key: 'https://boards.greenhouse.io/quill/jobs/1', company: 'Quill', status: 'apply_ready', fit: 91, drafts, ...over });
   store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of [job, ...extra]) s.jobs[j.key] = j; });
@@ -33,7 +35,7 @@ function setup(extra = [], { job: over = {}, profile = {}, questions = QUESTIONS
   const qf = path.join(home, 'q.json');
   fs.writeFileSync(qf, JSON.stringify(questions));
   assert.equal(J('sheet', 'build', job.key, '--questions', qf).code, 0);
-  assert.equal(J('sheet', 'check', job.key).code, 0);
+  assert.equal(J('sheet', 'check', job.key).code, passes ? 0 : 4);
   return store.loadState().jobs[job.key];
 }
 
@@ -173,8 +175,9 @@ test('"Its own site" saves the choice alone: the job then waits for its own yes,
   assert.deepEqual(board.asksOf(s, readProfile()).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [job.key]);
 });
 
+const EMPLOYER_FIRST = { apply: { where: 'employer', source: 'person' } };
 test('an employer card still open after the person chose the job site saves no yes and no answer', async () => {
-  const job = setup([], { job: { siteLinks: INDEED } });
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
   assert.equal(J('approve', job.key, '--via', 'site').code, 0, 'the choice in another tab');
   const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash });
   assert.equal(store.loadState().approvals[job.key], undefined);
@@ -183,7 +186,7 @@ test('an employer card still open after the person chose the job site saves no y
 });
 
 test('the last submit check says no once the person chose the job site, for a job already handed to Chrome', () => {
-  const job = setup([], { job: { siteLinks: INDEED } });
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
   assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
   assert.equal(J('batch', 'open').code, 0);
   assert.equal(J('apply', 'next').code, 0);
@@ -260,10 +263,14 @@ test('a second take-back still reports a job that passed its last check and has 
 test('under an auto mode Today lists every step that waits on the person, and sends the ones it cannot take to the chat', () => {
   const sheet = (over = {}) => ({ hash: 'h', passed: true, fields: [EMAIL_FIELD], unanswered: [], ...over });
   const fact = readyJob(11, { company: 'Quill', fit: 95, parked: { key: 'k', reasons: ['needs_facts'] }, sheet: sheet({ passed: false, unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] }) });
-  const writing = readyJob(12, { company: 'Pebble', fit: 95, parked: { key: 'k', reasons: ['writing_needs_yes'] }, sheet: sheet() });
+  const writing = readyJob(12, { company: 'Pebble', fit: 95, placeFit: 'yes', placeFitFor: ['Berlin'], sheet: sheet({ fields: [EMAIL_FIELD, { label: 'Why us?', value: 'I use your tools every day.', tag: 'new_writing', required: true }] }) });
   const strong = readyJob(13, { company: 'Tidewater', fit: 95, firstSeen: ago(10 * DAY), sheet: sheet() });
   const state = stateOf([fact, writing, strong], { leads: [{ key: 'l1', channel: 'email', email: 'hi@pebble.test', emailFromPost: true, intro: { subject: 'Hello', text: 'Hi there.' }, status: 'new' }] });
-  const profile = { applyMode: 'auto_no_new', facts: {}, referrals: { tidewater: { company: 'Tidewater', status: 'pending' } } };
+  const profile = { applyMode: 'auto_no_new', facts: {}, referrals: { tidewater: { company: 'Tidewater', status: 'pending' } }, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 80 } };
+  // The hold a round puts on a new answer under "only saved answers", from the gate itself.
+  const why = ap.jobFailure({ job: writing, state, profile, overlay: { rules: [], lessons: [] }, mode: 'unattended', now: Date.now() });
+  assert.equal(why, 'new_answer_needs_yes');
+  work.park(writing, [why]);
   const asks = board.asksOf(state, profile, Date.now(), NO_RULES);
   assert.equal(asks.find((a) => a.kind === 'approve'), undefined, 'nothing here takes a yes on the board');
   assert.deepEqual(asks.filter((a) => a.kind === 'fact').map((a) => [a.key, a.facts.map((f) => f.name)]), [[fact.key, ['notice_period']]]);
@@ -271,10 +278,43 @@ test('under an auto mode Today lists every step that waits on the person, and se
 });
 
 test('a form stopped at its read-back is not offered for a yes, and a failed answer writing is not a paused search', () => {
-  const job = setup();
-  store.updateState((s) => { s.jobs[job.key].parked = { key: 'k', reasons: ['fill_problem'] }; s.held = [{ reason: 'stopped', detail: 'Quill: writing failed' }]; });
+  const failed = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/7', company: 'Pebble', status: 'stopped', fit: 70 });
+  const job = setup([failed]);
+  store.updateState((s) => { s.jobs[job.key].parked = { key: 'k', reasons: ['fill_problem'] }; s.held = [{ reason: 'stopped', detail: 'Pebble: writing failed' }]; });
   const asks = board.asksOf(store.loadState(), readProfile());
-  assert.deepEqual(asks.map((a) => [a.kind, a.step || a.why, a.company]), [['chat', 'writing_failed', 'Quill'], ['stop', 'fill_problem', 'Quill']]);
+  assert.deepEqual(asks.map((a) => [a.kind, a.step || a.why, a.company]), [['chat', 'writing_failed', 'Pebble'], ['stop', 'fill_problem', 'Quill']]);
+});
+
+test('the row for a failed answer writing goes once its job is skipped', async () => {
+  const failed = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/7', company: 'Pebble', status: 'stopped', fit: 70 });
+  setup([failed]);
+  store.updateState((s) => { s.held = [{ reason: 'stopped', detail: 'Pebble: writing failed' }]; });
+  assert.equal((await real({ action: 'skip', key: failed.key })).code, 0);
+  assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.step === 'writing_failed'), undefined);
+});
+
+test('a fill-only form that asks a fact the profile lacks shows its question on Today, and the answer completes the form', async () => {
+  const questions = [...QUESTIONS.slice(0, 2), { label: 'Notice period', required: true, type: 'input_text' }];
+  const job = setup([], { job: { status: 'prepared' }, profile: { applyMode: 'fill_only' }, questions, drafts: {}, passes: false });
+  const fact = board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key);
+  assert.deepEqual([fact && fact.kind, fact && fact.facts.map((f) => f.name)], ['fact', ['notice_period']]);
+  assert.equal((await real({ action: 'facts', key: job.key, facts: { notice_period: '2 weeks' } })).code, 0);
+  assert.equal(store.loadState().jobs[job.key].status, 'apply_ready');
+});
+
+test('a round that held a job for the where choice shows the choice, and the choice lets the yes through', async () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: { apply: { where: 'ask', source: 'person' } } });
+  assert.equal(J('batch', 'open').code, 0);
+  J('apply', 'next');
+  assert.equal(J('batch', 'close').code, 0);
+  assert.deepEqual(store.loadState().jobs[job.key].parked.reasons, ['where_needs_answer']);
+  assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key).kind, 'where');
+  assert.equal((await real({ action: 'where', key: job.key, via: 'employer' })).code, 0);
+  const s = store.loadState();
+  assert.equal(s.jobs[job.key].parked, null, 'the choice ends the hold');
+  assert.deepEqual(board.asksOf(s, readProfile()).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [job.key]);
+  const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
 });
 
 test('a yes given to an earlier version of the sheet shows the job as waiting for a new yes', () => {
@@ -376,7 +416,7 @@ async function openPage(state, profile = { applyMode: 'attended' }, { act = () =
   };
   pg.document = { getElementById: (id) => (['pane', 'view', 'toast'].includes(id) ? el(id) : null), addEventListener: (t, f) => { on[t] = f; }, querySelectorAll: () => [], querySelector: () => null, body: { classList: { add() {}, remove() {}, toggle() {} } }, activeElement: null, visibilityState: 'visible' };
   const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, navigator: { clipboard: { writeText: async () => {} } }, CSS: { escape: (s) => s } });
-  vm.runInContext(`${src}\nglobalThis.P = { S, picture, reload };`, ctx);
+  vm.runInContext(`${src}\nglobalThis.P = { S, picture, reload, view: () => V };`, ctx);
   pg.P = ctx.P;
   pg.html = () => el('view').innerHTML;
   pg.toast = () => el('toast').innerHTML;
@@ -497,4 +537,17 @@ test('Skip on a job-site row is the guarded skip', async () => {
   const pg = await openPage(stateOf([j]), { applyMode: 'attended', apply: { where: 'site' } });
   await pg.press('Skip this job');
   assert.deepEqual(pg.sent, [{ action: 'skip', key: j.key }]);
+});
+
+test('an approved form that fails its read-back shows as stopped, not as going out next round, and keeps its take-back', async () => {
+  const job = setup();
+  assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
+  for (let i = 0; i < 2; i++) J('sheet', 'readback', job.key, '--read', '[]');
+  const st = store.loadState();
+  assert.deepEqual(st.jobs[job.key].parked.reasons, ['fill_problem']);
+  const pg = await openPage(st, readProfile());
+  assert.equal(pg.P.view().jobs.find((j) => j.key === job.key).stage, 'stopped');
+  await pg.click({ job: job.key });
+  await pg.press('Take back my yes');
+  assert.deepEqual(pg.sent, [{ action: 'withdraw', keys: [job.key] }]);
 });
