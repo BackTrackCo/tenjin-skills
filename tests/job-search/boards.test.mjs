@@ -213,6 +213,18 @@ test('a pay by the hour, day, week, two weeks or month keeps its period, and the
   assert.equal(maxPay('150000-190000 USD/1 year', 'USD'), 190000);
 });
 
+test('a weekly stipend keeps its period: after a list of the same pay in other currencies, or named in the phrase before the amount', () => {
+  const gh = (text) => normalizeGreenhouse({ jobs: [{ id: 7, title: 'Fellow', company_name: 'Acme', location: { name: 'Toronto' }, content: `<p>${text}</p>` }] }, { token: 'acme', name: 'Acme', region: 'us' })[0].salary;
+  // the pay line of the Anthropic Fellows postings (Greenhouse, saved 2026-12-05): "per week" comes after the last currency
+  const fellows = gh('Compensation The expected base stipend for this role is 4,615 USD / 3,440 GBP / 6,470 CAD / 4,110 EUR per week, with an expectation of 40 hours per week, for 4 months.');
+  assert.equal(fellows, '4,615 USD per week; 3,440 GBP per week; 6,470 CAD per week; 4,110 EUR per week');
+  const weekly = gh('Compensation: Weekly stipend of US$4,615.');
+  assert.equal(weekly, 'US$4,615 per week');
+  assert.equal(gh('Pay per week: $4,615.'), '$4,615 per week');
+  for (const pay of [fellows, weekly]) assert.equal(maxPay(pay, 'USD'), null, pay);
+  assert.equal(gh('We meet weekly to plan the roadmap, and the salary is $150,000.'), '$150,000', 'a period word in another phrase names no period');
+});
+
 test('a long posting keeps its pay line when the pay sits above a long closing text', () => {
   const filler = (w) => `<p>${`${w} `.repeat(200)}</p>`;
   const content = `${filler('Build')}<p>The annual base salary for this role is $180,000 to $220,000 USD.</p>${filler('Benefits')}`;

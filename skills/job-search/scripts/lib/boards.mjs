@@ -117,13 +117,19 @@ function payLine(t, from, to) {
 // A posting can give a pay for each country or level ("Canada: Base $55,000 CAD ... US: Base $50,000 USD"), and the pay floor must see
 // each currency. So the pay is every such amount of the pay line (300 characters from the first), joined by "; ", up to 120 characters.
 // A period other than the year stays with the pay (" per hour", " per month"), so the pay floor never reads it as yearly: named right
-// after the amount ("$85/hr", "$5,000\u2013$20,000/month", "an hour") or by a pay word right before it ("Hourly rate:", "monthly salary").
+// after the amount ("$85/hr", "$5,000\u2013$20,000/month", "an hour"), after a list of the same pay in other currencies ("4,615 USD /
+// 3,440 GBP per week"), or by a period word in the phrase right before it ("Hourly rate:", "monthly salary", "Weekly stipend of",
+// "Pay per week:").
 const PERIOD_AFTER = /^\s?(?:(?:\/\s*|(?:per|an?|each|every)\s+)(hr|hour|h|day|week|wk|two\s+weeks|month|mo|year|yr|annum)|(hourly|daily|weekly|bi-?weekly|monthly|yearly|annually))\b/i;
-const PERIOD_BEFORE = /\b(hourly|daily|weekly|bi-?weekly|monthly|annual|yearly)\s+(?:base\s+)?(?:pay|rate|wage|salary|compensation)\b[^.\d]{0,30}$/i;
+const OTHER_CURRENCIES = new RegExp(`^(?:\\s*\\/\\s*(?:(?:${CODE}|${SIGN})\\s?${NUM}|${NUM}\\s?${CODE}\\b))*`);
+const PERIOD_WORD = '(hourly|daily|weekly|bi-?weekly|monthly|annual|yearly)';
+const PERIOD_BEFORE = new RegExp(`\\b(?:${PERIOD_WORD}\\s+(?:base\\s+)?(?:pay|rate|wage|salary|compensation)\\b[^.\\d]{0,30}|${PERIOD_WORD}(?:\\s+[a-z]+){1,2}\\s*(?:of|is|:)?|per\\s+(hour|day|week|two\\s+weeks|month)\\s*:?)\\s*$`, 'i');
 const PERIOD_OF = { hr: 'hour', hour: 'hour', h: 'hour', hourly: 'hour', day: 'day', daily: 'day', week: 'week', wk: 'week', weekly: 'week', 'two weeks': 'two weeks', biweekly: 'two weeks', 'bi-weekly': 'two weeks', month: 'month', mo: 'month', monthly: 'month' };
 function periodOf(t, from, end) {
-  const a = PERIOD_AFTER.exec(t.slice(end, end + 30));
-  const word = a ? a[1] || a[2] : (PERIOD_BEFORE.exec(t.slice(Math.max(0, from - 60), from)) || [])[1];
+  const rest = t.slice(end, end + 120);
+  const a = PERIOD_AFTER.exec(rest.slice(OTHER_CURRENCIES.exec(rest)[0].length));
+  const b = a ? null : PERIOD_BEFORE.exec(t.slice(Math.max(0, from - 60), from));
+  const word = a ? a[1] || a[2] : b && (b[1] || b[2] || b[3]);
   const p = word && PERIOD_OF[word.toLowerCase().replace(/\s+/g, ' ')];
   return p ? ` per ${p}` : '';
 }
