@@ -41,7 +41,7 @@ On wake or user request, run `J work --commit` (`--unattended` on wake), handle 
 | `new_job`, `review_due` | Agent `model: "haiku"`. | `references/review.md` |
 | `prepare_due` | `J write-prompt --round` prints `writer`: `neon|opus`. | `references/prepare.md` |
 | `apply_ready`, `fill_ready` | Browser subagents, one job per host at a time (`J apply next --all`). | `references/apply.md` |
-| `open_ready`, `site_ready`, `site_applied` | The person applies: no browser subagent. Job sites: `J site show <key>`. | `references/apply.md` |
+| `open_ready`, `site_ready`, `site_applied` | The person applies: no browser subagent. `site_ready`: `J site show <key>`; `site_applied`: `J ask applied --key <key>`. | `references/apply.md` |
 | `referral_pending`, `referral_list` | `J ask referral` serves `referral_pending` only; the list is a plain message. | `references/questions.md` |
 | `contacts_requested`, `events_due` | Contacts: with Tenjin, `J contacts route` first; free ways: Agent `model: "haiku"`. | `references/contacts.md`, `references/events.md` |
 | `email_due` | Email only an address published word for word in the hiring post, or one the person typed for a referral request; send only what `J email next` handed out. | `references/contacts.md` |

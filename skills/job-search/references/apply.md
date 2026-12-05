@@ -22,14 +22,14 @@ Apply only on the employer's own page that `J apply next` hands out (`exact` or 
 ## Where the person applies (a job site)
 
 `apply.where` (set at start) is `employer`, `site` (a job site such as LinkedIn or Indeed) or `ask`:
-- **Job site (`site`):** in an attended turn, `J site show <key>` opens the job's page there with no question and prints the prepared answers and other job-site links; show them and the link in the reply. The skill does nothing on that site (no read, fetch, fill, click or sign-in). Woken turns open nothing and hold as `open_ready`. A job with no job-site link uses the employer site.
+- **Job site (`site`):** in an attended turn, `J site show <key>` opens the job's page there with no question and prints the prepared answers and other job-site links; show them and the link in the reply. With no employer form, `answers` is empty: show the profile `facts` it prints and a short note from the resume. The skill does nothing on that site (no read, fetch, fill, click or sign-in). Woken turns open nothing and hold as `open_ready`. A job with no job-site link uses the employer site.
 - **Ask each job (`ask`):** `J ask approval --key <job>` offers `"Employer's site (I apply)"` (`J approve <key> --via employer`), `"<Site> (you apply)"` (`J approve <key> --via site`) and `"Skip this job"`. Unattended turns hold these.
 - **After the page opens:** it counts toward `period_max`. On the next attended turn ask once (`J ask applied --key <job>`) and record `J site applied <key> yes|not_yet|skip`; applied is recorded only on the person's word.
 
 ## A complete sheet before any fill
 
 The person may answer from their phone and cannot touch Chrome, so every required field has an answer before any fill.
-- **Unknown required field:** a required live field that the sheet lacks is added by `J sheet check --live`, which holds the job as `needs_facts`; follow its `next`. Ask a fact the sheet already lacks with `J ask facts` (questions.md). A required field found only while filling follows gate 2.
+- **Unknown required field:** a required live field that the sheet lacks is added by `J sheet check --live`, which holds the job as `needs_facts`; follow its `next`. In an open batch `J answer add` is refused: let the other handed-out jobs finish, run `J batch close`, then save the answer. Ask a fact the sheet already lacks with `J ask facts` (questions.md). A required field found only while filling follows gate 2.
 - **Optional fields:** follow the optional-writing preference; fill optional fields the profile or resume already answers.
 
 ## The browser subagent (Agent `model: "haiku"`, one per application)

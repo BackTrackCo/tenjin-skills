@@ -54,7 +54,7 @@ People who built job skills and sessions by hand in Claude Code keep what those 
 
 ## Profile shapes
 
-`J profile set '<json>'` refuses a bad shape and says why. Most fields have their own command (`J frequency set`, `J freelance set`, `J events on|off`, `J watch add`, `J fact set`, `J eeo set`, `J start record --where`); set these directly: `search` (step 2), `unattended` (step 5), `places` (string[]), `remote`, `includeOld`, `updates`, `hn`, `yc` (booleans), `windowDays` (> 0) and `sweepHour` (0 to 23).
+`J profile set '<json>'` refuses a bad shape and says why. Most fields have their own command (`J frequency set`, `J freelance set`, `J events on|off`, `J watch add`, `J fact set`, `J eeo set`); set these directly: `search` (step 2), `unattended` (step 5), `apply` (`{"where": "employer"|"site"|"ask", "source": "person"}`), `places` (string[]), `remote`, `includeOld`, `updates`, `hn`, `yc` (booleans), `windowDays` (> 0) and `sweepHour` (0 to 23).
 
 ## Other setup notes
 
