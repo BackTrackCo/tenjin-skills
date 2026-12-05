@@ -729,6 +729,24 @@ test('a two-letter country code in the place text: "A, CC" is a state or a regio
   assert.equal(bs.jobMatches({ title: 'Engineer', city: 'San Francisco', region: 'CA', country: 'CA', remote: true }, bs.parseWords({ title: ['engineer'], remote: true, countries: ca })), true);
 });
 
+test('a place with brackets keeps its whole text; "City, Region" still splits and a list still takes its first place; the stored job passes the same country rule', () => {
+  const read = (loc, keepLocation = false) => boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: loc } }] }, { token: 'x', region: 'us', name: 'Co', keepLocation })[0];
+  const cut = (loc) => { const j = read(loc); return [j.city, j.region]; };
+  assert.deepEqual(cut('Remote (United States | Canada)'), ['Remote (United States | Canada)', '']);
+  assert.deepEqual(cut('Canada - Remote (ON, AB, BC, or NS Only)'), ['Canada - Remote (ON, AB, BC, or NS Only)', '']);
+  assert.deepEqual(cut('San Francisco, CA'), ['San Francisco', 'CA']);
+  assert.deepEqual(cut('New York, NY \u2022 Remote'), ['New York', 'NY']);
+  assert.deepEqual(cut('London | UK (Remote)'), ['London', ''], 'a bar outside the brackets still ends the first place');
+  const box = (countries) => bs.parseWords({ title: ['engineer'], remote: true, countries });
+  const cases = [['Remote (United States | Canada)', ['CA', 'Canada'], true], ['Remote (United States | Canada)', ['US', 'United States'], true], ['Remote (United States | Canada)', ['GB', 'United Kingdom'], false],
+    ['Canada - Remote (ON, AB, BC, or NS Only)', ['CA', 'Canada'], true], ['Canada - Remote (ON, AB, BC, or NS Only)', ['US', 'United States'], false]];
+  for (const [loc, countries, want] of cases) {
+    assert.equal(bs.jobMatches(read(loc), box(countries)), want, `stored: ${loc} for ${countries[1]}`);
+    assert.equal(bs.jobMatches(read(loc, true), box(countries)), want, `live: ${loc} for ${countries[1]}`);
+  }
+  assert.equal(bs.jobMatches(read('Remote (United States | Canada)'), bs.parseWords({ title: ['engineer'], place: ['canada'] })), true, 'a place word finds the stored text');
+});
+
 test('J boards sweep prints leftOutByCountry: the jobs that the country rule left out of the box', async () => {
   reset();
   const f = world({ boards: BOARDS });
