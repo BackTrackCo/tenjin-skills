@@ -82,7 +82,7 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
   const later = { fact: [], chat: [], where: [], filled: [], follow: [], site: [], open: [], stop: [] };
   const chat = (x) => { if (!later.chat.some((c) => c.id === x.id)) later.chat.push({ kind: 'chat', ...x }); };
   // A failed answer writing is held by company; its row is the stopped job's, so it goes when the job is skipped.
-  const writingFailed = new Set((state.held || []).filter((h) => h.reason === 'stopped').map((h) => String(h.detail || '').replace(/: writing failed$/, '')));
+  const writingFailed = new Set((state.held || []).filter((h) => h.reason === 'stopped').map((h) => String(h.detail || '').replace(/: writing failed( for .*)?$/s, '')));
   const auto = String(profile.applyMode || '').startsWith('auto');
   const consent = auto ? consentStatus(state, profile, overlay) : { ok: true };
   // A form that asks a fact the profile lacks, in any mode: the shared fact check (facts.mjs), the approval's own missing facts, or a

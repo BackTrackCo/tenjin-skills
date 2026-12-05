@@ -4,7 +4,7 @@ import { fixture, mkJob, tmpHome } from './helpers/env.mjs';
 
 tmpHome();
 const s = await import('../../skills/job-search/scripts/lib/sheet.mjs');
-const profile = { resumePath: '/r.pdf', facts: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com', phone: '+4915112345678', location: 'Berlin', authorized_to_work: 'Yes' }, eeoText: 'Decline every voluntary demographic question (test placeholder).' };
+const profile = { resumePath: '/r.pdf', places: ['San Francisco'], facts: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com', phone: '+4915112345678', location: 'Berlin', authorized_to_work: 'Yes' }, eeoText: 'Decline every voluntary demographic question (test placeholder).' };
 // the skill's per-job match of the person's own text to this form's own options (judgment in the skill, recorded by J eeo answer)
 const matched = { gender: 'Female', 'veteran status': 'I am not a protected veteran' };
 const mkJobM = (over = {}) => mkJob({ eeoAnswers: matched, ...over });
@@ -41,9 +41,9 @@ test('a draft that fails the checks never enters the sheet', () => {
   assert.ok(s.checkDraft('', {}).includes('empty'));
 });
 
-test('a label asking for an ID, birth date or bank stops', () => {
+test('a required label asking for an ID, birth date or bank detail stops', () => {
   for (const label of ['Date of birth', 'Social Security Number', 'Passport number', 'Bank account number', 'Government ID', 'Password']) {
-    const sheet = s.buildSheet({ job: mkJobM(), questions: [{ label, required: false, type: 'input_text' }], profile });
+    const sheet = s.buildSheet({ job: mkJobM(), questions: [{ label, required: true, type: 'input_text' }], profile });
     assert.deepEqual(sheet.forbidden, [label]);
     assert.equal(s.checkSheet(sheet).ok, false);
   }
@@ -65,13 +65,14 @@ test('EEO is the person\'s own text: a form with the fields needs it, the match 
   assert.equal(matched.fields.find((f) => f.label === 'Gender').tag, 'fact');
 });
 
-test('a changed live form stops: a new required field, a new field, a forbidden one', () => {
+test('a changed live form stops on a new required field or a required forbidden one; a new optional field stays empty', () => {
   const sheet = s.buildSheet({ job: mkJobM(), questions: questions(), profile, drafts: { 'Why do you want to work here?': 'Fine.' } });
   const live = questions().map((q) => ({ label: q.label, required: q.required }));
   assert.equal(s.checkSheet(sheet, live).ok, true);
   assert.match(s.checkSheet(sheet, [...live, { label: 'Expected salary in euros', required: true }]).problems[0], /required field the sheet lacks/);
-  assert.match(s.checkSheet(sheet, [...live, { label: 'Favourite colour', required: false }]).problems[0], /field the sheet lacks/);
-  assert.match(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: false }]).problems[0], /asks for Date of birth/);
+  assert.equal(s.checkSheet(sheet, [...live, { label: 'Favourite colour', required: false }]).ok, true);
+  assert.match(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: true }]).problems[0], /asks for Date of birth/);
+  assert.equal(s.checkSheet(sheet, [...live, { label: 'Date of birth', required: false }]).ok, true);
 });
 
 test('a read-back that does not match the sheet stops before submit', () => {
@@ -84,7 +85,7 @@ test('a read-back that does not match the sheet stops before submit', () => {
 });
 
 test('a saved answer is reused for the same question', () => {
-  const entries = [{ q: 'will you now or in the future require sponsorship', answer: 'No', how: 'typed', type: 'input_text', options: null }];
+  const entries = [{ q: 'will you now or in the future require sponsorship', answer: 'No', how: 'typed', type: 'input_text', options: null, country: 'de' }];
   const qs = [{ label: 'Will you now or in the future require sponsorship?', required: true, type: 'input_text' }];
   const sheet = s.buildSheet({ job: mkJobM(), questions: qs, profile: { ...profile, facts: {} }, answers: entries });
   assert.equal(sheet.fields[0].tag, 'answer');

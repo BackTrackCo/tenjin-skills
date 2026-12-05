@@ -15,7 +15,7 @@ const qs = await import(`${S}questions.mjs`);
 const empty = { rules: [], lessons: [] };
 const dir = () => path.join(process.env.TENJIN_SKILLS_DIR, 'job-search');
 const J = (...a) => runJobs(home, a);
-const reset = (jobs = [], profile = { facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', resumeText: 'Ada builds compilers.' }) => {
+const reset = (jobs = [], profile = { places: ['New York'], facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', resumeText: 'Ada builds compilers.' }) => {
   fs.rmSync(path.join(dir(), 'rules.json'), { force: true });
   fs.rmSync(path.join(dir(), 'profile.json'), { force: true });
   store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
@@ -63,7 +63,7 @@ test('a planned job shortlisted in this pass gets its Greenhouse questions in th
 });
 
 test('attended: a missing fact is asked inside the approval, with its fixed answers and "Skip this job"; the yes covers the completed sheet', async () => {
-  const j = planned(4, { questions: [...plain, citizen, { label: 'Do you hold a security clearance?', required: true, type: 'input_text' }] });
+  const j = planned(4, { city: 'New York', region: 'NY', questions: [...plain, citizen, { label: 'Do you hold a security clearance?', required: true, type: 'input_text' }] });
   const profile = reset([j]);
   await prep.prepareInCode({ fetch: null, profile });
   const held = store.loadState().jobs[j.key];

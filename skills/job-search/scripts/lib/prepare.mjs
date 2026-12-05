@@ -1,10 +1,10 @@
 import { applyOp, bump, loadState, updateState } from './store.mjs';
-import { NEEDS_HISTORY, buildSheet, checkSheet, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
+import { NEEDS_HISTORY, buildSheet, checkSheet, isFile, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
 import { loadAnswers } from './answers.mjs';
 import { guardedFetch } from './net.mjs';
 import { park, plannedJobs, unpark } from './work.mjs';
 import { loadOverlay } from './overlay.mjs';
-import { parseWritingResult } from './writing.mjs';
+import { mapNoneNeedsAnswer, parseWritingResult } from './writing.mjs';
 import { referralHold } from './referral.mjs';
 
 // The sheet check, shared by `J sheet check` and the prepare step: a passing sheet moves a prepared job to apply_ready; a
@@ -48,7 +48,7 @@ export function checkJobSheet(job, live = null, profile = {}) {
 }
 
 // Required free-text questions that no fact, earlier answer or draft covers: the only writing a writer is for. A fact the
-// profile lacks, a choice or a file is a question to the person; a draft that failed its checks stops the job.
+// profile lacks, a choice, a file or a field the writer could not answer is a question to the person.
 export const writableFields = (sheet) => (sheet.unanswered || []).filter((u) => !u.factKey && !u.ack && !u.live && !u.ask && !u.file && !/^draft failed/.test(u.why));
 // The round's writer call has work on a sheet when a field needs writing or nobody has said yet what fills it.
 export const needsWriter = (sheet) => writableFields(sheet).length > 0 || (sheet.unmapped || []).length > 0;
@@ -107,11 +107,15 @@ export async function prepareInCode({ fetch, profile }) {
   });
 }
 
+// The writer's checked drafts, and null for each field it left null or wrote a draft for that failed its checks: the sheet asks the person
+// for a null one (a zip code, where they will work, pay in another currency), so one such field never stops the job.
+export const keptDrafts = (drafts, r) => ({ ...(drafts || {}), ...Object.fromEntries(Object.keys(r.problems).filter((l) => l !== '_').map((l) => [l, null])), ...r.drafts });
+
 // The round's writer result for the sheets: each job's field mapping is checked and kept (with the context its choices rest on), its
-// drafts are checked, the sheet is rebuilt and checked, and a passing sheet moves on. A failed answer stops that job and goes in the
-// report; a field the writer still did not map is asked of the person.
+// drafts are checked, the sheet is rebuilt and checked, and a passing sheet moves on. A field the writer could not answer, or did not
+// map, is asked of the person.
 export function applyRoundDrafts(state, answers, profile, maps = {}, now = Date.now()) {
-  const res = { written: 0, stopped: 0, mapped: 0 };
+  const res = { written: 0, mapped: 0 };
   const known = loadAnswers().entries;
   for (const key of new Set([...Object.keys(answers || {}), ...Object.keys(maps || {})])) {
     const j = state.jobs[key];
@@ -124,16 +128,13 @@ export function applyRoundDrafts(state, answers, profile, maps = {}, now = Date.
       res.mapped++;
     }
     const mapped = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts || {} });
-    const want = new Set(writableFields(mapped).map((u) => u.label));
+    // The required free text, and an optional free-text field mapped to none, which the writer answers in the same call: a checked draft
+    // for either is kept, so an optional field gets filled too.
+    const filled = new Set(mapped.fields.map((f) => f.label));
+    const optional = j.questions.filter((q) => !q.required && !filled.has(q.label) && !isFile(q) && (sourceOf(j, q) || {}).source === 'none' && mapNoneNeedsAnswer(q));
+    const want = new Set([...writableFields(mapped), ...optional].map((u) => u.label));
     const r = parseWritingResult(JSON.stringify((answers || {})[key] || {}), j.questions.filter((q) => want.has(q.label)), profile);
-    j.drafts = { ...(j.drafts || {}), ...r.drafts };
-    if (!r.ok) {
-      j.status = 'stopped';
-      j.needsWriting = false;
-      state.held.push({ reason: 'stopped', detail: `${j.company}: writing failed` });
-      res.stopped++;
-      continue;
-    }
+    j.drafts = keptDrafts(j.drafts, r);
     j.needsWriting = false;
     const sheet = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts });
     j.sheet = { ...sheet, passed: false };

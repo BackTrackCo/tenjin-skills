@@ -11,7 +11,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
-import { applyRoundDrafts, checkJobSheet, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
+import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
 import * as rs from './lib/resume.mjs';
@@ -24,7 +24,8 @@ import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, w
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
-import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
+import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions, placeOf } from './lib/sheet.mjs';
+import { homeCountry } from './lib/country.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
 import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
@@ -1029,7 +1030,8 @@ const commands = {
     if (sub !== 'add') return out({ error: 'answer add --label L --value V [--key jobkey]' }, 2);
     const job = flags.key ? loadState().jobs[flags.key] : null;
     const q = ((job && job.questions) || []).find((x) => x.label === flags.label) || {};
-    return out(addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null }));
+    const where = placeOf(job, { ...q, label: flags.label });
+    return out(addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, ...(where ? { country: where.country } : {}) }));
   },
   async dryrun([sub, key, json]) {
     return out(updateState((s) => {
@@ -1220,7 +1222,7 @@ const commands = {
             }
           }
         }
-        logRun(s, 'writer', sheets.written + sheets.stopped + leads + intros);
+        logRun(s, 'writer', sheets.written + leads + intros);
         const filled = Object.values(r.answers).map((f) => Object.values(f || {}).filter((v) => typeof v === 'string' && v.trim()).length);
         recordWriting(s, { writer, answers: filled.reduce((n, c) => n + c, 0), applications: filled.filter((c) => c > 0).length, intros: leads + intros, cents, fallback: flags.fallback || null });
         recordSpend(s, 'writing', cents);
@@ -1236,17 +1238,21 @@ const commands = {
     try { r = parseWritingResult(fs.readFileSync(flags.result, 'utf8'), asked, profile); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
     // a paid writer's result that is not JSON, or has no draft at all, goes to Opus before any job changes state
     if (wf.writer === 'neon' && !r.ok) return out({ ...unreadWriterResult(wf), incomplete: Object.entries(r.problems).map(([label, p]) => `${label}: ${p.join(', ')}`).slice(0, 10) }, 4);
+    // A field the writer left null, or drafted and failed, is asked of the person when the sheet is built. Only a result that is not JSON
+    // stops the job, and the stop names the fields it leaves without an answer.
+    const unread = Boolean(r.problems._);
     updateState((s) => {
       logRun(s, 'writer', 1);
       noteWriter(s, wf, { answers: Object.values(r.drafts || {}).filter((v) => typeof v === 'string' && v.trim()).length, applications: 1 });
       const job = s.jobs[key];
-      job.drafts = { ...(job.drafts || {}), ...r.drafts };
-      if (!r.ok) {
+      job.drafts = keptDrafts(job.drafts, r);
+      if (unread) {
         job.status === 'shortlisted' && (job.status = 'stopped');
-        s.held.push({ reason: 'stopped', detail: `${job.company}: writing failed` });
+        const need = asked.filter((q) => q.required).map((q) => `"${q.label}"`);
+        s.held.push({ reason: 'stopped', detail: `${job.company}: writing failed${need.length ? ` for ${need.join(', ')}` : ''}` });
       }
     });
-    return out(r, r.ok ? 0 : 4);
+    return out({ ...r, ok: !unread }, unread ? 4 : 0);
   },
 
   // The default report is short: one count line, the jobs planned, and what needs the person now. `--all` is the full report.
@@ -2117,7 +2123,10 @@ const commands = {
     const value = rest.join(' ').trim();
     if (!value) return out({ error: 'facts answer <id> <value>' }, 2);
     const profile = readProfile();
-    if (plan[id].factKey) {
+    // A place-bound answer becomes the profile fact only for the one country the person searches in; elsewhere it stays an answer for
+    // its own country.
+    const ownCountry = plan[id].country === undefined || (plan[id].country !== null && plan[id].country === homeCountry(profile));
+    if (plan[id].factKey && ownCountry) {
       const next = { ...profile, facts: { ...(profile.facts || {}), [plan[id].factKey]: value } };
       const bad = validateProfile(next);
       if (bad.length) return out({ error: bad.join('; ') }, 2);

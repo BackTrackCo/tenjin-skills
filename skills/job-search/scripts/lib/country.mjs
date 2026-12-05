@@ -1,0 +1,48 @@
+// A place-bound question asks about the right to work, sponsorship, a visa, citizenship, a clearance, relocation or work at an office.
+// Its answer is true for one country only: it is kept and reused for that country, and never for a job whose country is not known.
+export const PLACE_KEYS = ['authorized_to_work', 'requires_sponsorship', 'us_citizen', 'security_clearance'];
+const BOUND = /sponsor|\bvisa|authori[sz]ed to work|work authori[sz]ation|(eligible|entitled) to work|right to work|work permit|citizen|relocat|in[- ]office|on[- ]?site|\boffices?\b|in[- ]person|commut|hybrid|clearance|this country/i;
+export const placeBound = (label, source) => PLACE_KEYS.includes(source) || BOUND.test(String(label || ''));
+
+// Country names match in lower case. Codes match as written: "US" is a country, "us" is a word. A place text (a job's place, a search
+// place) also names states, provinces and a few cities; "CA" there is California. Two countries, or none, give null: not known.
+const NAMES = { us: /\bunited states\b/, ca: /\bcanad(a|ian)\b/, gb: /\bunited kingdom\b|\bbritain\b|\bengland\b/, de: /\bgermany\b/, fr: /\bfrance\b/, ie: /\bireland\b/, nl: /\bnetherlands\b/, in: /\bindia\b/, au: /\baustralia\b/, mx: /\bmexico\b/, br: /\bbrazil\b/, sg: /\bsingapore\b/, il: /\bisrael\b/, es: /\bspain\b/, pl: /\bpoland\b/, jp: /\bjapan\b/ };
+const CODES = { us: /\bU\.S\.|\bUSA?\b/, gb: /\bU\.K\.|\bUK\b/ };
+const PLACES = {
+  us: [/\b(AL|AK|AZ|AR|CA|CO|CT|DC|FL|GA|HI|IA|ID|IL|KS|KY|LA|MA|MD|MI|MN|MO|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|PA|RI|SC|SD|TN|TX|UT|VA|VT|WA|WI|WV|WY)\b/, /\b(california|new york|washington|texas|colorado|illinois|massachusetts|san francisco|bay area|seattle|chicago|boston|austin|denver|los angeles|menlo park|palo alto|mountain view|bellevue|atlanta|miami)\b/],
+  ca: [/\b(ON|BC|AB|QC|MB|SK|NS|NB|PE|CAN)\b/, /\b(ontario|british columbia|alberta|quebec|toronto|vancouver|montreal|ottawa|calgary|waterloo)\b/],
+  gb: [null, /\b(london|manchester|edinburgh)\b/],
+  de: [null, /\b(berlin|munich|hamburg)\b/],
+  fr: [null, /\bparis\b/],
+  ie: [null, /\bdublin\b/],
+  nl: [null, /\bamsterdam\b/],
+  in: [null, /\b(bangalore|bengaluru|hyderabad)\b/],
+  au: [null, /\b(sydney|melbourne)\b/],
+};
+function found(text, place) {
+  const t = String(text || '');
+  const low = t.toLowerCase();
+  const hit = new Set();
+  for (const [c, re] of Object.entries(NAMES)) if (re.test(low)) hit.add(c);
+  for (const [c, re] of Object.entries(CODES)) if (re.test(t)) hit.add(c);
+  if (place) for (const [c, [codes, names]] of Object.entries(PLACES)) if ((codes && codes.test(t)) || names.test(low)) hit.add(c);
+  return hit;
+}
+const one = (set) => (set.size === 1 ? [...set][0] : null);
+export const placeCountry = (text) => one(found(text, true));
+// A job's country: its own country field (a code or a name), else its place text.
+export function jobCountry(job) {
+  const c = String((job && job.country) || '').trim();
+  if (/^[a-z]{2}$/i.test(c)) return c.toLowerCase() === 'uk' ? 'gb' : c.toLowerCase();
+  return job ? placeCountry([c, job.city, job.region].filter(Boolean).join(' | ')) : null;
+}
+// The country a place-bound field's answer holds for: the one its label names, else the job's. A label that names two is not known.
+export function fieldCountry(job, label) {
+  const named = found(label, false);
+  return named.size ? one(named) : jobCountry(job);
+}
+// The one country the person searches in (profile.places, else search.place); null when the places name none or more than one.
+export function homeCountry(profile = {}) {
+  const places = Array.isArray(profile.places) && profile.places.length ? profile.places : [(profile.search || {}).place].filter(Boolean);
+  return one(new Set(places.map(placeCountry).filter(Boolean)));
+}
