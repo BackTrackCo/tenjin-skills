@@ -162,9 +162,10 @@ export function maxPay(salary, currency = null) {
   if (!salary || NOT_YEARLY.test(String(salary))) return null;
   const cur = payCurrency(salary);
   if (currency && cur && cur !== currency) return null;
-  const nums = String(salary).match(/\d[\d,]*(?:\.\d+)?k?/gi);
+  const nums = String(salary).match(/\d[\d,]*(?:\.\d+)*k?/gi);
   if (!nums) return null;
-  const vals = nums.map((n) => (/k$/i.test(n) ? parseFloat(n) * 1000 : parseFloat(n.replace(/,/g, ''))));
+  // Dots between groups of three digits are thousands ("€205.000", "1.250.000"); any other dot is a decimal point.
+  const vals = nums.map((n) => (/k$/i.test(n) ? parseFloat(n) * 1000 : /^\d{1,3}(?:\.\d{3})+$/.test(n) ? Number(n.replace(/\./g, '')) : parseFloat(n.replace(/,/g, ''))));
   return Math.max(...vals);
 }
 

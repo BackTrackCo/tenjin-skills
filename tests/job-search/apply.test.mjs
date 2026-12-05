@@ -114,6 +114,7 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['pay floor, no pay shown: waits for the person', { salary: null }, 'pay_not_posted'],
     ['pay floor, pay by the hour: no yearly pay to check', { salary: '$85/hr' }, 'pay_not_posted'],
     ['pay floor, pay by the month', { salary: '9000-11000 EUR/month' }, 'pay_not_posted'],
+    ['pay floor, pay by the hour in words', { salary: '$28 — $32 USD per hour' }, 'pay_not_posted'],
     ['excluded company', { company: 'Evilcorp' }, 'company_excluded'],
     ['score below the person\'s own floor', { fit: 69 }, 'score_below_rule'],
     ['no score', { fit: undefined }, 'score_below_rule'],
@@ -137,6 +138,10 @@ test('the pay floor reads the currency: pay in another currency waits for a yes,
   assert.equal(ap.unattendedRuleFailure(ready({ salary: '€60K – €65K' }), eur, empty()), 'below_pay_floor');
   assert.equal(ap.unattendedRuleFailure(ready({ salary: '€80K – €95K' }), eur, empty()), null);
   assert.equal(ap.unattendedRuleFailure(ready({ salary: '80000-95000 EUR/year' }), eur, empty()), null);
+  // dots as thousands separators
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€205.000 — €265.000 EUR' }), eur, empty()), null);
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€1.250.000 EUR' }), eur, empty()), null);
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '€55.000 — €65.000 EUR' }), eur, empty()), 'below_pay_floor');
   assert.equal(ap.unattendedRuleFailure(ready({ salary: null }), { ...profile(), unattended: { ...U, minPay: undefined } }, empty()), null, 'no floor: no pay is fine');
   // a fit job at 95 with no pay waits for the person in an auto mode: it is never woken for, and a yes sends it
   const j = ready({ fit: 95, salary: null });
