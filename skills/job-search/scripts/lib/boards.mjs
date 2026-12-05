@@ -88,7 +88,7 @@ const SIGN = '[$\\u20ac\\u00a3]';
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
 const MONEY = new RegExp(`(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
 const CURRENCY = new RegExp(`${SIGN}|${CODE}`);
-const RANGE = /\d\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/;
+const RANGE = /\d\s?[kK]?\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/; // two amounts, a k after the first too ("$180k - $220k")
 const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;
 const PAY_KEEP = 300;
 // The pay amount between `from` and `to`: {at, text}, or null.

@@ -236,4 +236,8 @@ test('the kept pay line is the salary, not an earlier amount, and survives the e
   const edge = cutEnds(`${'x '.repeat(1000)}Base Pay Range: Toronto $93,500 to $110,000 CAD. ${'y '.repeat(480)}`);
   assert.match(edge, /\$93,500 to \$110,000 CAD/);
   assert.equal(edge.split(' ... ').length, 2);
+  // A range in thousands with no pay word near it is still the pay of the middle
+  const k = `${pad}The team is hiring for this role at $180k - $220k depending on level. ${pad}`;
+  assert.match(cutEnds(k), /\$180k - \$220k/);
+  assert.equal(payOf(k), '$180k - $220k');
 });
