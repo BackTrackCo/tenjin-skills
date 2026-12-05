@@ -352,7 +352,7 @@ test('a job-site page that did not open keeps its Open step, and a job also on i
   const profile = { applyMode: 'attended', apply: { where: 'site' } };
   const site = () => board.asksOf(stateOf([j]), profile, Date.now(), NO_RULES).find((a) => a.kind === 'site');
   assert.deepEqual([site().step, site().both], [1, true], 'no "Did you apply?" for a page that never opened');
-  j.openedAt = ago(0);
+  j.openedAt = j.siteOpenedAt = ago(0); // as J site show records a page that opened
   assert.equal(site().step, 2);
 });
 
@@ -554,8 +554,21 @@ test('a page the person opened keeps "I applied" in its job, whatever they said 
   assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
 });
 
+test('a job-site page that failed to open keeps its Open step, even after the employer page opened', () => {
+  const j = readyJob(46, { siteLinks: INDEED, openedAt: ago(DAY) }); // the employer page, opened before the choice
+  store.updateState((s) => { Object.assign(s, stateOf([j])); });
+  J('profile', 'set', JSON.stringify({ applyMode: 'attended', apply: { where: 'site', source: 'person' } }));
+  const stepAfter = (bin) => {
+    process.env.JOB_SEARCH_OPEN_BIN = bin;
+    try { assert.equal(J('site', 'show', j.key).code, 0); } finally { delete process.env.JOB_SEARCH_OPEN_BIN; }
+    return board.asksOf(store.loadState(), readProfile()).find((a) => a.key === j.key).step;
+  };
+  assert.equal(stepAfter('/usr/bin/false'), 1, 'the launch failed: no "You opened it"');
+  assert.equal(stepAfter('/usr/bin/true'), 2);
+});
+
 test('Skip on a job-site row is the guarded skip', async () => {
-  const j = readyJob(44, { siteLinks: INDEED, siteShownAt: ago(0), openedAt: ago(0) });
+  const j = readyJob(44, { siteLinks: INDEED, siteShownAt: ago(0), openedAt: ago(0), siteOpenedAt: ago(0) });
   const pg = await openPage(stateOf([j]), { applyMode: 'attended', apply: { where: 'site' } });
   await pg.press('Skip this job');
   assert.deepEqual(pg.sent, [{ action: 'skip', key: j.key }]);

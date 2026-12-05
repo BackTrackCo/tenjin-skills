@@ -116,7 +116,7 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     }
     if ((j.siteLinks || []).length && path === 'site' && OPEN.includes(j.status)) {
       // "You opened it" only after the page opened; a page that failed to open keeps its Open button. "Not yet" holds until the job changes.
-      const opened = Boolean(j.siteShownAt && j.openedAt);
+      const opened = Boolean(j.siteShownAt && j.siteOpenedAt);
       const notYet = Boolean(j.siteShownAt && j.siteAskedV === itemVersion(j));
       const site = { ...base, site: siteOf(j), both: Boolean(j.employerPosting) };
       if (!opened && !notYet && (j.sheet || !j.employerPosting)) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 1, ...site });

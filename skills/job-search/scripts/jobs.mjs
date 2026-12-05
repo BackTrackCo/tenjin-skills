@@ -1379,7 +1379,8 @@ const commands = {
         if (!woken) {
           job.siteShownAt = job.siteShownAt || new Date().toISOString();
           job.broughtAt = job.broughtAt || job.siteShownAt;
-          if (opened.ok) job.openedAt = new Date().toISOString();
+          // siteOpenedAt: the job-site page opened, apart from an employer page opened before the person chose the job site.
+          if (opened.ok) job.openedAt = job.siteOpenedAt = new Date().toISOString();
           bump(job);
         }
         const answers = job.sheet ? (job.sheet.fields || []).map((f) => ({ label: f.label, value: f.tag === 'upload' ? 'your resume' : f.value, tag: f.tag })) : [];
