@@ -185,6 +185,12 @@ test('"Submit it now" on a filled form is the skill\'s submit: a pending referra
   const rep = J('report').stdout;
   assert.match(rep, /Acme Placeholder: the form is filled in an open tab\. Press submit in Chrome and tell me\. \(referral pending at Acme Placeholder\)/);
   assert.doesNotMatch(rep, /Submit it now/, 'the skill\'s submit is not offered');
+  // the work item names the person's own choices, not the approval call that refuses in this state
+  const item = work.buildWorkList(store.loadState(), empty, Date.now(), profileFile()).items.find((i) => i.key === a.key);
+  assert.equal(item.reason, 'fill_ready');
+  assert.doesNotMatch(item.gate, /picks "Submit it now" in `J ask approval/);
+  assert.match(item.gate, /J submitted <key>/);
+  assert.match(item.gate, /J approve <key> --withdraw --skip/);
   assert.equal(J('ask', 'approval', '--key', a.key).json.why, 'referral_pending', 'not offered');
   const rec = J('approve', a.key, '--submit-now');
   assert.equal(rec.json.why, 'referral_pending', 'not recorded');
