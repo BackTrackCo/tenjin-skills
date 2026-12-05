@@ -43,7 +43,7 @@ import { normalizeUrl } from './lib/dedupe.mjs';
 import { addWatch, removeWatch } from './lib/watchlist.mjs';
 import { addAndStore, boardsOf, persistBox, readOne, runBoxSweep, showLine, storeOne } from './lib/boardsearch.mjs';
 import { candidateEvents, clearEventPages, confirmedEvents, dedupeEvents, eventsDue, eventsRouteDue, filterEvents, matchTargets, pendingEventPages, planTargets, runEvents, saveEvents, windowDays } from './lib/events.mjs';
-import { followUpQuestion, mayBeRecordOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
+import { MESSAGE_MAX, bestJobAt, followUpQuestion, mayBeRecordOf, messageOf, referralEntry, referralKey, referralListAnswered, referralListOf, referralNote, referralWaiting } from './lib/referral.mjs';
 import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } from './lib/facts.mjs';
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
@@ -1988,7 +1988,7 @@ const commands = {
         p.referralList = { answeredAt: nowIso, words };
       });
       updateState((s) => syncReferralState(s, savedProfile));
-      return out({ saved: true, companies: parsed, next: parsed.length ? 'read the list back in one line and say they can add or remove a company any time; ask for each referrer\'s name only if they want a request drafted' : 'say in one line that no company is listed, so nothing waits for a referral' });
+      return out({ saved: true, companies: parsed, next: parsed.length ? 'read the list back in one line and say they can add or remove a company any time' : 'say in one line that no company is listed, so nothing waits for a referral' });
     }
     if (sub === 'add') {
       if (!id) return out({ error: 'referral add <company> [--referrer <name>] --words "<their words>"' }, 2);
@@ -2022,7 +2022,7 @@ const commands = {
       if (!job) return out({ error: `unknown job: ${id}` }, 2);
       return out({ key: id, waiting: true, next: 'nothing is applied now; the follow-up asks when the referral is due' });
     }
-    if (!['name', 'in', 'notyet', 'without', 'draft', 'draft-save'].includes(sub) || !id) return out({ error: 'referral list [set --words "<their words>"] | add <company> [--referrer <name>] --words w | remove <company> --words w | name <company> <name> | in|notyet|without <company> | draft <company> | draft-save <company> --text file | wait <job key>' }, 2);
+    if (!['name', 'in', 'notyet', 'without', 'message', 'draft', 'draft-save'].includes(sub) || !id) return out({ error: 'referral list [set --words "<their words>"] | add <company> [--referrer <name>] --words w | remove <company> --words w | name <company> <name> | in|notyet|without <company> | message <company> | draft <company> | draft-save <company> --text file | wait <job key>' }, 2);
     const hit = referralEntry(profile, id);
     if (!hit) return out({ error: `${id} is not on the referral list: J referral add <company> --words "<their words>" only from the person's own message` }, 2);
     const key = hit.key;
@@ -2038,7 +2038,7 @@ const commands = {
         p.referrals[key] = nextRec;
       });
       updateState((s) => syncReferralState(s, savedProfile));
-      return out({ recorded: 'referrer', ...(refChanged ? { clearedDraft: true } : {}), next: 'a form\'s referral field is filled with this name; J referral draft <company> drafts a request to send' });
+      return out({ recorded: 'referrer', ...(refChanged ? { clearedDraft: true } : {}), next: 'a form\'s referral field is filled with this name, and the message greets them by it (J referral message <company>)' });
     }
     if (sub === 'in') {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'in', inAt: nowIso }; });
@@ -2051,20 +2051,23 @@ const commands = {
       updateState((s) => syncReferralState(s, savedProfile));
       return out({ recorded: 'without' });
     }
+    // The message the person sends, as they copy it: a draft they asked for, else the one built in code (no model, no cost).
+    if (sub === 'message') return out(messageOf(loadState(), profile, key));
     if (sub === 'draft') {
       if (!rec.referrer) return out({ error: 'a draft needs the referrer\'s name first: J referral name <company> <name>' }, 2);
-      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most 90 words) from the person to ${rec.referrer}, asking whether they would refer them for a role at ${company}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.${[defaultRulesBlock(), readWritingRules() && `The person's own writing rules, follow them:\n${readWritingRules()}`].filter(Boolean).map((b) => `\n\n${b}`).join('')}`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
+      const job = bestJobAt(loadState(), profile, key);
+      const role = job ? `the ${job.title} role at ${company}. Name the role title and give this link: ${job.employerPosting.url}` : `a role at ${company}`;
+      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most ${MESSAGE_MAX} characters) from the person to ${rec.referrer}, asking whether they would refer them for ${role}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.${[defaultRulesBlock(), readWritingRules() && `The person's own writing rules, follow them:\n${readWritingRules()}`].filter(Boolean).map((b) => `\n\n${b}`).join('')}`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
     }
     // draft-save
     const wf = writerFlags(flags);
     if (wf.error) return out({ error: wf.error }, 2);
     const text = String(fs.readFileSync(flags.text, 'utf8')).trim();
     if (wf.writer === 'neon' && (!text || /^\{[\s\S]*\}$/.test(text))) return out(unreadWriterResult(wf), 4);
-    const wordCount = text.split(/\s+/).filter(Boolean).length;
-    if (!text || wordCount > 120 || /\[[^\]]*\]|\bTODO\b|lorem ipsum|\{\{/i.test(text)) return out({ error: 'the draft must be plain text of at most 120 words, with no placeholder' }, 2);
+    if (!text || text.length > MESSAGE_MAX || /\[[^\]]*\]|\bTODO\b|lorem ipsum|\{\{/i.test(text)) return out({ error: `the draft must be plain text of at most ${MESSAGE_MAX} characters, with no placeholder` }, 2);
     save((p) => { p.referrals[key] = { ...p.referrals[key], draft: { text, at: nowIso } }; });
     updateState((s) => { noteWriter(s, wf, { intros: 1 }); });
-    return out({ saved: true, draft: text, next: 'show it as a draft; the person sends it themselves, in any channel (LinkedIn, a text, Slack, email). The skill never sends it.' });
+    return out({ saved: true, draft: text, next: 'show it as a draft; it replaces the built message (J referral message <company>). The person sends it themselves, in any channel (LinkedIn, a text, Slack, email). The skill never sends it.' });
   },
   // The answer to one merged fact question, recorded for every job it names (and as the profile fact when it is one).
   async facts([sub, id, ...rest]) {

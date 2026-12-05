@@ -1,10 +1,12 @@
 import { employerName, employerWords } from './employer.mjs';
 import { ruleValue } from './overlay.mjs';
+import { byMarkThenScore } from './store.mjs';
 
 // Referrals: the person lists once, at the start, the companies where they can get a referral (a plain question, never a choice). A job
 // at a listed company is not submitted unattended before the person has had the chance to get it; a company not on the list is never
 // asked about. The skill never reads LinkedIn connections. The list is profile.referralList = {answeredAt, words}; one record per listed
-// company is kept in profile.referrals: {company, status, referrer, listedAt, pendingAt, draft}.
+// company is kept in profile.referrals: {company, status, referrer, listedAt, pendingAt, draft}. The person sends the message to the
+// referrer themselves, in any channel; the skill never sends it.
 //   pending: someone can refer the person, who waits for it    in: the referral is in, apply now    without: apply without it
 const LEGAL_WORDS = new Set(['inc', 'incorporated', 'llc', 'ltd', 'limited', 'corp', 'corporation', 'co', 'company', 'plc', 'gmbh', 'ag', 'sa', 'bv', 'oy', 'ab', 'pte', 'pty']);
 function refWords(company) {
@@ -74,6 +76,29 @@ export function referralHold(profile, job) {
 
 const LIVE = ['shortlisted', 'prepared', 'apply_ready'];
 const planned = (j) => LIVE.includes(j.status) && j.employerPosting && ['exact', 'confirmed'].includes(j.employerPosting.confidence);
+
+// The message the person sends to ask for the referral, built in code with no model: the role title and the job link of the best planned
+// job at the company, at most 300 characters (the title is cut to fit; the link never is). A draft the person asked for in chat replaces it.
+export const MESSAGE_MAX = 300;
+const linkOf = (j) => (j.employerPosting && j.employerPosting.url) || j.url;
+export function referralMessage(record, job, firstName = '') {
+  const to = String(record.referrer || '').trim().split(/\s+/)[0];
+  const company = record.company || (job && job.company) || '';
+  const hi = to ? `Hi ${to},` : 'Hi,';
+  const end = `Would you be open to referring me? Happy to send my resume. ${firstName ? `Thanks, ${firstName}` : 'Thanks!'}`;
+  if (!job) return `${hi} I'm applying for a role at ${company}. ${end}`;
+  const make = (title) => `${hi} I'm applying for the ${title} role at ${company}: ${linkOf(job)}. ${end}`;
+  const room = MESSAGE_MAX - make('').length;
+  return make(job.title.length <= room ? job.title : `${job.title.slice(0, Math.max(0, room - 1)).trimEnd()}…`);
+}
+// The best planned job at a listed company (by its key in profile.referrals): the one its message names.
+export const bestJobAt = (state, profile, key) => Object.values(state.jobs).filter((j) => planned(j) && (referralEntry(profile, j.company, { loose: true }) || {}).key === key).sort(byMarkThenScore)[0] || null;
+// What `J referral message` prints: the saved draft, else the built message.
+export function messageOf(state, profile, key) {
+  const r = profile.referrals[key];
+  const job = bestJobAt(state, profile, key);
+  return { company: r.company || key, referrer: r.referrer || null, jobKey: job ? job.key : null, text: r.draft ? r.draft.text : referralMessage(r, job, String((profile.facts || {}).first_name || '').trim()) };
+}
 
 // The follow-up due: a pending referral at a company with a planned job, after the delay. The clock is pendingAt ("Not yet") or, when
 // that is absent, the earliest planned job at the company (its firstSeen), computed and never written.

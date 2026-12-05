@@ -357,7 +357,6 @@ test('the request draft is saved as a draft and never sent: no email draft or ha
   assert.equal(J('referral', 'draft', 'acme placeholder').code, 2, 'the name comes first');
   J('referral', 'name', 'acme placeholder', 'Pat Placeholder');
   const d = J('referral', 'draft', 'acme placeholder');
-  assert.match(d.json.prompt, /at most 90 words/);
   const file = path.join(home, 'draft.txt');
   fs.writeFileSync(file, 'Hi Pat Placeholder, would you be willing to refer me for the engineering role at Acme Placeholder? Thank you.');
   const saved = J('referral', 'draft-save', 'acme placeholder', '--text', file);
@@ -367,6 +366,31 @@ test('the request draft is saved as a draft and never sent: no email draft or ha
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 2, 'a placeholder is refused');
   assert.deepEqual(Object.keys((store.loadState().emails && store.loadState().emails.drafts) || {}), [], 'no email draft exists');
   assert.equal(J('email', 'next').json.handout, null);
+});
+
+test('the message names the role and the link of the best planned job, fits 300 characters, and a saved draft replaces it', () => {
+  const best = job(40, 'Acme Placeholder', { title: 'Senior Backend Engineer', fit: 95 });
+  const other = job(41, 'Acme Placeholder', { title: 'Data Engineer', fit: 80 });
+  reset([best, other, job(42, 'Beta Placeholder')], prof({ ...ANSWERED, facts: { first_name: 'Ada' } }));
+  J('referral', 'list', 'set', '--words', 'Acme Placeholder (Jo Park); Beta Placeholder', '--json', '[{"company": "Acme Placeholder", "referrer": "Jo Park"}, {"company": "Beta Placeholder"}]');
+  const m = J('referral', 'message', 'acme placeholder');
+  assert.equal(m.code, 0, m.stdout);
+  assert.deepEqual([m.json.company, m.json.referrer, m.json.jobKey], ['Acme Placeholder', 'Jo Park', best.key]);
+  assert.equal(m.json.text, `Hi Jo, I'm applying for the Senior Backend Engineer role at Acme Placeholder: ${best.key}. Would you be open to referring me? Happy to send my resume. Thanks, Ada`);
+  assert.match(J('referral', 'message', 'beta placeholder').json.text, /^Hi, I'm applying for the Software Engineer role at Beta Placeholder: /, 'no name: a plain greeting');
+  // a long title is cut to fit; the link never is
+  const long = ref.referralMessage({ company: 'Acme Placeholder' }, { ...best, title: 'Principal '.repeat(40) });
+  assert.ok(long.length <= 300 && long.includes(`: ${best.key}. `), long);
+  // the draft prompt for a custom message has the same limit, the title and the link
+  const d = J('referral', 'draft', 'acme placeholder');
+  assert.match(d.json.prompt, /at most 300 characters/);
+  assert.ok(d.json.prompt.includes('Senior Backend Engineer') && d.json.prompt.includes(best.key), d.json.prompt);
+  const file = path.join(home, 'draft3.txt');
+  fs.writeFileSync(file, `Hi Jo, ${'could you refer me? '.repeat(15)}`);
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 2, 'over 300 characters');
+  fs.writeFileSync(file, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
+  assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', file).code, 0);
+  assert.equal(J('referral', 'message', 'acme placeholder').json.text, 'Hi Jo, would you refer me for the backend role at Acme Placeholder? Thanks.');
 });
 
 test('a referral is never emailed: J referral email is refused and the email list never holds a referral', () => {
