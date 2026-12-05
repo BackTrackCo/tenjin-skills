@@ -105,6 +105,7 @@ export function parseGreenhouseQuestions(json) {
   const take = (q, group) => {
     if (!q || !q.label) return;
     const f = (q.fields && q.fields[0]) || {};
+    if (f.type === 'input_hidden') return; // the page sets it (a place's longitude and latitude): nobody answers it
     const values = f.values && f.values.length ? f.values : q.answer_options || [];
     out.push({ label: q.label, required: q.required === true, type: f.type || q.type || 'input_text', group, options: values.map((v) => v.label), maxLength: q.max_length || null, ...(typeof f.name === 'string' && GREENHOUSE_FIELDS[f.name] ? { ghField: f.name } : {}) });
   };
