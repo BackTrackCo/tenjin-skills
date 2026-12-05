@@ -81,11 +81,12 @@ const decodeOnce = (t) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m,
 const decode = (t) => decodeOnce(decodeOnce(t));
 // The pay line of a long posting. Many boards put the pay above a long legal and benefits text, so the end alone misses it (on six
 // large Greenhouse boards, the cut lost the salary of most postings that named one). An amount carries a currency sign or code; one
-// after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range.
+// after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. A code
+// before the amount stays with it ("CAD $181,000"), so the pay floor does not read those dollars as US dollars.
 const NUM = '\\d[\\d,.]*\\s?[kKmM]?';
 const SIGN = '[$\\u20ac\\u00a3]';
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
-const MONEY = new RegExp(`(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
+const MONEY = new RegExp(`(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
 const CURRENCY = new RegExp(`${SIGN}|${CODE}`);
 const RANGE = /\d\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/;
 const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;

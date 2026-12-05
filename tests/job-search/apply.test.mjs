@@ -155,6 +155,26 @@ test('the pay floor reads the currency: pay in another currency waits for a yes,
   assert.equal(work.waitsForPerson(st, auto, { reason: 'apply_ready', key: j.key }, empty()), true);
 });
 
+test('with a floor in one currency, pay in more than one currency or in another currency waits for a yes; a code before the amount is kept', async () => {
+  const { payOf } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const floor = (minPay, minPayCurrency) => ({ ...profile(), unattended: { ...U, minPay, minPayCurrency } });
+  // the tiers of ClickHouse's Langfuse Senior Product Designer (boards.test.mjs): the US top is $216,500, the European top \u20ac160,000
+  const tiers = 'US Premium (NYC, SF, LA, Seattle): $158,000 \u2013 $216,500; All Other US Locations: $142,200 \u2013 $194,850; Europe: \u20ac90,000 \u2013 \u20ac160,000';
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: tiers }), floor(190000, 'EUR'), empty()), 'pay_not_posted', 'the US top is not read as euros');
+  assert.equal(ov.maxPay(tiers, null), 216500, 'a floor with no currency compares the numbers, as before');
+  // Affirm's Canadian posting (audited 2026-12-05): the code comes before the sign
+  const affirm = payOf('In addition, the employees may be eligible for equity rewards. CAN base pay range per year: CAD $181,000 - $241,000 Location - Remote Canada');
+  assert.equal(affirm, 'CAD $181,000 - $241,000');
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: affirm }), floor(200000, 'USD'), empty()), 'pay_not_posted', 'Canadian dollars are not US dollars');
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: affirm }), floor(200000, 'CAD'), empty()), null);
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: affirm }), floor(250000, 'CAD'), empty()), 'below_pay_floor');
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '$149,500 \u2014 $187,000 CAD' }), floor(200000, 'CAD'), empty()), 'below_pay_floor', 'a code after the amount, as before');
+  // Ashby posts Canadian pay with a prefixed dollar sign
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: 'CA$160,000 - CA$200,000' }), floor(150000, 'CAD'), empty()), null);
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: 'CA$160,000 - CA$200,000' }), floor(150000, 'USD'), empty()), 'pay_not_posted');
+  assert.deepEqual(['C$90,000', 'A$90,000', 'AU$90,000', 'NZ$90,000', 'S$90,000', 'SG$90,000', 'US$90,000', '$90,000'].map((x) => ov.payCurrencies(x)[0]), ['CAD', 'AUD', 'AUD', 'NZD', 'SGD', 'SGD', 'USD', 'USD']);
+});
+
 test('unattended place verdicts: a remote job needs a yes, and a verdict judged against other places counts for nothing', () => {
   // (a) a "Remote - US only" job the review judged no for a person in Canada: allowing remote work never skips the verdict
   const usOnly = ready({ city: '', region: '', remote: true, placeFit: 'no', placeFitFor: ['Toronto'] });

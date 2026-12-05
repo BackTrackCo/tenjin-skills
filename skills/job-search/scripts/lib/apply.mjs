@@ -123,7 +123,8 @@ export function companyExcluded(job, profile, overlay) {
 // ---- the unattended rules against one job ---------------------------------
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
-// A pay floor with no posted pay to compare it with (none, by the hour or month, or in another currency): the job waits for a yes.
+// A pay floor with no posted pay to compare it with (none, by the hour or month, in another currency or in more than one): the job
+// waits for a yes.
 export const payUnknown = (job, profile = {}) => { const u = profile.unattended || {}; return typeof u.minPay === 'number' && maxPay(job.salary, u.minPayCurrency) === null; };
 // A job the unattended gate will never take (not a fit job, a score under the bar, or no pay to check against the floor): in an auto
 // mode it waits for the person's yes, and that yes sends it through the attended path.
