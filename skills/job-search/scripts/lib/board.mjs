@@ -1,6 +1,6 @@
 // The board: a local page for the person, beside the chat. It reads the state through these libs and runs every change as a J
-// command, so a click passes the same checks, locks and batch refusals as the same words in chat. Only an approval writes here, and
-// only to bind the yes to the application the page showed (approvalShown); `J approve` records the yes itself.
+// command, so a click passes the same checks, locks and batch refusals as the same words in chat. It never writes the state itself:
+// a yes is one `J approve <key> --hash`, which binds it to the application the page showed under the state lock.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -9,12 +9,14 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { graph } from './graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
-import { byMarkThenScore, loadState, updateState } from './store.mjs';
+import { byMarkThenScore, loadState } from './store.mjs';
 import { readProfile } from './watcher.mjs';
 import { watcherStatus } from './lease.mjs';
-import { applyPathOf, unattendedNeedsYes } from './apply.mjs';
+import { applyPathOf, consentStatus, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { itemVersion, markShown } from './work.mjs';
+import { itemStillLeft, itemVersion, waitsForPerson } from './work.mjs';
+import { referralListWaiting, referralWaiting } from './referral.mjs';
+import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
 import { loadPrefs } from './prefs.mjs';
@@ -22,7 +24,10 @@ import { loadPrefs } from './prefs.mjs';
 const DAY = 86400000;
 const OPEN = ['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready'];
 const SENT = ['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'];
-const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
+// A paused search: Chrome is gone. The other held reason that waits on the person, `stopped`, is a job whose answer writing failed.
+const CHROME_HELD = ['chrome_disconnected', 'no_chrome_tools'];
+// A hold another row covers: the facts form, the new answer read in chat, the referral question in chat.
+const COVERED = ['needs_facts', 'writing_needs_yes', 'referral_pending', 'referral_list_unanswered'];
 export const PAGE = path.join(SKILL_DIR, 'board', 'board.html');
 const seenFile = () => path.join(stateDir(), 'board.json');
 
@@ -42,9 +47,15 @@ const valueOf = (f) => (f.tag === 'upload' ? 'Your resume' : f.tag === 'ack' ? '
 const fieldsOf = (j) => ((j.sheet && j.sheet.fields) || []).map((f) => ({ label: f.label, value: valueOf(f), src: srcOf(f.tag) }));
 const siteOf = (j) => ((j.siteLinks || [])[0] || {}).site || null;
 const live = (j) => !graph().terminal.includes(j.status);
+// A yes counts only for the sheet it was given to, as the submit gate reads it: a sheet rebuilt after the yes needs a new one.
+const approvedNow = (state, j) => { const a = state.approvals[j.key]; return Boolean(a && j.sheet && j.sheet.passed === true && a.sheetHash === j.sheet.hash); };
 // The same test as the report: a yes is needed only when the mode asks for one.
-const yesNeeded = (state, profile, j) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes(profile.applyMode) && (!String(profile.applyMode || '').startsWith('auto') || unattendedNeedsYes(j));
-const isReady = (state, profile, j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && live(j) && yesNeeded(state, profile, j);
+const yesNeeded = (state, profile, j) => !approvedNow(state, j) && !j.fillOnly && !['fill_only', 'open_only'].includes(profile.applyMode) && (!String(profile.applyMode || '').startsWith('auto') || unattendedNeedsYes(j));
+const isReady = (state, profile, j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !j.parked && live(j) && yesNeeded(state, profile, j);
+const factItem = (j, base) => {
+  const open = (j.sheet && j.sheet.unanswered) || [];
+  return { id: `fact:${j.key}`, kind: 'fact', ...base, facts: open.filter((u) => u.factKey).map((u) => ({ name: u.factKey, label: u.label, options: u.options || [] })), inChat: open.filter((u) => !u.factKey).map((u) => u.label) };
+};
 
 function card(j) {
   return {
@@ -54,15 +65,21 @@ function card(j) {
   };
 }
 
-// What waits on the person, in a fixed order: the paused loop, approvals, missing facts, the where choice, filled forms, follow-ups,
-// job-site applications, pages to open, and stopped jobs. Each item comes from the state; none is made up by the page.
-export function asksOf(state, profile, now = Date.now()) {
+// What waits on the person, in a fixed order: the paused loop, approvals, missing facts, questions for the chat, the where choice,
+// filled forms, follow-ups, job-site applications, pages to open, and stopped jobs. Each item comes from the state and the skill's own
+// waiting checks (work.mjs waitsForPerson, the referral and email lists); none is made up by the page. A step the board cannot take
+// (a referral answer, an email batch, a new answer under an auto mode) is a row that sends the person to the chat.
+export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()) {
   const items = [];
   const jobs = Object.values(state.jobs).sort(byMarkThenScore);
-  const held = (state.held || []).filter((h) => PERSON_HELD.includes(h.reason));
+  const held = (state.held || []).filter((h) => CHROME_HELD.includes(h.reason));
   if (held.length) items.push({ id: 'paused', kind: 'paused', reason: held[0].reason, detail: held[0].detail || null });
   const approve = [];
-  const later = { fact: [], where: [], filled: [], follow: [], site: [], open: [], stop: [] };
+  const later = { fact: [], chat: [], where: [], filled: [], follow: [], site: [], open: [], stop: [] };
+  const chat = (x) => { if (!later.chat.some((c) => c.id === x.id)) later.chat.push({ kind: 'chat', ...x }); };
+  for (const h of state.held || []) if (h.reason === 'stopped') { const co = String(h.detail || '').replace(/: writing failed$/, ''); chat({ id: `chat:writing_failed:${co}`, step: 'writing_failed', company: co }); }
+  const auto = String(profile.applyMode || '').startsWith('auto');
+  const consent = auto ? consentStatus(state, profile, overlay) : { ok: true };
   for (const j of jobs) {
     if (!live(j)) {
       continue;
@@ -71,30 +88,42 @@ export function asksOf(state, profile, now = Date.now()) {
     const path = applyPathOf(j, profile);
     if (isReady(state, profile, j) && path !== 'site') {
       if (path === 'ask') later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) });
-      else if (j.awaitingApproval && (j.missingFacts || []).length) {
-        const open = (j.sheet.unanswered || []);
-        later.fact.push({ id: `fact:${j.key}`, kind: 'fact', ...base, facts: open.filter((u) => u.factKey).map((u) => ({ name: u.factKey, label: u.label, options: u.options || [] })), inChat: open.filter((u) => !u.factKey).map((u) => u.label) });
-      } else if (j.sheet.passed) approve.push(card(j));
+      else if (j.awaitingApproval && (j.missingFacts || []).length) later.fact.push(factItem(j, base));
+      else if (j.sheet.passed) approve.push(card(j));
       continue;
     }
+    // Held for a fact (an auto mode, or a question the live form added) and for a new answer under an auto mode.
+    if (j.parked && j.sheet && j.parked.reasons.every((r) => r === 'needs_facts')) { later.fact.push(factItem(j, base)); continue; }
+    if (j.parked && j.parked.reasons.includes('writing_needs_yes') && j.parked.reasons.every((r) => COVERED.includes(r))) { chat({ id: `chat:writing:${j.key}`, step: 'writing_needs_yes', ...base }); continue; }
+    // An auto mode with no current consent sends nothing on its own: the jobs it would send wait for the person in chat.
+    if (!consent.ok && j.status === 'apply_ready' && path === 'employer' && !j.parked && !unattendedNeedsYes(j) && waitsForPerson(state, profile, { reason: 'apply_ready', key: j.key }, overlay)) chat({ id: 'chat:consent', step: consent.reason });
     if (j.fillReady) { later.filled.push({ id: `filled:${j.key}`, kind: 'filled', ...base }); continue; }
     if (j.status === 'submitted' && !j.followUpAsked && now - Date.parse(j.statusAt) > graph().followUpDays * DAY) {
       later.follow.push({ id: `follow:${j.key}`, kind: 'follow', ...base, at: j.statusAt });
       continue;
     }
     if ((j.siteLinks || []).length && path === 'site' && OPEN.includes(j.status)) {
-      if (!j.siteShownAt && (j.sheet || !j.employerPosting)) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 1, ...base, site: siteOf(j) });
-      else if (j.siteShownAt && j.siteAskedV !== itemVersion(j)) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 2, ...base, site: siteOf(j) });
+      // "You opened it" only after the page opened; a page that failed to open keeps its Open button. "Not yet" holds until the job changes.
+      const opened = Boolean(j.siteShownAt && j.openedAt);
+      const notYet = Boolean(j.siteShownAt && j.siteAskedV === itemVersion(j));
+      const site = { ...base, site: siteOf(j), both: Boolean(j.employerPosting) };
+      if (!opened && !notYet && (j.sheet || !j.employerPosting)) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 1, ...site });
+      else if (opened && !notYet) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 2, ...site });
       continue;
     }
     if (OPEN.includes(j.status) && openUrlOf(j, profile)) {
       later.open.push({ id: `open:${j.key}`, kind: 'open', step: j.openedAt ? 2 : 1, ...base, mode: modeOf(profile), why: (j.parked && j.parked.reasons[0]) || null });
       continue;
     }
-    if (j.parked && !j.parked.reasons.every((r) => ['writing_needs_yes', 'needs_facts'].includes(r))) later.stop.push({ id: `stop:${j.key}`, kind: 'stop', ...base, why: j.parked.reasons[0] });
+    if (j.parked && !j.parked.reasons.every((r) => COVERED.includes(r))) later.stop.push({ id: `stop:${j.key}`, kind: 'stop', ...base, why: j.parked.reasons[0] });
   }
+  { const rw = referralWaiting(state, profile, overlay, now);
+    for (const g of rw.due) if (waitsForPerson(state, profile, { reason: 'referral_pending' }, overlay)) chat({ id: `chat:referral:${g.id}`, step: 'referral_pending', company: g.company });
+    if (referralListWaiting(profile)) chat({ id: 'chat:referral_list', step: 'referral_list' }); }
+  { const mail = pendingEmails(state, now);
+    if (mail.length && !itemStillLeft(state, 'email', profile, now) && waitsForPerson(state, profile, { reason: 'email_due' }, overlay)) chat({ id: 'chat:email', step: 'email_due', count: mail.length }); }
   if (approve.length) items.push({ id: 'approve', kind: 'approve', jobs: approve });
-  for (const k of ['fact', 'where', 'filled', 'follow', 'site', 'open', 'stop']) items.push(...later[k]);
+  for (const k of ['fact', 'chat', 'where', 'filled', 'follow', 'site', 'open', 'stop']) items.push(...later[k]);
   return items;
 }
 
@@ -103,10 +132,11 @@ const waitingKeys = (asks) => new Set(asks.flatMap((x) => (x.kind === 'approve' 
 
 // Where an application stands, as one word the page turns into a line.
 function stageOf(state, profile, j, readyKeys) {
+  if (j.status === 'skipped' && j.appliedImport) return 'imported'; // an import's match: applied before, not skipped by the person
   if (j.status === 'skipped') return 'skipped';
   if (j.status === 'closed') return 'closed';
   if (SENT.includes(j.status)) return j.status;
-  if (j.status === 'apply_ready' && state.approvals[j.key]) return 'approved';
+  if (j.status === 'apply_ready' && approvedNow(state, j)) return 'approved';
   if (j.fillReady) return 'filled';
   if (readyKeys.has(j.key)) return 'waiting';
   if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status)) return 'preparing';
@@ -118,30 +148,39 @@ function rowOf(state, profile, j, readyKeys, since) {
   return {
     key: j.key, title: j.title, company: j.company, place: placeOf(j), pay: j.salary || null, posted: j.posted || null,
     mark: j.mark || null, fitLine: j.fitLine || '', warnings: j.warnings || [], status: j.status, statusAt: j.statusAt || null,
-    stage: stageOf(state, profile, j, readyKeys), skipReason: j.skipReason || null, site: applyPathOf(j, profile) === 'site' ? siteOf(j) : null,
+    stage: stageOf(state, profile, j, readyKeys), skipReason: j.skipReason || null, site: applyPathOf(j, profile) === 'site' ? siteOf(j) : null, employer: Boolean(j.employerPosting),
     isNew: Boolean(since && j.firstSeen && Date.parse(j.firstSeen) >= Date.parse(since)),
   };
 }
 
+// Where an application stands, from the ledger and the job record while it is kept. An import's match to a saved job marks that job
+// skipped (applied before): the marker is not the import's outcome, which stays sent. A job record is pruned only once it is closed,
+// so an application whose record is gone is closed, with the last status the prune kept on its ledger entry when there is one.
+function appStatus(a, j) {
+  if (a.source === 'import') return j && SENT.includes(j.status) ? j.status : 'submitted';
+  if (j) return SENT.includes(j.status) || j.status === 'closed' ? j.status : 'submitted';
+  return a.status || 'closed';
+}
+
 // Applications: each sent job once, newest first. An application whose job is gone keeps its company from the record.
-function appsOf(state, profile) {
+function appsOf(state) {
   const seen = new Map();
   for (const a of state.applications || []) seen.set(a.key, a);
   return [...seen.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).map((a) => {
     const j = state.jobs[a.key];
     const [co, ti] = String(a.companyKey || '|').split('|');
     return {
-      key: a.key, company: j ? j.company : co, title: j ? j.title : ti, at: a.at, status: j ? j.status : 'submitted',
+      key: a.key, company: j ? j.company : co, title: j ? j.title : ti, at: a.at, status: appStatus(a, j),
       via: j && j.applied && j.applied.via === 'site' ? j.applied.site || siteOf(j) : null, byPerson: a.source === 'person' || a.source === 'import',
     };
   });
 }
 
 export function boardView({ state = loadState(), profile = readProfile(), overlay = loadOverlay(), prefs = loadPrefs(), since = null, now = Date.now() } = {}) {
-  const asks = asksOf(state, profile, now);
+  const asks = asksOf(state, profile, now, overlay);
   const readyKeys = waitingKeys(asks);
   const jobs = Object.values(state.jobs).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since));
-  const apps = appsOf(state, profile);
+  const apps = appsOf(state);
   const ws = watcherStatus(state, now);
   const freq = frequencyOf(profile);
   return {
@@ -149,13 +188,16 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
     loop: { running: ws.running, everRan: Boolean(state.watcherEver) },
     mode: modeOf(profile),
     asks, jobs, apps,
+    // The status changes `J outcome` accepts (graph.json), so the page offers only those.
+    transitions: graph().transitions,
     settings: {
       applyMode: profile.applyMode || 'attended',
       unattended: profile.unattended || null,
       frequency: typeof freq === 'string' ? freq : null, frequencyWords: intervalWords(freq),
       search: profile.search ? { role: profile.search.role, place: profile.search.place || '', remote: profile.search.remote === true } : null,
       note: prefs.note || '',
-      facts: Object.entries(profile.facts || {}).filter(([, v]) => typeof v === 'string' || typeof v === 'number').map(([name, value]) => ({ name, value: String(value) })),
+      // The account hosts are a list each `J fact set account` adds to, so the page shows them and never edits them.
+      facts: Object.entries(profile.facts || {}).filter(([, v]) => typeof v === 'string' || typeof v === 'number').map(([name, value]) => ({ name, value: String(value), ...(name === 'account' ? { readOnly: true } : {}) })),
       watch: (profile.watch || []).map((w) => (typeof w === 'string' ? w : w.name || w.company || w.board || '')).filter(Boolean),
       never: liveRules(overlay).filter((r) => r.effect === 'exclude_company').map((r) => String(r.value || r.words)),
     },
@@ -163,10 +205,10 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
 }
 
 // One job in full: the row, the answers on its form, and the people the skill found for it.
-export function jobDetail(key, { state = loadState(), profile = readProfile() } = {}) {
+export function jobDetail(key, { state = loadState(), profile = readProfile(), overlay = loadOverlay() } = {}) {
   const j = state.jobs[key];
   if (!j) return null;
-  const asks = asksOf(state, profile);
+  const asks = asksOf(state, profile, Date.now(), overlay);
   const readyKeys = waitingKeys(asks);
   const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
   return {
@@ -174,6 +216,9 @@ export function jobDetail(key, { state = loadState(), profile = readProfile() } 
     url, hash: j.sheet ? j.sheet.hash : null,
     // No employer form: the facts the profile holds, as `J site show` prints them, so a job-site application has answers to copy.
     fields: j.sheet ? fieldsOf(j) : Object.entries(profile.facts || {}).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => ({ label: k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()), value: v, src: 'saved' })), applied: j.applied || null, firstSeen: j.firstSeen || null,
+    // The person applies on the page themselves: a page the skill opens for them (open), or the job site it showed (siteShown).
+    // A filled form waits for their submit. Each keeps "I applied" in the job, whatever they said on Today.
+    open: OPEN.includes(j.status) && Boolean(openUrlOf(j, profile)), opened: Boolean(j.openedAt), siteShown: Boolean(j.siteShownAt), filled: Boolean(j.fillReady),
     contacts: (state.contacts[key] || []).map((c) => ({ name: c.name, title: c.title || '', how: c.how || '', notConfirmed: c.notConfirmed === true, intro: c.intro ? c.intro.text : null })),
   };
 }
@@ -194,42 +239,33 @@ const isKey = (k) => typeof k === 'string' && k.length < 2000 && Boolean(loadSta
 const isText = (s, max = 4000) => typeof s === 'string' && s.trim() !== '' && s.length <= max && !s.startsWith('--');
 const refuse = (error, why = 'refused') => ({ code: 4, json: { error, why } });
 
-// The yes is for the application the page showed. The hash must match; the board's own edits go in with the new answers' approval;
-// then the values must be what the person saw, and only then is approvalShown set and `J approve` run.
+// The yes is for the application the page showed: one `J approve <key> --hash`, which checks the hash and the person's edits to the
+// new answers, saves those answers and records the yes under one state lock, or refuses and writes nothing.
 async function approveFlow(b, J) {
-  const job = loadState().jobs[b.key];
-  if (!job || !job.sheet) return refuse('This application is not ready any more.', 'gone');
-  if (job.sheet.hash !== b.hash) return refuse('This application changed after the board showed it. Look at it again.', 'changed');
   const edits = b.edits || {};
-  const fresh = new Set(job.sheet.fields.filter((f) => f.tag === 'new_writing').map((f) => f.label));
-  for (const l of Object.keys(edits)) if (!fresh.has(l)) return refuse(`Only a new answer can be edited here: ${l}`, 'bad_edit');
-  const want = new Map(job.sheet.fields.map((f) => [f.label, Object.hasOwn(edits, f.label) ? edits[f.label] : f.value]));
-  if (fresh.size) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-board-'));
-    const file = path.join(dir, 'edits.json');
-    fs.writeFileSync(file, JSON.stringify(edits), { mode: 0o600 });
-    try {
-      const w = await J(['writing', 'approve', b.key, '--edits', file]);
-      if (w.code) return w;
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  }
-  const bound = updateState((s) => {
-    const j = s.jobs[b.key];
-    const same = j && j.sheet && j.sheet.fields.length === want.size && j.sheet.fields.every((f) => want.has(f.label) && String(want.get(f.label)) === String(f.value));
-    if (!same) return false;
-    j.approvalShown = { hash: j.sheet.hash, at: new Date().toISOString() };
-    markShown(s, [`yes:${b.key}`]);
-    return true;
-  });
-  if (!bound) return refuse('This application changed after the board showed it. Look at it again.', 'changed');
-  return J(['approve', b.key]);
+  if (!Object.keys(edits).length) return J(['approve', b.key, '--hash', b.hash]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-board-'));
+  const file = path.join(dir, 'edits.json');
+  fs.writeFileSync(file, JSON.stringify(edits), { mode: 0o600 });
+  try {
+    return await J(['approve', b.key, '--hash', b.hash, '--edits', file]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// A job past its last submit check (`J may-submit` set mayAt) may be going out now: a skip would leave no step to record it as sent.
+const sending = (j) => Boolean(j && j.mayAt && ['prepared', 'apply_ready'].includes(j.status));
+const SENDING = 'This application is being sent right now. Skip it after the result is in.';
 async function skipFlow(b, J) {
   const st = loadState();
   const job = st.jobs[b.key];
   if (!job || !['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready', 'stopped'].includes(job.status)) return refuse('This job can no longer be skipped.', 'status');
-  if (st.approvals[b.key]) { const w = await J(['approve', b.key, '--withdraw']); if (w.code) return w; }
+  if (sending(job)) return refuse(SENDING, 'sending');
+  if (st.approvals[b.key] || job.inFlight) {
+    const w = await J(['approve', b.key, '--withdraw']);
+    if (w.code) return w;
+    // With the yes and the handout gone no check can pass any more, so one that passed before the take-back is the last to look for.
+    if (sending(loadState().jobs[b.key])) return refuse(SENDING, 'sending');
+  }
   const reason = b.reason ? `${SKIP_REASONS[b.reason]}: the person said not for me on the board` : 'the person skipped it on the board';
   // A ready job goes back to prepared first: the graph has no step from apply_ready to skipped.
   const ops = [...(job.status === 'apply_ready' ? [{ op: 'transition', key: b.key, to: 'prepared' }] : []), { op: 'transition', key: b.key, to: 'skipped', reason }];
@@ -237,15 +273,17 @@ async function skipFlow(b, J) {
 }
 
 export const ACTIONS = {
-  approve: { ok: (b) => isKey(b.key) && typeof b.hash === 'string' && (b.edits === undefined || (b.edits && typeof b.edits === 'object' && !Array.isArray(b.edits) && Object.values(b.edits).every((v) => isText(v)))), run: approveFlow },
+  approve: { ok: (b) => isKey(b.key) && isText(b.hash, 200) && (b.edits === undefined || (b.edits && typeof b.edits === 'object' && !Array.isArray(b.edits) && Object.values(b.edits).every((v) => isText(v)))), run: approveFlow },
   withdraw: { ok: (b) => Array.isArray(b.keys) && b.keys.length > 0 && b.keys.length <= 200 && b.keys.every(isKey), run: (b, J) => J(['approve', ...b.keys, '--withdraw']) },
   skip: { ok: (b) => isKey(b.key) && (b.reason === undefined || Object.hasOwn(SKIP_REASONS, b.reason)), run: skipFlow },
   outcome: { ok: (b) => isKey(b.key) && OUTCOMES.includes(b.status), run: (b, J) => J(['outcome', b.key, '--status', b.status]) },
   open: { ok: (b) => isKey(b.key), run: (b, J) => J(['open', b.key]) },
   siteShow: { ok: (b) => isKey(b.key), run: (b, J) => J(['site', 'show', b.key]) },
-  siteApplied: { ok: (b) => isKey(b.key) && ['yes', 'not_yet', 'skip'].includes(b.answer), run: (b, J) => J(['site', 'applied', b.key, b.answer]) },
+  // A skip from a job-site row goes through the guarded skip above, never `site applied skip`.
+  siteApplied: { ok: (b) => isKey(b.key) && ['yes', 'not_yet'].includes(b.answer), run: (b, J) => J(['site', 'applied', b.key, b.answer]) },
   submitted: { ok: (b) => isKey(b.key), run: (b, J) => J(['submitted', b.key]) },
-  where: { ok: (b) => isKey(b.key) && ['employer', 'site'].includes(b.via), run: (b, J) => J(['approve', b.key, '--via', b.via]) },
+  // The choice alone: an employer-site job then shows its application for the yes as any other.
+  where: { ok: (b) => isKey(b.key) && ['employer', 'site'].includes(b.via), run: (b, J) => J(['approve', b.key, '--via', b.via, '--choice-only']) },
   facts: { ok: (b) => isKey(b.key) && b.facts && typeof b.facts === 'object' && Object.keys(b.facts).length > 0 && Object.entries(b.facts).every(([k, v]) => /^[a-z][a-z0-9_]{0,59}$/.test(k) && isText(v, 500)), run: (b, J) => J(['approve', b.key, '--facts', JSON.stringify(b.facts)]) },
   retry: { ok: (b) => isKey(b.key), run: (b, J) => J(['unpark', b.key]) },
   factSet: { ok: (b) => typeof b.name === 'string' && /^[a-z][a-z0-9_]{0,59}$/.test(b.name) && b.name !== 'account' && isText(b.value, 500), run: (b, J) => J(['fact', 'set', b.name, b.value]) },
@@ -321,10 +359,12 @@ export function startBoard({ jobsPath, port = 0, idleMs = 30 * 60000, J = (args)
     }
     if (req.method === 'POST' && url.pathname === '/api/act') {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'send JSON' });
-      let raw = '';
-      for await (const c of req) { raw += c; if (raw.length > 65536) return send(res, 413, { error: 'too large' }); }
+      // Bytes, counted as they come and decoded once: a character split across two chunks stays whole.
+      const chunks = [];
+      let size = 0;
+      for await (const c of req) { size += c.length; if (size > 65536) return send(res, 413, { error: 'too large' }); chunks.push(c); }
       let body;
-      try { body = JSON.parse(raw); } catch { return send(res, 400, { error: 'not JSON' }); }
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return send(res, 400, { error: 'not JSON' }); }
       const r = await act(body);
       return send(res, r.code === 0 ? 200 : r.code === 4 ? 409 : 400, { code: r.code, result: r.json });
     }

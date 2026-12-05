@@ -20,7 +20,7 @@ import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
 import { applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, revokeConsent } from './lib/apply.mjs';
-import { addAnswer, approveWriting, loadAnswers } from './lib/answers.mjs';
+import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
@@ -53,7 +53,7 @@ import { dropSearch, endRound, finishSearch, markFinder, searchFacts, searchOf, 
 import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
-import { fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
+import { alreadyApplied, fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
 import { startBoard } from './lib/board.mjs';
 
 function loopStatus(st, missing = [], now = Date.now()) {
@@ -784,7 +784,8 @@ const commands = {
       const gone = flags.all === true ? Object.keys(st.approvals) : keys;
       if (!gone.length) return out({ error: 'approve <key> --withdraw | --withdraw --all' }, 2);
       // A job that already went out stays as it is: taking back its yes cannot take back the application. A job a browser has
-      // loses its yes, so its last check (`J may-submit`) says no, unless the form was already sent.
+      // loses its yes, so its last check (`J may-submit`) says no, unless the form was already sent. A job past that check (`mayAt`)
+      // stays reported as being sent until its result is recorded, on every take-back.
       const sent = [];
       const running = [];
       const revoked = [];
@@ -794,7 +795,7 @@ const commands = {
           const j = s.jobs[k];
           if (j) names[k] = j.company;
           if (j && (['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'].includes(j.status) || inLedger(s, j))) { sent.push(k); continue; }
-          (j && j.inFlight ? running : revoked).push(k);
+          (j && (j.inFlight || j.mayAt) ? running : revoked).push(k);
           delete s.approvals[k];
           if (j) { j.fillOnly = false; j.inFlight = null; bump(j); }
         }
@@ -805,14 +806,59 @@ const commands = {
         : [sent.length ? `Already submitted: ${who(sent)}.` : '', running.length ? `Being submitted when you took it back: ${who(running)}; it stops at its last check unless the form was already sent.` : '', revoked.length ? 'Every other yes you took back waits for a new approval.' : ''].filter(Boolean).join(' ');
       return out({ withdrawn: running.length + revoked.length, revoked, alreadySent: sent, inFlight: running, state });
     }
+    // The board's yes, in one call under the state lock: the sheet still has the hash the page showed, each edit is to a new answer
+    // and passes the draft checks, and the sheet built with the edits holds exactly what the page showed. Only then are the answers
+    // saved, the sheet marked shown and the yes recorded. Anything else refuses the whole yes and writes nothing.
+    if (flags.hash !== undefined) {
+      if (keys.length !== 1 || typeof flags.hash !== 'string') return out({ error: 'approve <key> --hash <sheet hash> [--edits file.json] takes one job' }, 2);
+      const key = keys[0];
+      const edits = flags.edits ? readJsonArg(String(flags.edits)) : {};
+      if (!edits || typeof edits !== 'object' || Array.isArray(edits)) return out({ error: '--edits is a JSON object of label to text' }, 2);
+      const profile = readProfile();
+      const changed = { refused: 'changed', error: 'This application changed after the board showed it. Look at it again.' };
+      const r = updateState((s) => {
+        const j = s.jobs[key];
+        if (!j || !j.sheet || !['prepared', 'apply_ready'].includes(j.status)) return { refused: 'gone', error: 'This application is not ready any more.' };
+        if (j.sheet.hash !== flags.hash || j.sheet.passed !== true || j.parked) return changed;
+        if (applyPathOf(j, profile) === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
+        const fresh = j.sheet.fields.filter((f) => f.tag === 'new_writing');
+        for (const l of Object.keys(edits)) if (!fresh.some((f) => f.label === l) || typeof edits[l] !== 'string') return { refused: 'bad_edit', error: `Only a new answer can be edited here: ${l}` };
+        let sheet = j.sheet;
+        let store = null;
+        if (fresh.length) {
+          // the same rule as `writing approve`, which a batch refuses: saved answers change what a submit may send
+          if (batch.isActive(Date.now(), s)) return { refused: 'batch', error: 'I’m applying right now. Approve this one when the round ends.' };
+          try { store = answersWith(writingAnswers(j, profile, edits)); } catch (e) { return { refused: 'bad_edit', error: e.message }; }
+          const built = buildSheet({ job: j, questions: j.questions, profile, answers: store.entries, drafts: j.drafts || {} });
+          sheet = { ...built, passed: checkSheet(built).ok };
+        }
+        const want = new Map(j.sheet.fields.map((f) => [f.label, Object.hasOwn(edits, f.label) ? edits[f.label] : f.value]));
+        if (!sheet.passed || sheet.fields.length !== want.size || !sheet.fields.every((f) => want.has(f.label) && String(want.get(f.label)) === String(f.value))) return changed;
+        const at = new Date().toISOString();
+        if (store) {
+          saveAnswersHeld(store);
+          j.sheet = sheet;
+          s.answerV = (s.answerV || 0) + 1;
+          (s.consentLog ||= []).push({ at, what: `writing approved for ${j.company} (${fresh.length} answer${fresh.length === 1 ? '' : 's'})` });
+        }
+        j.approvalShown = { hash: j.sheet.hash, at };
+        markShown(s, [`yes:${key}`]);
+        applyOp(s, { op: 'approve', key, sheetHash: j.sheet.hash, at });
+        return { approved: 1, key, sheetHash: j.sheet.hash };
+      });
+      if (r.refused) return out({ error: r.error, why: r.refused }, 4);
+      return out({ ...r, state: stateLine(loadState(), profile, loadOverlay(), [key]) });
+    }
     // "Ask me each job": the choice joins the approval. A job site means the person applies there; nothing is approved.
+    // `--choice-only` (the board) saves the choice alone: the job then shows its sheet for the yes as usual.
     if (flags.via !== undefined) {
-      if (keys.length !== 1 || !['employer', 'site'].includes(flags.via)) return out({ error: 'approve <key> --via employer|site takes one job' }, 2);
+      if (keys.length !== 1 || !['employer', 'site'].includes(flags.via)) return out({ error: 'approve <key> --via employer|site [--choice-only] takes one job' }, 2);
       const job = st.jobs[keys[0]];
       if (!job) return out({ error: `unknown job: ${keys[0]}` }, 2);
       if (flags.via === 'site' && !(job.siteLinks || []).length) return out({ error: 'that job has no job-site link' }, 2);
       updateState((s) => { s.jobs[keys[0]].applyVia = flags.via; bump(s.jobs[keys[0]]); });
       if (flags.via === 'site') return out({ key: keys[0], via: 'site', next: 'J site show <key>: it opens the job\'s page in the person\'s Chrome and prints the answers; you do nothing on the site' });
+      if (flags['choice-only'] === true) return out({ key: keys[0], via: 'employer', approved: 0, next: `the sheet waits for the person's yes: J ask approval --key ${keys[0]}` });
       st = loadState();
     }
     // A fact the form needed and the profile lacked is answered in the approval itself: `--facts '{"name":"value"}'` saves it,
@@ -1320,6 +1366,8 @@ const commands = {
         const job = s.jobs[key];
         if (!job || !job.siteShownAt) throw new Error('its job-site page was not shown yet');
         const site = ((job.siteLinks || [])[0] || {}).site || 'a job site';
+        // A second "yes" (an old tab, or the chat after the board) is the same answer: no second entry, and a later status stays.
+        if (answer === 'yes' && alreadyApplied(s, job)) return { key, recorded: answer, already: true };
         if (answer === 'yes') {
           const at = new Date().toISOString();
           job.status = 'submitted';
@@ -1514,10 +1562,7 @@ const commands = {
         return { submitted: key, via: 'referral link' };
       }));
     }
-    return out(updateState((s) => {
-      markSubmitted(s, key, applyOp);
-      return { submitted: key };
-    }) || { submitted: key });
+    return out(updateState((s) => (markSubmitted(s, key, applyOp) === 'already' ? { submitted: key, already: true } : { submitted: key })));
   },
 
   // The search. With Tenjin ready and paid sources on, the parent plans the round from `facts` and hands in what the subagents find;
@@ -2311,7 +2356,6 @@ const commands = {
     return out({ read: true, ...(r.roleHint ? { roleHint: r.roleHint } : {}), source: next.resumeSource, saved: r.resumeTextFile || r.resumePath || null, needsText: next.resumeNeedsText, next: next.resumeNeedsText ? 'read the file with your file reader, then save its text: J resume set --text' : r.roleHint ? 'the profile has job titles: take the role and role words from roleHint (the current position first), save them with J profile set (search.sources: linkedin), and confirm the role with a choice question, your guess first (J ask resume)' : next.resumeThin ? 'a LinkedIn profile has employers but no job titles: confirm the target role with a choice question, your guess first (J ask resume --json {header,question,guess,next,source:"LinkedIn"}); a form that needs more asks for a file or the text' : 'read role, role words, place and remote from the resume' });
   },
 
-  // Items shown to the person in a reply: they leave the notify set until their version changes.
   // The board: a page on 127.0.0.1 for the person, beside the chat. It prints its link, then serves until no request came for half an
   // hour or the process is stopped. Every click on it runs a J command; the agent never clicks it for the person.
   async board(_, flags) {
@@ -2321,6 +2365,7 @@ const commands = {
     out({ url: b.url, next: 'give the person this link (in the Claude desktop app, open it in the side pane); it stops after half an hour with no request' });
     await b.closed;
   },
+  // Items shown to the person in a reply: they leave the notify set until their version changes.
   async shown(keys, flags) {
     return out(updateState((s) => ({ shown: markShown(s, flags.all === true || !keys.length ? null : keys) })));
   },
