@@ -429,13 +429,17 @@ test('in an auto mode a job whose pay the floor cannot check (another currency, 
   }
 });
 
-test('the referral list shows on Today in every mode until it is answered, with no button', async () => {
+test('the referral list shows on Today until it is answered: in an auto mode at once, in the other modes once the first report asked it, with no button', async () => {
+  const asked = { start: { referralAskedAt: ago(0) } };
   for (const applyMode of ['attended', 'fill_only', 'open_only']) {
-    const asks = board.asksOf(stateOf([]), { applyMode }, Date.now(), NO_RULES);
-    assert.deepEqual(asks.map((a) => a.id), ['chat:referral_list'], applyMode);
+    assert.deepEqual(board.asksOf(stateOf([]), { applyMode }, Date.now(), NO_RULES), [], `${applyMode}: not before the first report`);
+    assert.deepEqual(board.asksOf(stateOf([], asked), { applyMode }, Date.now(), NO_RULES).map((a) => a.id), ['chat:referral_list'], applyMode);
   }
-  assert.deepEqual(board.asksOf(stateOf([]), { applyMode: 'attended', referralList: { answeredAt: ago(0), words: 'none' } }, Date.now(), NO_RULES), [], 'answered: gone');
-  const pg = await openPage(stateOf([]), { applyMode: 'attended' });
+  assert.deepEqual(board.asksOf(stateOf([]), { applyMode: 'auto_write' }, Date.now(), NO_RULES).map((a) => a.id).filter((id) => id === 'chat:referral_list'), ['chat:referral_list'], 'an auto mode waits for it at once');
+  assert.deepEqual(board.asksOf(stateOf([], asked), { applyMode: 'attended', referralList: { answeredAt: ago(0), words: 'none' } }, Date.now(), NO_RULES), [], 'answered: gone');
+  const first = await openPage(stateOf([]), { applyMode: 'attended' });
+  assert.ok(first.html().includes('Looking for jobs') && !first.html().includes('Which companies can you get a referral at?'), 'a first run shows its steps');
+  const pg = await openPage(stateOf([], asked), { applyMode: 'attended' });
   assert.ok(pg.html().includes('Which companies can you get a referral at?'));
   assert.equal(pg.button('Copy those words'), null, 'the answer is typed in chat');
 });

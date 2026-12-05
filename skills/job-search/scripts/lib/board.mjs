@@ -15,7 +15,7 @@ import { watcherStatus } from './lease.mjs';
 import { WRITING_HOLDS, applyPathOf, consentStatus, payHold, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
-import { messageOf, mayBeRecordOf, referralEntry, referralListAnswered, referralWaiting } from './referral.mjs';
+import { messageOf, mayBeRecordOf, referralEntry, referralListAnswered, referralListWaiting, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
@@ -151,8 +151,9 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
       if (r.askedAt && due.has(ref)) later.referral.push({ ...base, step: 'due', askedAt: r.askedAt });
       else if (m.jobKey && !r.askedAt) later.referral.push({ ...base, step: 'ask', text: m.text });
     }
-    // The referral list, while unanswered, in every mode: only an auto mode waits for it.
-    if (!referralListAnswered(profile)) chat({ id: 'chat:referral_list', step: 'referral_list' }); }
+    // The referral list, while unanswered: in an auto mode at once, since every unattended submit waits for it; in the other modes only
+    // once the chat asked it, right after the first report (start.referralAskedAt), so a first run shows its steps first.
+    if (referralListWaiting(profile) || (!referralListAnswered(profile) && Boolean(state.start && state.start.referralAskedAt))) chat({ id: 'chat:referral_list', step: 'referral_list' }); }
   { const mail = pendingEmails(state, now);
     if (mail.length && !itemStillLeft(state, 'email', profile, now) && waitsForPerson(state, profile, { reason: 'email_due' }, overlay)) chat({ id: 'chat:email', step: 'email_due', count: mail.length }); }
   if (approve.length) items.push({ id: 'approve', kind: 'approve', jobs: approve });
