@@ -26,6 +26,15 @@ test('a sweep reads the board, dedupes, and persists new jobs', async () => {
   assert.equal(sweep.persist(payload2).added, 0);
 });
 
+test('a watched link to a demo board, or a demo job on a real board, stores nothing', async () => {
+  const lever = (jobs) => jobs.map((title, i) => ({ id: `d${i}`, text: title, categories: { location: 'Berlin' }, descriptionPlain: 'x', createdAt: NOW }));
+  const watch = { watch: [{ name: 'Demo', url: 'https://jobs.lever.co/leverdemo-8' }, { name: 'Acme', url: 'https://jobs.lever.co/acme' }], includeOld: true };
+  const ff = fakeFetch({ 'https://api.lever.co/v0/postings/leverdemo-8': lever(['Software Engineer']), 'https://api.lever.co/v0/postings/acme': lever(['DEMO JOB - Engineer', 'Backend Engineer']) });
+  const p = await sweep.runSweep({ state: store.loadState(), profile: watch, overlay: empty, fetch: ff, now: NOW });
+  assert.deepEqual(p.jobs.map((j) => j.title), ['Backend Engineer']);
+  assert.deepEqual(p.dropped.map((d) => [d.title, d.reasons]), [['Software Engineer', ['demo_board']], ['DEMO JOB - Engineer', ['demo_board']]]);
+});
+
 test('closed means absent from the board list', async () => {
   const board = gh();
   const gone = board.jobs.pop();
