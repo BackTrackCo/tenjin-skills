@@ -204,13 +204,25 @@ test('a pay by the hour, day, week, two weeks or month keeps its period, and the
   const hourly = 'The base rate for this role is $85/hr. This range is posted in compliance with state and municipal law.';
   const monthly = 'Because the format of this role is flexible, compensation will be set based on role, duration, and experience. Expected range for part-time/contract roles is $5,000 - $20,000/month, full time $150,000 - $250,000/annual commensurate with experience.';
   assert.equal(gh(hourly), '$85 per hour');
-  assert.equal(gh(monthly), '$5,000 - $20,000 per month');
+  assert.equal(gh(monthly), '$5,000 - $20,000 per month; $150,000 - $250,000', 'both ranges of the pay line');
   assert.equal(gh('Base pay: $5,000 monthly.'), '$5,000 per month', 'the m of monthly is not millions');
   assert.equal(gh('Monthly salary: \u20ac5,000 - \u20ac6,000.'), '\u20ac5,000 - \u20ac6,000 per month', 'a pay word right before names it');
   assert.equal(gh('Pay range: $4,000 - $5,000 every two weeks.'), '$4,000 - $5,000 per two weeks');
   assert.equal(gh('Salary: $150,000 - $180,000 USD per year.'), '$150,000 - $180,000 USD', 'a pay by the year, as before');
   for (const pay of [gh(hourly), gh(monthly), '24-28 USD per two weeks', '150000-190000 USD/1 month']) assert.equal(maxPay(pay, 'USD'), null, pay);
   assert.equal(maxPay('150000-190000 USD/1 year', 'USD'), 190000);
+});
+
+test('a weekly stipend keeps its period: after a list of the same pay in other currencies, or named in the phrase before the amount', () => {
+  const gh = (text) => normalizeGreenhouse({ jobs: [{ id: 7, title: 'Fellow', company_name: 'Acme', location: { name: 'Toronto' }, content: `<p>${text}</p>` }] }, { token: 'acme', name: 'Acme', region: 'us' })[0].salary;
+  // the pay line of the Anthropic Fellows postings (Greenhouse, saved 2026-12-05): "per week" comes after the last currency
+  const fellows = gh('Compensation The expected base stipend for this role is 4,615 USD / 3,440 GBP / 6,470 CAD / 4,110 EUR per week, with an expectation of 40 hours per week, for 4 months.');
+  assert.equal(fellows, '4,615 USD per week; 3,440 GBP per week; 6,470 CAD per week; 4,110 EUR per week');
+  const weekly = gh('Compensation: Weekly stipend of US$4,615.');
+  assert.equal(weekly, 'US$4,615 per week');
+  assert.equal(gh('Pay per week: $4,615.'), '$4,615 per week');
+  for (const pay of [fellows, weekly]) assert.equal(maxPay(pay, 'USD'), null, pay);
+  assert.equal(gh('We meet weekly to plan the roadmap, and the salary is $150,000.'), '$150,000', 'a period word in another phrase names no period');
 });
 
 test('a long posting keeps its pay line when the pay sits above a long closing text', () => {

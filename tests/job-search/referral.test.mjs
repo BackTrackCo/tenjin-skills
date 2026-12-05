@@ -185,6 +185,12 @@ test('"Submit it now" on a filled form is the skill\'s submit: a pending referra
   const rep = J('report').stdout;
   assert.match(rep, /Acme Placeholder: the form is filled in an open tab\. Press submit in Chrome and tell me\. \(referral pending at Acme Placeholder\)/);
   assert.doesNotMatch(rep, /Submit it now/, 'the skill\'s submit is not offered');
+  // the work item names the person's own choices, not the approval call that refuses in this state
+  const item = work.buildWorkList(store.loadState(), empty, Date.now(), profileFile()).items.find((i) => i.key === a.key);
+  assert.equal(item.reason, 'fill_ready');
+  assert.doesNotMatch(item.gate, /picks "Submit it now" in `J ask approval/);
+  assert.match(item.gate, /J submitted <key>/);
+  assert.match(item.gate, /J approve <key> --withdraw --skip/);
   assert.equal(J('ask', 'approval', '--key', a.key).json.why, 'referral_pending', 'not offered');
   const rec = J('approve', a.key, '--submit-now');
   assert.equal(rec.json.why, 'referral_pending', 'not recorded');
@@ -375,6 +381,15 @@ test('a board step and a change in chat that overlap keep both: the step reads t
   await assert.rejects(stepWith(['in', 'acme placeholder'], () => J('batch', 'open', '--unattended')), /refused while a batch is open/, 'a batch opened in the gap refuses a step that releases a job');
   assert.equal(profileFile().referrals['acme placeholder'].status, 'pending');
   J('batch', 'close');
+});
+
+test('"It\'s in" and "Apply without it" find the company in the state lock: a removal in chat in the gap leaves no record with no company', async () => {
+  for (const sub of ['in', 'without']) {
+    reset([job(13, 'Acme Placeholder')], prof(ANSWERED));
+    J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+    await assert.rejects(stepWith([sub, 'acme placeholder'], () => J('referral', 'remove', 'Acme Placeholder', '--words', 'remove Acme Placeholder')), /not on the referral list/, sub);
+    assert.deepEqual(profileFile().referrals, {}, sub);
+  }
 });
 
 // ---- the "also worked at" hints --------------------------------------------------------------------------------

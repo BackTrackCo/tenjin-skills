@@ -125,6 +125,53 @@ test('a consent question shows the whole terms and offers the form\'s own declin
   assert.deepEqual([held.code, held.json.ask.questions.find((q) => q.ack).options.map((o) => o.label)], [4, ['Yes, I accept', 'Skip this job']], held.stdout);
 });
 
+test('a required consent found only on the live form offers the form\'s own decline answer, as on a prepared form', () => {
+  reset();
+  const prepared = [Q('Email')];
+  const live = [Q('Email'), Q(STRIPE_REC, { type: 'multi_value_single_select', options: ['Yes', 'No'] })];
+  const job = withSheet(prepared);
+  build(job, file(prepared));
+  const r = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(r.code, 4, r.stdout);
+  assert.deepEqual(r.json.ask.questions.find((q) => q.ack === STRIPE_REC).options.map((o) => o.label), ['Yes, I accept', 'Answer "No"', 'Skip this job']);
+  assert.equal(J('agree', job.key, STRIPE_REC, '--decline').code, 0);
+  build(job, file(live));
+  const ok = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(ok.code, 0, ok.stdout);
+  assert.equal(store.loadState().jobs[job.key].sheet.fields.find((f) => f.label === STRIPE_REC).value, 'No');
+});
+
+test('a declined consent reads back only as its own answer, and the board shows the answer; only a ticked box reads back and shows as checked', async () => {
+  const board = await import(`${S}board.mjs`);
+  const declined = { label: STRIPE_REC, value: 'No', tag: 'ack', required: true };
+  const accepted = { label: 'Do you consent to receive marketing emails about future roles?', value: 'Yes', tag: 'ack', required: false };
+  const ticked = { label: 'I agree to the arbitration agreement', value: 'checked', tag: 'ack', required: true };
+  const sh = { fields: [declined, accepted, ticked] };
+  const read = (no) => [{ label: declined.label, value: no }, { label: accepted.label, value: 'Yes' }, { label: ticked.label, value: 'true' }];
+  assert.deepEqual(sheet.checkReadBack(sh, read('Yes')).fields, [{ label: STRIPE_REC, value: 'Yes' }], 'a live Yes is not the declined No');
+  assert.equal(sheet.checkReadBack(sh, read('No')).ok, true);
+  reset();
+  const job = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/61', status: 'apply_ready', company: 'Acme', sheet: { hash: 'h61', passed: true, fields: [declined, accepted, ticked] } });
+  store.updateState((s) => { s.jobs[job.key] = job; });
+  assert.deepEqual(board.jobDetail(job.key, { state: store.loadState(), profile: {}, overlay: empty }).fields.map((f) => f.value), ['No', 'Yes', 'Checked']);
+});
+
+test('a changed consent choice rebuilds the sheet at once, so the yes given to the old sheet no longer lets Chrome submit', () => {
+  reset();
+  const live = [Q('Email'), Q(STRIPE_REC, { type: 'multi_value_single_select', options: ['Yes', 'No'] })];
+  const job = withSheet(live);
+  build(job, file(live));
+  assert.equal(J('agree', job.key, STRIPE_REC).code, 0);
+  build(job, file(live));
+  assert.equal(J('sheet', 'check', job.key, '--live', file(live)).code, 0);
+  const hash = store.loadState().jobs[job.key].sheet.hash;
+  store.updateState((s) => { s.approvals[job.key] = { sheetHash: hash }; s.jobs[job.key].inFlight = { at: new Date().toISOString(), host: 'h', mode: 'attended', submit: true, sheetHash: hash }; });
+  const may = () => approval.maySubmit(store.loadState(), PROFILE, empty, job.key, hash, true);
+  assert.deepEqual(may(), { ok: true });
+  assert.equal(J('agree', job.key, STRIPE_REC, '--decline').code, 0);
+  assert.deepEqual(may(), { ok: false, why: 'sheet_changed' }, 'the declined consent is a new sheet, which needs its own yes');
+});
+
 test('optional fields the profile or resume answers are filled', () => {
   reset();
   const qsList = [Q('Email'), Q('GitHub', { required: false }), Q('Current company', { required: false }), Q('Cover letter', { required: false })];

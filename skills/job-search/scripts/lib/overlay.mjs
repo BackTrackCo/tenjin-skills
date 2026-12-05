@@ -150,7 +150,8 @@ export function applyRulesToJob(job, overlay, now = Date.now()) {
 // day, week or month, or (when the floor names a currency) pay in another currency or in more than one, such as the ranges of several
 // areas ("US: $158,000 - $216,500; Europe: \u20ac90,000 - \u20ac160,000"). A code before or after an amount names its currency, and a sign
 // next to that code adds none ("CAD $181,000"). A dollar sign with a country prefix names its dollar ("CA$160,000", as Ashby posts
-// Canadian pay); "$" with no dollar code reads as US dollars.
+// Canadian pay); "$" with no dollar code reads as US dollars. Each range (the parts between ";", "|" and "/") names its own currency,
+// so a bare "$" next to a "CA$" range still reads as US dollars ("US Remote: $190K - $230K; Canada Remote: CA$160K - CA$200K").
 const CURRENCY_CODE = /\b(USD|EUR|GBP|CAD|AUD|NZD|CHF|SEK|NOK|DKK|PLN|CZK|HUF|INR|JPY|SGD|ILS|BRL|MXN)\b/gi;
 const DOLLAR_PREFIX = /\b(CA|C|AU|A|NZ|SG|S|US)\$/g;
 const PREFIX_CODE = { CA: 'CAD', C: 'CAD', AU: 'AUD', A: 'AUD', NZ: 'NZD', SG: 'SGD', S: 'SGD', US: 'USD' };
@@ -159,11 +160,12 @@ const DOLLAR_CODES = ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'MXN'];
 // Any period but the year: by the hour, day, week, two weeks or month, or once ("/hr", "/1 month" from Ashby, "per two weeks" from Lever).
 const NOT_YEARLY = /\/\s*(?:\d+\s*)?(?:h|hr|hour|day|week|wk|mo|month)s?\b|\bper\s+(?:hour|day|week|two\s+weeks|month)\b|\b(?:hourly|daily|weekly|bi-?weekly|monthly|one[\s-]time)\b|\ban?\s+(?:hour|day|week|month)\b/i;
 export function payCurrencies(salary) {
-  const text = String(salary || '');
-  const codes = [...text.matchAll(CURRENCY_CODE)].map((m) => m[1].toUpperCase()).concat([...text.matchAll(DOLLAR_PREFIX)].map((m) => PREFIX_CODE[m[1]]));
-  const bare = text.replace(DOLLAR_PREFIX, '');
-  const signs = Object.keys(CURRENCY_SIGN).filter((c) => bare.includes(c)).map((c) => CURRENCY_SIGN[c]).filter((c) => !(c === 'USD' ? codes.some((x) => DOLLAR_CODES.includes(x)) : codes.includes(c)));
-  return [...new Set([...codes, ...signs])];
+  return [...new Set(String(salary || '').split(/[;|/]/).flatMap((text) => {
+    const codes = [...text.matchAll(CURRENCY_CODE)].map((m) => m[1].toUpperCase()).concat([...text.matchAll(DOLLAR_PREFIX)].map((m) => PREFIX_CODE[m[1]]));
+    const bare = text.replace(DOLLAR_PREFIX, '');
+    const signs = Object.keys(CURRENCY_SIGN).filter((c) => bare.includes(c)).map((c) => CURRENCY_SIGN[c]).filter((c) => !(c === 'USD' ? codes.some((x) => DOLLAR_CODES.includes(x)) : codes.includes(c)));
+    return [...codes, ...signs];
+  }))];
 }
 export function maxPay(salary, currency = null) {
   if (!salary || NOT_YEARLY.test(String(salary))) return null;

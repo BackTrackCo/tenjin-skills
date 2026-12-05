@@ -328,11 +328,11 @@ function releaseStage(key) {
 }
 
 // A fact the records already give (the profile, an earlier answer) is filled with no question: the sheets that still miss a fact are
-// rebuilt from them before any question is made (only the jobs in `keys`, when given).
-function refreshSheets(state, profile, keys = null) {
+// rebuilt from them before any question is made (only the jobs in `keys`, when given). `always` rebuilds a complete sheet too.
+function refreshSheets(state, profile, keys = null, { always = false } = {}) {
   const answers = loadAnswers().entries;
   for (const job of Object.values(state.jobs)) {
-    if ((keys && !keys.includes(job.key)) || !['shortlisted', 'prepared', 'apply_ready'].includes(job.status) || !job.sheet || !job.questions || !(job.sheet.unanswered || []).length) continue;
+    if ((keys && !keys.includes(job.key)) || !['shortlisted', 'prepared', 'apply_ready'].includes(job.status) || !job.sheet || !job.questions || !(always || (job.sheet.unanswered || []).length)) continue;
     const sheet = buildSheet({ job, questions: job.questions, profile, answers, drafts: job.drafts || {} });
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
@@ -1610,6 +1610,8 @@ const commands = {
       const nl = normLabelFn(label.join(' '));
       (job[to] ||= {})[nl] = new Date().toISOString();
       if (job[from]) delete job[from][nl];
+      // The sheet is rebuilt in the same change, so a sheet approved with the old choice no longer matches and its yes no longer counts.
+      refreshSheets(s, readProfile(), [key], { always: true });
       bump(job);
       return { [flags.decline === true ? 'declined' : 'acknowledged']: label.join(' '), next: `rebuild and check the sheet against the live form: J sheet build ${key} --questions <live file>, then J sheet check ${key} --live <file>` };
     }));
@@ -2061,8 +2063,11 @@ const commands = {
       });
       return out({ recorded: 'referrer', ...(refChanged ? { clearedDraft: true } : {}), next: 'a form\'s referral field is filled with this name, and the message greets them by it (J referral message <company>)' });
     }
+    // "It's in" and "Apply without it" release jobs: they find the company again in the lock, so a removal in chat between the read above
+    // and this write is never undone by a record with no company.
+    const listed = (p) => { const cur = referralEntry(p, id); if (!cur) throw new Error(`${id} is not on the referral list`); return cur; };
     if (sub === 'in') {
-      save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'in', inAt: nowIso }; });
+      save((p) => { const cur = listed(p); p.referrals[cur.key] = { ...cur.record, status: 'in', inAt: nowIso }; });
       return out({ recorded: 'in', next: 'the jobs at this company go on under the apply mode; if the company uses a link the employee sends, the person applies through it and says so: J submitted <key> --referral-link' });
     }
     // The person asked the referrer: the follow-up clock starts now. A second ask (a second copy on the board) keeps the first time, so
@@ -2070,7 +2075,7 @@ const commands = {
     if (sub === 'asked') { save((p) => { const r = p.referrals[key]; if (!r.askedAt) p.referrals[key] = { ...r, askedAt: nowIso, pendingAt: nowIso }; }); return out({ recorded: 'asked', next: 'the follow-up asks whether the referral is in once the delay has passed' }); }
     if (sub === 'notyet') { save((p) => { p.referrals[key] = { ...p.referrals[key], pendingAt: nowIso }; }); return out({ recorded: 'not yet' }); }
     if (sub === 'without') {
-      save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'without' }; });
+      save((p) => { const cur = listed(p); p.referrals[cur.key] = { ...cur.record, status: 'without' }; });
       return out({ recorded: 'without' });
     }
     // The message the person sends, as they copy it: a draft they asked for, else the one built in code (no model, no cost).
@@ -2130,7 +2135,10 @@ const commands = {
     const profile = readProfile();
     // `account` is a list of hosts where the person has an account: each call adds one.
     const value = name === 'account' ? [...new Set([...String((profile.facts || {}).account || '').split(/[\s,]+/).filter(Boolean), ...rest.join(' ').split(/[\s,]+/).filter(Boolean)])].join(' ') : rest.join(' ');
-    const next = withFact(profile, name, value);
+    // The same value saved again keeps the country it holds for: the board's Settings saves the shown answer back, and that must not move a
+    // Canadian answer to the US after the search moved. A new value is the person's answer for the country searched now.
+    const fc = profile.factCountry || {};
+    const next = withFact(profile, name, value, (profile.facts || {})[name] === value && Object.hasOwn(fc, name) ? fc[name] : undefined);
     const bad = validateProfile(next);
     if (bad.length) return out({ error: bad.join('; ') }, 2);
     writeJsonAtomic(profileFile(), next);
