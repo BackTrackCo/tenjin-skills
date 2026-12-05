@@ -72,7 +72,7 @@ The free search runs a sweep as its first step (section 3); a slice runs one whe
 
 ## 3. Free web searches (when paid job sources are off or Tenjin is not ready)
 
-**Board sweep first:** the free search starts with `J boards sweep --words <file>` (section "Company boards by words"). Write the words file from the item's `query`: the role and its title variants in `title`, the city in `place`, `remote` and `countries` when the person can work remote. It is free and reads only public board APIs. Skip it in the freelance `only` mode. Then run the web searches below.
+**Board sweep first:** the free search starts with `J boards sweep --words <file>` (section "Company boards by words"). Write the words file from the item's `query`: the role and its title variants in `title`, the city in `place`, `remote` and `countries` when the person can work remote. It is free and reads only public board APIs. Skip it in the freelance `only` mode. Then run the web searches below. The sweep and the web searches store jobs with no finder's number, which the check takes only with a count: then run `J work --commit --check <n> --groups` with the item's `check` as n (none: the number of jobs they added) and start the check wave.
 
 **Ask first:** in an attended turn, `J search plan`, `J work` (`employer_page`) and `J leave contacts:<key> --reason none_found` can carry an `ask: "money"` object (`kind`, `next`) before anything else. Follow its `next`; references/setup.md ("Money") has the rules. After a "Not now", run the free path. An unattended turn never asks and runs the free path.
 
