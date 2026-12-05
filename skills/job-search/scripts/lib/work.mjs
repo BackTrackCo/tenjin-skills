@@ -290,7 +290,8 @@ export const setupActive = (state, profile, now = Date.now()) => {
 // The places a review's place verdict is judged against: the unattended places when set, else the person's places. The verdict
 // records this list, and an unattended submit counts it only while it equals the unattended places exactly.
 export const verdictPlaces = (profile = {}) => ((profile.unattended || {}).places || profile.places || ((profile.search || {}).place ? [profile.search.place] : []));
-export function buildWorkList(state, overlay, now = Date.now(), profile = {}, opts = {}) {
+// The work list's items before the positions rule (`periodSplit`), with the jobs left as inventory.
+function workItems(state, overlay, now, profile, opts) {
   const items = [];
   const inventory = [];
   let withheldNew = 0;
@@ -414,6 +415,30 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       const rest = items.filter((i) => i.reason !== 'new_job');
       items.splice(0, items.length, ...rest.slice(0, at[0]), ...keep, ...rest.slice(at[0]));
     } }
+  return { items, inventory, withheldNew, checkHint };
+}
+
+// Positions per period (attended): the sheets brought for the person's yes. A sheet already brought stays; new ones
+// come best fit first until the period's count is reached. The rest stay ranked for the next period, none dropped.
+const BRING = ['apply_ready', 'site_ready', 'open_ready'];
+function periodSplit(state, items, profile, overlay, now) {
+  const fresh = items.filter((i) => BRING.includes(i.reason) && !state.jobs[i.key].broughtAt);
+  const limit = periodLimit(overlay, { profile, now });
+  if (limit === null) return { bring: fresh.map((i) => i.key), held: [] };
+  const start = periodStart(now, frequencyOf(profile));
+  const brought = Object.values(state.jobs).filter((j) => j.broughtAt && Date.parse(j.broughtAt) >= start).length;
+  const room = Math.max(0, limit - brought);
+  const ranked = fresh.sort((a, b) => byMarkThenScore(state.jobs[a.key], state.jobs[b.key])).map((i) => i.key);
+  return { bring: ranked.slice(0, room), held: ranked.slice(room) };
+}
+// The jobs the positions rule holds for a later period, as the work list holds them: the board offers the jobs the chat offers.
+export function heldForPeriod(state, profile, overlay, now = Date.now()) {
+  if (periodLimit(overlay, { profile, now }) === null) return new Set();
+  return new Set(periodSplit(state, workItems(state, overlay, now, profile, {}).items, profile, overlay, now).held);
+}
+
+export function buildWorkList(state, overlay, now = Date.now(), profile = {}, opts = {}) {
+  const { items, inventory, withheldNew, checkHint } = workItems(state, overlay, now, profile, opts);
   for (const i of items) {
     const job = state.jobs[i.key];
     i.v = i.rv ? i.rv : i.reason === 'email_due' ? sha(canonical(pendingEmails(state).map((c) => c.id))).slice(0, 10) : i.reason === 'need_due' ? (() => { const n = state.search.needPending.find((x) => `need:${x.kind}` === i.key); return `${n.round}:${n.at}`; })() : job ? itemVersion(job) : i.reason === 'search_due' ? `${state.routed.lastSearchAt}` : String(i.posts ? i.posts.length : 0);
@@ -436,24 +461,12 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       if (a) i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, line: a.line, question: a.question, install: a.install, next: a.next };
     }
   }
-  // Positions per period (attended): the sheets brought for the person's yes. A sheet already brought stays; new ones
-  // come best fit first until the period's count is reached. The rest stay ranked for the next period, none dropped.
-  const limit = periodLimit(overlay, { profile, now });
-  const bring = [];
-  let heldForPeriod = 0;
-  if (limit !== null) {
-    const start = periodStart(now, frequencyOf(profile));
-    const brought = Object.values(state.jobs).filter((j) => j.broughtAt && Date.parse(j.broughtAt) >= start).length;
-    let room = Math.max(0, limit - brought);
-    const fresh = items.filter((i) => (i.reason === 'apply_ready' || i.reason === 'site_ready' || i.reason === 'open_ready') && !state.jobs[i.key].broughtAt).sort((a, b) => byMarkThenScore(state.jobs[a.key], state.jobs[b.key]));
-    const allowed = new Set(fresh.slice(0, room).map((i) => i.key));
-    for (const i of fresh) if (!allowed.has(i.key)) heldForPeriod++;
-    for (let k = items.length - 1; k >= 0; k--) if ((items[k].reason === 'apply_ready' || items[k].reason === 'site_ready' || items[k].reason === 'open_ready') && !state.jobs[items[k].key].broughtAt && !allowed.has(items[k].key)) items.splice(k, 1);
-    bring.push(...allowed);
-  } else bring.push(...items.filter((i) => (i.reason === 'apply_ready' || i.reason === 'site_ready' || i.reason === 'open_ready') && !state.jobs[i.key].broughtAt).map((i) => i.key));
+  const { bring, held } = periodSplit(state, items, profile, overlay, now);
+  const later = new Set(held);
+  for (let k = items.length - 1; k >= 0; k--) if (BRING.includes(items[k].reason) && later.has(items[k].key)) items.splice(k, 1);
   return {
     bring,
-    heldForPeriod,
+    heldForPeriod: held.length,
     ...(withheldNew ? { checkWaits: withheldNew } : {}),
     ...(checkHint ? { checkHint } : {}),
     items,

@@ -14,7 +14,7 @@ import { readProfile } from './watcher.mjs';
 import { watcherStatus } from './lease.mjs';
 import { applyPathOf, consentStatus, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { itemStillLeft, itemVersion, waitsForPerson } from './work.mjs';
+import { heldForPeriod, itemStillLeft, itemVersion, waitsForPerson } from './work.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
@@ -89,8 +89,10 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
   const askFacts = new Set(collectFacts(state).flatMap((g) => g.jobs.map((x) => x.key)));
   const onlyHeldFor = (j, rs) => Boolean(j.parked && j.parked.reasons.every((r) => rs.includes(r)));
   const needsFacts = (j) => Boolean(j.sheet) && (onlyHeldFor(j, ['needs_facts']) || (!j.parked && ['prepared', 'apply_ready'].includes(j.status) && (askFacts.has(j.key) || (j.awaitingApproval && (j.missingFacts || []).length > 0))));
+  // The positions rule: a job the work list holds for a later period waits on the board too, so the chat and the board offer the same jobs.
+  const nextPeriod = heldForPeriod(state, profile, overlay, now);
   for (const j of jobs) {
-    if (!live(j)) {
+    if (!live(j) || nextPeriod.has(j.key)) {
       continue;
     }
     const base = { key: j.key, company: j.company, title: j.title };

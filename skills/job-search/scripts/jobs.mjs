@@ -863,6 +863,8 @@ const commands = {
           (s.consentLog ||= []).push({ at, what: `writing approved for ${j.company} (${fresh.length} answer${fresh.length === 1 ? '' : 's'})` });
         }
         j.approvalShown = { hash: j.sheet.hash, at };
+        // The board brought it for this yes: the positions rule counts it, as it counts a job the chat's work list brought.
+        j.broughtAt = j.broughtAt || at;
         markShown(s, [`yes:${key}`]);
         applyOp(s, { op: 'approve', key, sheetHash: j.sheet.hash, at });
         return { approved: 1, key, sheetHash: j.sheet.hash };

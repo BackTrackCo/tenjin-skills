@@ -317,6 +317,28 @@ test('a round that held a job for the where choice shows the choice, and the cho
   assert.equal(r.code, 0, JSON.stringify(r.json));
 });
 
+const ONE_A_ROUND = { rules: [{ id: 'r', effect: 'period_max', value: 1, words: 'one a round', date: '2026-12-01' }], lessons: [] };
+const offered = (st, profile) => ((board.asksOf(st, profile, Date.now(), ONE_A_ROUND).find((x) => x.kind === 'approve') || { jobs: [] }).jobs.map((c) => c.key));
+
+test('under the positions rule Today offers the jobs the work list brings, and no more', () => {
+  const [a, b] = [readyJob(51, { fit: 95 }), readyJob(52, { fit: 85 })];
+  const st = stateOf([a, b]);
+  const profile = { applyMode: 'attended' };
+  assert.deepEqual(work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile).bring, [a.key]);
+  assert.deepEqual(offered(st, profile), [a.key]);
+});
+
+test('a yes on the board counts toward the positions rule, so the next job waits for the next round in the chat and on the board', async () => {
+  const [a, b] = [readyJob(53, { fit: 95 }), readyJob(54, { fit: 85 })];
+  store.updateState((s) => { Object.assign(s, stateOf([a, b])); });
+  const profile = { applyMode: 'attended' };
+  assert.equal((await real({ action: 'approve', key: a.key, hash: 'h53' })).code, 0);
+  store.updateState((s) => { s.jobs[a.key].status = 'submitted'; }); // the round sent it
+  const st = store.loadState();
+  assert.equal(work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile).items.some((i) => i.key === b.key), false);
+  assert.deepEqual(offered(st, profile), []);
+});
+
 test('a yes given to an earlier version of the sheet shows the job as waiting for a new yes', () => {
   const job = setup();
   store.updateState((s) => { s.approvals[job.key] = { sheetHash: 'earlier', at: ago(DAY) }; });
