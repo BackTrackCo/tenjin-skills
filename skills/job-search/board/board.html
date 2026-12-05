@@ -805,7 +805,8 @@ let pending;
 function render(keep = false) {
   clearTimeout(pending);
   const p = document.getElementById('pane'), y = p.scrollTop;
-  if (gone) { document.getElementById('view').innerHTML = `<div class="body"><div class="calm" style="margin-top:24px"><span class="ckc">${CHECK}</span><div><h2>The board is closed.</h2><p>${esc(W.closed)}</p></div></div></div>`; return; }
+  // The closed notice takes the place of any open editor, so the editor's flag goes with it: a poll that works draws the page again.
+  if (gone) { S.editing = null; S.editFact = null; document.getElementById('view').innerHTML = `<div class="body"><div class="calm" style="margin-top:24px"><span class="ckc">${CHECK}</span><div><h2>The board is closed.</h2><p>${esc(W.closed)}</p></div></div></div>`; return; }
   if (!V) { document.getElementById('view').innerHTML = `<div class="body"><p class="empty" style="margin-top:24px">Loading your search…</p></div>`; return; }
   SHOWN = new Map(); SHOWN_CLEAN = []; undrawn = false;
   const v = {today, job:jobView, jobs:jobsView, apps:appsView, settings:settingsView}[S.view]();

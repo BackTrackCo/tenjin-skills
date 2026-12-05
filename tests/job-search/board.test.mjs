@@ -619,6 +619,19 @@ test('the poll timer goes on through lost polls and opens the board again; only 
   assert.equal(pg.polls, polls, 'no poll after the link expired');
 });
 
+test('a Settings editor open when three polls are lost does not keep the board closed after the polls work again', async () => {
+  const pg = await openPage(stateOf([]), { applyMode: 'attended', facts: { city: 'Berlin' } });
+  await pg.click({ go: 'settings' });
+  await pg.click({ a: 'editfact', n: 'city' });
+  pg.fail = 3;
+  for (let i = 0; i < 3; i++) await pg.tick();
+  assert.match(pg.html(), /The board is closed/);
+  pg.profile = { ...pg.profile, facts: { city: 'Berlin', notice_period: '2 weeks' } }; // the next view is a changed one
+  await pg.tick();
+  await pg.tick(); // and the one after it is a 304
+  assert.doesNotMatch(pg.html(), /The board is closed/);
+});
+
 test('a closed Today row keeps its buttons out of reach until it opens', async () => {
   const late = readyJob(40, { status: 'submitted', statusAt: ago(20 * DAY) });
   const pg = await openPage(stateOf([readyJob(39), late]));
