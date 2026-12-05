@@ -1,5 +1,5 @@
 import { isFillOnly } from './fillonly.mjs';
-import { AUTO_MODES, companyExcluded, consentStatus, dryRunDone, periodLimit, writingConsentCurrent } from './apply.mjs';
+import { AUTO_MODES, applyPathOf, companyExcluded, consentStatus, dryRunDone, periodLimit, writingConsentCurrent } from './apply.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { inLedger } from './import.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
@@ -21,7 +21,8 @@ export function stateLine(state, profile, overlay, keys) {
 
 // The last check right before the submit click, and the only one: there is no hook. It says no when the job changed after its
 // yes or its handout: fill-only turned on, the yes withdrawn, the sheet hash changed or no longer passes, the batch closed, a
-// stop recorded, the job already submitted or already past this check, a read-back that failed, or a company since excluded.
+// stop recorded, the job already submitted or already past this check, a read-back that failed, a company since excluded, or the
+// job site chosen as the place to apply.
 // In an unattended batch there is no yes on file; the job must have been handed out for a submit, and the consent, its rules
 // hash, the dry run, the writing consent, the period limit and the apply mode must all still hold.
 export function maySubmit(state, profile, overlay, key, sheetHash, batchActive, { now = Date.now(), mode = 'attended', writingRulesText = '' } = {}) {
@@ -30,6 +31,8 @@ export function maySubmit(state, profile, overlay, key, sheetHash, batchActive, 
   if (!batchActive) return { ok: false, why: 'batch_closed' };
   if (!['prepared', 'apply_ready'].includes(job.status) || inLedger(state, job)) return { ok: false, why: 'already_applied' };
   if (profile.applyMode === 'open_only') return { ok: false, why: 'open_only_mode' };
+  // Only the employer's own form is submitted: not a job the person chose to apply to on a job site, nor one waiting for that choice.
+  { const route = applyPathOf(job, profile); if (route !== 'employer') return { ok: false, why: route === 'site' ? 'site_path' : 'where_needs_answer' }; }
   if (isFillOnly(job, overlay, profile)) return { ok: false, why: 'fill_only' };
   if (job.parked || job.noChromeTools) return { ok: false, why: 'stopped' };
   if (!job.sheet || job.sheet.hash !== sheetHash) return { ok: false, why: 'sheet_changed' };

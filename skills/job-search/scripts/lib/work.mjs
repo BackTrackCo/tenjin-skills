@@ -10,7 +10,7 @@ import { employerName } from './employer.mjs';
 import { appliedBefore } from './import.mjs';
 import { noteOf } from './prefs.mjs';
 import { resolveWatchList } from './sweep.mjs';
-import { sha } from './dedupe.mjs';
+import { importMatcher, sha } from './dedupe.mjs';
 import { checkRank, needOf, roundOfPeriod } from './searchstate.mjs';
 import { canonical } from './overlay.mjs';
 import { cleanupStale, isActive, batchMode } from './batch.mjs';
@@ -187,7 +187,7 @@ export const unclaimedDue = (state, items, now = Date.now()) => items.filter((i)
 // Every write to an item raises its state version: the version is a hash of the job's own record, apart from the clocks
 // that a re-verify touches without any news.
 export function itemVersion(job) {
-  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, foundBy, alsoFoundBy, finder, ...rest } = job;
+  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, siteOpenedAt, foundBy, alsoFoundBy, finder, ...rest } = job;
   return sha(canonical(rest)).slice(0, 10);
 }
 // What waits for the person never wakes the model: a sheet that needs their yes (unless they gave it, or the mode is auto),
@@ -207,15 +207,17 @@ export function waitsForPerson(state, profile, item, overlay = { rules: [] }) {
 }
 
 // Work on a job's employer posting is worth doing only for the jobs this period can use: ranked best fit first within the
-// positions rule (all of them when there is no limit), and above the person's score floor when they set one.
-export function inPeriodSet(state, job, profile, overlay, now = Date.now()) {
+// positions rule (all of them when there is no limit), and above the person's score floor when they set one. `periodSetOf` ranks once
+// for every job of one state; the ranking is made only when a job asks.
+export function periodSetOf(state, profile, overlay, now = Date.now()) {
   const floor = (profile.unattended || {}).minScore;
-  if (typeof floor === 'number' && !(typeof job.fit === 'number' && job.fit >= floor)) return false;
+  const above = (j) => typeof floor !== 'number' || (typeof j.fit === 'number' && j.fit >= floor);
   const limit = periodLimit(overlay, { profile, now });
-  if (limit === null) return true;
-  const ranked = Object.values(state.jobs).filter((x) => x.status === 'reviewed' && !x.employerPosting && (typeof floor !== 'number' || (typeof x.fit === 'number' && x.fit >= floor))).sort(byMarkThenScore).slice(0, limit);
-  return ranked.some((x) => x.key === job.key);
+  if (limit === null) return above;
+  let ranked = null;
+  return (j) => above(j) && (ranked ||= new Set(Object.values(state.jobs).filter((x) => x.status === 'reviewed' && !x.employerPosting && above(x)).sort(byMarkThenScore).slice(0, limit).map((x) => x.key))).has(j.key);
 }
+export const inPeriodSet = (state, job, profile, overlay, now = Date.now()) => periodSetOf(state, profile, overlay, now)(job);
 
 // The jobs the skill plans to apply to: an exact or confirmed employer posting, above the score floor if set, best fit first,
 // within this period's most (jobs already prepared or waiting for a yes count first; the rest of the room goes to reviewed
@@ -290,7 +292,71 @@ export const setupActive = (state, profile, now = Date.now()) => {
 // The places a review's place verdict is judged against: the unattended places when set, else the person's places. The verdict
 // records this list, and an unattended submit counts it only while it equals the unattended places exactly.
 export const verdictPlaces = (profile = {}) => ((profile.unattended || {}).places || profile.places || ((profile.search || {}).place ? [profile.search.place] : []));
-export function buildWorkList(state, overlay, now = Date.now(), profile = {}, opts = {}) {
+// The saved jobs' items, in the work list's order, with the jobs left as inventory: the part of the work list the positions rule reads.
+// The import matches and the period's ranking are made once for all the jobs.
+function jobItems(state, overlay, now, profile, holdSetup) {
+  const items = [];
+  const inventory = [];
+  const add = (j, reason) => items.push({ key: j.key, reason, title: j.title, company: j.company, gate: GATES[reason] });
+  const matchesImport = importMatcher(state);
+  const inPeriod = periodSetOf(state, profile, overlay, now);
+  for (const j of Object.values(state.jobs)) {
+    if (graph().terminal.includes(j.status)) continue;
+    // A job that matches an import is treated as applied on every path (it is also marked once where it enters the store).
+    if (matchesImport(j)) continue;
+    if (stillLeft(state, j, overlay, profile)) {
+      inventory.push({ key: j.key, title: j.title, company: j.company, left: j.left.reason });
+      continue;
+    }
+    // A job ranked before marks existed has a score and no mark: the check reads it once more, so the unattended gate and the lists can
+    // use its mark. The rank op is accepted at any status.
+    if (['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && typeof j.fit === 'number' && !j.mark) { add(j, 'review_due'); items[items.length - 1].places = verdictPlaces(profile); }
+    // A page the skill opens for the person: "Just open the pages", and the fallback in every stronger mode for a job it must not
+    // or cannot fill (a deny-listed host, a login, a bot check). Pages open only in an attended turn.
+    const openUrl = openUrlOf(j, profile);
+    if (openUrl && !j.openedAt && ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)) {
+      items.push({ key: j.key, reason: 'open_ready', title: j.title, company: j.company, url: openUrl, gate: GATES.open_ready });
+      continue;
+    }
+    if (j.parked) {
+      inventory.push({ key: j.key, title: j.title, company: j.company, parked: j.parked.reasons });
+      continue;
+    }
+    if (j.fillReady) {
+      add(j, 'fill_ready');
+      continue;
+    }
+    if (!holdSetup && j.status === 'reviewed' && !j.employerPosting && !j.careersChecked && ['no_board', 'unconfirmed_board', 'no_match', 'no_apply_link', 'yc_platform_only'].includes(j.unresolved) && inPeriod(j)) {
+      items.push({ key: j.key, reason: 'employer_page', title: j.title, company: j.company, website: j.employerWebsite || null, careersUrl: j.careersUrl || null, gate: GATES.employer_page });
+      continue;
+    }
+    // A job confirmed from the employer's careers page (a system with no board API) is open while that page lists it: the
+    // re-verify reads the page again once the last check is a day old.
+    if (!holdSetup && ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && j.employerPosting && !j.employerPosting.token && j.employerPosting.source === 'careers_page' && (!j.verifiedAt || now - Date.parse(j.verifiedAt) > graph().unattendedWindow.verifiedHours * HOUR)) {
+      items.push({ key: j.key, reason: 'employer_page', title: j.title, company: j.company, website: j.employerWebsite || null, reverify: true, careersUrl: j.employerPosting.url, gate: GATES.employer_page });
+      continue;
+    }
+    // A job the person applies to on a job site: open its page and show the prepared answers, then ask once whether they applied.
+    if ((j.siteLinks || []).length && applyPathOf(j, profile) === 'site' && ['reviewed', 'shortlisted', 'prepared', 'apply_ready', 'submitted'].includes(j.status)) {
+      if (j.status === 'submitted') { /* applied: nothing more */ }
+      else if (!j.siteShownAt && (j.sheet || !j.employerPosting)) { add(j, 'site_ready'); continue; }
+      else if (j.siteShownAt && j.siteAskedV !== itemVersion(j)) { add(j, 'site_applied'); continue; }
+      else if (j.siteShownAt) continue;
+    }
+    if (j.status === 'new') {
+      if (!(j.reviewedHash && j.reviewedHash === j.hash)) { add(j, j.reviewedHash ? 'review_due' : 'new_job'); items[items.length - 1].places = verdictPlaces(profile); }
+    }
+    else if (j.status === 'shortlisted') {
+      // Model work only when the sheet needs mapping or new writing, or its questions need the browser first (Lever, Ashby, a failed fetch).
+      if (j.needsWriting || (!j.questions && (j.questionsTried || j.ats !== 'greenhouse'))) add(j, 'prepare_due');
+    }
+    else if (j.status === 'apply_ready') add(j, 'apply_ready');
+    else if (j.status === 'submitted' && !j.followUpAsked && now - Date.parse(j.statusAt) > graph().followUpDays * DAY) add(j, 'follow_up_due');
+  }
+  return { items, inventory };
+}
+// The work list's items before the positions rule (`periodSplit`), with the jobs left as inventory.
+function workItems(state, overlay, now, profile, opts) {
   const items = [];
   const inventory = [];
   let withheldNew = 0;
@@ -327,60 +393,9 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
     if (profile.freelance === undefined) item.askFreelance = { when: 'a post in this batch is freelance or contract work: ask once with J ask freelance, then J freelance set off|also|only', question: 'J ask freelance' };
     items.push(item);
   }
-  const add = (j, reason) => items.push({ key: j.key, reason, title: j.title, company: j.company, gate: GATES[reason] });
-  for (const j of Object.values(state.jobs)) {
-    if (graph().terminal.includes(j.status)) continue;
-    // A job that matches an import is treated as applied on every path (it is also marked once where it enters the store).
-    if (appliedBefore(state, j)) continue;
-    if (stillLeft(state, j, overlay, profile)) {
-      inventory.push({ key: j.key, title: j.title, company: j.company, left: j.left.reason });
-      continue;
-    }
-    // A job ranked before marks existed has a score and no mark: the check reads it once more, so the unattended gate and the lists can
-    // use its mark. The rank op is accepted at any status.
-    if (['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && typeof j.fit === 'number' && !j.mark) { add(j, 'review_due'); items[items.length - 1].places = verdictPlaces(profile); }
-    // A page the skill opens for the person: "Just open the pages", and the fallback in every stronger mode for a job it must not
-    // or cannot fill (a deny-listed host, a login, a bot check). Pages open only in an attended turn.
-    const openUrl = openUrlOf(j, profile);
-    if (openUrl && !j.openedAt && ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)) {
-      items.push({ key: j.key, reason: 'open_ready', title: j.title, company: j.company, url: openUrl, gate: GATES.open_ready });
-      continue;
-    }
-    if (j.parked) {
-      inventory.push({ key: j.key, title: j.title, company: j.company, parked: j.parked.reasons });
-      continue;
-    }
-    if (j.fillReady) {
-      add(j, 'fill_ready');
-      continue;
-    }
-    if (!holdSetup && j.status === 'reviewed' && !j.employerPosting && !j.careersChecked && ['no_board', 'unconfirmed_board', 'no_match', 'no_apply_link', 'yc_platform_only'].includes(j.unresolved) && inPeriodSet(state, j, profile, overlay, now)) {
-      items.push({ key: j.key, reason: 'employer_page', title: j.title, company: j.company, website: j.employerWebsite || null, careersUrl: j.careersUrl || null, gate: GATES.employer_page });
-      continue;
-    }
-    // A job confirmed from the employer's careers page (a system with no board API) is open while that page lists it: the
-    // re-verify reads the page again once the last check is a day old.
-    if (!holdSetup && ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && j.employerPosting && !j.employerPosting.token && j.employerPosting.source === 'careers_page' && (!j.verifiedAt || now - Date.parse(j.verifiedAt) > graph().unattendedWindow.verifiedHours * HOUR)) {
-      items.push({ key: j.key, reason: 'employer_page', title: j.title, company: j.company, website: j.employerWebsite || null, reverify: true, careersUrl: j.employerPosting.url, gate: GATES.employer_page });
-      continue;
-    }
-    // A job the person applies to on a job site: open its page and show the prepared answers, then ask once whether they applied.
-    if ((j.siteLinks || []).length && applyPathOf(j, profile) === 'site' && ['reviewed', 'shortlisted', 'prepared', 'apply_ready', 'submitted'].includes(j.status)) {
-      if (j.status === 'submitted') { /* applied: nothing more */ }
-      else if (!j.siteShownAt && (j.sheet || !j.employerPosting)) { add(j, 'site_ready'); continue; }
-      else if (j.siteShownAt && j.siteAskedV !== itemVersion(j)) { add(j, 'site_applied'); continue; }
-      else if (j.siteShownAt) continue;
-    }
-    if (j.status === 'new') {
-      if (!(j.reviewedHash && j.reviewedHash === j.hash)) { add(j, j.reviewedHash ? 'review_due' : 'new_job'); items[items.length - 1].places = verdictPlaces(profile); }
-    }
-    else if (j.status === 'shortlisted') {
-      // Model work only when the sheet needs mapping or new writing, or its questions need the browser first (Lever, Ashby, a failed fetch).
-      if (j.needsWriting || (!j.questions && (j.questionsTried || j.ats !== 'greenhouse'))) add(j, 'prepare_due');
-    }
-    else if (j.status === 'apply_ready') add(j, 'apply_ready');
-    else if (j.status === 'submitted' && !j.followUpAsked && now - Date.parse(j.statusAt) > graph().followUpDays * DAY) add(j, 'follow_up_due');
-  }
+  const jobs = jobItems(state, overlay, now, profile, holdSetup);
+  items.push(...jobs.items);
+  inventory.push(...jobs.inventory);
   { const rw = referralWaiting(state, profile, overlay, now);
     for (const g of rw.due) items.push({ key: `referral:${g.id}`, reason: 'referral_pending', title: `Referral at ${g.company}`, company: g.company, gate: GATES.referral_pending, rv: `due:${(profile.referrals[g.id] || {}).pendingAt || ''}` });
     if (referralListWaiting(profile)) items.push({ key: 'referral:list', reason: 'referral_list', title: 'Which companies can you get a referral at?', company: '', gate: GATES.referral_list, rv: 'list' }); }
@@ -414,6 +429,40 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       const rest = items.filter((i) => i.reason !== 'new_job');
       items.splice(0, items.length, ...rest.slice(0, at[0]), ...keep, ...rest.slice(at[0]));
     } }
+  return { items, inventory, withheldNew, checkHint };
+}
+
+// Positions per period (attended): the sheets brought for the person's yes. A sheet already brought stays; new ones
+// come best fit first until the period's count is reached. The rest stay ranked for the next period, none dropped.
+const BRING = ['apply_ready', 'site_ready', 'open_ready'];
+// The places left in this period under the positions rule, or null with no limit: each job brought in it (by the work list, a yes on
+// the board, an opened page) takes one. `J approve --hash` reads it again under the state lock.
+export function periodRoom(state, profile, overlay, now = Date.now()) {
+  const limit = periodLimit(overlay, { profile, now });
+  if (limit === null) return null;
+  const start = periodStart(now, frequencyOf(profile));
+  return Math.max(0, limit - Object.values(state.jobs).filter((j) => j.broughtAt && Date.parse(j.broughtAt) >= start).length);
+}
+function periodSplit(state, items, profile, overlay, now) {
+  const fresh = items.filter((i) => BRING.includes(i.reason) && !state.jobs[i.key].broughtAt);
+  const room = periodRoom(state, profile, overlay, now);
+  if (room === null) return { bring: fresh.map((i) => i.key), held: [] };
+  const ranked = fresh.sort((a, b) => byMarkThenScore(state.jobs[a.key], state.jobs[b.key])).map((i) => i.key);
+  return { bring: ranked.slice(0, room), held: ranked.slice(room) };
+}
+// The positions rule for the board, as the work list applies it: under a limit, a job is offered for a yes or a page only when it was
+// brought before or the work list brings it now. A job the round sends elsewhere first (a careers-page recheck) is not offered yet,
+// and one it holds for a later period waits there too, so Today never offers more than the chat does.
+export function periodOffer(state, profile, overlay, now = Date.now()) {
+  if (periodLimit(overlay, { profile, now }) === null) return { held: new Set(), offered: () => true };
+  // Only the saved jobs' items: the searches, posts, referrals, events and emails of the work list bring no job.
+  const { bring, held } = periodSplit(state, jobItems(state, overlay, now, profile, setupActive(state, profile, now)).items, profile, overlay, now);
+  const bringNow = new Set(bring);
+  return { held: new Set(held), offered: (j) => Boolean(j.broughtAt) || bringNow.has(j.key) };
+}
+
+export function buildWorkList(state, overlay, now = Date.now(), profile = {}, opts = {}) {
+  const { items, inventory, withheldNew, checkHint } = workItems(state, overlay, now, profile, opts);
   for (const i of items) {
     const job = state.jobs[i.key];
     i.v = i.rv ? i.rv : i.reason === 'email_due' ? sha(canonical(pendingEmails(state).map((c) => c.id))).slice(0, 10) : i.reason === 'need_due' ? (() => { const n = state.search.needPending.find((x) => `need:${x.kind}` === i.key); return `${n.round}:${n.at}`; })() : job ? itemVersion(job) : i.reason === 'search_due' ? `${state.routed.lastSearchAt}` : String(i.posts ? i.posts.length : 0);
@@ -436,24 +485,12 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
       if (a) i.ask = { ask: a.ask, kind: a.kind, moment: a.moment, hint: a.hint, line: a.line, question: a.question, install: a.install, next: a.next };
     }
   }
-  // Positions per period (attended): the sheets brought for the person's yes. A sheet already brought stays; new ones
-  // come best fit first until the period's count is reached. The rest stay ranked for the next period, none dropped.
-  const limit = periodLimit(overlay, { profile, now });
-  const bring = [];
-  let heldForPeriod = 0;
-  if (limit !== null) {
-    const start = periodStart(now, frequencyOf(profile));
-    const brought = Object.values(state.jobs).filter((j) => j.broughtAt && Date.parse(j.broughtAt) >= start).length;
-    let room = Math.max(0, limit - brought);
-    const fresh = items.filter((i) => (i.reason === 'apply_ready' || i.reason === 'site_ready' || i.reason === 'open_ready') && !state.jobs[i.key].broughtAt).sort((a, b) => byMarkThenScore(state.jobs[a.key], state.jobs[b.key]));
-    const allowed = new Set(fresh.slice(0, room).map((i) => i.key));
-    for (const i of fresh) if (!allowed.has(i.key)) heldForPeriod++;
-    for (let k = items.length - 1; k >= 0; k--) if ((items[k].reason === 'apply_ready' || items[k].reason === 'site_ready' || items[k].reason === 'open_ready') && !state.jobs[items[k].key].broughtAt && !allowed.has(items[k].key)) items.splice(k, 1);
-    bring.push(...allowed);
-  } else bring.push(...items.filter((i) => (i.reason === 'apply_ready' || i.reason === 'site_ready' || i.reason === 'open_ready') && !state.jobs[i.key].broughtAt).map((i) => i.key));
+  const { bring, held } = periodSplit(state, items, profile, overlay, now);
+  const later = new Set(held);
+  for (let k = items.length - 1; k >= 0; k--) if (BRING.includes(items[k].reason) && later.has(items[k].key)) items.splice(k, 1);
   return {
     bring,
-    heldForPeriod,
+    heldForPeriod: held.length,
     ...(withheldNew ? { checkWaits: withheldNew } : {}),
     ...(checkHint ? { checkHint } : {}),
     items,

@@ -1,0 +1,947 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
+import { JOBS, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+
+const home = tmpHome();
+const S = '../../skills/job-search/scripts/lib/';
+const store = await import(`${S}store.mjs`);
+const board = await import(`${S}board.mjs`);
+const { readProfile } = await import(`${S}watcher.mjs`);
+const { answersFile, loadAnswers } = await import(`${S}answers.mjs`);
+const ap = await import(`${S}apply.mjs`);
+const work = await import(`${S}work.mjs`);
+
+const J = (...a) => runJobs(home, a);
+const DAY = 86400000;
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+const real = board.actionRunner((args) => board.runJ(JOBS, args));
+const QUESTIONS = [
+  { label: 'First Name', required: true, type: 'input_text' },
+  { label: 'Resume/CV', required: true, type: 'input_file' },
+  { label: 'Why do you want to work here?', required: true, type: 'textarea', maxLength: 400 },
+];
+const DRAFT = { 'Why do you want to work here?': 'I build the developer tools this team makes.' };
+
+// A person with a saved profile and one job whose checked sheet waits for a yes. The sheet carries one new answer.
+function setup(extra = [], { job: over = {}, profile = {}, questions = QUESTIONS, drafts = DRAFT, passes = true } = {}) {
+  J('profile', 'set', JSON.stringify({ eeoText: 'Decline every voluntary demographic question.', referralList: { answeredAt: ago(DAY), words: 'none' }, resumePath: '/r.pdf', facts: { first_name: 'Ada', email: 'ada@example.test' }, applyMode: 'attended', ...profile }));
+  const job = mkJob({ key: 'https://boards.greenhouse.io/quill/jobs/1', company: 'Quill', status: 'apply_ready', fit: 91, drafts, ...over });
+  store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of [job, ...extra]) s.jobs[j.key] = j; });
+  fs.rmSync(answersFile(), { force: true });
+  const qf = path.join(home, 'q.json');
+  fs.writeFileSync(qf, JSON.stringify(questions));
+  assert.equal(J('sheet', 'build', job.key, '--questions', qf).code, 0);
+  assert.equal(J('sheet', 'check', job.key).code, passes ? 0 : 4);
+  return store.loadState().jobs[job.key];
+}
+
+test('the board lists what waits on the person in a fixed order, with a paused search first', () => {
+  const late = mkJob({ key: 'https://boards.greenhouse.io/tide/jobs/2', company: 'Tidewater', status: 'submitted', statusAt: ago(20 * DAY), fit: 80 });
+  const recent = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/3', company: 'Pebble', status: 'submitted', statusAt: ago(3 * DAY), fit: 80 });
+  const quill = setup([late, recent]);
+  assert.ok(quill.status === 'apply_ready' && quill.sheet.passed, 'a checked sheet waits for a yes');
+  store.updateState((s) => { s.held = [{ reason: 'chrome_disconnected', at: ago(0) }]; });
+  const asks = board.asksOf(store.loadState(), readProfile());
+  assert.deepEqual(asks.map((a) => a.kind), ['paused', 'approve', 'follow']);
+  assert.deepEqual(asks.find((a) => a.kind === 'approve').jobs.map((j) => j.key), [quill.key]);
+  assert.equal(asks.find((a) => a.kind === 'follow').key, late.key, 'a follow-up only after two weeks with no news');
+});
+
+test('a yes for a sheet that changed after the board showed it is refused, and nothing is approved', async () => {
+  const job = setup();
+  const r = await real({ action: 'approve', key: job.key, hash: 'stale' });
+  assert.equal(r.code, 4);
+  const s = store.loadState();
+  assert.equal(s.approvals[job.key], undefined);
+  assert.equal(s.jobs[job.key].approvalShown, undefined);
+});
+
+test('a yes with an edited new answer approves the text the person saw', async () => {
+  const job = setup();
+  const label = 'Why do you want to work here?';
+  const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash, edits: { [label]: 'I use your product every day.' } });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  const s = store.loadState();
+  const j = s.jobs[job.key];
+  assert.equal(j.sheet.fields.find((f) => f.label === label).value, 'I use your product every day.');
+  assert.ok(s.approvals[job.key], 'the job is approved');
+  assert.equal(j.approvalShown.hash, j.sheet.hash, 'the yes is bound to the edited sheet');
+});
+
+test('the board edits only new answers', async () => {
+  const job = setup();
+  const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash, edits: { 'First Name': 'Eve' } });
+  assert.equal(r.code, 4);
+  assert.equal(r.json.why, 'bad_edit');
+  assert.equal(store.loadState().approvals[job.key], undefined);
+});
+
+test('skipping an approved, ready job takes the yes back and ends at skipped with the reason', async () => {
+  const job = setup();
+  assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
+  const r = await real({ action: 'skip', key: job.key, reason: 'pay' });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  const s = store.loadState();
+  assert.equal(s.jobs[job.key].status, 'skipped');
+  assert.match(s.jobs[job.key].skipReason, /not for me on the board/);
+  assert.equal(s.approvals[job.key], undefined);
+});
+
+test('taking back a yes says which jobs had already gone out, and leaves a sent job as it is', async () => {
+  const sent = mkJob({ key: 'https://boards.greenhouse.io/harbor/jobs/4', company: 'Harbor', status: 'submitted', statusAt: ago(0), fit: 88 });
+  const busy = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/5', company: 'Pebble', status: 'apply_ready', fit: 85, inFlight: { at: ago(0), host: 'boards.greenhouse.io', mode: 'attended', submit: true, sheetHash: 'h' } });
+  const quill = setup([sent, busy]);
+  assert.equal((await real({ action: 'approve', key: quill.key, hash: quill.sheet.hash })).code, 0);
+  store.updateState((s) => { for (const j of [sent, busy]) s.approvals[j.key] = { sheetHash: 'h', at: ago(0) }; });
+  const r = await real({ action: 'withdraw', keys: [quill.key, sent.key, busy.key] });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  assert.deepEqual([r.json.revoked, r.json.alreadySent, r.json.inFlight], [[quill.key], [sent.key], [busy.key]]);
+  assert.doesNotMatch(r.json.state, /Submitted: none/);
+  const s = store.loadState();
+  assert.equal(s.jobs[sent.key].status, 'submitted');
+  assert.equal(s.approvals[quill.key], undefined);
+  assert.equal(s.approvals[busy.key], undefined, 'the job a browser has loses its yes, so its last check says no');
+  assert.equal(s.jobs[busy.key].inFlight, null);
+});
+
+test('an unknown action or a bad field never reaches the skill', async () => {
+  const job = setup();
+  const calls = [];
+  const run = board.actionRunner(async (args) => { calls.push(args); return { code: 0, json: {} }; });
+  for (const body of [
+    { action: 'delete', key: job.key },
+    { action: 'toString' },
+    { action: 'outcome', key: job.key, status: 'hired' },
+    { action: 'outcome', key: 'https://not.a.saved/job', status: 'interview' },
+    { action: 'factSet', name: 'first_name', value: '--profile' },
+    { action: 'factSet', name: 'account', value: 'x' },
+    { action: 'mode', mode: 'auto' },
+    { action: 'frequency', value: 'hourly' },
+    { action: 'skip', key: job.key, reason: 'boring' },
+    { action: 'siteApplied', key: job.key, answer: 'skip' },
+    { action: 'approve', key: job.key, hash: '' },
+  ]) assert.equal((await run(body)).code, 2, JSON.stringify(body));
+  assert.deepEqual(calls, []);
+});
+
+test('the server answers only its own page: the token, the host and the origin are checked', async () => {
+  setup();
+  const b = await board.startBoard({ jobsPath: JOBS, port: 0, J: async () => ({ code: 0, json: {} }) });
+  try {
+    const base = `http://127.0.0.1:${b.port}`;
+    const get = (p, headers = {}) => fetch(base + p, { headers });
+    assert.match(b.url, /#t=/);
+    assert.equal((await get('/')).status, 200);
+    assert.equal((await get('/api/view')).status, 401);
+    assert.equal((await get('/api/view', { 'x-board-token': 'x'.repeat(b.token.length) })).status, 401);
+    const ok = await get('/api/view', { 'x-board-token': b.token });
+    assert.equal(ok.status, 200);
+    const tag = ok.headers.get('etag');
+    assert.ok((await ok.json()).asks.length);
+    assert.equal((await get('/api/view', { 'x-board-token': b.token, 'if-none-match': tag })).status, 304, 'an unchanged view is not sent again');
+    assert.equal((await get('/api/view', { 'x-board-token': b.token, origin: 'https://evil.example' })).status, 403);
+    // A DNS-rebound name reaches 127.0.0.1 with its own Host header.
+    const rebound = await new Promise((resolve) => {
+      import('node:http').then(({ default: http }) => http.get({ host: '127.0.0.1', port: b.port, path: '/api/view', headers: { host: `evil.example:${b.port}`, 'x-board-token': b.token } }, (res) => { res.resume(); resolve(res.statusCode); }));
+    });
+    assert.equal(rebound, 403);
+    const post = await fetch(`${base}/api/act`, { method: 'POST', headers: { 'x-board-token': b.token, 'content-type': 'text/plain' }, body: '{"action":"mode","mode":"attended"}' });
+    assert.equal(post.status, 415, 'a form post from another page cannot send JSON');
+  } finally {
+    b.server.close();
+    await b.closed;
+  }
+});
+
+// ---- the review's findings at 1ec60a2 ----------------------------------------------------------------------------------------
+const NO_RULES = { rules: [] };
+const EMAIL_FIELD = { label: 'Email', value: 'ada@example.test', tag: 'fact', required: true };
+const stateOf = (jobs, more = {}) => ({ ...store.emptyState(), jobs: Object.fromEntries(jobs.map((j) => [j.key, j])), ...more });
+const readyJob = (i, over = {}) => mkJob({ key: `https://boards.greenhouse.io/co${i}/jobs/${i}`, company: `Co${i}`, status: 'apply_ready', fit: 80, sheet: { hash: `h${i}`, passed: true, fields: [EMAIL_FIELD] }, ...over });
+const INDEED = [{ site: 'Indeed', url: 'https://www.indeed.com/viewjob?jk=abc' }];
+const SENDING = (hash) => ({ at: ago(0), host: 'boards.greenhouse.io', mode: 'attended', submit: true, sheetHash: hash });
+
+test('"Its own site" saves the choice alone: the job then waits for its own yes, with its application shown', async () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: { apply: { where: 'ask', source: 'person' } } });
+  assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key).kind, 'where');
+  const r = await real({ action: 'where', key: job.key, via: 'employer' });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  const s = store.loadState();
+  assert.equal(s.approvals[job.key], undefined, 'the choice is not a yes');
+  assert.deepEqual(board.asksOf(s, readProfile()).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [job.key]);
+});
+
+const EMPLOYER_FIRST = { apply: { where: 'employer', source: 'person' } };
+test('an employer card still open after the person chose the job site saves no yes and no answer', async () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
+  assert.equal(J('approve', job.key, '--via', 'site').code, 0, 'the choice in another tab');
+  const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash });
+  assert.equal(store.loadState().approvals[job.key], undefined);
+  assert.deepEqual(loadAnswers().entries, []);
+  assert.deepEqual([r.code, r.json.why], [4, 'site']);
+});
+
+test('the last submit check says no once the person chose the job site, for a job already handed to Chrome', () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  assert.equal(J('batch', 'open').code, 0);
+  assert.equal(J('apply', 'next').code, 0);
+  assert.equal(J('approve', job.key, '--via', 'site').code, 0);
+  const r = J('may-submit', job.key, job.sheet.hash);
+  assert.deepEqual([r.code, r.json.why], [4, 'site_path']);
+});
+
+test('a switch to the job site after an employer yes drops that yes, and job detail shows the person\'s own steps', async () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
+  assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
+  assert.equal(J('approve', job.key, '--via', 'site').code, 0, 'the switch, in chat');
+  const st = store.loadState();
+  assert.equal(st.approvals[job.key], undefined);
+  assert.notEqual(board.boardView({ state: st, profile: readProfile() }).jobs.find((j) => j.key === job.key).stage, 'approved', 'Today does not say it goes out next round');
+  const pg = await openPage(st, readProfile());
+  await pg.click({ job: job.key });
+  assert.ok(pg.button('Open on Indeed'));
+});
+
+test('the route stays while a submit that passed its last check has no result yet', () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  store.updateState((s) => { Object.assign(s.jobs[job.key], { mayAt: ago(0), inFlight: SENDING(job.sheet.hash) }); });
+  const r = J('approve', job.key, '--via', 'site');
+  assert.deepEqual([r.code, r.json.why], [4, 'sending']);
+  const s = store.loadState();
+  assert.equal(s.jobs[job.key].applyVia, undefined);
+  assert.ok(s.approvals[job.key], 'the yes stays with the application that may be going out');
+});
+
+test('a sheet rebuilt while the yes is on its way is refused, even when the rebuild cleared what the board showed', async () => {
+  const job = setup();
+  // A referral update rebuilds the sheet between the click and the command, as the review found.
+  const run = board.actionRunner((args) => {
+    if (args[0] === 'approve') store.updateState((s) => { const j = s.jobs[job.key]; j.sheet = { ...j.sheet, hash: 'rebuilt', fields: j.sheet.fields.map((f) => (f.label === 'First Name' ? { ...f, value: 'Eve' } : f)) }; delete j.approvalShown; });
+    return board.runJ(JOBS, args);
+  });
+  const r = await run({ action: 'approve', key: job.key, hash: job.sheet.hash });
+  assert.equal(r.code, 4, JSON.stringify(r.json));
+  assert.equal(store.loadState().approvals[job.key], undefined);
+  assert.deepEqual(loadAnswers().entries, [], 'no answer of the changed sheet was saved');
+});
+
+test('a yes whose second new answer fails its check saves no answer and records nothing', async () => {
+  const questions = [...QUESTIONS, { label: 'Why us?', required: true, type: 'textarea', maxLength: 60 }];
+  const job = setup([], { questions, drafts: { ...DRAFT, 'Why us?': 'Your tools save me an hour a day.' } });
+  assert.equal(job.sheet.fields.filter((f) => f.tag === 'new_writing').length, 2);
+  const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash, edits: { 'Why us?': 'I have used your product every day for years and I want to help build what comes next.' } });
+  // What was saved comes first: a refusal that already saved the first answer is the failure this test is for.
+  const s = store.loadState();
+  assert.deepEqual(loadAnswers().entries, [], 'the first answer is not saved alone');
+  assert.equal(s.approvals[job.key], undefined);
+  assert.equal(s.jobs[job.key].approvalShown, undefined);
+  assert.deepEqual([r.code, r.json.why], [4, 'bad_edit'], JSON.stringify(r.json));
+});
+
+test('"Not for me" waits while a submit that passed its last check has no result yet', async () => {
+  const job = setup();
+  assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
+  store.updateState((s) => { Object.assign(s.jobs[job.key], { mayAt: ago(0), inFlight: SENDING(job.sheet.hash) }); });
+  const r = await real({ action: 'skip', key: job.key });
+  assert.equal(r.code, 4, JSON.stringify(r.json));
+  assert.equal(r.json.why, 'sending');
+  assert.equal(store.loadState().jobs[job.key].status, 'apply_ready', 'the result can still be recorded');
+});
+
+test('"Not for me" and a submit check that passes after the click never both win: the job stays where its result can be recorded', async () => {
+  const job = setup();
+  // Between the click and the skip, another tab gives the yes, the round hands the job to Chrome, and Chrome passes its last check.
+  let check = null;
+  const run = board.actionRunner((args) => {
+    if (!check) {
+      assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+      assert.equal(J('batch', 'open').code, 0);
+      assert.equal(J('apply', 'next').code, 0);
+      check = J('may-submit', job.key, job.sheet.hash);
+    }
+    return board.runJ(JOBS, args);
+  });
+  const r = await run({ action: 'skip', key: job.key, reason: 'pay' });
+  assert.equal(check.code, 0, 'the submit check passed');
+  assert.equal(store.loadState().jobs[job.key].status, 'apply_ready', 'the application Chrome may send can still be recorded');
+  assert.deepEqual([r.code, r.json.why], [4, 'sending']);
+});
+
+test('"Not for me" in an unattended round stops a job Chrome has not checked yet, and waits for one that passed its last check', async () => {
+  const [queued, checked] = [readyJob(71), readyJob(72)];
+  store.updateState((s) => { Object.assign(s, stateOf([queued, checked])); s.jobs[queued.key].inFlight = SENDING('h71'); Object.assign(s.jobs[checked.key], { inFlight: SENDING('h72'), mayAt: ago(0) }); });
+  assert.equal(J('batch', 'open', '--unattended').code, 0);
+  const r = await real({ action: 'skip', key: queued.key, reason: 'pay' });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  assert.equal(store.loadState().jobs[queued.key].status, 'skipped');
+  assert.deepEqual(J('may-submit', queued.key, 'h71').json.why, 'already_applied', 'its last check says no');
+  const busy = await real({ action: 'skip', key: checked.key });
+  assert.deepEqual([busy.code, busy.json.why], [4, 'sending']);
+  assert.equal(store.loadState().jobs[checked.key].status, 'apply_ready', 'the result can still be recorded');
+  assert.equal(J('approve', queued.key, '--withdraw').code, 4, 'a plain take-back still waits for the round');
+  J('batch', 'close');
+});
+
+test('a second take-back still reports a job that passed its last check and has no result yet', async () => {
+  const job = setup();
+  assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
+  store.updateState((s) => { Object.assign(s.jobs[job.key], { mayAt: ago(0), inFlight: SENDING(job.sheet.hash) }); });
+  for (const n of [1, 2]) {
+    const r = await real({ action: 'withdraw', keys: [job.key] });
+    assert.deepEqual([r.json.inFlight, r.json.revoked], [[job.key], []], `take-back ${n}`);
+  }
+});
+
+test('under an auto mode Today lists every step that waits on the person, and sends the ones it cannot take to the chat', () => {
+  const sheet = (over = {}) => ({ hash: 'h', passed: true, fields: [EMAIL_FIELD], unanswered: [], ...over });
+  const fact = readyJob(11, { company: 'Quill', fit: 95, parked: { key: 'k', reasons: ['needs_facts'] }, sheet: sheet({ passed: false, unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] }) });
+  const writing = readyJob(12, { company: 'Pebble', fit: 95, placeFit: 'yes', placeFitFor: ['Berlin'], sheet: sheet({ fields: [EMAIL_FIELD, { label: 'Why us?', value: 'I use your tools every day.', tag: 'new_writing', required: true }] }) });
+  const strong = readyJob(13, { company: 'Tidewater', fit: 95, firstSeen: ago(10 * DAY), sheet: sheet() });
+  const state = stateOf([fact, writing, strong], { leads: [{ key: 'l1', channel: 'email', email: 'hi@pebble.test', emailFromPost: true, intro: { subject: 'Hello', text: 'Hi there.' }, status: 'new' }] });
+  const profile = { applyMode: 'auto_no_new', facts: {}, referrals: { tidewater: { company: 'Tidewater', status: 'pending' } }, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 80 } };
+  // The hold a round puts on a new answer under "only saved answers", from the gate itself.
+  const why = ap.jobFailure({ job: writing, state, profile, overlay: { rules: [], lessons: [] }, mode: 'unattended', now: Date.now() });
+  assert.equal(why, 'new_answer_needs_yes');
+  work.park(writing, [why]);
+  const asks = board.asksOf(state, profile, Date.now(), NO_RULES);
+  assert.equal(asks.find((a) => a.kind === 'approve'), undefined, 'nothing here takes a yes on the board');
+  assert.deepEqual(asks.filter((a) => a.kind === 'fact').map((a) => [a.key, a.facts.map((f) => f.name)]), [[fact.key, ['notice_period']]]);
+  assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'referral_pending', 'writing_needs_yes']);
+});
+
+test('a new answer held under "only saved answers" shows in the chat report, and its approval there ends the hold', () => {
+  const job = setup([], { profile: { applyMode: 'auto_no_new' } });
+  store.updateState((s) => { work.park(s.jobs[job.key], ['new_answer_needs_yes']); });
+  assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key).step, 'writing_needs_yes', 'Today sends the person to the chat');
+  assert.match(J('report').stdout, new RegExp(DRAFT['Why do you want to work here?']), 'the chat shows the draft to approve');
+  assert.equal(J('writing', 'approve', job.key).code, 0);
+  const j = store.loadState().jobs[job.key];
+  assert.equal(j.parked, null, 'nothing holds the job now');
+  assert.ok(j.sheet.passed && !j.sheet.fields.some((f) => f.tag === 'new_writing'), 'the answer is a saved one, which this mode sends');
+});
+
+test('a form stopped at its read-back is not offered for a yes, and a failed answer writing is not a paused search', () => {
+  const failed = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/7', company: 'Pebble', status: 'stopped', fit: 70 });
+  const job = setup([failed]);
+  store.updateState((s) => { s.jobs[job.key].parked = { key: 'k', reasons: ['fill_problem'] }; s.held = [{ reason: 'stopped', detail: 'Pebble: writing failed' }]; });
+  const asks = board.asksOf(store.loadState(), readProfile());
+  assert.deepEqual(asks.map((a) => [a.kind, a.step || a.why, a.company]), [['chat', 'writing_failed', 'Pebble'], ['stop', 'fill_problem', 'Quill']]);
+});
+
+test('the row for a failed answer writing goes once its job is skipped', async () => {
+  const failed = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/7', company: 'Pebble', status: 'stopped', fit: 70 });
+  setup([failed]);
+  store.updateState((s) => { s.held = [{ reason: 'stopped', detail: 'Pebble: writing failed' }]; });
+  assert.equal((await real({ action: 'skip', key: failed.key })).code, 0);
+  assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.step === 'writing_failed'), undefined);
+});
+
+test('a fill-only form that asks a fact the profile lacks shows its question on Today, and the answer completes the form', async () => {
+  const questions = [...QUESTIONS.slice(0, 2), { label: 'Notice period', required: true, type: 'input_text' }];
+  const job = setup([], { job: { status: 'prepared' }, profile: { applyMode: 'fill_only' }, questions, drafts: {}, passes: false });
+  const fact = board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key);
+  assert.deepEqual([fact && fact.kind, fact && fact.facts.map((f) => f.name)], ['fact', ['notice_period']]);
+  assert.equal((await real({ action: 'facts', key: job.key, facts: { notice_period: '2 weeks' } })).code, 0);
+  assert.equal(store.loadState().jobs[job.key].status, 'apply_ready');
+});
+
+test('in open-only mode a prepared form that still needs a fact is a page to open on Today, as in the work list', () => {
+  const j = readyJob(83, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], sheet: { hash: 'h83', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const profile = { applyMode: 'open_only' };
+  assert.equal(work.buildWorkList(st, { rules: [], lessons: [] }, Date.now(), profile).items.find((i) => i.key === j.key).reason, 'open_ready');
+  assert.deepEqual(board.asksOf(st, profile, Date.now(), NO_RULES).filter((a) => a.key === j.key).map((a) => [a.kind, a.step]), [['open', 1]]);
+});
+
+test('a round that held a job for the where choice shows the choice, and the choice lets the yes through', async () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: { apply: { where: 'ask', source: 'person' } } });
+  assert.equal(J('batch', 'open').code, 0);
+  J('apply', 'next');
+  assert.equal(J('batch', 'close').code, 0);
+  assert.deepEqual(store.loadState().jobs[job.key].parked.reasons, ['where_needs_answer']);
+  assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key).kind, 'where');
+  assert.equal((await real({ action: 'where', key: job.key, via: 'employer' })).code, 0);
+  const s = store.loadState();
+  assert.equal(s.jobs[job.key].parked, null, 'the choice ends the hold');
+  assert.deepEqual(board.asksOf(s, readProfile()).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [job.key]);
+  const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+});
+
+const ONE_A_ROUND = { rules: [{ id: 'r', effect: 'period_max', value: 1, words: 'one a round', date: '2026-12-01' }], lessons: [] };
+const offered = (st, profile) => ((board.asksOf(st, profile, Date.now(), ONE_A_ROUND).find((x) => x.kind === 'approve') || { jobs: [] }).jobs.map((c) => c.key));
+
+test('under the positions rule Today offers the jobs the work list brings, and no more', () => {
+  const [a, b] = [readyJob(51, { fit: 95 }), readyJob(52, { fit: 85 })];
+  const st = stateOf([a, b]);
+  const profile = { applyMode: 'attended' };
+  assert.deepEqual(work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile).bring, [a.key]);
+  assert.deepEqual(offered(st, profile), [a.key]);
+});
+
+test('a yes on the board counts toward the positions rule, so the next job waits for the next round in the chat and on the board', async () => {
+  const [a, b] = [readyJob(53, { fit: 95 }), readyJob(54, { fit: 85 })];
+  store.updateState((s) => { Object.assign(s, stateOf([a, b])); });
+  const profile = { applyMode: 'attended' };
+  assert.equal((await real({ action: 'approve', key: a.key, hash: 'h53' })).code, 0);
+  store.updateState((s) => { s.jobs[a.key].status = 'submitted'; }); // the round sent it
+  const st = store.loadState();
+  assert.equal(work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile).items.some((i) => i.key === b.key), false);
+  assert.deepEqual(offered(st, profile), []);
+});
+
+test('under the positions rule Today does not offer a job the work list sends to a careers-page recheck first', () => {
+  const careers = { url: 'https://acme.test/careers/55', system: 'other', token: null, source: 'careers_page', confidence: 'confirmed' };
+  const [a, b] = [readyJob(55, { fit: 95 }), readyJob(56, { fit: 85, employerPosting: careers, verifiedAt: ago(2 * DAY) })];
+  const st = stateOf([a, b]);
+  const profile = { applyMode: 'attended' };
+  const wl = work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile);
+  assert.deepEqual([wl.bring, wl.items.find((i) => i.key === b.key).reason], [[a.key], 'employer_page']);
+  assert.deepEqual(offered(st, profile), [a.key]);
+});
+
+test('under the positions rule a job on a job site and its own site whose form needs a fact shows the fact on Today', () => {
+  const j = readyJob(59, { status: 'prepared', awaitingApproval: true, missingFacts: ['notice_period'], siteLinks: INDEED, sheet: { hash: 'h59', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const profile = { applyMode: 'attended', apply: { where: 'ask', source: 'person' } };
+  assert.deepEqual(work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile).bring, [], 'the incomplete sheet takes no place yet');
+  assert.deepEqual(board.asksOf(st, profile, Date.now(), ONE_A_ROUND).filter((a) => a.key === j.key).map((a) => [a.kind, a.facts.map((f) => f.name)]), [['fact', ['notice_period']]]);
+});
+
+test('a yes given to an earlier version of the sheet shows the job as waiting for a new yes', () => {
+  const job = setup();
+  store.updateState((s) => { s.approvals[job.key] = { sheetHash: 'earlier', at: ago(DAY) }; });
+  const v = board.boardView({ state: store.loadState(), profile: readProfile() });
+  assert.deepEqual(v.asks.find((a) => a.kind === 'approve').jobs.map((c) => c.key), [job.key]);
+  assert.equal(v.jobs.find((j) => j.key === job.key).stage, 'waiting');
+});
+
+test('a job-site page that did not open keeps its Open step, and a job also on its own site says where to apply', () => {
+  const j = readyJob(21, { siteLinks: INDEED, siteShownAt: ago(0) });
+  const profile = { applyMode: 'attended', apply: { where: 'site' } };
+  const site = () => board.asksOf(stateOf([j]), profile, Date.now(), NO_RULES).find((a) => a.kind === 'site');
+  assert.deepEqual([site().step, site().both], [1, true], 'no "Did you apply?" for a page that never opened');
+  j.openedAt = j.siteOpenedAt = ago(0); // as J site show records a page that opened
+  assert.equal(site().step, 2);
+});
+
+test('"I applied" said twice records one application and keeps a later status', () => {
+  const j = readyJob(22, { siteLinks: INDEED, siteShownAt: ago(0) });
+  store.updateState((s) => { Object.assign(s, stateOf([j])); });
+  assert.equal(J('site', 'applied', j.key, 'yes').code, 0);
+  store.updateState((s) => { s.jobs[j.key].status = 'interview'; });
+  const r = J('site', 'applied', j.key, 'yes');
+  assert.equal(r.code, 0, r.stdout);
+  const s = store.loadState();
+  assert.equal(s.jobs[j.key].status, 'interview');
+  assert.equal(s.applications.length, 1);
+});
+
+test('Applications keep an import matched to a saved job, and an old application keeps its outcome after its record is pruned', () => {
+  const matched = readyJob(23, { status: 'skipped', appliedImport: { importId: 'i1', prevStatus: 'reviewed' } });
+  const old = readyJob(24, { status: 'rejected', statusAt: ago(120 * DAY) });
+  const state = stateOf([matched, old], { applications: [{ key: matched.key, companyKey: 'co23|software engineer', at: ago(30 * DAY), source: 'import' }, { key: old.key, companyKey: 'co24|software engineer', at: ago(150 * DAY) }] });
+  store.compactState(state);
+  assert.equal(state.jobs[old.key], undefined, 'the old record is pruned');
+  const v = board.boardView({ state, profile: {}, overlay: NO_RULES, prefs: {} });
+  assert.deepEqual(v.apps.map((a) => [a.key, a.status]), [[matched.key, 'submitted'], [old.key, 'rejected']]);
+  assert.equal(v.jobs.find((x) => x.key === matched.key).stage, 'imported');
+});
+
+test('Settings shows the account hosts and does not offer to edit them', () => {
+  const v = board.boardView({ state: store.emptyState(), profile: { facts: { account: 'boards.greenhouse.io', notice_period: '2 weeks' } }, overlay: NO_RULES, prefs: {} });
+  assert.deepEqual(v.settings.facts.map((f) => [f.name, f.readOnly === true]), [['account', true], ['notice_period', false]]);
+});
+
+test('an answer with a character split across two request chunks reaches the skill whole', async () => {
+  setup();
+  const calls = [];
+  const b = await board.startBoard({ jobsPath: JOBS, port: 0, J: async (args) => { calls.push(args); return { code: 0, json: {} }; } });
+  try {
+    const body = Buffer.from(JSON.stringify({ action: 'factSet', name: 'city', value: 'Zoë café' }));
+    const cut = body.indexOf(Buffer.from('ë')) + 1;
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: b.port, path: '/api/act', method: 'POST', headers: { 'x-board-token': b.token, 'content-type': 'application/json' } }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('error', reject);
+      req.write(body.subarray(0, cut));
+      setTimeout(() => req.end(body.subarray(cut)), 50);
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(calls, [['fact', 'set', 'city', 'Zoë café']]);
+  } finally {
+    b.server.close();
+    await b.closed;
+  }
+});
+
+// ---- the page: its own script in a bare VM, with a stub document, timers that never fire, and a fetch that answers from a state the
+// test holds (through boardView and jobDetail, as the server does, with its ETag and 304). A press is the page's click handler, given the
+// data attributes of a button the page drew. tick() runs the page's poll timer once; code sets the view's next status (401: the link
+// expired); inputs holds the fields the page reads by id; rows holds the Today rows the page opens.
+const idle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, '\'').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+function buttonIn(html, text) {
+  for (const m of html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)) {
+    if (unesc(m[2].replace(/<[^>]+>/g, '')).trim() !== text) continue;
+    return { data: Object.fromEntries([...m[1].matchAll(/data-([a-z]+)="([^"]*)"/g)].map((a) => [a[1], unesc(a[2])])), disabled: /\sdisabled\b/.test(m[1]) };
+  }
+  return null;
+}
+async function openPage(state, profile = { applyMode: 'attended' }, { act = () => ({ code: 0, result: {} }) } = {}) {
+  const html = fs.readFileSync(board.PAGE, 'utf8');
+  const src = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
+  const els = {};
+  const el = (id) => (els[id] ||= { innerHTML: '', scrollTop: 0, focus() {}, scrollIntoView() {}, firstElementChild: { addEventListener() {} } });
+  const on = {};
+  const pg = { state, profile, fail: 0, code: 200, polls: 0, sent: [], inputs: {}, rows: {} };
+  const reply = (status, body, tag = null) => ({ status, headers: { get: (h) => (h.toLowerCase() === 'etag' ? tag : null) }, json: async () => body, text: async () => JSON.stringify(body) });
+  const fetch = async (url, opts = {}) => {
+    if (url.startsWith('/api/view')) {
+      pg.polls++;
+      if (pg.fail > 0) { pg.fail--; throw new TypeError('Failed to fetch'); }
+      if (pg.code !== 200) return reply(pg.code, { error: 'the board link is out of date: run J board again' });
+      const view = board.boardView({ state: pg.state, profile: pg.profile, overlay: NO_RULES, prefs: {} });
+      const tag = JSON.stringify(view);
+      return (opts.headers || {})['if-none-match'] === tag ? reply(304, {}, tag) : reply(200, view, tag);
+    }
+    if (url.startsWith('/api/job')) return reply(200, board.jobDetail(decodeURIComponent(url.split('key=')[1]), { state: pg.state, profile: pg.profile, overlay: NO_RULES }));
+    const body = JSON.parse(opts.body);
+    pg.sent.push(body);
+    const r = await act(body);
+    return reply(r.code === 0 ? 200 : 409, r);
+  };
+  const row = (id) => (pg.rows[id] ||= { classList: { add() {}, remove() {} }, querySelector: (q) => (q === '.nbody' ? (row(id).nbody ||= { inert: true }) : { setAttribute() {} }) });
+  pg.document = { getElementById: (id) => (['pane', 'view', 'toast'].includes(id) ? el(id) : pg.inputs[id] || null), addEventListener: (t, f) => { on[t] = f; }, querySelectorAll: () => [], querySelector: (q) => { const m = /^\[data-row="(.*)"\]$/.exec(q); return m ? row(m[1]) : null; }, body: { classList: { add() {}, remove() {}, toggle() {} } }, activeElement: null, visibilityState: 'visible' };
+  let poll = null;
+  pg.tick = async () => { poll(); await idle(); };
+  const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: (f) => { poll = f; return 0; }, navigator: { clipboard: { writeText: async () => {} } }, CSS: { escape: (s) => s } });
+  vm.runInContext(`${src}\nglobalThis.P = { S, picture, reload, view: () => V };`, ctx);
+  pg.P = ctx.P;
+  pg.html = () => el('view').innerHTML;
+  pg.toast = () => el('toast').innerHTML;
+  pg.button = (text) => buttonIn(pg.html(), text);
+  pg.click = async (data) => { await on.click({ target: { closest: () => ({ dataset: data, closest: () => null }) } }); await idle(); };
+  pg.press = async (text) => { const b = pg.button(text); assert.ok(b, `a button "${text}"`); await pg.click(b.data); };
+  await idle();
+  return pg;
+}
+
+test('the picture draws 1,000 applications with a flower for each of 92 interviews', async () => {
+  const pg = await openPage(stateOf([]));
+  assert.equal(pg.P.picture(1000, 0, 92).match(/class="ctr"/g).length, 92);
+});
+
+test('"Send these" sends the applications on the screen, never one a later view added while the person typed', async () => {
+  const st = stateOf([readyJob(31), readyJob(32)]);
+  const pg = await openPage(st);
+  assert.ok(pg.button('Send these 2'));
+  const late = readyJob(33);
+  st.jobs[late.key] = late;
+  pg.document.activeElement = { tagName: 'INPUT' };
+  await pg.P.reload(); // the view has three now; the screen still shows two
+  pg.document.activeElement = null;
+  await pg.press('Send these 2');
+  assert.deepEqual(pg.sent.map((b) => [b.action, b.key, b.hash]).sort(), [['approve', readyJob(31).key, 'h31'], ['approve', readyJob(32).key, 'h32']]);
+});
+
+test('a round limit lowered while Today shows two cards lets "Send these" approve only one, and says why the other waits', async () => {
+  const [a, b] = [readyJob(57, { fit: 95 }), readyJob(58, { fit: 85 })];
+  store.updateState((s) => { Object.assign(s, stateOf([a, b])); });
+  const pg = await openPage(store.loadState(), { applyMode: 'attended' }, { act: async (body) => { const r = await real(body); return { code: r.code, result: r.json }; } });
+  assert.ok(pg.button('Send these 2'));
+  assert.equal(J('rules', 'add', '--effect', 'period_max', '--value', '1', '--words', 'one a round').code, 0); // in the chat, before the click
+  try {
+    await pg.press('Send these 2');
+    assert.deepEqual(Object.keys(store.loadState().approvals), [a.key], 'one yes, within the limit');
+    assert.match(pg.toast(), /waits for the next round/);
+  } finally { J('rules', 'add', '--effect', 'period_max', '--value', 'none', '--words', 'no limit'); }
+});
+
+test('a round limit lowered in chat while a board yes waits for the state lock refuses the yes beyond it', (t) => {
+  const brought = mkJob({ key: 'https://boards.greenhouse.io/harbor/jobs/9', company: 'Harbor', status: 'submitted', statusAt: ago(0), broughtAt: ago(0), fit: 88 });
+  const job = setup([brought]);
+  // The chat's rule change takes the lock first: the preload runs it at the yes's first try for the lock, after the command started.
+  const dir = fs.mkdtempSync(path.join(home, 'lock-'));
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); J('rules', 'add', '--effect', 'period_max', '--value', 'none', '--words', 'no limit'); });
+  const preload = path.join(dir, 'rule-first.mjs');
+  fs.writeFileSync(preload, `
+    import fs from 'node:fs';
+    import { spawnSync } from 'node:child_process';
+    const open = fs.openSync;
+    let ran = false;
+    fs.openSync = (file, flags, ...rest) => {
+      if (!ran && String(file).endsWith('state.lock')) {
+        ran = true;
+        spawnSync(process.execPath, [${JSON.stringify(JOBS)}, 'rules', 'add', '--effect', 'period_max', '--value', '1', '--words', 'one a round']);
+      }
+      return open(file, flags, ...rest);
+    };
+  `);
+  const r = spawnSync(process.execPath, ['--import', preload, JOBS, 'approve', job.key, '--hash', job.sheet.hash], { encoding: 'utf8' });
+  assert.deepEqual([r.status, JSON.parse(r.stdout).why], [4, 'limit'], r.stdout);
+  assert.equal(store.loadState().approvals[job.key], undefined);
+});
+
+test('a job\'s send button waits while its new answer is being edited', async () => {
+  const j = readyJob(34, { sheet: { hash: 'h34', passed: true, fields: [EMAIL_FIELD, { label: 'Why us?', value: 'I use it every day.', tag: 'new_writing' }] } });
+  const pg = await openPage(stateOf([j]));
+  await pg.click({ job: j.key });
+  await pg.press('Edit');
+  const send = pg.button('Approve and send');
+  assert.equal(send.disabled, true);
+  await pg.click(send.data);
+  assert.deepEqual(pg.sent, []);
+});
+
+test('Undo after sending 250 takes the yes back in parts the server accepts, keeps Undo for the rest when a part fails, and counts every part at the end', async () => {
+  const first = readyJob(1000).key;
+  let withdraws = 0;
+  const act = (b) => {
+    if (b.action !== 'withdraw') return { code: 0, result: {} };
+    if (++withdraws === 2) return { code: 4, result: { error: 'Try again.' } };
+    return { code: 0, result: withdraws === 1 ? { revoked: b.keys.filter((k) => k !== first), alreadySent: [first] } : { revoked: b.keys } };
+  };
+  const pg = await openPage(stateOf(Array.from({ length: 250 }, (_, i) => readyJob(1000 + i))), undefined, { act });
+  await pg.press('Send these 250');
+  assert.equal(pg.sent.filter((b) => b.action === 'approve').length, 250);
+  assert.match(pg.toast(), />Undo</);
+  await pg.click({ a: 'undo' });
+  assert.deepEqual(pg.sent.filter((b) => b.action === 'withdraw').map((b) => b.keys.length), [200, 50]);
+  assert.match(pg.toast(), />Undo</, 'the 50 not taken back keep their Undo');
+  assert.equal(pg.P.S.undo.keys.length, 50);
+  await pg.click({ a: 'undo' });
+  assert.deepEqual(pg.sent.filter((b) => b.action === 'withdraw').map((b) => b.keys.length), [200, 50, 50]);
+  assert.match(pg.toast(), /Co1000 was already sent\./, 'the first part found one sent');
+  assert.doesNotMatch(pg.toast(), /Nothing was sent/);
+});
+
+test('"I applied" keeps the Undo of a job sent just before, on Today and in job detail', async () => {
+  const [sent, a, b, c] = [readyJob(91, { fit: 95 }), ...[92, 93, 94].map((i) => readyJob(i, { openedAt: ago(DAY), fit: 184 - i }))];
+  const st = stateOf([sent, a, b, c]);
+  const act = (body) => {
+    if (body.action === 'approve') st.approvals[body.key] = { sheetHash: body.hash, at: ago(0) };
+    if (body.action === 'submitted') Object.assign(st.jobs[body.key], { status: 'submitted', statusAt: ago(0) });
+    return { code: 0, result: {} };
+  };
+  const pg = await openPage(st, { applyMode: 'attended' }, { act });
+  const undo = () => [/>Undo</.test(pg.toast()), pg.P.S.undo && [...pg.P.S.undo.keys]];
+  await pg.press('Send Co91');
+  assert.deepEqual(undo(), [true, [sent.key]]);
+  await pg.press('I applied'); // Co92, while two more cards wait
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: a.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'on Today, with more cards left');
+  await pg.click({ job: b.key });
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: b.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'in job detail');
+  await pg.click({ go: 'today' });
+  await pg.press('I applied'); // Co94, the last card
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: c.key });
+  assert.deepEqual(undo(), [true, [sent.key]], 'on Today, for the last card');
+});
+
+test('a sent notice and a resume notice in one poll leave Undo for the job that has not gone out', async () => {
+  const [a, b] = [readyJob(61), readyJob(62)];
+  const st = stateOf([a, b], { held: [{ reason: 'chrome_disconnected', at: ago(0) }] });
+  const pg = await openPage(st);
+  await pg.press('Send these 2');
+  // The round sent one, and the search runs again: the next poll carries both.
+  Object.assign(st.jobs[a.key], { status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: a.key, companyKey: 'co61|software engineer', at: ago(0), source: 'skill' });
+  st.held = [];
+  await pg.tick();
+  assert.match(pg.toast(), /resumed/);
+  assert.match(pg.toast(), />Undo</);
+  assert.deepEqual([...pg.P.S.undo.keys], [b.key]);
+});
+
+test('an offer straight after applying records from job detail, and a closed record takes no update', async () => {
+  const sent = readyJob(35, { status: 'submitted', statusAt: ago(DAY) });
+  const no = readyJob(36, { status: 'rejected', statusAt: ago(DAY) });
+  const apps = [sent, no].map((j) => ({ key: j.key, companyKey: `${j.company}|x`, at: ago(DAY) }));
+  store.updateState((s) => { Object.assign(s, stateOf([sent, no], { applications: apps })); });
+  const pg = await openPage(store.loadState(), { applyMode: 'attended' }, { act: async (body) => { const r = await real(body); return { code: r.code, result: r.json }; } });
+  await pg.click({ job: sent.key });
+  await pg.press('An offer'); // no interview first: some employers make an offer from the application alone
+  assert.equal(store.loadState().jobs[sent.key].status, 'offer');
+  assert.match(pg.toast(), /made you an offer/);
+  await pg.click({ job: no.key });
+  assert.doesNotMatch(pg.html(), /Record an update/, 'a closed record takes no update');
+});
+
+test('Jobs lists the first saved jobs before any has a fit mark', async () => {
+  const pg = await openPage(stateOf([mkJob({ key: 'https://boards.greenhouse.io/first/jobs/1', company: 'First' })]));
+  await pg.click({ go: 'jobs' });
+  assert.equal((pg.html().match(/class="jr"/g) || []).length, 1);
+});
+
+test('Jobs "All" holds every saved job, and the list pages past its first 40', async () => {
+  const closed = Array.from({ length: 44 }, (_, i) => mkJob({ key: `https://boards.greenhouse.io/old${i}/jobs/${i}`, company: `Old${i}`, status: 'closed', statusAt: ago(DAY) }));
+  const pg = await openPage(stateOf([readyJob(37), ...closed]));
+  await pg.click({ go: 'jobs' });
+  assert.ok(pg.button('All 45'));
+  const rows = () => (pg.html().match(/class="jr"/g) || []).length;
+  assert.equal(rows(), 40);
+  await pg.press('Show 5 more');
+  assert.equal(rows(), 45);
+});
+
+test('the poll timer goes on through lost polls and opens the board again; only an out-of-date link stops it', async () => {
+  const pg = await openPage(stateOf([readyJob(38)]));
+  pg.fail = 1;
+  await pg.tick();
+  assert.doesNotMatch(pg.html(), /The board is closed/);
+  pg.fail = 3;
+  for (let i = 0; i < 3; i++) await pg.tick();
+  assert.match(pg.html(), /The board is closed/);
+  await pg.tick();
+  assert.doesNotMatch(pg.html(), /The board is closed/, 'the timer polled again, and the poll worked');
+  pg.code = 401;
+  await pg.tick();
+  assert.match(pg.html(), /The board is closed/);
+  const polls = pg.polls;
+  await pg.tick();
+  assert.equal(pg.polls, polls, 'no poll after the link expired');
+});
+
+test('Save on a Today question that a later view removed draws the newest view and sends nothing', async () => {
+  const j = readyJob(81, { parked: { key: 'k', reasons: ['needs_facts'] }, sheet: { hash: 'h81', passed: false, fields: [EMAIL_FIELD], unanswered: [{ label: 'Notice period', factKey: 'notice_period' }] } });
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  const save = pg.button('Save the answers');
+  assert.ok(save);
+  pg.document.activeElement = { tagName: 'INPUT' };
+  Object.assign(st.jobs[j.key], { status: 'skipped', parked: null }); // answered another way while the person typed
+  await pg.P.reload();
+  pg.document.activeElement = null;
+  await pg.click(save.data);
+  assert.deepEqual(pg.sent, []);
+  assert.equal(pg.button('Save the answers'), null, 'the row is gone from the screen');
+});
+
+test('a job sent after Today drew its card shows what was sent, not the card\'s draft', async () => {
+  const draft = (value, tag) => ({ hash: `h-${tag}`, passed: true, fields: [EMAIL_FIELD, { label: 'Why us?', value, tag }] });
+  const j = readyJob(82, { sheet: draft('The first draft.', 'new_writing') });
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  // In chat the person changed the answer and said yes, and the round sent it, before the next poll.
+  Object.assign(st.jobs[j.key], { sheet: draft('The words I chose.', 'answer'), status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: j.key, companyKey: 'co82|software engineer', at: ago(0), source: 'skill' });
+  await pg.click({ job: j.key });
+  assert.match(pg.html(), /What I sent[\s\S]*The words I chose\./);
+  assert.doesNotMatch(pg.html(), /The first draft\./);
+});
+
+test('an answer edited on the board shows only while the job waits for the sheet it was edited on', async () => {
+  const draft = (hash, value) => ({ hash, passed: true, fields: [EMAIL_FIELD, { label: 'Why us?', value, tag: 'new_writing' }] });
+  const j = readyJob(84, { sheet: draft('h84', 'The first draft.') });
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  const edit = async (words) => { await pg.press('Edit'); pg.inputs.ed = { value: words, focus() {} }; await pg.press('Save'); delete pg.inputs.ed; };
+  await pg.click({ job: j.key });
+  await edit('My words on the board.');
+  assert.match(pg.html(), /My words on the board\./);
+  // In chat the sheet is rebuilt with a new draft: the board's edit was for the old sheet.
+  st.jobs[j.key].sheet = draft('h84b', 'A second draft.');
+  await pg.tick();
+  assert.match(pg.html(), /A second draft\./);
+  assert.doesNotMatch(pg.html(), /My words on the board\./);
+  // An edit of the new draft, then in chat the person approves the draft as it is, and the round sends it.
+  await edit('My second words.');
+  assert.match(pg.html(), /My second words\./);
+  Object.assign(st.jobs[j.key], { status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: j.key, companyKey: 'co84|software engineer', at: ago(0), source: 'skill' });
+  await pg.tick();
+  assert.match(pg.html(), /What I sent[\s\S]*A second draft\./);
+  assert.doesNotMatch(pg.html(), /My second words\./);
+});
+
+test('a Settings editor open when three polls are lost does not keep the board closed after the polls work again', async () => {
+  const pg = await openPage(stateOf([]), { applyMode: 'attended', facts: { city: 'Berlin' } });
+  await pg.click({ go: 'settings' });
+  await pg.click({ a: 'editfact', n: 'city' });
+  pg.fail = 3;
+  for (let i = 0; i < 3; i++) await pg.tick();
+  assert.match(pg.html(), /The board is closed/);
+  pg.profile = { ...pg.profile, facts: { city: 'Berlin', notice_period: '2 weeks' } }; // the next view is a changed one
+  await pg.tick();
+  await pg.tick(); // and the one after it is a 304
+  assert.doesNotMatch(pg.html(), /The board is closed/);
+});
+
+test('Today says each item takes one tap only when the approval row has one button to press', async () => {
+  const late = readyJob(96, { status: 'submitted', statusAt: ago(20 * DAY) });
+  const [opened, clean] = [readyJob(95, { openedAt: ago(DAY), fit: 95 }), readyJob(97, { fit: 85 })];
+  const pg = await openPage(stateOf([opened, clean, late])); // the opened job's Send and the group's Send are two taps
+  assert.ok(pg.button('Send Co97'));
+  assert.match(pg.html(), /<p class="lead">1 takes one tap\.<\/p>/);
+  const one = await openPage(stateOf([clean, late]));
+  assert.match(one.html(), /<p class="lead">Each takes one tap\.<\/p>/);
+});
+
+test('a closed Today row keeps its buttons out of reach until it opens', async () => {
+  const late = readyJob(40, { status: 'submitted', statusAt: ago(20 * DAY) });
+  const pg = await openPage(stateOf([readyJob(39), late]));
+  assert.deepEqual(pg.html().match(/<div class="nbody"[^>]*>/g).map((t) => /\binert\b/.test(t)), [false, true]);
+  const id = `follow:${late.key}`;
+  assert.match(pg.html(), new RegExp(`data-row="${id}"[^>]*><button class="nsum" data-open="${id}"[\\s\\S]*?<div class="nbody" inert>`));
+  await pg.click({ open: id });
+  assert.equal(pg.rows[id].nbody.inert, false, 'its buttons work once it is open');
+});
+
+test('Settings shows "Every 3 hours" as chosen when the profile stores it', async () => {
+  const pg = await openPage(stateOf([readyJob(41)]), { applyMode: 'attended', frequency: 'every_180m' });
+  await pg.click({ go: 'settings' });
+  assert.match(pg.html(), /<button class="on" data-freq="every 3 hours">/);
+});
+
+test('"Open the page" goes on to the job, where its answers are ready to copy', async () => {
+  const j = readyJob(42);
+  const pg = await openPage(stateOf([j]), { applyMode: 'open_only' }, { act: (b) => ({ code: 0, result: b.action === 'open' ? { results: [{ key: b.key, opened: true }] } : {} }) });
+  await pg.press('Open the page');
+  assert.equal(pg.P.S.view, 'job');
+  assert.ok(pg.button('Copy'), 'each answer has its Copy');
+});
+
+test('a page the person opened keeps "I applied" in its job, whatever they said on Today', async () => {
+  const j = readyJob(43, { openedAt: ago(0) });
+  const pg = await openPage(stateOf([j]), { applyMode: 'open_only' });
+  await pg.press('Not yet');
+  await pg.click({ job: j.key });
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
+});
+
+test('a page the person opened keeps "I applied" in its job after a switch to "Ask me before each send"', async () => {
+  const j = readyJob(63, { openedAt: ago(0) });
+  const pg = await openPage(stateOf([j]), { applyMode: 'open_only' });
+  await pg.press('Not yet');
+  pg.profile = { applyMode: 'attended' };
+  await pg.P.reload();
+  await pg.click({ job: j.key });
+  assert.ok(pg.button('Send'), 'the job waits for a yes now');
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
+});
+
+test('Today offers "I applied" beside Send for a page the person opened before a switch to "Ask me before each send", and a group send leaves it out', async () => {
+  const [opened, other] = [readyJob(71, { openedAt: ago(DAY), fit: 95 }), readyJob(72, { fit: 85 })];
+  const pg = await openPage(stateOf([opened, other]), { applyMode: 'attended' });
+  await pg.press('Send Co72');
+  assert.deepEqual(pg.sent.map((b) => b.key), [other.key], 'the group send is only the job whose page was never opened');
+  pg.sent = [];
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent, [{ action: 'submitted', key: opened.key }]);
+});
+
+test('"I applied" on an old Today card after Chrome passed its last submit check records nothing, and the board says why', async () => {
+  const job = setup([], { job: { openedAt: ago(DAY) } });
+  const pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); return { code: r.code, result: r.json }; } });
+  // After the card was drawn, the chat gives the yes, the round hands the job to Chrome, and Chrome passes its last check.
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  assert.equal(J('batch', 'open').code, 0);
+  try {
+    assert.equal(J('apply', 'next').code, 0);
+    assert.equal(J('may-submit', job.key, job.sheet.hash).code, 0);
+    await pg.press('I applied');
+    const s = store.loadState();
+    assert.equal(s.jobs[job.key].status, 'apply_ready', 'Chrome\'s result can still be recorded');
+    assert.deepEqual(s.applications, []);
+    assert.match(pg.toast(), /being sent right now/);
+  } finally { J('batch', 'close'); }
+});
+
+test('a job the chat recorded as applied offers no Send, even before the next poll', async () => {
+  const j = readyJob(64);
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  Object.assign(st.jobs[j.key], { status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: j.key, companyKey: 'co64|software engineer', at: ago(0), source: 'person' });
+  await pg.click({ job: j.key }); // its record loads now; Today's list is from the last poll
+  assert.equal(pg.button('Send'), null);
+});
+
+test('a view that came in while the person typed is drawn at the next poll, even when nothing else changed', async () => {
+  const st = stateOf([readyJob(65)]);
+  const pg = await openPage(st);
+  const late = readyJob(66);
+  st.jobs[late.key] = late;
+  pg.document.activeElement = { tagName: 'INPUT' };
+  await pg.P.reload(); // the answer comes in under typing: stored, not drawn
+  assert.ok(pg.button('Send Co65'), 'the screen still shows one');
+  pg.document.activeElement = null;
+  await pg.tick(); // 304: nothing changed since
+  assert.ok(pg.button('Send these 2'));
+});
+
+test('Settings saves the fact its editor showed, even when the fact list changed while the editor was open', async () => {
+  const pg = await openPage(stateOf([]), { applyMode: 'attended', facts: { city: 'Berlin', notice_period: '2 weeks' } });
+  await pg.click({ go: 'settings' });
+  const edit = /<button class="link"([^>]*)aria-label="Edit Notice period">/.exec(pg.html());
+  await pg.click(Object.fromEntries([...edit[1].matchAll(/data-([a-z]+)="([^"]*)"/g)].map((m) => [m[1], m[2]])));
+  pg.profile = { ...pg.profile, facts: { email: 'ada@example.test', city: 'Berlin', notice_period: '2 weeks' } };
+  await pg.tick(); // the new list waits while the editor is open
+  pg.inputs.fed = { value: '1 month', focus() {} };
+  await pg.press('Save');
+  assert.deepEqual(pg.sent, [{ action: 'factSet', name: 'notice_period', value: '1 month' }]);
+});
+
+test('a job-site page that failed to open keeps its Open step, even after the employer page opened', () => {
+  const j = readyJob(46, { siteLinks: INDEED, openedAt: ago(DAY) }); // the employer page, opened before the choice
+  store.updateState((s) => { Object.assign(s, stateOf([j])); });
+  J('profile', 'set', JSON.stringify({ applyMode: 'attended', apply: { where: 'site', source: 'person' } }));
+  const stepAfter = (bin) => {
+    process.env.JOB_SEARCH_OPEN_BIN = bin;
+    try { assert.equal(J('site', 'show', j.key).code, 0); } finally { delete process.env.JOB_SEARCH_OPEN_BIN; }
+    return board.asksOf(store.loadState(), readProfile()).find((a) => a.key === j.key).step;
+  };
+  assert.equal(stepAfter('/usr/bin/false'), 1, 'the launch failed: no "You opened it"');
+  assert.equal(stepAfter('/usr/bin/true'), 2);
+});
+
+test('two imported roles at one careers link are two applications, and a saved job lends its title only to the role it is', () => {
+  const careers = 'https://acme.test/careers';
+  const saved = mkJob({ key: careers, company: 'Acme', title: 'Platform Engineer', status: 'new', fit: 80 });
+  store.updateState((s) => { Object.assign(s, stateOf([saved])); });
+  const f = path.join(home, 'imports.json');
+  fs.writeFileSync(f, JSON.stringify([{ company: 'Acme', title: 'Data Engineer', url: careers }, { company: 'Acme', title: 'Platform Engineer', url: careers }]));
+  assert.equal(J('import', 'applied', '--file', f).json.added, 2);
+  const apps = board.boardView({ state: store.loadState(), profile: readProfile() }).apps;
+  assert.deepEqual(apps.map((a) => [a.title.toLowerCase(), a.key]).sort(), [['data engineer', null], ['platform engineer', careers]]);
+});
+
+test('two imported roles at one company are two rows in Applications that name their roles', async () => {
+  const careers = 'https://acme.test/careers';
+  const imp = (title, i) => ({ key: careers, companyKey: `acme|${title}`, at: ago(i * DAY), source: 'import', importId: 'i1' });
+  const pg = await openPage(stateOf([], { applications: [imp('data engineer', 1), imp('platform engineer', 2)] }));
+  await pg.click({ go: 'apps' });
+  const rows = [...pg.html().matchAll(/<div class="wrow ">\s*<span>([^<]*)<\/span>/g)].map((m) => unesc(m[1]));
+  assert.deepEqual(rows, ['acme · data engineer', 'acme · platform engineer']);
+});
+
+test('Skip on a job-site row is the guarded skip', async () => {
+  const j = readyJob(44, { siteLinks: INDEED, siteShownAt: ago(0), openedAt: ago(0), siteOpenedAt: ago(0) });
+  const pg = await openPage(stateOf([j]), { applyMode: 'attended', apply: { where: 'site' } });
+  await pg.press('Skip this job');
+  assert.deepEqual(pg.sent, [{ action: 'skip', key: j.key }]);
+});
+
+test('an approved form that fails its read-back shows as stopped, not as going out next round, and keeps its take-back', async () => {
+  const job = setup();
+  assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
+  for (let i = 0; i < 2; i++) J('sheet', 'readback', job.key, '--read', '[]');
+  const st = store.loadState();
+  assert.deepEqual(st.jobs[job.key].parked.reasons, ['fill_problem']);
+  const pg = await openPage(st, readProfile());
+  assert.equal(pg.P.view().jobs.find((j) => j.key === job.key).stage, 'stopped');
+  await pg.click({ job: job.key });
+  await pg.press('Take back my yes');
+  assert.deepEqual(pg.sent, [{ action: 'withdraw', keys: [job.key] }]);
+});

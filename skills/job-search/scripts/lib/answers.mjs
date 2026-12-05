@@ -24,19 +24,30 @@ export function loadAnswers() {
 }
 
 // An entry: the normalized question, the answer, how it was given, the date and the source application.
-export function addAnswer({ question, answer, how, source = null, type = 'input_text', options = null, parts = null, now = Date.now() }) {
+function putAnswer(store, { question, answer, how, source = null, type = 'input_text', options = null, parts = null, now = Date.now() }) {
   if (!HOW.includes(how)) throw new Error('an answer is typed or approved');
   if (!String(answer).trim()) throw new Error('an empty answer is not saved');
+  const q = normalizeQuestion(question);
+  store.entries = store.entries.filter((e) => !(e.q === q && e.type === type));
+  const entry = { q, answer: String(answer), how, date: new Date(now).toISOString().slice(0, 10), source, type, options, ...(parts ? { parts } : {}) };
+  store.entries.push(entry);
+  return entry;
+}
+export function addAnswer(a) {
   return withLock(() => {
     const store = loadAnswers();
-    const q = normalizeQuestion(question);
-    store.entries = store.entries.filter((e) => !(e.q === q && e.type === type));
-    const entry = { q, answer: String(answer), how, date: new Date(now).toISOString().slice(0, 10), source, type, options, ...(parts ? { parts } : {}) };
-    store.entries.push(entry);
+    const entry = putAnswer(store, a);
     writeJsonAtomic(answersFile(), store);
     return entry;
   });
 }
+// For a caller that already holds the state lock (the lock is not reentrant): the answers with these added, in memory, and the save.
+export function answersWith(list) {
+  const store = loadAnswers();
+  for (const a of list) putAnswer(store, a);
+  return store;
+}
+export const saveAnswersHeld = (store) => writeJsonAtomic(answersFile(), store);
 
 // The match rule: equal normalized text, the same field type, a select answer still among the form's options,
 // and text that fits the length limit. Anything else is new writing.
@@ -49,15 +60,19 @@ export function matchAnswer(field, entries) {
   return e;
 }
 
-// The person approved the drafts, as they are or edited: each new-writing field becomes an earlier answer.
-export function approveWriting(job, profile, edits = {}, now = Date.now()) {
-  const approved = [];
+// The person approved the drafts, as they are or edited: each new-writing field becomes an earlier answer. Every draft is checked
+// before any is saved.
+export function writingAnswers(job, profile, edits = {}, now = Date.now()) {
+  const list = [];
   for (const f of job.sheet.fields.filter((x) => x.tag === 'new_writing')) {
     const text = edits[f.label] !== undefined ? edits[f.label] : f.value;
     const q = (job.questions || []).find((x) => x.label === f.label) || {};
     const problems = checkDraft(text, { limit: q.maxLength, profile });
     if (problems.length) throw new Error(`${f.label}: ${problems.join(', ')}`);
-    approved.push(addAnswer({ question: f.label, answer: text, how: 'approved', source: job.key, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, now }));
+    list.push({ question: f.label, answer: text, how: 'approved', source: job.key, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, now });
   }
-  return approved;
+  return list;
+}
+export function approveWriting(job, profile, edits = {}, now = Date.now()) {
+  return writingAnswers(job, profile, edits, now).map((a) => addAnswer(a));
 }
