@@ -12,7 +12,7 @@ import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './pat
 import { byMarkThenScore, loadState } from './store.mjs';
 import { readProfile } from './watcher.mjs';
 import { watcherStatus } from './lease.mjs';
-import { applyPathOf, consentStatus, unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, applyPathOf, consentStatus, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { heldForPeriod, itemStillLeft, itemVersion, waitsForPerson } from './work.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
@@ -28,8 +28,6 @@ const OPEN = ['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready'];
 const SENT = ['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'];
 // A paused search: Chrome is gone. The other held reason that waits on the person, `stopped`, is a job whose answer writing failed.
 const CHROME_HELD = ['chrome_disconnected', 'no_chrome_tools'];
-// The holds for a new answer the person reads in chat: an auto mode with no writing consent, and "only saved answers" (auto_no_new).
-const WRITING_HOLDS = ['writing_needs_yes', 'new_answer_needs_yes'];
 // A hold another row covers: the facts form, the new answer read in chat, the referral question in chat.
 const COVERED = ['needs_facts', ...WRITING_HOLDS, 'referral_pending', 'referral_list_unanswered'];
 export const PAGE = path.join(SKILL_DIR, 'board', 'board.html');

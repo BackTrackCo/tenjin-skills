@@ -292,6 +292,17 @@ test('under an auto mode Today lists every step that waits on the person, and se
   assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'referral_pending', 'writing_needs_yes']);
 });
 
+test('a new answer held under "only saved answers" shows in the chat report, and its approval there ends the hold', () => {
+  const job = setup([], { profile: { applyMode: 'auto_no_new' } });
+  store.updateState((s) => { work.park(s.jobs[job.key], ['new_answer_needs_yes']); });
+  assert.equal(board.asksOf(store.loadState(), readProfile()).find((a) => a.key === job.key).step, 'writing_needs_yes', 'Today sends the person to the chat');
+  assert.match(J('report').stdout, new RegExp(DRAFT['Why do you want to work here?']), 'the chat shows the draft to approve');
+  assert.equal(J('writing', 'approve', job.key).code, 0);
+  const j = store.loadState().jobs[job.key];
+  assert.equal(j.parked, null, 'nothing holds the job now');
+  assert.ok(j.sheet.passed && !j.sheet.fields.some((f) => f.tag === 'new_writing'), 'the answer is a saved one, which this mode sends');
+});
+
 test('a form stopped at its read-back is not offered for a yes, and a failed answer writing is not a paused search', () => {
   const failed = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/7', company: 'Pebble', status: 'stopped', fit: 70 });
   const job = setup([failed]);

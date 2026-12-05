@@ -5,7 +5,7 @@ import { confirmedEvents } from './events.mjs';
 import { REFERRAL_LIST_LINE, referralListWaiting, referralNote } from './referral.mjs';
 import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
-import { unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, unattendedNeedsYes } from './apply.mjs';
 import { liveRules, oldRulesNotice } from './overlay.mjs';
 import { checkBacklog } from './searchstate.mjs';
 import { fmt, searchCostCents } from './prices.mjs';
@@ -117,7 +117,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [] }) {
     L.push('', '## Waiting on you');
     for (const j of stuck) {
       L.push(`- ${j.company}, ${j.title}: ${j.parked.reasons.join(', ')}`);
-      if (j.parked.reasons.includes('writing_needs_yes')) {
+      if (j.parked.reasons.some((r) => WRITING_HOLDS.includes(r))) {
         for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
       }
     }
@@ -278,7 +278,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     for (const j of stuck) {
       L.push(`- ${j.company}, ${j.title}: ${j.parked ? j.parked.reasons.join(', ') : 'needs your yes'}`);
       // a draft held for the person's yes is shown in full: only the submit waits, the answer is already written
-      if (j.parked && j.parked.reasons.includes('writing_needs_yes')) {
+      if (j.parked && j.parked.reasons.some((r) => WRITING_HOLDS.includes(r))) {
         for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
       }
     }
