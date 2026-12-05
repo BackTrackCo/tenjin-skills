@@ -613,7 +613,7 @@ test('the post review gate defines the employer, the lead rule and the query; re
   assert.match(review, /`<Site>, client not named`[^\n]*warning `unnamed company`/);
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
   assert.match(search, /`--check <n>` is the count of numbered and unmarked slice jobs/);
-  assert.match(search, /one check wave reads each job that the round found/);
+  assert.match(search, /one check wave with the number of jobs the round found as n/);
   assert.match(search, /one or two searches per round are enough[^\n]*low yield for backend roles/);
   assert.match(search, /fewer new jobs than half of the wave before, and `counts.awaitingCheck` at 70 or more did not grow/);
 });
