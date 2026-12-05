@@ -42,9 +42,13 @@ const FREQUENCIES = ['every 3 hours', 'twice_daily', 'daily', 'weekly'];
 const modeOf = (profile) => MODES[profile.applyMode] || 'ask';
 // In an auto mode, why a job's pay keeps it for the person's yes (apply.mjs payHold), so the page can say it.
 const payHoldOf = (j, profile) => (String(profile.applyMode || '').startsWith('auto') ? payHold(j, profile) : null);
+// Each place once, whatever its case: a city of "Remote" on a remote job is "Remote", not "Remote, or remote".
 const placeOf = (j) => {
-  const at = [j.city, j.region].filter(Boolean).join(', ') || j.country || '';
-  return j.remote ? (at ? `${at}, or remote` : 'Remote') : at;
+  const at = [];
+  for (const p of [j.city, j.region].filter(Boolean).map(String)) if (!at.some((x) => x.toLowerCase() === p.toLowerCase())) at.push(p);
+  if (!at.length && j.country) at.push(j.country);
+  if (!j.remote || at.some((p) => p.toLowerCase() === 'remote')) return at.join(', ');
+  return at.length ? `${at.join(', ')}, or remote` : 'Remote';
 };
 const srcOf = (tag) => (tag === 'new_writing' ? 'me' : tag === 'answer' ? 'you' : 'saved');
 const valueOf = (f) => (f.tag === 'upload' ? 'Your resume' : f.tag === 'ack' ? 'Checked' : String(f.value ?? ''));

@@ -1192,6 +1192,11 @@ test('an approved form that fails its read-back shows as stopped, not as going o
   assert.deepEqual(pg.sent, [{ action: 'withdraw', keys: [job.key] }]);
 });
 
+test('a job row names each place once, whatever its case', () => {
+  const place = (over) => board.boardView({ state: stateOf([mkJob({ key: 'https://boards.greenhouse.io/co78/jobs/78', status: 'reviewed', ...over })]), profile: { applyMode: 'attended' }, overlay: NO_RULES, prefs: {} }).jobs[0].place;
+  assert.deepEqual([{ city: 'Remote', remote: true }, { city: 'Toronto', region: 'toronto' }, { city: 'Toronto', remote: true }, { city: '', remote: true }, { city: 'Toronto', region: 'ON' }].map(place), ['Remote', 'Toronto', 'Toronto, or remote', 'Remote', 'Toronto, ON']);
+});
+
 test('a closed job ends its steps on the plain dot, as a skipped job does', async () => {
   const [closed, skipped] = [mkJob({ key: 'https://boards.greenhouse.io/co76/jobs/76', company: 'Co76', status: 'closed', statusAt: ago(3 * DAY), fit: 82 }), mkJob({ key: 'https://boards.greenhouse.io/co77/jobs/77', company: 'Co77', status: 'skipped', statusAt: ago(2 * DAY), skipReason: 'pay: below the floor', fit: 60 })];
   const pg = await openPage(stateOf([closed, skipped]));
