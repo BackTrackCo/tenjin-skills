@@ -603,14 +603,16 @@ test('a sent notice and a resume notice in one poll leave Undo for the job that 
   assert.deepEqual([...pg.P.S.undo.keys], [b.key]);
 });
 
-test('a sent application offers only the updates its status allows', async () => {
+test('an offer straight after applying records from job detail, and a closed record takes no update', async () => {
   const sent = readyJob(35, { status: 'submitted', statusAt: ago(DAY) });
   const no = readyJob(36, { status: 'rejected', statusAt: ago(DAY) });
   const apps = [sent, no].map((j) => ({ key: j.key, companyKey: `${j.company}|x`, at: ago(DAY) }));
-  const pg = await openPage(stateOf([sent, no], { applications: apps }));
+  store.updateState((s) => { Object.assign(s, stateOf([sent, no], { applications: apps })); });
+  const pg = await openPage(store.loadState(), { applyMode: 'attended' }, { act: async (body) => { const r = await real(body); return { code: r.code, result: r.json }; } });
   await pg.click({ job: sent.key });
-  assert.ok(pg.button('Interview'));
-  assert.equal(pg.button('An offer'), null, 'graph.json has no step from submitted to offer');
+  await pg.press('An offer'); // no interview first: some employers make an offer from the application alone
+  assert.equal(store.loadState().jobs[sent.key].status, 'offer');
+  assert.match(pg.toast(), /made you an offer/);
   await pg.click({ job: no.key });
   assert.doesNotMatch(pg.html(), /Record an update/, 'a closed record takes no update');
 });

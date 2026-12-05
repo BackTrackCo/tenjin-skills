@@ -110,6 +110,7 @@
       "confirmed",
       "interview",
       "rejected",
+      "offer",
       "withdrawn",
       "closed"
     ],
