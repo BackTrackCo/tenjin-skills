@@ -385,7 +385,7 @@ const SENT_ST = ['submitted','confirmed','interview','offer','rejected','withdra
 
 /* ---------- the server ---------- */
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get('t') || '';
-let V = null, BYKEY = new Map(), lastTag = '', gone = false, fails = 0, lastError = '';
+let V = null, BYKEY = new Map(), lastTag = '', gone = false, expired = false, undrawn = false, fails = 0, lastError = '';
 // The approval cards as the screen shows them. A click sends exactly these, with their hashes: the page does not redraw under typing
 // or an open editor, so the newest view can hold cards the person never saw.
 let SHOWN = new Map(), SHOWN_CLEAN = [];
@@ -685,10 +685,10 @@ function jobSteps(d) {
   if (st === 'closed') return [found, ['Closed', 'done', ago(d.statusAt)]];
   const outcome = {interview:['Interview', 'done'], offer:['Offer', 'done'], rejected:['They said no', 'done'], withdrawn:['You withdrew', 'done']}[st] || ['Waiting to hear back', sent ? 'now' : 'todo'];
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
-  const approved = st === 'approved' || sent, ready = d.fields.length && st !== 'preparing';
+  const approved = st === 'approved' || sent || d.yes, ready = d.fields.length && st !== 'preparing';
   return [found, [ready ? 'Answers ready' : STAGE.preparing, ready || approved ? 'done' : 'now'],
     [approved ? 'Approved by you' : STAGE.waiting, approved ? 'done' : ready ? 'now' : 'todo'],
-    [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : approved ? 'next round' : ''],
+    [STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' ? STAGE.stopped : approved ? 'next round' : ''],
     [STAGE.confirmed, ['confirmed','interview','offer'].includes(st) ? 'done' : 'todo'], outcome];
 }
 function jobView() {
@@ -714,12 +714,13 @@ function jobView() {
   const fresh1 = c ? freshOf(c).length + Object.keys(S.edits[c.key] || {}).length : 0;
   const skippable = OPEN_ST.includes(d.status) || d.status === 'new' || d.status === 'stopped';
   if (S.notFor) h += `<div class="bar"><p class="qh">Why not this one?</p><div class="chips">${REASONS.map(([r, l]) => `<button class="chip" data-a="nope" data-r="${r}">${l}</button>`).join('')}<button class="chip q" data-a="notfor-cancel">Cancel</button></div><p class="note">Your reason is kept with the job.</p></div>`;
-  else if (ri >= 0) h += `<div class="bar"><div class="acts"><button class="b pri" data-a="sendjob"${S.editing !== null ? ' disabled' : ''}>${fresh1 ? 'Approve and send' : 'Send'}</button><button class="b q" data-a="notfor">Not for me</button>${rl.length > 1 ? `<button class="link" data-a="nextready" style="margin-left:auto">Next ready (${ri + 1} of ${rl.length}) ›</button>` : ''}</div><p class="note">${S.editing !== null ? 'Save or cancel your edit first.' : fresh1 ? 'Your yes covers the new answer above.' : 'I send it with your saved answers above.'}</p></div>`;
+  else if (ri >= 0 && !sent) h += `<div class="bar"><div class="acts"><button class="b pri" data-a="sendjob"${S.editing !== null ? ' disabled' : ''}>${fresh1 ? 'Approve and send' : 'Send'}</button>${d.opened && !d.site ? '<button class="b" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>${rl.length > 1 ? `<button class="link" data-a="nextready" style="margin-left:auto">Next ready (${ri + 1} of ${rl.length}) ›</button>` : ''}</div><p class="note">${S.editing !== null ? 'Save or cancel your edit first.' : fresh1 ? 'Your yes covers the new answer above.' : 'I send it with your saved answers above.'}</p></div>`;
   else if (d.stage === 'approved') h += `<div class="bar"><div class="acts"><button class="b" data-a="withdraw">Take back my yes</button></div><p class="note">It goes out in the next round unless you take it back.</p></div>`;
+  else if (d.stage === 'stopped' && d.yes) h += `<div class="bar"><div class="acts"><button class="b" data-a="withdraw">Take back my yes</button><button class="b q" data-a="notfor">Not for me</button></div><p class="note">I stopped at its form, so it does not go out now. Your yes stays until you take it back.</p></div>`;
   else if (skippable) {
     // The person applies themselves: "I applied" stays here once the page was opened, the site shown or the form filled, whatever
-    // they said on Today.
-    const mine = d.filled || (d.site ? d.siteShown : d.open && d.opened);
+    // they said on Today and in whatever mode is chosen now.
+    const mine = d.filled || (d.site ? d.siteShown : d.opened);
     const btns = `${d.site ? `<button class="b${mine ? '' : ' pri'}" data-a="siteshowjob">Open on ${esc(d.site)}</button>` : ''}${mine ? '<button class="b pri" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>`;
     h += `<div class="bar"><div class="acts">${btns}</div><p class="note">${d.site ? 'I don’t fill job sites. Copy the answers above.' : d.filled ? 'Check the form in Chrome and press Submit there. Then tell me here.' : mine ? 'You opened its page. Tell me, and I’ll add it to your list.' : esc(MODES[V.mode].job)}</p></div>`;
   }
@@ -748,7 +749,7 @@ function libList() {
   return `<div class="card jl">${hits.slice(0, n).map(jobRow).join('')}</div>${hits.length > n ? `<p class="note">Showing ${num(n)} of ${num(hits.length)}.</p><button class="seeall" data-a="morejobs">Show ${num(Math.min(PAGE, hits.length - n))} more</button>` : ''}`;
 }
 function jobsView() {
-  if (firstDay()) return `<div class="col"><p class="empty" style="margin-top:22px">Your first jobs show up here when the search ends, best first.</p></div>`;
+  if (!V.jobs.length) return `<div class="col"><p class="empty" style="margin-top:22px">Your first jobs show up here when the search ends, best first.</p></div>`;
   return `<div class="col"><input class="srch" id="jq" type="search" placeholder="Search by job or company" aria-label="Search jobs" value="${esc(S.jq)}">
     <div class="chips">${Object.keys(LIB).map((k) => `<button class="chip ${S.jobFilter === k ? 'on' : ''}" data-filter="${k}">${LIB[k]} ${num(libEntries(k).length)}</button>`).join('')}</div>
     <div id="jlist">${libList()}</div><p class="note">${esc(MODES[V.mode].list)}</p></div>`;
@@ -786,11 +787,11 @@ function settingsView() {
       ${S.autoNote ? `<p class="box">Ask Claude Code to turn this on. It shows you the rules first, and fills one form as a test before anything goes out on its own.</p>` : ''}`],
     ['s-look','What I look for', `${s.search ? `<div class="fld"><div class="lab"><span>Role</span></div><div class="val">${esc(s.search.role)}</div></div><div class="fld"><div class="lab"><span>Places</span></div><div class="val">${esc([s.search.place, s.search.remote ? 'remote' : ''].filter(Boolean).join(', or ') || 'Anywhere')}</div></div>` : ''}
       ${s.note ? `<div class="fld"><div class="lab"><span>Your note</span></div><div class="val">${esc(s.note)}</div><div class="src">I read this with every job.</div></div>` : ''}<p class="info">To change these, ask Claude Code. The next search uses them.</p>`],
-    ['s-answers','Profile facts', `<p class="lead">The facts from your profile that I use on forms, such as work authorization, notice period and pay expectations.</p>${s.facts.length ? s.facts.map((f, i) => f.readOnly
+    ['s-answers','Profile facts', `<p class="lead">The facts from your profile that I use on forms, such as work authorization, notice period and pay expectations.</p>${s.facts.length ? s.facts.map((f) => f.readOnly
       ? `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span></div><div class="val">${esc(f.value)}</div><div class="src">Sites where you have an account. To change them, ask Claude Code.</div></div>`
-      : S.editFact === i
-      ? `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span></div><input class="in" id="fed" value="${esc(f.value)}" aria-label="${esc(human(f.name))}"><div class="acts" style="margin-top:6px"><button class="b" data-a="savefact" data-i="${i}">Save</button><button class="b q" data-a="cancelfact">Cancel</button></div></div>`
-      : `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span><button class="link" data-a="editfact" data-i="${i}" aria-label="Edit ${esc(human(f.name))}">Edit</button></div><div class="val">${esc(f.value)}</div></div>`).join('') : '<p class="empty">None yet. I ask the first time a form needs one.</p>'}`],
+      : S.editFact === f.name
+      ? `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span></div><input class="in" id="fed" value="${esc(f.value)}" aria-label="${esc(human(f.name))}"><div class="acts" style="margin-top:6px"><button class="b" data-a="savefact" data-n="${esc(f.name)}">Save</button><button class="b q" data-a="cancelfact">Cancel</button></div></div>`
+      : `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span><button class="link" data-a="editfact" data-n="${esc(f.name)}" aria-label="Edit ${esc(human(f.name))}">Edit</button></div><div class="val">${esc(f.value)}</div></div>`).join('') : '<p class="empty">None yet. I ask the first time a form needs one.</p>'}`],
     ['s-when','When I search', `<div class="fld"><div class="lab"><span>How often</span></div><div class="seg">${FREQ.map(([k, l, st]) => `<button class="${s.frequency === st ? 'on' : ''}" data-freq="${k}">${l}</button>`).join('')}</div>${FREQ.some(([, , st]) => st === s.frequency) ? '' : `<div class="src">Now: ${esc(s.frequencyWords)}.</div>`}</div>`],
     ['s-co','Companies', `<div class="fld"><div class="lab"><span>Companies to watch</span></div><div class="val">${esc(s.watch.length ? s.watch.join(', ') : 'None')}</div><div class="src">I check their careers pages every round.</div></div>
       <div class="fld"><div class="lab"><span>Never apply to</span></div><div class="val">${esc(s.never.length ? s.never.join(', ') : 'None')}</div></div><p class="info">To add or remove a company, ask Claude Code.</p>`],
@@ -806,7 +807,7 @@ function render(keep = false) {
   const p = document.getElementById('pane'), y = p.scrollTop;
   if (gone) { document.getElementById('view').innerHTML = `<div class="body"><div class="calm" style="margin-top:24px"><span class="ckc">${CHECK}</span><div><h2>The board is closed.</h2><p>${esc(W.closed)}</p></div></div></div>`; return; }
   if (!V) { document.getElementById('view').innerHTML = `<div class="body"><p class="empty" style="margin-top:24px">Loading your search…</p></div>`; return; }
-  SHOWN = new Map(); SHOWN_CLEAN = [];
+  SHOWN = new Map(); SHOWN_CLEAN = []; undrawn = false;
   const v = {today, job:jobView, jobs:jobsView, apps:appsView, settings:settingsView}[S.view]();
   document.getElementById('view').innerHTML = nav() + `<div class="body">${v}</div>`;
   document.body.classList.toggle('busy', S.busy);
@@ -828,15 +829,17 @@ function toast(msg, undo = null) {
 
 /* ---------- the loop between the page and the state ---------- */
 const typing = () => { const a = document.activeElement; return a && ['INPUT','TEXTAREA','SELECT'].includes(a.tagName); };
+// The page draws a new view only when the person is not typing or editing; a view it holds back is drawn at the next poll after that.
+const canDraw = () => !typing() && S.editing === null && S.editFact === null;
 async function refresh(first = false, force = false) {
   if (!first && !force && typing()) return; // never redraw under the person's typing; the next poll catches up
   let r;
   try { r = await fetch(`/api/view${first ? '?first=1' : S.since ? `?since=${encodeURIComponent(S.since)}` : ''}`, {headers: {'x-board-token': TOKEN, ...(lastTag ? {'if-none-match': lastTag} : {})}, cache:'no-store'}); }
-  catch { if (++fails >= 3 && V && !gone) { gone = true; render(); } return; } // a lost poll is tried again; three in a row means the board stopped
+  catch { if (++fails >= 3 && V && !gone) { gone = true; render(); } return; } // a lost poll is tried again; three in a row show the board as closed, and the polls go on
   fails = 0;
-  if (r.status === 401) { gone = true; return render(); }
+  if (r.status === 401 || r.status === 403) { gone = expired = true; return render(); } // the link is out of date: no more polls
   const back = gone; gone = false; // a poll that works clears the closed notice
-  if (r.status !== 200) { if (back) render(true); return; } // 304: nothing changed
+  if (r.status !== 200) { if (back || (undrawn && canDraw())) render(true); return; } // 304: nothing changed, but a view that came in under typing is drawn now
   lastTag = r.headers.get('etag') || '';
   const text = await r.text();
   const prev = V;
@@ -845,20 +848,25 @@ async function refresh(first = false, force = false) {
   if (first) S.since = V.since || new Date(Date.now() - DAY).toISOString();
   if (prev) notice(prev);
   if (S.view === 'job' && S.job) loadJob(S.job, false);
-  if (!typing() && S.editing === null && S.editFact === null) render(true);
+  if (canDraw()) render(true); else undrawn = true;
 }
 // After a click: read the state again now, whatever has focus.
 const reload = () => { lastTag = ''; return refresh(false, true); };
 // News the loop made while the page was open: an approved application went out, or the paused search runs again.
+// One poll's news is one toast, and it keeps Undo: a notice never takes away a take-back the person can still make.
 function notice(prev) {
+  const say = [];
+  let undo = S.undo;
   const sentNow = Object.keys(S.watch).filter((k) => { const j = jobOf(k); return j && SENT_ST.includes(j.status); });
   if (sentNow.length) {
     for (const k of sentNow) delete S.watch[k];
     // Undo stays for the approved jobs that did not go out yet.
-    const left = S.undo ? S.undo.keys.filter((k) => !sentNow.includes(k)) : [];
-    toast(W.sent(sentNow.length > 3 ? [plural(sentNow.length, 'application')] : sentNow.map((k) => jobOf(k).company), sentCount()), left.length ? {keys:left} : null);
+    const left = undo ? undo.keys.filter((k) => !sentNow.includes(k)) : [];
+    undo = left.length ? {...undo, keys:left} : null;
+    say.push(W.sent(sentNow.length > 3 ? [plural(sentNow.length, 'application')] : sentNow.map((k) => jobOf(k).company), sentCount()));
   }
-  if (prev.asks.some((x) => x.kind === 'paused') && !paused()) { S.done.paused = {who:'Chrome', result:'Your search has resumed'}; toast(W.resumed); }
+  if (prev.asks.some((x) => x.kind === 'paused') && !paused()) { S.done.paused = {who:'Chrome', result:'Your search has resumed'}; say.push(W.resumed); }
+  if (say.length) toast(say.join(' '), undo);
 }
 async function loadJob(k, show = true) {
   const r = await api(`/api/job?key=${encodeURIComponent(k)}`).catch(() => null);
@@ -1020,24 +1028,26 @@ document.addEventListener('click', async (e) => {
   if (a === 'nextready') { const rl = readyList(); return goJob(rl[(rl.indexOf(S.job) + 1) % rl.length], S.from); }
   if (a === 'withdraw') { const k = S.job, r = await act({action:'withdraw', keys:[k]}); if (r) { forget(r); toast(takenBack(r, 'Taken back. It waits for your yes again.')); await reload(); await loadJob(k); } return; }
   if (a === 'undo') {
-    // Undo stays until the take-back worked: a failure keeps it for the jobs not taken back yet. The keys go in parts the server takes.
+    // Undo stays until the take-back worked: a failure keeps it for the jobs not taken back yet, with what the parts before it did, so
+    // the last message counts every part. The keys go in parts the server takes.
     const u = S.undo; if (!u) return;
     clearTimeout(tt); document.getElementById('toast').innerHTML = '';
     const all = {revoked:[], alreadySent:[], inFlight:[]};
+    for (const k of Object.keys(all)) all[k].push(...((u.done || {})[k] || []));
     for (let i = 0; i < u.keys.length; i += TAKE_BACK_MAX) {
       const r = await act({action:'withdraw', keys:u.keys.slice(i, i + TAKE_BACK_MAX)});
-      if (!r) { forget(all); toast(lastError, {keys:u.keys.slice(i)}); return; }
+      if (!r) { forget(all); toast(lastError, {keys:u.keys.slice(i), done:all}); return; }
       for (const k of Object.keys(all)) all[k].push(...(r[k] || []));
     }
     forget(all); delete S.done.approve; toast(takenBack(all, 'Taken back. Nothing was sent.')); await reload(); render(true);
     return;
   }
-  if (a === 'editfact') { S.editFact = Number(d.i); return render(true); }
+  if (a === 'editfact') { S.editFact = d.n; return render(true); }
   if (a === 'cancelfact') { S.editFact = null; return render(true); }
   if (a === 'savefact') {
-    const f = V.settings.facts[Number(d.i)], v = document.getElementById('fed').value.trim();
+    const v = document.getElementById('fed').value.trim();
     if (!v) return toast('An answer can’t be empty.');
-    if (await act({action:'factSet', name:f.name, value:v})) { S.editFact = null; toast('Saved. I use this answer on the next forms.'); await reload(); render(true); }
+    if (await act({action:'factSet', name:d.n, value:v})) { S.editFact = null; toast('Saved. I use this answer on the next forms.'); await reload(); render(true); }
     return;
   }
 });
@@ -1047,10 +1057,10 @@ document.addEventListener('input', (e) => {
 });
 // A section the person opened stays open when the page draws again.
 document.addEventListener('toggle', (e) => { const s = e.target.dataset && e.target.dataset.sec; if (s) S.secOpen[s] = e.target.open; }, true);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !expired) refresh(); });
 render();
 refresh(true);
-setInterval(() => { if (document.visibilityState === 'visible' && !gone && !S.busy) refresh(); }, 5000);
+setInterval(() => { if (document.visibilityState === 'visible' && !expired && !S.busy) refresh(); }, 5000);
 
 </script>
 </body>

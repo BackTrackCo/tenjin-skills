@@ -783,6 +783,12 @@ const commands = {
     if (flags.withdraw === true) {
       const gone = flags.all === true ? Object.keys(st.approvals) : keys;
       if (!gone.length) return out({ error: 'approve <key> --withdraw | --withdraw --all' }, 2);
+      // `--skip "<reason>"` (the board's "Not for me"): the take-back and the skip in one state lock, so `J may-submit` cannot pass
+      // between them. A job past its last submit check (`mayAt`) may be going out now: it keeps its status, so its result can still be
+      // recorded. Any other job loses its yes and its handout and ends at skipped with the reason.
+      const skip = flags.skip;
+      if (skip !== undefined && (skip === true || !String(skip).trim() || flags.all === true || keys.length !== 1)) return out({ error: 'approve <key> --withdraw --skip "<reason>" takes one job and a reason' }, 2);
+      if (skip !== undefined) releaseStage(keys[0]);
       // A job that already went out stays as it is: taking back its yes cannot take back the application. A job a browser has
       // loses its yes, so its last check (`J may-submit`) says no, unless the form was already sent. A job past that check (`mayAt`)
       // stays reported as being sent until its result is recorded, on every take-back.
@@ -790,7 +796,12 @@ const commands = {
       const running = [];
       const revoked = [];
       const names = {};
-      updateState((s) => {
+      const refused = updateState((s) => {
+        if (skip !== undefined) {
+          const j = s.jobs[keys[0]];
+          if (!j || !['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready', 'stopped'].includes(j.status) || inLedger(s, j)) return { why: 'status', error: 'This job can no longer be skipped.' };
+          if (j.mayAt && ['prepared', 'apply_ready'].includes(j.status)) return { why: 'sending', error: 'This application is being sent right now. Skip it after the result is in.' };
+        }
         for (const k of gone) {
           const j = s.jobs[k];
           if (j) names[k] = j.company;
@@ -799,12 +810,19 @@ const commands = {
           delete s.approvals[k];
           if (j) { j.fillOnly = false; j.inFlight = null; bump(j); }
         }
+        if (skip !== undefined) {
+          // the graph has no step from apply_ready to skipped: a ready job goes back to prepared first
+          if (s.jobs[keys[0]].status === 'apply_ready') applyOp(s, { op: 'transition', key: keys[0], to: 'prepared' });
+          applyOp(s, { op: 'transition', key: keys[0], to: 'skipped', reason: String(skip) });
+        }
+        return null;
       });
+      if (refused) return out({ error: refused.error, why: refused.why }, 4);
       const who = (ks) => ks.map((k) => names[k] || k).join(', ');
       const state = !sent.length && !running.length
         ? 'Submitted: none. Every yes you took back is waiting for a new approval; nothing will be submitted for it.'
         : [sent.length ? `Already submitted: ${who(sent)}.` : '', running.length ? `Being submitted when you took it back: ${who(running)}; it stops at its last check unless the form was already sent.` : '', revoked.length ? 'Every other yes you took back waits for a new approval.' : ''].filter(Boolean).join(' ');
-      return out({ withdrawn: running.length + revoked.length, revoked, alreadySent: sent, inFlight: running, state });
+      return out({ withdrawn: running.length + revoked.length, revoked, alreadySent: sent, inFlight: running, state, ...(skip !== undefined ? { skipped: keys[0] } : {}) });
     }
     // The board's yes, in one call under the state lock: the sheet still has the hash the page showed, each edit is to a new answer
     // and passes the draft checks, and the sheet built with the edits holds exactly what the page showed. Only then are the answers
@@ -820,7 +838,10 @@ const commands = {
         const j = s.jobs[key];
         if (!j || !j.sheet || !['prepared', 'apply_ready'].includes(j.status)) return { refused: 'gone', error: 'This application is not ready any more.' };
         if (j.sheet.hash !== flags.hash || j.sheet.passed !== true || j.parked) return changed;
-        if (applyPathOf(j, profile) === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
+        const route = applyPathOf(j, profile);
+        if (route === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
+        // A yes is for the employer's own form: a card still open after the person chose the job site is refused.
+        if (route !== 'employer') return { refused: 'site', error: 'You chose to apply on the job site for this one, so I don’t send it.' };
         const fresh = j.sheet.fields.filter((f) => f.tag === 'new_writing');
         for (const l of Object.keys(edits)) if (!fresh.some((f) => f.label === l) || typeof edits[l] !== 'string') return { refused: 'bad_edit', error: `Only a new answer can be edited here: ${l}` };
         let sheet = j.sheet;
@@ -842,6 +863,8 @@ const commands = {
           (s.consentLog ||= []).push({ at, what: `writing approved for ${j.company} (${fresh.length} answer${fresh.length === 1 ? '' : 's'})` });
         }
         j.approvalShown = { hash: j.sheet.hash, at };
+        // The board brought it for this yes: the positions rule counts it, as it counts a job the chat's work list brought.
+        j.broughtAt = j.broughtAt || at;
         markShown(s, [`yes:${key}`]);
         applyOp(s, { op: 'approve', key, sheetHash: j.sheet.hash, at });
         return { approved: 1, key, sheetHash: j.sheet.hash };
@@ -856,7 +879,17 @@ const commands = {
       const job = st.jobs[keys[0]];
       if (!job) return out({ error: `unknown job: ${keys[0]}` }, 2);
       if (flags.via === 'site' && !(job.siteLinks || []).length) return out({ error: 'that job has no job-site link' }, 2);
-      updateState((s) => { s.jobs[keys[0]].applyVia = flags.via; bump(s.jobs[keys[0]]); });
+      updateState((s) => {
+        const j = s.jobs[keys[0]];
+        j.applyVia = flags.via;
+        // The choice answers a round that held the job for it (where_needs_answer): the job goes on as chosen.
+        if (j.parked && j.parked.reasons.includes('where_needs_answer')) {
+          const rest = j.parked.reasons.filter((r) => r !== 'where_needs_answer');
+          if (rest.length) j.parked = { ...j.parked, reasons: rest };
+          else unpark(j);
+        }
+        bump(j);
+      });
       if (flags.via === 'site') return out({ key: keys[0], via: 'site', next: 'J site show <key>: it opens the job\'s page in the person\'s Chrome and prints the answers; you do nothing on the site' });
       if (flags['choice-only'] === true) return out({ key: keys[0], via: 'employer', approved: 0, next: `the sheet waits for the person's yes: J ask approval --key ${keys[0]}` });
       st = loadState();
@@ -1346,7 +1379,8 @@ const commands = {
         if (!woken) {
           job.siteShownAt = job.siteShownAt || new Date().toISOString();
           job.broughtAt = job.broughtAt || job.siteShownAt;
-          if (opened.ok) job.openedAt = new Date().toISOString();
+          // siteOpenedAt: the job-site page opened, apart from an employer page opened before the person chose the job site.
+          if (opened.ok) job.openedAt = job.siteOpenedAt = new Date().toISOString();
           bump(job);
         }
         const answers = job.sheet ? (job.sheet.fields || []).map((f) => ({ label: f.label, value: f.tag === 'upload' ? 'your resume' : f.value, tag: f.tag })) : [];
