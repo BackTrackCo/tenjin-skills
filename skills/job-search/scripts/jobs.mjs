@@ -2063,15 +2063,18 @@ const commands = {
       });
       return out({ recorded: 'referrer', ...(refChanged ? { clearedDraft: true } : {}), next: 'a form\'s referral field is filled with this name, and the message greets them by it (J referral message <company>)' });
     }
+    // "It's in" and "Apply without it" release jobs: they find the company again in the lock, so a removal in chat between the read above
+    // and this write is never undone by a record with no company.
+    const listed = (p) => { const cur = referralEntry(p, id); if (!cur) throw new Error(`${id} is not on the referral list`); return cur; };
     if (sub === 'in') {
-      save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'in', inAt: nowIso }; });
+      save((p) => { const cur = listed(p); p.referrals[cur.key] = { ...cur.record, status: 'in', inAt: nowIso }; });
       return out({ recorded: 'in', next: 'the jobs at this company go on under the apply mode; if the company uses a link the employee sends, the person applies through it and says so: J submitted <key> --referral-link' });
     }
     // The person asked the referrer: the follow-up clock starts now.
     if (sub === 'asked') { save((p) => { p.referrals[key] = { ...p.referrals[key], askedAt: nowIso, pendingAt: nowIso }; }); return out({ recorded: 'asked', next: 'the follow-up asks whether the referral is in once the delay has passed' }); }
     if (sub === 'notyet') { save((p) => { p.referrals[key] = { ...p.referrals[key], pendingAt: nowIso }; }); return out({ recorded: 'not yet' }); }
     if (sub === 'without') {
-      save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'without' }; });
+      save((p) => { const cur = listed(p); p.referrals[cur.key] = { ...cur.record, status: 'without' }; });
       return out({ recorded: 'without' });
     }
     // The message the person sends, as they copy it: a draft they asked for, else the one built in code (no model, no cost).

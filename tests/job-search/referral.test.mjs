@@ -363,6 +363,15 @@ test('a board step and a change in chat that overlap keep both: the step reads t
   J('batch', 'close');
 });
 
+test('"It\'s in" and "Apply without it" find the company in the state lock: a removal in chat in the gap leaves no record with no company', async () => {
+  for (const sub of ['in', 'without']) {
+    reset([job(13, 'Acme Placeholder')], prof(ANSWERED));
+    J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+    await assert.rejects(stepWith([sub, 'acme placeholder'], () => J('referral', 'remove', 'Acme Placeholder', '--words', 'remove Acme Placeholder')), /not on the referral list/, sub);
+    assert.deepEqual(profileFile().referrals, {}, sub);
+  }
+});
+
 // ---- the "also worked at" hints --------------------------------------------------------------------------------
 test('only a small past employer gives a hint without the checks; the ranges are read by their upper bound', () => {
   for (const small of ['1-10', '11-50', '2-10']) assert.equal(warm.isSmall(small), true, small);
