@@ -148,6 +148,9 @@ const STRIPE_SPONSOR = 'Will you require Stripe to sponsor you for a work permit
 test('a posting listed in two countries has no country, and a field about a place picked on the form is asked for that job alone', () => {
   assert.equal(jobCountry(ROBINHOOD), null, 'Toronto and the US offices: two countries');
   assert.equal(jobCountry(STRIPE), 'ca', 'Toronto and the Canada offices: one country');
+  assert.equal(jobCountry({ rawLocation: 'Toronto, ON, CA' }), 'ca', 'Pinterest: CA after a province is Canada');
+  assert.equal(jobCountry({ rawLocation: 'Ontario, CAN | Ontario, CA' }), 'ca', 'Anthropic: CA after a province is Canada');
+  assert.equal(jobCountry({ rawLocation: 'San Francisco, CA | Toronto, ON, CA' }), null, 'California and Toronto: two countries');
   const profile = { places: ['Toronto'], facts: { requires_sponsorship: 'No' } };
   const fill = (job, label) => buildSheet({ job: { ...mkJob({ status: 'prepared' }), ...job, fieldMap: fieldMapOf({ [label]: 'requires_sponsorship' }) }, questions: [sel(label)], profile }).fields.find((f) => f.label === label);
   assert.equal(fill(ROBINHOOD, SPONSOR), undefined, 'the Canada fact never fills a form that may be for the US');

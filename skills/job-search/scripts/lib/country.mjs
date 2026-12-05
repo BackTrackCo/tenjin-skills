@@ -20,8 +20,10 @@ const PLACES = {
   in: [null, /\b(bangalore|bengaluru|hyderabad)\b/],
   au: [null, /\b(sydney|melbourne)\b/],
 };
+// "Toronto, ON, CA" and "Ontario, CA": a CA right after a Canadian province or city is Canada, not California.
+const CA_AFTER = /\b(ON|BC|AB|QC|MB|SK|NS|NB|PE|NL|[Oo]ntario|[Bb]ritish [Cc]olumbia|[Aa]lberta|[Qq]uebec|[Tt]oronto|[Vv]ancouver|[Mm]ontreal|[Oo]ttawa|[Cc]algary|[Ww]aterloo),\s*CA\b/g;
 function found(text, place) {
-  const t = String(text || '');
+  const t = place ? String(text || '').replace(CA_AFTER, '$1, Canada') : String(text || '');
   const low = t.toLowerCase();
   const hit = new Set();
   for (const [c, re] of Object.entries(NAMES)) if (re.test(low)) hit.add(c);
