@@ -213,12 +213,12 @@ test('a yes whose second new answer fails its check saves no answer and records 
   const job = setup([], { questions, drafts: { ...DRAFT, 'Why us?': 'Your tools save me an hour a day.' } });
   assert.equal(job.sheet.fields.filter((f) => f.tag === 'new_writing').length, 2);
   const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash, edits: { 'Why us?': 'I have used your product every day for years and I want to help build what comes next.' } });
-  assert.equal(r.code, 4, JSON.stringify(r.json));
-  assert.equal(r.json.why, 'bad_edit');
+  // What was saved comes first: a refusal that already saved the first answer is the failure this test is for.
   const s = store.loadState();
   assert.deepEqual(loadAnswers().entries, [], 'the first answer is not saved alone');
   assert.equal(s.approvals[job.key], undefined);
   assert.equal(s.jobs[job.key].approvalShown, undefined);
+  assert.deepEqual([r.code, r.json.why], [4, 'bad_edit'], JSON.stringify(r.json));
 });
 
 test('"Not for me" waits while a submit that passed its last check has no result yet', async () => {
@@ -406,8 +406,9 @@ test('an answer with a character split across two request chunks reaches the ski
 });
 
 // ---- the page: its own script in a bare VM, with a stub document, timers that never fire, and a fetch that answers from a state the
-// test holds (through boardView and jobDetail, as the server does). A press is the page's click handler, given the data attributes of
-// a button the page drew.
+// test holds (through boardView and jobDetail, as the server does, with its ETag and 304). A press is the page's click handler, given the
+// data attributes of a button the page drew. tick() runs the page's poll timer once; code sets the view's next status (401: the link
+// expired); inputs holds the fields the page reads by id; rows holds the Today rows the page opens.
 const idle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, '\'').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 function buttonIn(html, text) {
@@ -423,12 +424,16 @@ async function openPage(state, profile = { applyMode: 'attended' }, { act = () =
   const els = {};
   const el = (id) => (els[id] ||= { innerHTML: '', scrollTop: 0, focus() {}, scrollIntoView() {}, firstElementChild: { addEventListener() {} } });
   const on = {};
-  const pg = { state, profile, fail: 0, sent: [] };
-  const reply = (status, body) => ({ status, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
+  const pg = { state, profile, fail: 0, code: 200, polls: 0, sent: [], inputs: {}, rows: {} };
+  const reply = (status, body, tag = null) => ({ status, headers: { get: (h) => (h.toLowerCase() === 'etag' ? tag : null) }, json: async () => body, text: async () => JSON.stringify(body) });
   const fetch = async (url, opts = {}) => {
     if (url.startsWith('/api/view')) {
+      pg.polls++;
       if (pg.fail > 0) { pg.fail--; throw new TypeError('Failed to fetch'); }
-      return reply(200, board.boardView({ state: pg.state, profile: pg.profile, overlay: NO_RULES, prefs: {} }));
+      if (pg.code !== 200) return reply(pg.code, { error: 'the board link is out of date: run J board again' });
+      const view = board.boardView({ state: pg.state, profile: pg.profile, overlay: NO_RULES, prefs: {} });
+      const tag = JSON.stringify(view);
+      return (opts.headers || {})['if-none-match'] === tag ? reply(304, {}, tag) : reply(200, view, tag);
     }
     if (url.startsWith('/api/job')) return reply(200, board.jobDetail(decodeURIComponent(url.split('key=')[1]), { state: pg.state, profile: pg.profile, overlay: NO_RULES }));
     const body = JSON.parse(opts.body);
@@ -436,8 +441,11 @@ async function openPage(state, profile = { applyMode: 'attended' }, { act = () =
     const r = await act(body);
     return reply(r.code === 0 ? 200 : 409, r);
   };
-  pg.document = { getElementById: (id) => (['pane', 'view', 'toast'].includes(id) ? el(id) : null), addEventListener: (t, f) => { on[t] = f; }, querySelectorAll: () => [], querySelector: () => null, body: { classList: { add() {}, remove() {}, toggle() {} } }, activeElement: null, visibilityState: 'visible' };
-  const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, navigator: { clipboard: { writeText: async () => {} } }, CSS: { escape: (s) => s } });
+  const row = (id) => (pg.rows[id] ||= { classList: { add() {}, remove() {} }, querySelector: (q) => (q === '.nbody' ? (row(id).nbody ||= { inert: true }) : { setAttribute() {} }) });
+  pg.document = { getElementById: (id) => (['pane', 'view', 'toast'].includes(id) ? el(id) : pg.inputs[id] || null), addEventListener: (t, f) => { on[t] = f; }, querySelectorAll: () => [], querySelector: (q) => { const m = /^\[data-row="(.*)"\]$/.exec(q); return m ? row(m[1]) : null; }, body: { classList: { add() {}, remove() {}, toggle() {} } }, activeElement: null, visibilityState: 'visible' };
+  let poll = null;
+  pg.tick = async () => { poll(); await idle(); };
+  const ctx = vm.createContext({ document: pg.document, fetch, location: { hash: '#t=x' }, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, setInterval: (f) => { poll = f; return 0; }, navigator: { clipboard: { writeText: async () => {} } }, CSS: { escape: (s) => s } });
   vm.runInContext(`${src}\nglobalThis.P = { S, picture, reload, view: () => V };`, ctx);
   pg.P = ctx.P;
   pg.html = () => el('view').innerHTML;
@@ -478,9 +486,14 @@ test('a job\'s send button waits while its new answer is being edited', async ()
   assert.deepEqual(pg.sent, []);
 });
 
-test('Undo after sending 250 takes the yes back in parts the server accepts, and keeps Undo for the rest when a part fails', async () => {
+test('Undo after sending 250 takes the yes back in parts the server accepts, keeps Undo for the rest when a part fails, and counts every part at the end', async () => {
+  const first = readyJob(1000).key;
   let withdraws = 0;
-  const act = (b) => (b.action !== 'withdraw' ? { code: 0, result: {} } : ++withdraws === 2 ? { code: 4, result: { error: 'Try again.' } } : { code: 0, result: { revoked: b.keys } });
+  const act = (b) => {
+    if (b.action !== 'withdraw') return { code: 0, result: {} };
+    if (++withdraws === 2) return { code: 4, result: { error: 'Try again.' } };
+    return { code: 0, result: withdraws === 1 ? { revoked: b.keys.filter((k) => k !== first), alreadySent: [first] } : { revoked: b.keys } };
+  };
   const pg = await openPage(stateOf(Array.from({ length: 250 }, (_, i) => readyJob(1000 + i))), undefined, { act });
   await pg.press('Send these 250');
   assert.equal(pg.sent.filter((b) => b.action === 'approve').length, 250);
@@ -489,6 +502,25 @@ test('Undo after sending 250 takes the yes back in parts the server accepts, and
   assert.deepEqual(pg.sent.filter((b) => b.action === 'withdraw').map((b) => b.keys.length), [200, 50]);
   assert.match(pg.toast(), />Undo</, 'the 50 not taken back keep their Undo');
   assert.equal(pg.P.S.undo.keys.length, 50);
+  await pg.click({ a: 'undo' });
+  assert.deepEqual(pg.sent.filter((b) => b.action === 'withdraw').map((b) => b.keys.length), [200, 50, 50]);
+  assert.match(pg.toast(), /Co1000 was already sent\./, 'the first part found one sent');
+  assert.doesNotMatch(pg.toast(), /Nothing was sent/);
+});
+
+test('a sent notice and a resume notice in one poll leave Undo for the job that has not gone out', async () => {
+  const [a, b] = [readyJob(61), readyJob(62)];
+  const st = stateOf([a, b], { held: [{ reason: 'chrome_disconnected', at: ago(0) }] });
+  const pg = await openPage(st);
+  await pg.press('Send these 2');
+  // The round sent one, and the search runs again: the next poll carries both.
+  Object.assign(st.jobs[a.key], { status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: a.key, companyKey: 'co61|software engineer', at: ago(0), source: 'skill' });
+  st.held = [];
+  await pg.tick();
+  assert.match(pg.toast(), /resumed/);
+  assert.match(pg.toast(), />Undo</);
+  assert.deepEqual([...pg.P.S.undo.keys], [b.key]);
 });
 
 test('a sent application offers only the updates its status allows', async () => {
@@ -503,6 +535,12 @@ test('a sent application offers only the updates its status allows', async () =>
   assert.doesNotMatch(pg.html(), /Record an update/, 'a closed record takes no update');
 });
 
+test('Jobs lists the first saved jobs before any has a fit mark', async () => {
+  const pg = await openPage(stateOf([mkJob({ key: 'https://boards.greenhouse.io/first/jobs/1', company: 'First' })]));
+  await pg.click({ go: 'jobs' });
+  assert.equal((pg.html().match(/class="jr"/g) || []).length, 1);
+});
+
 test('Jobs "All" holds every saved job, and the list pages past its first 40', async () => {
   const closed = Array.from({ length: 44 }, (_, i) => mkJob({ key: `https://boards.greenhouse.io/old${i}/jobs/${i}`, company: `Old${i}`, status: 'closed', statusAt: ago(DAY) }));
   const pg = await openPage(stateOf([readyJob(37), ...closed]));
@@ -514,21 +552,32 @@ test('Jobs "All" holds every saved job, and the list pages past its first 40', a
   assert.equal(rows(), 45);
 });
 
-test('a lost poll is tried again; three in a row close the board, and a poll that works opens it again', async () => {
+test('the poll timer goes on through lost polls and opens the board again; only an out-of-date link stops it', async () => {
   const pg = await openPage(stateOf([readyJob(38)]));
   pg.fail = 1;
-  await pg.P.reload();
+  await pg.tick();
   assert.doesNotMatch(pg.html(), /The board is closed/);
   pg.fail = 3;
-  for (let i = 0; i < 3; i++) await pg.P.reload();
+  for (let i = 0; i < 3; i++) await pg.tick();
   assert.match(pg.html(), /The board is closed/);
-  await pg.P.reload();
-  assert.doesNotMatch(pg.html(), /The board is closed/);
+  await pg.tick();
+  assert.doesNotMatch(pg.html(), /The board is closed/, 'the timer polled again, and the poll worked');
+  pg.code = 401;
+  await pg.tick();
+  assert.match(pg.html(), /The board is closed/);
+  const polls = pg.polls;
+  await pg.tick();
+  assert.equal(pg.polls, polls, 'no poll after the link expired');
 });
 
 test('a closed Today row keeps its buttons out of reach until it opens', async () => {
-  const pg = await openPage(stateOf([readyJob(39), readyJob(40, { status: 'submitted', statusAt: ago(20 * DAY) })]));
+  const late = readyJob(40, { status: 'submitted', statusAt: ago(20 * DAY) });
+  const pg = await openPage(stateOf([readyJob(39), late]));
   assert.deepEqual(pg.html().match(/<div class="nbody"[^>]*>/g).map((t) => /\binert\b/.test(t)), [false, true]);
+  const id = `follow:${late.key}`;
+  assert.match(pg.html(), new RegExp(`data-row="${id}"[^>]*><button class="nsum" data-open="${id}"[\\s\\S]*?<div class="nbody" inert>`));
+  await pg.click({ open: id });
+  assert.equal(pg.rows[id].nbody.inert, false, 'its buttons work once it is open');
 });
 
 test('Settings shows "Every 3 hours" as chosen when the profile stores it', async () => {
@@ -552,6 +601,53 @@ test('a page the person opened keeps "I applied" in its job, whatever they said 
   await pg.click({ job: j.key });
   await pg.press('I applied');
   assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
+});
+
+test('a page the person opened keeps "I applied" in its job after a switch to "Ask me before each send"', async () => {
+  const j = readyJob(63, { openedAt: ago(0) });
+  const pg = await openPage(stateOf([j]), { applyMode: 'open_only' });
+  await pg.press('Not yet');
+  pg.profile = { applyMode: 'attended' };
+  await pg.P.reload();
+  await pg.click({ job: j.key });
+  assert.ok(pg.button('Send'), 'the job waits for a yes now');
+  await pg.press('I applied');
+  assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
+});
+
+test('a job the chat recorded as applied offers no Send, even before the next poll', async () => {
+  const j = readyJob(64);
+  const st = stateOf([j]);
+  const pg = await openPage(st);
+  Object.assign(st.jobs[j.key], { status: 'submitted', statusAt: ago(0) });
+  st.applications.push({ key: j.key, companyKey: 'co64|software engineer', at: ago(0), source: 'person' });
+  await pg.click({ job: j.key }); // its record loads now; Today's list is from the last poll
+  assert.equal(pg.button('Send'), null);
+});
+
+test('a view that came in while the person typed is drawn at the next poll, even when nothing else changed', async () => {
+  const st = stateOf([readyJob(65)]);
+  const pg = await openPage(st);
+  const late = readyJob(66);
+  st.jobs[late.key] = late;
+  pg.document.activeElement = { tagName: 'INPUT' };
+  await pg.P.reload(); // the answer comes in under typing: stored, not drawn
+  assert.ok(pg.button('Send Co65'), 'the screen still shows one');
+  pg.document.activeElement = null;
+  await pg.tick(); // 304: nothing changed since
+  assert.ok(pg.button('Send these 2'));
+});
+
+test('Settings saves the fact its editor showed, even when the fact list changed while the editor was open', async () => {
+  const pg = await openPage(stateOf([]), { applyMode: 'attended', facts: { city: 'Berlin', notice_period: '2 weeks' } });
+  await pg.click({ go: 'settings' });
+  const edit = /<button class="link"([^>]*)aria-label="Edit Notice period">/.exec(pg.html());
+  await pg.click(Object.fromEntries([...edit[1].matchAll(/data-([a-z]+)="([^"]*)"/g)].map((m) => [m[1], m[2]])));
+  pg.profile = { ...pg.profile, facts: { email: 'ada@example.test', city: 'Berlin', notice_period: '2 weeks' } };
+  await pg.tick(); // the new list waits while the editor is open
+  pg.inputs.fed = { value: '1 month', focus() {} };
+  await pg.press('Save');
+  assert.deepEqual(pg.sent, [{ action: 'factSet', name: 'notice_period', value: '1 month' }]);
 });
 
 test('a job-site page that failed to open keeps its Open step, even after the employer page opened', () => {
