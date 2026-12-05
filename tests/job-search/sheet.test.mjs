@@ -41,9 +41,9 @@ test('a draft that fails the checks never enters the sheet', () => {
   assert.ok(s.checkDraft('', {}).includes('empty'));
 });
 
-test('a label asking for an ID, birth date or bank stops', () => {
+test('a required label asking for an ID, birth date or bank detail stops', () => {
   for (const label of ['Date of birth', 'Social Security Number', 'Passport number', 'Bank account number', 'Government ID', 'Password']) {
-    const sheet = s.buildSheet({ job: mkJobM(), questions: [{ label, required: false, type: 'input_text' }], profile });
+    const sheet = s.buildSheet({ job: mkJobM(), questions: [{ label, required: true, type: 'input_text' }], profile });
     assert.deepEqual(sheet.forbidden, [label]);
     assert.equal(s.checkSheet(sheet).ok, false);
   }

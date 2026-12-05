@@ -45,3 +45,51 @@ test('a hidden field (a place\'s longitude and latitude) is not a question, so a
   assert.equal(state.jobs[j.key].sheet.fields.find((f) => f.label === 'Location').value, 'Toronto, Ontario, Canada');
   assert.equal(state.jobs[j.key].sheet.passed, true);
 });
+
+// The audit's writer marked every legal and demographic question "sensitive"; code routes them by group and label before that mark.
+const { normLabel } = store;
+const PROFILE = { places: ['Toronto'], eeoText: 'I am a woman. Decline anything else.', facts: { first_name: 'Pat', last_name: 'Example', email: 'pat@example.test', location: 'Toronto, Ontario, Canada' } };
+const mapAll = (qs, source) => Object.fromEntries(qs.map((q) => [normLabel(q.label), { source }]));
+const built = (qs, over = {}) => sheet.buildSheet({ job: mkJob({ key: 'https://boards.greenhouse.io/x/jobs/9', status: 'prepared', mappedAt: 'x', city: 'Toronto', fieldMap: mapAll(qs, 'sensitive'), ...over }), questions: qs, profile: PROFILE });
+
+test('a voluntary demographic question goes to the person\'s own words whatever its label, and never stops the job', () => {
+  const qs = questions().filter((q) => q.group === 'eeo' || /^Pronouns/.test(q.label));
+  const labels = ['VeteranStatus', 'Race', 'Gender', 'Please identify your sex.', 'Do you identify as a member of the 2SLGBTQIA+ community?', 'Do you identify as a Person of Colour?', 'What is your military status?', 'Pronouns\n'];
+  assert.deepEqual(qs.map((q) => q.label).sort(), [...labels].sort());
+  const s = built(qs);
+  assert.deepEqual(s.eeoFields.map((f) => f.label).sort(), [...labels].sort());
+  assert.deepEqual([s.forbidden, s.unanswered], [[], []]);
+  // the same real labels asked as plain application questions are demographic by their label
+  const asApp = qs.filter((q) => q.group === 'eeo').map((q) => ({ ...q, group: 'application' }));
+  assert.deepEqual(built(asApp).eeoFields.map((f) => f.label).sort(), asApp.map((q) => q.label).sort());
+});
+
+test('a legal consent in a dropdown waits for the person\'s yes, then takes the form\'s own agreeing option', () => {
+  const legal = questions().find((q) => /Arbitration Agreement/.test(q.label));
+  assert.deepEqual(legal.options, ['Confirmed']);
+  const before = built([legal]);
+  assert.deepEqual(before.forbidden, []);
+  assert.deepEqual(before.unanswered.map((u) => [u.label, u.ack]), [[legal.label, 'legal']]);
+  const after = built([legal], { acks: { [normLabel(legal.label)]: '2026-12-05T00:00:00.000Z' } });
+  assert.deepEqual(after.fields.map((f) => [f.label, f.value, f.tag]), [[legal.label, 'Confirmed', 'ack']]);
+  assert.equal(sheet.checkSheet(after).ok, true);
+});
+
+test('a question that names a bank is not a bank detail; a bank account number still stops', () => {
+  const capitalOne = questions().find((q) => /Capital One Bank/.test(q.label));
+  const s = built([capitalOne], { fieldMap: mapAll([capitalOne], 'none') });
+  assert.deepEqual(s.forbidden, []);
+  assert.deepEqual(s.unanswered.map((u) => [u.ask, u.options]), [[true, ['Yes', 'No']]], 'asked as a choice');
+  assert.deepEqual(built([{ label: 'Bank account number', required: true, type: 'input_text' }]).forbidden, ['Bank account number']);
+});
+
+test('an optional field the skill never fills is left empty and does not stop the job; a required one stops', () => {
+  const accommodation = questions().find((q) => /reasonable accommodation/.test(q.label));
+  assert.equal(accommodation.required, false);
+  const s = built([accommodation]);
+  assert.deepEqual([s.forbidden, s.unanswered, s.fields], [[], [], []]);
+  assert.equal(sheet.checkSheet(s).ok, true);
+  assert.equal(sheet.checkSheet(built([{ label: 'Date of birth', required: false, type: 'input_text' }])).ok, true);
+  assert.equal(sheet.checkSheet(built([{ ...accommodation, required: true }])).ok, false);
+  assert.equal(sheet.checkSheet(built([{ label: 'Date of birth', required: true, type: 'input_text' }])).ok, false);
+});

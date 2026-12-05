@@ -7,10 +7,12 @@ import { matchAnswer } from './answers.mjs';
 import { hasParts, matchParts } from './parts.mjs';
 import { PLACE_KEYS, fieldCountry, homeCountry, placeBound } from './country.mjs';
 
-// Fail-closed stops by label, a layer under the writer's own mapping: a field stops when one of these matches OR the writer marks it
-// sensitive. They only ever stop or ask; they never fill a value.
-const FORBIDDEN = /\b(ssn|social security|national id|government id|passport|driver'?s? licen[cs]e|date of birth|birth ?date|birthday|\bdob\b|bank|routing number|account number|iban|password|tax id)\b|\bid number\b|\bid card\b/i;
-const EEO = /\b(gender|race|ethnic|hispanic|latino|veteran|disability|sexual orientation|pronoun|transgender)\b/i;
+// Fail-closed stops by label, a layer under the writer's own mapping: a required field stops when one of these matches OR the writer marks
+// it sensitive; an optional one is left empty. They only ever stop or ask; they never fill a value.
+const FORBIDDEN = /\b(ssn|social security|national id|government id|passport|driver'?s? licen[cs]e|date of birth|birth ?date|birthday|\bdob\b|bank (account|name|details?|information)|routing number|account number|iban|password|tax id)\b|\bid number\b|\bid card\b/i;
+// A voluntary demographic field: Greenhouse's compliance and demographic questions (group 'eeo') whatever their label, or a label here.
+const EEO = /\b(gender|race|ethnic\w*|hispanic|latino|veteran\w*|disability|sexual orientation|pronouns?|transgender|sex|person of colou?r|military status|first[- ]generation)\b|lgbt/i;
+const isEeo = (q) => q.group === 'eeo' || EEO.test(q.label);
 const PLACEHOLDER = /\[[^\]]*(path|insert|your|company|name|todo)[^\]]*\]|\bTODO\b|lorem ipsum|\{\{|<insert|\bXXX+\b|\[PATH TO/i;
 // A resume given as text only has no work history with titles: a form that asks for one holds the job, which asks once for the file.
 export const NEEDS_HISTORY = /work history|employment history|job titles?|previous (employer|job|role)s?|most recent (role|employer)|current (title|role)/i;
@@ -21,6 +23,17 @@ export const NEEDS_HISTORY = /work history|employment history|job titles?|previo
 const LEGAL = /\b(arbitration|privacy (notice|policy|statement)|terms (of (use|service)|and conditions)|data (processing|protection)|i (agree|accept|consent|acknowledge)|consent to|acknowledg)/i;
 const ATTEST = /\b(i (confirm|certify|attest|declare|affirm)|accurate and complete|true and (correct|complete)|information (provided |given )?is (true|accurate))/i;
 export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? 'attest' : null);
+// The kind and the value an acknowledgment takes: a checkbox is ticked; a dropdown of one or two options (Greenhouse's "I agree", or
+// "Yes / No") takes the form's own agreeing option. Both only after the same yes.
+const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i consent|consent|confirmed?|i confirm|i understand)\b/i;
+export function ackOf(q) {
+  const kind = ackKind(q.label);
+  if (!kind) return null;
+  if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { kind, value: 'checked' };
+  const opts = (q.options || []).filter(Boolean);
+  const yes = /select/i.test(q.type) && opts.length <= 2 ? opts.find((o) => AGREE.test(o.trim())) : null;
+  return yes ? { kind, value: yes } : null;
+}
 
 // ---- what fills a field: the writer's mapping, checked in code ----------------------------------------------------------
 // What a label means is the writer's judgment (the round's writer call maps every field once, `J write-prompt --round`). Code only
@@ -141,7 +154,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
   for (const q of questions) {
     const m = sourceOf(job, q);
     if (FORBIDDEN.test(q.label)) {
-      forbidden.push(q.label);
+      if (q.required) forbidden.push(q.label);
       continue;
     }
     const nl = normLabel(q.label);
@@ -153,17 +166,17 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
     if (isFile(q) && m && m.source === 'resume') {
       value = '<resume>';
       tag = 'upload';
-    } else if (ackKind(q.label) && /check|boolean|bool/i.test(q.type || 'checkbox')) {
-      const kind = ackKind(q.label);
+    } else if (ackOf(q)) {
+      const { kind, value: yes } = ackOf(q);
       const needsAsk = kind === 'legal' || profile.applyMode === 'fill_only';
       if (!needsAsk || (job.acks || {})[nl]) {
-        value = 'checked';
+        value = yes;
         tag = 'ack';
       } else {
         unanswered.push({ label: q.label, why: kind === 'legal' ? 'a legal acknowledgment needs the person\'s own yes' : 'the attestation is asked in fill-only', ack: kind });
         continue;
       }
-    } else if (EEO.test(q.label)) {
+    } else if (isEeo(q)) {
       // The person's own text (profile.eeoText) is kept in code; matching it to this form's own options is judgment in the skill,
       // recorded per job and field with `J eeo answer`. A field the text does not answer is never guessed: it is asked again, as a
       // plain question, before the fill.
@@ -181,7 +194,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
         eeoFields.push({ label: q.label, options: q.options || [], required: q.required === true, noText: !eeoTextOf(profile) });
       }
     } else if (m && m.source === 'sensitive') {
-      forbidden.push(q.label);
+      if (q.required) forbidden.push(q.label);
       continue;
     } else if (isFile(q)) {
       if (!m && preparing) { unmapped.push(q.label); continue; } // the writer says whether it takes the resume
@@ -238,7 +251,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       }
     }
     if (value === undefined) {
-      if (q.required && !(EEO.test(q.label) && eeoMissing)) unanswered.push(open || { label: q.label, why: 'no fact, earlier answer or checked draft', ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) });
+      if (q.required && !(isEeo(q) && eeoMissing)) unanswered.push(open || { label: q.label, why: 'no fact, earlier answer or checked draft', ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) });
       continue;
     }
     // A field made of several controls carries each part's value, as the form spells it; an answer that does not match every part's own
@@ -318,7 +331,7 @@ export function completeFromLive(job, live, profile = {}) {
     const nl = normLabel(f.label);
     if (!f.required || known.has(nl) || asked.has(nl) || FORBIDDEN.test(f.label)) continue;
     // A required voluntary demographic field: asked in the session before the fill, as a plain question, never guessed.
-    if (EEO.test(f.label)) {
+    if (isEeo(f)) {
       const mine = (job.eeoAnswers || {})[nl];
       if (mine && eeoTextOf(profile) && (!(f.options || []).length || f.options.includes(mine))) {
         sheet.fields.push({ label: f.label, value: mine, tag: 'fact', required: true });
@@ -329,12 +342,13 @@ export function completeFromLive(job, live, profile = {}) {
       }
       continue;
     }
-    const kind = /check|bool/i.test(f.type || 'checkbox') ? ackKind(f.label) : null;
+    const ack = ackOf(f);
+    const kind = ack ? ack.kind : null;
     if (kind && (job.acks || {})[nl]) {
-      sheet.fields.push({ label: f.label, value: 'checked', tag: 'ack', required: true });
+      sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true });
       changed = true;
     } else if (kind === 'attest' && profile.applyMode !== 'fill_only') {
-      sheet.fields.push({ label: f.label, value: 'checked', tag: 'ack', required: true });
+      sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true });
       changed = true;
     } else {
       sheet.unanswered.push(kind ? { label: f.label, why: 'needs the person\'s own yes', ack: kind, live: true } : { label: f.label, why: 'required on the live form with no answer on the sheet', live: true, options: f.options || [], ...(hasParts(f) ? { type: f.type, parts: f.parts || null } : {}) });
