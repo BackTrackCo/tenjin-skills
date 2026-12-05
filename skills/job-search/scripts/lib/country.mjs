@@ -31,14 +31,21 @@ function found(text, place) {
 }
 const one = (set) => (set.size === 1 ? [...set][0] : null);
 export const placeCountry = (text) => one(found(text, true));
-// A job's country: its own country field (a code or a name), else its place text.
+// A job's country: its own country field (a code or a name) and its whole place text (`rawLocation`: every place the board lists, else
+// the city and region) together. A posting in two countries is not known: its answers are asked for that job alone.
 export function jobCountry(job) {
-  const c = String((job && job.country) || '').trim();
-  if (/^[a-z]{2}$/i.test(c)) return c.toLowerCase() === 'uk' ? 'gb' : c.toLowerCase();
-  return job ? placeCountry([c, job.city, job.region].filter(Boolean).join(' | ')) : null;
+  if (!job) return null;
+  const c = String(job.country || '').trim();
+  const code = /^[a-z]{2}$/i.test(c) ? (c.toLowerCase() === 'uk' ? 'gb' : c.toLowerCase()) : null;
+  const hit = found([code ? '' : c, job.rawLocation || [job.city, job.region].filter(Boolean).join(', ')].filter(Boolean).join(' | '), true);
+  if (code) hit.add(code);
+  return one(hit);
 }
-// The country a place-bound field's answer holds for: the one its label names, else the job's. A label that names two is not known.
+// The country a place-bound field's answer holds for: the one its label names, else the job's. A label that names two is not known, and so
+// is one about a place the person picks on the form itself ("the location(s) you selected in your previous response").
+const PICKED = /\byou (have )?(selected|chose|chosen|picked|indicated)\b|\b(selected|chosen|indicated) (above|in (your|the) previous)/i;
 export function fieldCountry(job, label) {
+  if (PICKED.test(String(label || ''))) return null;
   const named = found(label, false);
   return named.size ? one(named) : jobCountry(job);
 }

@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+import { fieldMapOf, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 // An answer about the right to work, sponsorship or citizenship is true for one country: it never fills a job in another country.
 const home = tmpHome();
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
+const { buildSheet } = await import('../../skills/job-search/scripts/lib/sheet.mjs');
+const { normalizeGreenhouse } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+const { jobCountry } = await import('../../skills/job-search/scripts/lib/country.mjs');
 const J = (...a) => runJobs(home, a);
 const dir = () => path.join(process.env.TENJIN_SKILLS_DIR, 'job-search');
 const SPONSOR = 'Will you now or in the future require sponsorship?'; // the test writer's map: requires_sponsorship
@@ -134,4 +137,20 @@ test('a fact given in one job\'s approval holds for that job\'s country only', (
   assert.equal(r.code, 0, r.stdout);
   assert.equal(field(us).value, 'Yes');
   assert.equal(field(prepared(18, 'Maple Placeholder', TORONTO)), undefined, 'the US answer never fills a Canada form');
+});
+
+// The audited postings, as their boards list them: Robinhood 8255842 names Toronto and two US offices; Stripe 8301379 names Toronto and its
+// Canada office group. Stripe's form also asks about "the location(s) you selected" in its own country question.
+const board = (id, company, location, offices) => normalizeGreenhouse({ jobs: [{ id, title: 'Backend Engineer', company_name: company, location: { name: location }, offices: offices.map((name) => ({ name })), content: '' }] }, { token: company.toLowerCase(), name: company })[0];
+const ROBINHOOD = board(8255842, 'Robinhood', 'Toronto, Canada', ['Menlo Park, CA', 'New York, NY', 'Toronto, Canada']);
+const STRIPE = board(8301379, 'Stripe', 'Toronto', ['Canada Locations']);
+const STRIPE_SPONSOR = 'Will you require Stripe to sponsor you for a work permit now or in the future for the location(s) you selected in in your previous response?\n';
+test('a posting listed in two countries has no country, and a field about a place picked on the form is asked for that job alone', () => {
+  assert.equal(jobCountry(ROBINHOOD), null, 'Toronto and the US offices: two countries');
+  assert.equal(jobCountry(STRIPE), 'ca', 'Toronto and the Canada offices: one country');
+  const profile = { places: ['Toronto'], facts: { requires_sponsorship: 'No' } };
+  const fill = (job, label) => buildSheet({ job: { ...mkJob({ status: 'prepared' }), ...job, fieldMap: fieldMapOf({ [label]: 'requires_sponsorship' }) }, questions: [sel(label)], profile }).fields.find((f) => f.label === label);
+  assert.equal(fill(ROBINHOOD, SPONSOR), undefined, 'the Canada fact never fills a form that may be for the US');
+  assert.equal(fill(STRIPE, STRIPE_SPONSOR), undefined, 'the answer depends on the country the person picks on the form');
+  assert.equal(fill(STRIPE, SPONSOR).value, 'No', 'a single-country job still takes the fact');
 });
