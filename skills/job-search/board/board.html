@@ -903,15 +903,17 @@ async function settle(id, who, result, msg, undo = null) {
 /* ---------- approve: the board records the yes (J approve); the loop sends it in its next round; Undo takes the yes back ---------- */
 async function send(cards) {
   const done = [];
+  let refused = '';
   for (const c of cards) {
     const r = await act({action:'approve', key:c.key, hash:c.hash, ...(S.edits[c.key] ? {edits:S.edits[c.key]} : {})});
-    if (!r) break;
+    if (!r) { refused = lastError; break; }
     done.push(c); delete S.edits[c.key]; S.watch[c.key] = true;
   }
   if (!done.length) return;
   const cos = done.map((c) => c.company), keys = done.map((c) => c.key);
   const left = readyList().filter((k) => !keys.includes(k));
-  const msg = W.approved(cos.length > 3 ? [plural(cos.length, 'application')] : cos);
+  // A refusal after some yeses (a round limit reached, a changed form) stays in the message, so the person sees why the rest wait.
+  const msg = W.approved(cos.length > 3 ? [plural(cos.length, 'application')] : cos) + (refused ? ` ${refused}` : '');
   if (!left.length) return settle('approve', both(cos.length > 3 ? [plural(cos.length, 'application')] : cos), STAGE.approved, msg, {keys});
   toast(msg, {keys}); await reload(); render(true);
 }

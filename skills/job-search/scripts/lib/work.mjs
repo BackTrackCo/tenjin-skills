@@ -421,20 +421,29 @@ function workItems(state, overlay, now, profile, opts) {
 // Positions per period (attended): the sheets brought for the person's yes. A sheet already brought stays; new ones
 // come best fit first until the period's count is reached. The rest stay ranked for the next period, none dropped.
 const BRING = ['apply_ready', 'site_ready', 'open_ready'];
+// The places left in this period under the positions rule, or null with no limit: each job brought in it (by the work list, a yes on
+// the board, an opened page) takes one. `J approve --hash` reads it again under the state lock.
+export function periodRoom(state, profile, overlay, now = Date.now()) {
+  const limit = periodLimit(overlay, { profile, now });
+  if (limit === null) return null;
+  const start = periodStart(now, frequencyOf(profile));
+  return Math.max(0, limit - Object.values(state.jobs).filter((j) => j.broughtAt && Date.parse(j.broughtAt) >= start).length);
+}
 function periodSplit(state, items, profile, overlay, now) {
   const fresh = items.filter((i) => BRING.includes(i.reason) && !state.jobs[i.key].broughtAt);
-  const limit = periodLimit(overlay, { profile, now });
-  if (limit === null) return { bring: fresh.map((i) => i.key), held: [] };
-  const start = periodStart(now, frequencyOf(profile));
-  const brought = Object.values(state.jobs).filter((j) => j.broughtAt && Date.parse(j.broughtAt) >= start).length;
-  const room = Math.max(0, limit - brought);
+  const room = periodRoom(state, profile, overlay, now);
+  if (room === null) return { bring: fresh.map((i) => i.key), held: [] };
   const ranked = fresh.sort((a, b) => byMarkThenScore(state.jobs[a.key], state.jobs[b.key])).map((i) => i.key);
   return { bring: ranked.slice(0, room), held: ranked.slice(room) };
 }
-// The jobs the positions rule holds for a later period, as the work list holds them: the board offers the jobs the chat offers.
-export function heldForPeriod(state, profile, overlay, now = Date.now()) {
-  if (periodLimit(overlay, { profile, now }) === null) return new Set();
-  return new Set(periodSplit(state, workItems(state, overlay, now, profile, {}).items, profile, overlay, now).held);
+// The positions rule for the board, as the work list applies it: under a limit, a job is offered for a yes or a page only when it was
+// brought before or the work list brings it now. A job the round sends elsewhere first (a careers-page recheck) is not offered yet,
+// and one it holds for a later period waits there too, so Today never offers more than the chat does.
+export function periodOffer(state, profile, overlay, now = Date.now()) {
+  if (periodLimit(overlay, { profile, now }) === null) return { held: new Set(), offered: () => true };
+  const { bring, held } = periodSplit(state, workItems(state, overlay, now, profile, {}).items, profile, overlay, now);
+  const bringNow = new Set(bring);
+  return { held: new Set(held), offered: (j) => Boolean(j.broughtAt) || bringNow.has(j.key) };
 }
 
 export function buildWorkList(state, overlay, now = Date.now(), profile = {}, opts = {}) {

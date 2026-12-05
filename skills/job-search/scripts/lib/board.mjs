@@ -14,7 +14,7 @@ import { readProfile } from './watcher.mjs';
 import { watcherStatus } from './lease.mjs';
 import { WRITING_HOLDS, applyPathOf, consentStatus, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { heldForPeriod, itemStillLeft, itemVersion, waitsForPerson } from './work.mjs';
+import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
@@ -88,20 +88,22 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
   const askFacts = new Set(collectFacts(state).flatMap((g) => g.jobs.map((x) => x.key)));
   const onlyHeldFor = (j, rs) => Boolean(j.parked && j.parked.reasons.every((r) => rs.includes(r)));
   const needsFacts = (j) => Boolean(j.sheet) && (onlyHeldFor(j, ['needs_facts']) || (!j.parked && ['prepared', 'apply_ready'].includes(j.status) && (askFacts.has(j.key) || (j.awaitingApproval && (j.missingFacts || []).length > 0))));
-  // The positions rule: a job the work list holds for a later period waits on the board too, so the chat and the board offer the same jobs.
-  const nextPeriod = heldForPeriod(state, profile, overlay, now);
+  // The positions rule: a job the work list holds for a later period waits on the board too, and a yes or a page is offered only for a
+  // job the work list brought or brings now, so the chat and the board offer the same jobs.
+  const period = periodOffer(state, profile, overlay, now);
   for (const j of jobs) {
-    if (!live(j) || nextPeriod.has(j.key)) {
+    if (!live(j) || period.held.has(j.key)) {
       continue;
     }
+    const offered = period.offered(j);
     const base = { key: j.key, company: j.company, title: j.title };
     const path = applyPathOf(j, profile);
     if (j.status === 'stopped' && writingFailed.has(j.company)) { chat({ id: `chat:writing_failed:${j.key}`, step: 'writing_failed', ...base }); continue; }
     // Where to apply: a job ready for its yes, or one a round held for that choice.
-    if (path === 'ask' && (isReady(state, profile, j) || onlyHeldFor(j, ['where_needs_answer']))) { later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) }); continue; }
+    if (path === 'ask' && (isReady(state, profile, j) || onlyHeldFor(j, ['where_needs_answer']))) { if (offered || j.parked) later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) }); continue; }
     if (path !== 'site' && needsFacts(j)) { later.fact.push(factItem(j, base)); continue; }
     if (isReady(state, profile, j) && path === 'employer') {
-      if (j.sheet.passed) approve.push(card(j));
+      if (j.sheet.passed && offered) approve.push(card(j));
       continue;
     }
     // A new answer under an auto mode is read and approved in chat.
@@ -118,12 +120,12 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
       const opened = Boolean(j.siteShownAt && j.siteOpenedAt);
       const notYet = Boolean(j.siteShownAt && j.siteAskedV === itemVersion(j));
       const site = { ...base, site: siteOf(j), both: Boolean(j.employerPosting) };
-      if (!opened && !notYet && (j.sheet || !j.employerPosting)) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 1, ...site });
+      if (!opened && !notYet && (j.sheet || !j.employerPosting) && offered) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 1, ...site });
       else if (opened && !notYet) later.site.push({ id: `site:${j.key}`, kind: 'site', step: 2, ...site });
       continue;
     }
     if (OPEN.includes(j.status) && openUrlOf(j, profile)) {
-      later.open.push({ id: `open:${j.key}`, kind: 'open', step: j.openedAt ? 2 : 1, ...base, mode: modeOf(profile), why: (j.parked && j.parked.reasons[0]) || null });
+      if (j.openedAt || offered) later.open.push({ id: `open:${j.key}`, kind: 'open', step: j.openedAt ? 2 : 1, ...base, mode: modeOf(profile), why: (j.parked && j.parked.reasons[0]) || null });
       continue;
     }
     if (j.parked && !j.parked.reasons.every((r) => COVERED.includes(r))) later.stop.push({ id: `stop:${j.key}`, kind: 'stop', ...base, why: j.parked.reasons[0] });

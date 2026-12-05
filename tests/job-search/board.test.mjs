@@ -365,6 +365,16 @@ test('a yes on the board counts toward the positions rule, so the next job waits
   assert.deepEqual(offered(st, profile), []);
 });
 
+test('under the positions rule Today does not offer a job the work list sends to a careers-page recheck first', () => {
+  const careers = { url: 'https://acme.test/careers/55', system: 'other', token: null, source: 'careers_page', confidence: 'confirmed' };
+  const [a, b] = [readyJob(55, { fit: 95 }), readyJob(56, { fit: 85, employerPosting: careers, verifiedAt: ago(2 * DAY) })];
+  const st = stateOf([a, b]);
+  const profile = { applyMode: 'attended' };
+  const wl = work.buildWorkList(st, ONE_A_ROUND, Date.now(), profile);
+  assert.deepEqual([wl.bring, wl.items.find((i) => i.key === b.key).reason], [[a.key], 'employer_page']);
+  assert.deepEqual(offered(st, profile), [a.key]);
+});
+
 test('a yes given to an earlier version of the sheet shows the job as waiting for a new yes', () => {
   const job = setup();
   store.updateState((s) => { s.approvals[job.key] = { sheetHash: 'earlier', at: ago(DAY) }; });
@@ -499,6 +509,19 @@ test('"Send these" sends the applications on the screen, never one a later view 
   pg.document.activeElement = null;
   await pg.press('Send these 2');
   assert.deepEqual(pg.sent.map((b) => [b.action, b.key, b.hash]).sort(), [['approve', readyJob(31).key, 'h31'], ['approve', readyJob(32).key, 'h32']]);
+});
+
+test('a round limit lowered while Today shows two cards lets "Send these" approve only one, and says why the other waits', async () => {
+  const [a, b] = [readyJob(57, { fit: 95 }), readyJob(58, { fit: 85 })];
+  store.updateState((s) => { Object.assign(s, stateOf([a, b])); });
+  const pg = await openPage(store.loadState(), { applyMode: 'attended' }, { act: async (body) => { const r = await real(body); return { code: r.code, result: r.json }; } });
+  assert.ok(pg.button('Send these 2'));
+  assert.equal(J('rules', 'add', '--effect', 'period_max', '--value', '1', '--words', 'one a round').code, 0); // in the chat, before the click
+  try {
+    await pg.press('Send these 2');
+    assert.deepEqual(Object.keys(store.loadState().approvals), [a.key], 'one yes, within the limit');
+    assert.match(pg.toast(), /waits for the next round/);
+  } finally { J('rules', 'add', '--effect', 'period_max', '--value', 'none', '--words', 'no limit'); }
 });
 
 test('a job\'s send button waits while its new answer is being edited', async () => {
