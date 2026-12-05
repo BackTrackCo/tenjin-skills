@@ -160,6 +160,8 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
 // The jobs that wait for the person, each with its stage: an approval waits for a yes ('waiting'), a missing fact for an answer
 // ('fact'), a where choice for a pick ('where'). The page words each stage as its Today row does.
 const waitStages = (asks) => new Map(asks.flatMap((x) => (x.kind === 'approve' ? x.jobs.map((c) => [c.key, 'waiting']) : ['fact', 'where'].includes(x.kind) ? [[x.key, x.kind]] : [])));
+// The listed companies whose referral follow-up Today asks now.
+const dueRefs = (asks) => new Set(asks.filter((x) => x.kind === 'referral' && x.step === 'due').map((x) => x.ref));
 
 // Where an application stands, as one word the page turns into a line.
 function stageOf(state, profile, j, readyKeys, overlay) {
@@ -266,8 +268,9 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
     // A yes on file for this sheet, so a stopped form keeps its take-back.
     yes: approvedNow(state, j),
     contacts: (state.contacts[key] || []).map((c) => ({ name: c.name, title: c.title || '', how: c.how || '', notConfirmed: c.notConfirmed === true, intro: c.intro ? c.intro.text : null })),
-    // The referral this job waits for, with the message to copy (the same one Today shows).
-    referral: ref ? { ref, ...messageOf(state, profile, ref) } : null,
+    // The referral this job waits for, at the step Today shows: the message to copy until the person asked, then when they asked, and
+    // whether the follow-up is due.
+    referral: ref ? { ref, ...messageOf(state, profile, ref), askedAt: profile.referrals[ref].askedAt || null, due: dueRefs(asks).has(ref) } : null,
   };
 }
 

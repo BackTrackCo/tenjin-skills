@@ -514,7 +514,7 @@ function label(it) {
       : it.mode === 'open' ? {who:co, short:'Ready for you', text:`${co} is ready for you to apply.`, sub:'I open the page. Your answers are ready to copy.'}
       : {who:co, short:'You apply on its page', text:`${co} needs you to apply on its page.`, sub: it.why ? `I stopped at: ${human(it.why).toLowerCase()}. Your answers are ready to copy.` : 'I can’t fill this form. Your answers are ready to copy.'};
     case 'stop': return {who:co, short:'Stopped', text:`I stopped at ${co}’s form.`, sub:`The reason: ${human(it.why).toLowerCase()}. I can try again in the next round.`};
-    case 'referral': return it.step === 'due' ? {who:co, short:'Is your referral in?', text:`Is your referral at ${co} in?`, sub: it.askedAt ? `You asked ${it.referrer || 'for it'} ${ago(it.askedAt)}.` : refLine(it)}
+    case 'referral': return it.step === 'due' ? {who:co, short:'Is your referral in?', text:`Is your referral at ${co} in?`, sub: it.askedAt ? askedLine(it) : refLine(it)}
       : {who:co, short: it.referrer ? `Ask ${it.referrer} for a referral` : 'Ask for a referral'};
   }
   return {who:co || '', short:'', text:'', sub:''};
@@ -522,6 +522,11 @@ function label(it) {
 // The referral: who can refer the person, and the message they copy and send themselves, in any channel. Copy records that they asked.
 const refLine = (r) => (r.referrer ? `${r.referrer} can refer you at ${r.company}.` : `You can get a referral at ${r.company}.`);
 const refMsg = (r, id = '') => `<blockquote class="msg">${esc(r.text)}</blockquote><div class="acts"><button class="b pri" data-a="ref:asked"${id ? ` data-id="${esc(id)}"` : ''}>Copy message</button><button class="b q" data-a="ref:without"${id ? ` data-id="${esc(id)}"` : ''}>Apply without it</button></div>`;
+const askedLine = (r) => `You asked ${r.referrer || 'for it'} ${ago(r.askedAt)}.`;
+// A job's referral takes the step its Today row takes: the message to copy until the person asked, then whether it is in, with Not yet
+// once the follow-up is due. A second copy would only start the follow-up clock again.
+const refBlock = (r) => (!r.askedAt ? `<p>${esc(refLine(r))}</p>${refMsg(r)}`
+  : `<p>${esc(askedLine(r))}</p><div class="acts"><button class="b pri" data-a="ref:in">It’s in</button>${r.due ? '<button class="b" data-a="ref:notyet">Not yet</button>' : ''}<button class="b q" data-a="ref:without">Apply without it</button></div>`);
 // Steps the board cannot take: the row says what waits, and the chat asks it.
 const CONTINUE = 'Tell Claude Code “continue my job search,” and I’ll ask you there.';
 function chatLabel(it) {
@@ -734,7 +739,7 @@ function jobView() {
   let h = `<button class="back" data-go="${S.from}">‹ ${back}</button><div class="dt">
     <h1>${esc(d.title)}</h1><div class="m">${fitTag(d)} <b class="co">${esc(d.company)}</b>${d.place ? ` · ${esc(d.place)}` : ''}<br>${esc([d.pay || 'Pay not posted', d.posted ? `posted ${when(d.posted)}` : ''].filter(Boolean).join(' · '))}</div>
     ${d.url ? `<a class="link ext" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open the posting ↗</a>` : ''}
-    ${d.fitLine ? `<p class="why">${esc(d.fitLine)}</p>` : ''}${d.referral ? `<div class="ref"><p>${esc(refLine(d.referral))}</p>${refMsg(d.referral)}</div>` : ''}${d.warnings.map((w) => `<p class="d">${esc(w)}</p>`).join('')}
+    ${d.fitLine ? `<p class="why">${esc(d.fitLine)}</p>` : ''}${d.referral ? `<div class="ref">${refBlock(d.referral)}</div>` : ''}${d.warnings.map((w) => `<p class="d">${esc(w)}</p>`).join('')}
     <div class="sh"><h2>Where it is</h2></div>${tl(jobSteps(d))}`;
   if (!['skipped','closed','imported'].includes(d.stage)) {
     if (fields.length) h += `<div class="sh"><h2>${copyable ? 'Answers to copy' : sent ? 'What I sent' : 'What I’ll send'}</h2><span class="aside">${fields.length} answers</span></div>${prov(fields)}${answers(fields, {copy: copyable, editable: ri >= 0, edits: editsOf(c)})}`;

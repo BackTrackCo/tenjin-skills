@@ -2065,8 +2065,9 @@ const commands = {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'in', inAt: nowIso }; });
       return out({ recorded: 'in', next: 'the jobs at this company go on under the apply mode; if the company uses a link the employee sends, the person applies through it and says so: J submitted <key> --referral-link' });
     }
-    // The person asked the referrer: the follow-up clock starts now.
-    if (sub === 'asked') { save((p) => { p.referrals[key] = { ...p.referrals[key], askedAt: nowIso, pendingAt: nowIso }; }); return out({ recorded: 'asked', next: 'the follow-up asks whether the referral is in once the delay has passed' }); }
+    // The person asked the referrer: the follow-up clock starts now. A second ask (a second copy on the board) keeps the first time, so
+    // the clock does not start again with no word to the referrer.
+    if (sub === 'asked') { save((p) => { const r = p.referrals[key]; if (!r.askedAt) p.referrals[key] = { ...r, askedAt: nowIso, pendingAt: nowIso }; }); return out({ recorded: 'asked', next: 'the follow-up asks whether the referral is in once the delay has passed' }); }
     if (sub === 'notyet') { save((p) => { p.referrals[key] = { ...p.referrals[key], pendingAt: nowIso }; }); return out({ recorded: 'not yet' }); }
     if (sub === 'without') {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'without' }; });

@@ -361,6 +361,37 @@ test('a held job’s referral is on Today with its message: Copy records the ask
   assert.notEqual(pg.P.view().jobs.find((j) => j.key === job.key).stage, 'referral', 'the job no longer waits for the referral');
 });
 
+test('a held job shows its referral at the step Today shows: the message until the ask, then It’s in, with Not yet once the follow-up is due; a second ask keeps the first time', async (t) => {
+  t.after(() => J('profile', 'set', JSON.stringify({ referrals: {} })));
+  const job = readyJob(92, { company: 'Acme', title: 'Senior Backend Engineer', mark: 'fit', fit: 95 });
+  store.updateState((s) => { Object.assign(s, stateOf([job])); });
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'attended', ...LISTED, referrals: {} })).code, 0);
+  assert.equal(J('referral', 'add', 'Acme', '--referrer', 'Jo Park', '--words', 'Jo Park can refer me at Acme').code, 0);
+  let pg = null;
+  pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); pg.profile = readProfile(); pg.state = store.loadState(); return { code: r.code, result: r.json }; } });
+  const buttons = () => ['Copy message', 'It’s in', 'Not yet', 'Apply without it'].filter((b) => pg.button(b));
+  await pg.click({ job: job.key });
+  assert.deepEqual(buttons(), ['Copy message', 'Apply without it'], 'not asked yet: the message to copy');
+  await pg.press('Copy message');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'asked', company: 'acme' });
+  const first = readProfile().referrals.acme;
+  assert.ok(first.askedAt);
+  assert.deepEqual(buttons(), ['It’s in', 'Apply without it'], 'asked: no second copy, and no follow-up before the delay');
+  assert.ok(pg.html().includes('You asked Jo Park today.'));
+  assert.equal(J('referral', 'asked', 'Acme').code, 0);
+  const again = readProfile().referrals.acme;
+  assert.deepEqual([again.askedAt, again.pendingAt], [first.askedAt, first.pendingAt], 'a second ask does not start the clock again');
+  assert.equal(J('profile', 'set', JSON.stringify({ referrals: { acme: { ...again, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) } } })).code, 0);
+  pg.profile = readProfile();
+  await pg.P.reload();
+  await pg.click({ job: job.key });
+  assert.deepEqual(buttons(), ['It’s in', 'Not yet', 'Apply without it'], 'the follow-up is due');
+  assert.ok(pg.html().includes('You asked Jo Park 9 days ago.'));
+  await pg.press('Not yet');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'notyet', company: 'acme' });
+  assert.deepEqual(buttons(), ['It’s in', 'Apply without it'], 'Not yet waits for the next delay');
+});
+
 test('with a pay floor in an auto mode a job that posts no pay waits for a yes, and the board says why', async () => {
   const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70, minPay: 120000, minPayCurrency: 'USD' } };
   const [none, paid] = [readyJob(81, { mark: 'fit', fit: 95, salary: null }), readyJob(82, { mark: 'fit', fit: 95, salary: '$150,000 - $170,000' })];
