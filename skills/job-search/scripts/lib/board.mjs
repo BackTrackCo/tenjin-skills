@@ -139,13 +139,14 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     if (j.parked && !j.parked.reasons.every((r) => COVERED.includes(r))) later.stop.push({ id: `stop:${j.key}`, kind: 'stop', ...base, why: j.parked.reasons[0] });
   }
   // One row for each listed company with a planned job and a pending referral: the message to copy until the person asked, then the
-  // follow-up once it is due (with no ask on record, it comes due from the first planned job there).
+  // follow-up once it is due. With no ask on record the row keeps the message: the chat's follow-up still comes due from the first
+  // planned job there, but the board does not ask whether a referral the person never asked for is in.
   { const due = new Set(referralWaiting(state, profile, overlay, now).due.map((g) => g.id));
     for (const [ref, r] of Object.entries(profile.referrals || {})) {
       if (!r || r.status !== 'pending') continue;
       const m = messageOf(state, profile, ref);
       const base = { id: `referral:${ref}`, kind: 'referral', ref, company: m.company, referrer: m.referrer };
-      if (due.has(ref)) later.referral.push({ ...base, step: 'due', askedAt: r.askedAt || null });
+      if (r.askedAt && due.has(ref)) later.referral.push({ ...base, step: 'due', askedAt: r.askedAt });
       else if (m.jobKey && !r.askedAt) later.referral.push({ ...base, step: 'ask', text: m.text });
     }
     // The referral list, while unanswered, in every mode: only an auto mode waits for it.

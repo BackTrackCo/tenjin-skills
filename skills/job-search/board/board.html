@@ -514,7 +514,7 @@ function label(it) {
       : it.mode === 'open' ? {who:co, short:'Ready for you', text:`${co} is ready for you to apply.`, sub:'I open the page. Your answers are ready to copy.'}
       : {who:co, short:'You apply on its page', text:`${co} needs you to apply on its page.`, sub: it.why ? `I stopped at: ${human(it.why).toLowerCase()}. Your answers are ready to copy.` : 'I can’t fill this form. Your answers are ready to copy.'};
     case 'stop': return {who:co, short:'Stopped', text:`I stopped at ${co}’s form.`, sub:`The reason: ${human(it.why).toLowerCase()}. I can try again in the next round.`};
-    case 'referral': return it.step === 'due' ? {who:co, short:'Is your referral in?', text:`Is your referral at ${co} in?`, sub: it.askedAt ? askedLine(it) : refLine(it)}
+    case 'referral': return it.step === 'due' ? {who:co, short:'Is your referral in?', text:`Is your referral at ${co} in?`, sub: askedLine(it)}
       : {who:co, short: it.referrer ? `Ask ${it.referrer} for a referral` : 'Ask for a referral'};
   }
   return {who:co || '', short:'', text:'', sub:''};

@@ -15,6 +15,7 @@ const { readProfile } = await import(`${S}watcher.mjs`);
 const { answersFile, loadAnswers } = await import(`${S}answers.mjs`);
 const ap = await import(`${S}apply.mjs`);
 const work = await import(`${S}work.mjs`);
+const referral = await import(`${S}referral.mjs`);
 
 const J = (...a) => runJobs(home, a);
 const DAY = 86400000;
@@ -319,7 +320,7 @@ test('under an auto mode Today lists every step that waits on the person, and se
   assert.equal(asks.find((a) => a.kind === 'approve'), undefined, 'nothing here takes a yes on the board');
   assert.deepEqual(asks.filter((a) => a.kind === 'fact').map((a) => [a.key, a.facts.map((f) => f.name)]), [[fact.key, ['notice_period']]]);
   assert.deepEqual(asks.filter((a) => a.kind === 'chat').map((a) => a.step).sort(), ['email_due', 'no_consent', 'referral_list', 'writing_needs_yes']);
-  assert.deepEqual(asks.filter((a) => a.kind === 'referral').map((a) => [a.company, a.step]), [['Tidewater', 'due']], 'the referral follow-up is a row of its own');
+  assert.deepEqual(asks.filter((a) => a.kind === 'referral').map((a) => [a.company, a.step]), [['Tidewater', 'ask']], 'the referral is a row of its own');
 });
 
 test('a held job’s referral is on Today with its message: Copy records the ask, the follow-up comes due, and It’s in releases the job', async (t) => {
@@ -431,17 +432,32 @@ test('in an attended mode a job whose referral is pending stays out of "Send the
   store.updateState((s) => { Object.assign(s, stateOf([held, other])); });
   assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'attended', ...LISTED, referrals: {} })).code, 0);
   assert.equal(J('referral', 'add', 'Acme', '--words', 'I can get a referral at Acme').code, 0);
+  const rec = readProfile().referrals.acme;
+  assert.equal(J('profile', 'set', JSON.stringify({ referrals: { acme: { ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) } } })).code, 0);
   let pg = null;
   pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); pg.profile = readProfile(); pg.state = store.loadState(); return { code: r.code, result: r.json }; } });
   const group = () => JSON.parse(JSON.stringify((pg.P.view().asks.find((a) => a.kind === 'approve') || { jobs: [] }).jobs.map((c) => c.key)));
   assert.deepEqual(group(), [other.key], 'only the job with no referral to wait for');
-  assert.ok(pg.button('Send Pebble') && pg.html().includes('You can get a referral at Acme.'));
+  assert.ok(pg.button('Send Pebble') && pg.html().includes('You asked for it 9 days ago.'));
   const stale = await real({ action: 'approve', key: held.key, hash: 'h93' });
   assert.deepEqual([stale.code, stale.json.why], [4, 'referral_pending'], 'a card drawn before the referral was listed takes no yes');
   await pg.press('It’s in');
   assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'in', company: 'acme' });
   assert.deepEqual(group().sort(), [held.key, other.key].sort(), 'the job joins the approvals');
   assert.ok(pg.button('Send these 2'));
+});
+
+test('Today asks whether a referral is in only after the person asked: with no ask on record the row keeps the message, and the chat follow-up still comes due', async () => {
+  const job = readyJob(97, { company: 'Hooli', firstSeen: ago(10 * DAY) });
+  const st = stateOf([job]);
+  const rec = { company: 'Hooli', status: 'pending', listedAt: ago(10 * DAY) };
+  const profile = (r) => ({ applyMode: 'attended', ...LISTED, referrals: { hooli: r } });
+  const row = (r) => board.asksOf(st, profile(r), Date.now(), NO_RULES).find((a) => a.kind === 'referral');
+  assert.equal(referral.referralWaiting(st, profile(rec), NO_RULES).due.length, 1, 'the chat follow-up comes due from the first planned job');
+  assert.equal(row(rec).step, 'ask', 'the board keeps the message to copy');
+  const pg = await openPage(st, profile(rec));
+  assert.ok(pg.button('Copy message') && !pg.button('It’s in') && !pg.html().includes('Is your referral in?'));
+  assert.equal(row({ ...rec, askedAt: ago(9 * DAY), pendingAt: ago(9 * DAY) }).step, 'due', 'asked 9 days ago: the follow-up');
 });
 
 test('a new answer held under "only saved answers" shows in the chat report, and its approval there ends the hold', () => {
