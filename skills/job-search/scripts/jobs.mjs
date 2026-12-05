@@ -2134,7 +2134,10 @@ const commands = {
     const profile = readProfile();
     // `account` is a list of hosts where the person has an account: each call adds one.
     const value = name === 'account' ? [...new Set([...String((profile.facts || {}).account || '').split(/[\s,]+/).filter(Boolean), ...rest.join(' ').split(/[\s,]+/).filter(Boolean)])].join(' ') : rest.join(' ');
-    const next = withFact(profile, name, value);
+    // The same value saved again keeps the country it holds for: the board's Settings saves the shown answer back, and that must not move a
+    // Canadian answer to the US after the search moved. A new value is the person's answer for the country searched now.
+    const fc = profile.factCountry || {};
+    const next = withFact(profile, name, value, (profile.facts || {})[name] === value && Object.hasOwn(fc, name) ? fc[name] : undefined);
     const bad = validateProfile(next);
     if (bad.length) return out({ error: bad.join('; ') }, 2);
     writeJsonAtomic(profileFile(), next);

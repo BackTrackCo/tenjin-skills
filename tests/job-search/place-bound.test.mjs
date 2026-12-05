@@ -130,6 +130,14 @@ test('a fact saved with no country fills only the one country searched: J fact s
   assert.equal(field(prepared(16, 'Hudson Placeholder', NEW_YORK)), undefined);
 });
 
+test('the same answer saved again keeps its country: the board\'s Settings saving the shown answer back does not move it to the new search', () => {
+  reset({ places: ['Toronto'], facts: { requires_sponsorship: 'No' } });
+  J('profile', 'set', JSON.stringify({ places: ['New York'] }));
+  assert.equal(J('fact', 'set', 'requires_sponsorship', 'No').code, 0);
+  assert.equal(field(prepared(30, 'Hudson Placeholder', NEW_YORK)), undefined, 'the Canadian answer does not fill the US form');
+  assert.equal(field(prepared(31, 'Maple Placeholder', TORONTO)).value, 'No', 'and still fills the Canadian form');
+});
+
 test('a fact given in one job\'s approval holds for that job\'s country only', () => {
   reset({ places: ['Toronto'], facts: { requires_sponsorship: 'No' } });
   const us = prepared(17, 'Hudson Placeholder', NEW_YORK);
