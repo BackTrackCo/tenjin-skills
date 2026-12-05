@@ -137,3 +137,22 @@ test('a single-job writer result that is not JSON stops the job, and the stop na
   assert.match(st.held[0].detail, /^Samsara: writing failed for .*"What is the zip code of your primary residence\?"/);
   assert.ok(asksOf(st, readProfile()).some((a) => a.step === 'writing_failed' && a.key === j.key), 'the board still offers the stopped job to the person');
 });
+
+test('the writer\'s draft for an optional free-text field is kept and filled; one that fails its checks stays empty and asks nothing', () => {
+  reset();
+  const form = fixture('greenhouse-real-forms.json');
+  const ADD = 'Additional Information';
+  const qs = sheet.parseGreenhouseQuestions({ questions: form.questions.filter((q) => /^(First Name|Last Name|Email)$/.test(q.label) || q.label === ADD) });
+  assert.equal(qs.find((q) => q.label === ADD).required, false);
+  const run = (n, text) => {
+    const j = mkJob({ key: `https://boards.greenhouse.io/figma/jobs/${n}`, status: 'shortlisted', company: 'Figma', city: 'Toronto', questions: qs, fieldMap: undefined, mappedAt: undefined });
+    store.updateState((s) => { s.jobs[j.key] = j; prep.applyRoundDrafts(s, { [j.key]: { [ADD]: text } }, readProfile(), { [j.key]: { [ADD]: 'none' } }); });
+    return store.loadState().jobs[j.key].sheet;
+  };
+  const kept = run(4, 'I have shipped design tools used by large teams.');
+  assert.deepEqual(kept.fields.filter((f) => f.label === ADD).map((f) => [f.value, f.tag]), [['I have shipped design tools used by large teams.', 'new_writing']]);
+  assert.equal(kept.passed, true);
+  const bad = run(5, 'See https://example.test/me');
+  assert.deepEqual([bad.fields.filter((f) => f.label === ADD), bad.unanswered], [[], []]);
+  assert.equal(bad.passed, true);
+});

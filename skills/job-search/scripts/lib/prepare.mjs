@@ -1,10 +1,10 @@
 import { applyOp, bump, loadState, updateState } from './store.mjs';
-import { NEEDS_HISTORY, buildSheet, checkSheet, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
+import { NEEDS_HISTORY, buildSheet, checkSheet, isFile, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
 import { loadAnswers } from './answers.mjs';
 import { guardedFetch } from './net.mjs';
 import { park, plannedJobs, unpark } from './work.mjs';
 import { loadOverlay } from './overlay.mjs';
-import { parseWritingResult } from './writing.mjs';
+import { mapNoneNeedsAnswer, parseWritingResult } from './writing.mjs';
 import { referralHold } from './referral.mjs';
 
 // The sheet check, shared by `J sheet check` and the prepare step: a passing sheet moves a prepared job to apply_ready; a
@@ -123,7 +123,11 @@ export function applyRoundDrafts(state, answers, profile, maps = {}, now = Date.
       res.mapped++;
     }
     const mapped = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts || {} });
-    const want = new Set(writableFields(mapped).map((u) => u.label));
+    // The required free text, and an optional free-text field mapped to none, which the writer answers in the same call: a checked draft
+    // for either is kept, so an optional field gets filled too.
+    const filled = new Set(mapped.fields.map((f) => f.label));
+    const optional = j.questions.filter((q) => !q.required && !filled.has(q.label) && !isFile(q) && (sourceOf(j, q) || {}).source === 'none' && mapNoneNeedsAnswer(q));
+    const want = new Set([...writableFields(mapped), ...optional].map((u) => u.label));
     const r = parseWritingResult(JSON.stringify((answers || {})[key] || {}), j.questions.filter((q) => want.has(q.label)), profile);
     j.drafts = keptDrafts(j.drafts, r);
     j.needsWriting = false;

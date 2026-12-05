@@ -43,7 +43,7 @@ export const FACT_KEYS = ['first_name', 'last_name', 'full_name', 'email', 'phon
 export const SOURCES = [...FACT_KEYS, 'resume', 'referral', 'heard_about', 'sensitive', 'none'];
 // Greenhouse's own field names for its standard fields (the questions API's fields[].name) name the fact exactly.
 const GREENHOUSE_FIELDS = { first_name: 'first_name', last_name: 'last_name', email: 'email', phone: 'phone', resume: 'resume' };
-const isFile = (q) => /file/i.test(String(q.type || ''));
+export const isFile = (q) => /file/i.test(String(q.type || ''));
 const same = (a, b) => String(a).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim() === String(b).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
 // One mapping entry, checked: a known source; a choice (heard_about, referral) only when it is one of the form's own options.
