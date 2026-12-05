@@ -127,7 +127,7 @@ test('"none" in any wording saves an empty answered list, and unattended handout
   assert.equal(J('referral', 'list', 'set', '--words', 'none').code, 2, 'and the list read from them');
 });
 
-test('a listed company holds unattended submits only; an attended approval shows the pending referral; fill-only and open-only show the note and never hold', () => {
+test('a listed company holds its jobs in every mode: no handout, no submit, no approval, no work item; fill-only and open-only show the note and never hold', () => {
   const a = job(4, 'Acme Placeholder');
   auto([a]);
   const set = J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
@@ -147,12 +147,32 @@ test('a listed company holds unattended submits only; an attended approval shows
     const p = { ...profileFile(), applyMode };
     assert.equal(ref.referralNote(p, a), 'referral pending at Acme Placeholder: Pat Placeholder', applyMode);
   }
-  // an attended submit with a recorded yes passes may-submit
+  // attended: no approval, no work item, and a yes given before the referral was listed stops at the last submit check
   reset([a], prof({ applyMode: 'attended' }));
   J('referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]');
+  assert.equal(J('ask', 'approval', '--key', a.key).json.why, 'referral_pending');
+  assert.equal(J('approve', a.key).json.why, 'referral_pending');
+  assert.equal(J('approve', '--all').code, 2, 'nothing to approve');
+  const list = work.buildWorkList(store.loadState(), empty, Date.now(), profileFile());
+  assert.ok(!list.items.some((i) => i.key === a.key), 'no apply_ready item asks the model for a yes');
+  assert.deepEqual(list.inventory.filter((i) => i.key === a.key).map((i) => i.waits), ['referral_pending']);
+  assert.ok(!(`yes:${a.key}` in work.waitingSetRaw(store.loadState())), 'no push says it waits for a yes');
+  const report = J('report').stdout;
+  assert.match(report, /Acme Placeholder, Berlin \| waiting for your referral/);
+  assert.doesNotMatch(report, /Need your yes/);
   store.updateState((s) => { s.approvals[a.key] = { sheetHash: 'h4', at: new Date().toISOString() }; s.jobs[a.key].sheet = { hash: 'h4', passed: true, fields: [], eeoMissing: false }; s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: 'h4', at: new Date().toISOString() }; });
-  const m = J('may-submit', a.key, 'h4');
-  assert.notEqual(m.json.why, 'referral_pending', JSON.stringify(m.json));
+  J('batch', 'open');
+  assert.equal(J('may-submit', a.key, 'h4').json.why, 'referral_pending');
+  store.updateState((s) => { delete s.jobs[a.key].inFlight; });
+  assert.deepEqual(J('apply', 'next').json.queue, [{ key: a.key, reason: 'referral_pending' }], 'an attended round hands it to no browser');
+  // "Fill it, I submit" is the person's own submit: it is never held
+  assert.equal(J('approve', a.key, '--fill-only').code, 0);
+  store.updateState((s) => { s.jobs[a.key].fillOnly = false; });
+  // the referral is in: the hold ends and the job goes on under the apply mode
+  assert.equal(J('referral', 'in', 'Acme Placeholder').code, 0);
+  store.updateState((s) => { s.jobs[a.key].inFlight = { mode: 'attended', sheetHash: 'h4', at: new Date().toISOString() }; });
+  assert.equal(J('may-submit', a.key, 'h4').json.ok, true);
+  J('batch', 'close');
 });
 
 test('an unlisted company is asked nothing: no count, no referral work item, and the unattended handout passes', () => {

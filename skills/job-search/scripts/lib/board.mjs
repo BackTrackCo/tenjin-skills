@@ -51,9 +51,9 @@ const siteOf = (j) => ((j.siteLinks || [])[0] || {}).site || null;
 const live = (j) => !graph().terminal.includes(j.status);
 // A yes counts only for the sheet it was given to, as the submit gate reads it: a sheet rebuilt after the yes needs a new one.
 const approvedNow = (state, j) => { const a = state.approvals[j.key]; return Boolean(a && j.sheet && j.sheet.passed === true && a.sheetHash === j.sheet.hash); };
-// The same test as the report: a yes is needed only when the mode asks for one.
-const yesNeeded = (state, profile, j) => !approvedNow(state, j) && !j.fillOnly && !['fill_only', 'open_only'].includes(profile.applyMode) && (!String(profile.applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile));
-const isReady = (state, profile, j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !j.parked && live(j) && yesNeeded(state, profile, j);
+// The same test as the report: a yes is needed only when the mode asks for one, and never while the job waits for a referral.
+const yesNeeded = (state, profile, j, overlay) => !approvedNow(state, j) && !j.fillOnly && !['fill_only', 'open_only'].includes(profile.applyMode) && (!String(profile.applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile)) && !referralHeld(j, profile, overlay);
+const isReady = (state, profile, j, overlay) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !j.parked && live(j) && yesNeeded(state, profile, j, overlay);
 const factItem = (j, base) => {
   const open = (j.sheet && j.sheet.unanswered) || [];
   return { id: `fact:${j.key}`, kind: 'fact', ...base, facts: open.filter((u) => u.factKey).map((u) => ({ name: u.factKey, label: u.label, options: u.options || [] })), inChat: open.filter((u) => !u.factKey).map((u) => u.label) };
@@ -103,14 +103,14 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     if (j.status === 'stopped' && writingFailed.has(j.company)) { chat({ id: `chat:writing_failed:${j.key}`, step: 'writing_failed', ...base }); continue; }
     // Where to apply: a job ready for its yes, or one a round held for that choice. A choice the positions rule withholds still lets a
     // fact the form needs show below: a fact takes no place in the round, and the work list brings the job only once its sheet is complete.
-    if (path === 'ask' && (isReady(state, profile, j) || onlyHeldFor(j, ['where_needs_answer']))) {
+    if (path === 'ask' && (isReady(state, profile, j, overlay) || onlyHeldFor(j, ['where_needs_answer']))) {
       if (offered || j.parked) { later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) }); continue; }
       if (!needsFacts(j)) continue;
     }
     // A page the person applies on themselves ("Open the page, I apply myself", or a form the skill must not fill) needs no saved fact:
     // they complete the form there, so its Open comes first, as in the work list.
     if (path !== 'site' && needsFacts(j) && !(OPEN.includes(j.status) && openUrlOf(j, profile))) { later.fact.push(factItem(j, base)); continue; }
-    if (isReady(state, profile, j) && path === 'employer') {
+    if (isReady(state, profile, j, overlay) && path === 'employer') {
       if (j.sheet.passed && offered) approve.push(card(j));
       continue;
     }

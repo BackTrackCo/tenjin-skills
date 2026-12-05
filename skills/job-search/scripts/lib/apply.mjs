@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { graph } from './graph.mjs';
 import { duplicateWithin, sha } from './dedupe.mjs';
 import { isFillOnly } from './fillonly.mjs';
+import { openUrlOf } from './open.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hostOf, isNeverAutomated } from './platforms.mjs';
 import { resumeSourceFor, stagedPathFor } from './uploads.mjs';
@@ -242,9 +243,10 @@ export function applyPathOf(job, profile = {}) {
   return 'employer';
 }
 
-// A job that waits for the person's referral: one the skill sends on its own (an auto mode), on the employer's form, at a listed company
-// whose referral is pending. A job the person submits or opens themselves (fill-only, open-only, a job site) shows the note and never waits.
-export const referralHeld = (job, profile = {}, overlay = { rules: [] }) => AUTO_MODES.includes(profile.applyMode) && applyPathOf(job, profile) === 'employer' && !isFillOnly(job, overlay, profile) && referralHold(profile, job) !== null;
+// A job that waits for the person's referral, in every apply mode: one the skill would send, on the employer's form, at a listed company
+// whose referral is pending. It joins no approval and no round until the referral is in or the person applies without it. A job the person
+// submits or opens themselves (a filled form, fill-only, a page the skill opens for them, a job site) shows the note and never waits.
+export const referralHeld = (job, profile = {}, overlay = { rules: [] }) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && !job.fillReady && !openUrlOf(job, profile) && !isFillOnly(job, overlay, profile) && referralHold(profile, job) !== null;
 
 export function jobFailure({ job, state, profile, overlay, mode, now, writingOk = false }) {
   if (profile.applyMode === 'open_only') return 'open_only_mode'; // the page is opened for the person, never filled or submitted
@@ -268,6 +270,7 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (duplicateWithin(state, job, now, graph().unattendedWindow.duplicateDays)) return 'applied_to_company_title_within_90_days';
   if (inLedger(state, job)) return 'already_applied';
   if (companyExcluded(job, profile, overlay)) return 'company_excluded';
+  if (referralHeld(job, profile, overlay)) return 'referral_pending';
   if (mode === 'attended') {
     if (isFillOnly(job, overlay, profile)) return null; // nothing is submitted, so no yes is needed
     const a = state.approvals[job.key];
@@ -277,9 +280,6 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   }
   const rule = unattendedRuleFailure(job, profile, overlay, now);
   if (rule) return rule;
-  // No unattended submit while the company's referral is pending.
-  const held = referralHold(profile, job);
-  if (held) return held;
   // New writing needs its own consent. Optional writing follows the recorded skip or wait.
   if (profile.applyMode === 'auto_no_new' && (job.sheet.fields || []).some((f) => f.tag === 'new_writing')) return 'new_answer_needs_yes';
   if (!writingOk) {

@@ -150,6 +150,7 @@ test('R3 #2: referral without, remove and name rebuild sheets and drop stale app
   const a = mkReadyJob(3, 'Acme Placeholder', { status: 'prepared', questions: qs, via: 'routed', fieldMap });
   reset([a], { eeoText: EEO, applyMode: 'attended', facts: { first_name: 'Ada' } });
   J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
+  J('referral', 'in', 'Acme Placeholder'); // a pending referral holds the job from any yes
   const qFile = path.join(home, 'q-r3-2.json');
   fs.writeFileSync(qFile, JSON.stringify(qs));
   assert.equal(J('sheet', 'build', a.key, '--questions', qFile).code, 0);

@@ -394,6 +394,25 @@ test('the referral list shows on Today in every mode until it is answered, with 
   assert.equal(pg.button('Copy those words'), null, 'the answer is typed in chat');
 });
 
+test('in an attended mode a job whose referral is pending stays out of "Send these", takes no yes, and It’s in brings it back', async (t) => {
+  t.after(() => J('profile', 'set', JSON.stringify({ referrals: {} })));
+  const [held, other] = [readyJob(93, { company: 'Acme', firstSeen: ago(10 * DAY) }), readyJob(94, { company: 'Pebble' })];
+  store.updateState((s) => { Object.assign(s, stateOf([held, other])); });
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'attended', ...LISTED, referrals: {} })).code, 0);
+  assert.equal(J('referral', 'add', 'Acme', '--words', 'I can get a referral at Acme').code, 0);
+  let pg = null;
+  pg = await openPage(store.loadState(), readProfile(), { act: async (body) => { const r = await real(body); pg.profile = readProfile(); pg.state = store.loadState(); return { code: r.code, result: r.json }; } });
+  const group = () => JSON.parse(JSON.stringify((pg.P.view().asks.find((a) => a.kind === 'approve') || { jobs: [] }).jobs.map((c) => c.key)));
+  assert.deepEqual(group(), [other.key], 'only the job with no referral to wait for');
+  assert.ok(pg.button('Send Pebble') && pg.html().includes('You can get a referral at Acme.'));
+  const stale = await real({ action: 'approve', key: held.key, hash: 'h93' });
+  assert.deepEqual([stale.code, stale.json.why], [4, 'referral_pending'], 'a card drawn before the referral was listed takes no yes');
+  await pg.press('It’s in');
+  assert.deepEqual(pg.sent.at(-1), { action: 'referral', step: 'in', company: 'acme' });
+  assert.deepEqual(group().sort(), [held.key, other.key].sort(), 'the job joins the approvals');
+  assert.ok(pg.button('Send these 2'));
+});
+
 test('a new answer held under "only saved answers" shows in the chat report, and its approval there ends the hold', () => {
   const job = setup([], { profile: { applyMode: 'auto_no_new' } });
   store.updateState((s) => { work.park(s.jobs[job.key], ['new_answer_needs_yes']); });

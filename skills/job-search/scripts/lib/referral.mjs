@@ -3,7 +3,7 @@ import { ruleValue } from './overlay.mjs';
 import { byMarkThenScore } from './store.mjs';
 
 // Referrals: the person lists once, at the start, the companies where they can get a referral (a plain question, never a choice). A job
-// at a listed company is not submitted unattended before the person has had the chance to get it; a company not on the list is never
+// at a listed company is not sent, in any apply mode, before the person has had the chance to get it; a company not on the list is never
 // asked about. The skill never reads LinkedIn connections. The list is profile.referralList = {answeredAt, words}; one record per listed
 // company is kept in profile.referrals: {company, status, referrer, listedAt, pendingAt, draft}. The person sends the message to the
 // referrer themselves, in any channel; the skill never sends it.
@@ -69,7 +69,7 @@ export function referralListOf(given) {
   return [...out.values()];
 }
 
-// What holds an unattended submit: a listed company whose referral is pending. Never an attended apply, and never a company not listed.
+// What holds a job: a listed company whose referral is pending, never a company not listed. referralHeld (apply.mjs) says which jobs.
 export function referralHold(profile, job) {
   const r = mayBeRecordOf(profile, job.company);
   return r && r.status === 'pending' ? 'referral_pending' : null;

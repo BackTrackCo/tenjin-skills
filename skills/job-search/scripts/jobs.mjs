@@ -19,7 +19,7 @@ import { buildRoundRequest, mapNoneNeedsAnswer, parseRoundResult, roundLimitCent
 import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
-import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, revokeConsent } from './lib/apply.mjs';
+import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, referralHeld, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
@@ -63,10 +63,12 @@ function loopStatus(st, missing = [], now = Date.now()) {
   return { running: false, state: 'stopped', why: ws.why, detail: 'Loop is not running yet (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a recurring schedule).' };
 }
 
-// The sheets waiting for the person's yes, best fit first: the report lists them one line each.
-export function readySheets(st) {
-  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !st.approvals[j.key]).sort(byMarkThenScore).map((j) => ({ key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
+// The sheets waiting for the person's yes, best fit first: the report lists them one line each. A job that waits for the person's
+// referral is not one of them.
+export function readySheets(st, profile = readProfile(), overlay = loadOverlay()) {
+  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !st.approvals[j.key] && !referralHeld(j, profile, overlay)).sort(byMarkThenScore).map((j) => ({ key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
 }
+const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
 const REVIEW_MAX = 20;
 const RESUME_EXCERPT = 1500;
@@ -836,6 +838,7 @@ const commands = {
         if (route === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
         // A yes is for the employer's own form: a card still open after the person chose the job site is refused.
         if (route !== 'employer') return { refused: 'site', error: 'You chose to apply on the job site for this one, so I don’t send it.' };
+        if (referralHeld(j, profile, loadOverlay())) return { refused: 'referral_pending', error: 'This one waits for your referral.' };
         // The positions rule, read here under the lock: a job not brought before takes a place in this round only while one is left, so a
         // limit lowered after the board drew its cards, or while this yes waited for the lock, refuses the yes beyond it.
         if (!j.broughtAt && periodRoom(s, profile, loadOverlay()) === 0) return { refused: 'limit', error: 'This round already has as many applications as you set. This one waits for the next round.' };
@@ -931,6 +934,8 @@ const commands = {
     }
     if (!list.length) return out({ error: 'every listed job waits for its where choice (J ask approval --key <job>)' }, 4);
     for (const k of list) if (!st.jobs[k] || !st.jobs[k].sheet || !st.jobs[k].sheet.passed) return out({ error: `${k} has no complete sheet yet: answer its missing facts (J ask approval <key>)` }, 4);
+    // "Fill it, I submit" is the person's own submit, which a pending referral never holds.
+    if (flags['fill-only'] !== true) for (const k of list) if (referralHeld(st.jobs[k], readProfile(), loadOverlay())) return out({ error: heldForReferral(st.jobs[k]), why: 'referral_pending' }, 4);
     // The yes is for the sheet the person was shown: a sheet that changed since `ask approval` needs its question again.
     for (const k of list) { const shownHash = st.jobs[k].approvalShown && st.jobs[k].approvalShown.hash; if (shownHash && shownHash !== st.jobs[k].sheet.hash) return out({ error: `${k}: the sheet changed after it was shown; ask again with J ask approval --key ${k}` }, 4); }
     if (flags['submit-now'] === true) for (const k of list) if (!st.jobs[k].fillReady) return out({ error: `${k} is not filled and waiting` }, 4);
@@ -1753,6 +1758,7 @@ const commands = {
     if (kind === 'approval') {
       const job = loadState().jobs[flags.key];
       if (!job || !job.sheet) return out({ error: 'ask approval --key <job>: prepare its sheet first' }, 2);
+      if (referralHeld(job, readProfile(), loadOverlay())) return out({ error: heldForReferral(job), why: 'referral_pending' }, 4);
       updateState((st) => { markShown(st, [`yes:${flags.key}`]); st.jobs[flags.key].approvalShown = { hash: job.sheet.hash, at: new Date().toISOString() }; }); // the application is shown with this call: no push repeats it
       {
         const prof = readProfile();
@@ -1780,7 +1786,7 @@ const commands = {
       // never a choice. Nobody is asked in a turn the watcher woke: the jobs hold and one push says how many follow-ups are due.
       const profile = readProfile();
       const rw = referralWaiting(loadState(), profile, loadOverlay());
-      if (flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended')) return out({ asked: false, waiting: rw.due.length, next: 'nobody is asked in this turn: unattended submits at these companies hold, and one push says how many follow-ups are due' });
+      if (flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended')) return out({ asked: false, waiting: rw.due.length, next: 'nobody is asked in this turn: the jobs at these companies wait, and one push says how many follow-ups are due' });
       const followUps = [];
       for (let i = 0; i < rw.due.length; i += 4) followUps.push({ questions: rw.due.slice(i, i + 4).map((g) => followUpQuestion(g.company).questions[0]), ids: rw.due.slice(i, i + 4).map((g) => g.id) });
       for (const c of followUps) { const bad = qs.validateAsk({ questions: c.questions }); if (bad.length) return out({ error: bad.join('; ') }, 2); }
@@ -1997,7 +2003,7 @@ const commands = {
         if (!referralListAnswered(p)) p.referralList = { answeredAt: nowIso, words };
       });
       updateState((s) => syncReferralState(s, savedProfile));
-      return out({ added: id, next: 'unattended submits at this company now hold until the referral is in; say so in one line' });
+      return out({ added: id, next: 'the jobs at this company now wait until the referral is in or the person applies without it; say so in one line' });
     }
     if (sub === 'remove') {
       if (!id) return out({ error: 'referral remove <company> --words "<their words>"' }, 2);
