@@ -1192,6 +1192,14 @@ test('an approved form that fails its read-back shows as stopped, not as going o
   assert.deepEqual(pg.sent, [{ action: 'withdraw', keys: [job.key] }]);
 });
 
+test('a closed job ends its steps on the plain dot, as a skipped job does', async () => {
+  const [closed, skipped] = [mkJob({ key: 'https://boards.greenhouse.io/co76/jobs/76', company: 'Co76', status: 'closed', statusAt: ago(3 * DAY), fit: 82 }), mkJob({ key: 'https://boards.greenhouse.io/co77/jobs/77', company: 'Co77', status: 'skipped', statusAt: ago(2 * DAY), skipReason: 'pay: below the floor', fit: 60 })];
+  const pg = await openPage(stateOf([closed, skipped]));
+  const last = async (j) => { await pg.click({ job: j.key }); return [...pg.html().matchAll(/<li class="([a-z]*)"><span>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]).at(-1); };
+  assert.deepEqual(await last(closed), ['', 'Closed']);
+  assert.equal((await last(skipped))[0], '');
+});
+
 test('a job with no form yet shows no answers and no approval step; a job the person applies to on a job site still has the facts to copy', async () => {
   const profile = { applyMode: 'attended', facts: { first_name: 'Ada', email: 'ada@example.test' } };
   const rev = mkJob({ key: 'https://boards.greenhouse.io/co70/jobs/70', company: 'Co70', status: 'reviewed', fit: 80 });

@@ -731,8 +731,9 @@ const tl = (steps) => `<ol class="tl">${steps.map(([l, cls, when = '']) => `<li 
 function jobSteps(d) {
   const found = ['Found', 'done', d.firstSeen ? ago(d.firstSeen) : ''];
   const st = d.stage, sent = SENT_ST.includes(st);
-  if (st === 'skipped' || st === 'imported') return [found, [stageLine(d).t, st === 'imported' ? 'done' : '']]; // a skip is not a step done: the plain dot
-  if (st === 'closed') return [found, ['Closed', 'done', ago(d.statusAt)]];
+  // A skip or a closed job is not a step done: the plain dot.
+  if (st === 'skipped' || st === 'imported') return [found, [stageLine(d).t, st === 'imported' ? 'done' : '']];
+  if (st === 'closed') return [found, ['Closed', '', ago(d.statusAt)]];
   const outcome = {interview:['Interview', 'done'], offer:['Offer', 'done'], rejected:['They said no', 'done'], withdrawn:['You withdrew', 'done']}[st] || ['Waiting to hear back', sent ? 'now' : 'todo'];
   if (d.site || d.open || (d.applied && d.applied.source === 'person')) return [found, ['Answers ready to copy', d.fields.length ? 'done' : 'todo'], sent ? [`You applied${d.site ? ` on ${d.site}` : ''}`, 'done', ago(d.applied && d.applied.at)] : [`You apply${d.site ? ` on ${d.site}` : ' on its page'}`, 'now'], outcome];
   const approved = st === 'approved' || sent || d.yes, ready = Boolean(d.hash) && st !== 'preparing'; // a sheet exists
