@@ -98,13 +98,15 @@ export function checkDraft(text, { limit = null, profile = {} } = {}) {
   return problems;
 }
 
-// Greenhouse's questions=true shape: questions, location_questions, compliance, demographic_questions.
+// Greenhouse's questions=true shape: questions, location_questions, compliance, demographic_questions. A demographic question has no
+// fields: its type and its options (`answer_options`) are on the question itself.
 export function parseGreenhouseQuestions(json) {
   const out = [];
   const take = (q, group) => {
     if (!q || !q.label) return;
     const f = (q.fields && q.fields[0]) || {};
-    out.push({ label: q.label, required: q.required === true, type: f.type || q.type || 'input_text', group, options: (f.values || []).map((v) => v.label), maxLength: q.max_length || null, ...(typeof f.name === 'string' && GREENHOUSE_FIELDS[f.name] ? { ghField: f.name } : {}) });
+    const values = f.values && f.values.length ? f.values : q.answer_options || [];
+    out.push({ label: q.label, required: q.required === true, type: f.type || q.type || 'input_text', group, options: values.map((v) => v.label), maxLength: q.max_length || null, ...(typeof f.name === 'string' && GREENHOUSE_FIELDS[f.name] ? { ghField: f.name } : {}) });
   };
   for (const q of json.questions || []) take(q, 'application');
   for (const q of json.location_questions || []) take(q, 'location');
