@@ -45,7 +45,8 @@ const placeOf = (j) => {
   return j.remote ? (at ? `${at}, or remote` : 'Remote') : at;
 };
 const srcOf = (tag) => (tag === 'new_writing' ? 'me' : tag === 'answer' ? 'you' : 'saved');
-const valueOf = (f) => (f.tag === 'upload' ? 'Your resume' : f.tag === 'ack' ? 'Checked' : String(f.value ?? ''));
+// A ticked box shows "Checked"; a consent's dropdown choice shows the choice itself, so a decline ("No") never reads as a yes.
+const valueOf = (f) => (f.tag === 'upload' ? 'Your resume' : f.tag === 'ack' && f.value === 'checked' ? 'Checked' : String(f.value ?? ''));
 const fieldsOf = (j) => ((j.sheet && j.sheet.fields) || []).map((f) => ({ label: f.label, value: valueOf(f), src: srcOf(f.tag) }));
 const siteOf = (j) => ((j.siteLinks || [])[0] || {}).site || null;
 const live = (j) => !graph().terminal.includes(j.status);

@@ -306,7 +306,8 @@ export function checkSheet(sheet, live = null) {
 }
 
 // Before submit: the values read back from the page must equal the sheet, less the fields the fill left empty (`skip`: the handout's
-// skipFields, kept on the job while it is handed out), so the fill and the read-back use one list of fields.
+// skipFields, kept on the job while it is handed out), so the fill and the read-back use one list of fields. A ticked box (an ack of
+// value "checked") reads back as true, checked, yes or on; a consent's dropdown choice, its yes or its decline ("No"), must match exactly.
 export function checkReadBack(sheet, read, skip = []) {
   const problems = [];
   const fields = [];
@@ -326,7 +327,7 @@ export function checkReadBack(sheet, read, skip = []) {
       continue;
     }
     const got = by.get(normLabel(f.label));
-    if (got !== String(f.value).trim() && !(f.tag === 'ack' && /^(true|checked|yes|on)$/i.test(got || ''))) { problems.push(`read-back differs: ${f.label}`); fields.push({ label: f.label, value: got === undefined ? null : got }); }
+    if (got !== String(f.value).trim() && !(f.tag === 'ack' && f.value === 'checked' && /^(true|checked|yes|on)$/i.test(got || ''))) { problems.push(`read-back differs: ${f.label}`); fields.push({ label: f.label, value: got === undefined ? null : got }); }
   }
   // A field the form holds that the fill did not write, with a value in it, was filled by something other than the sheet.
   const known = new Set(filled.map((f) => normLabel(f.label)));
