@@ -85,6 +85,23 @@ test('skipping an approved, ready job takes the yes back and ends at skipped wit
   assert.equal(s.approvals[job.key], undefined);
 });
 
+test('taking back a yes says which jobs had already gone out, and leaves a sent job as it is', async () => {
+  const sent = mkJob({ key: 'https://boards.greenhouse.io/harbor/jobs/4', company: 'Harbor', status: 'submitted', statusAt: ago(0), fit: 88 });
+  const busy = mkJob({ key: 'https://boards.greenhouse.io/pebble/jobs/5', company: 'Pebble', status: 'apply_ready', fit: 85, inFlight: { at: ago(0), host: 'boards.greenhouse.io', mode: 'attended', submit: true, sheetHash: 'h' } });
+  const quill = setup([sent, busy]);
+  assert.equal((await real({ action: 'approve', key: quill.key, hash: quill.sheet.hash })).code, 0);
+  store.updateState((s) => { for (const j of [sent, busy]) s.approvals[j.key] = { sheetHash: 'h', at: ago(0) }; });
+  const r = await real({ action: 'withdraw', keys: [quill.key, sent.key, busy.key] });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  assert.deepEqual([r.json.revoked, r.json.alreadySent, r.json.inFlight], [[quill.key], [sent.key], [busy.key]]);
+  assert.doesNotMatch(r.json.state, /Submitted: none/);
+  const s = store.loadState();
+  assert.equal(s.jobs[sent.key].status, 'submitted');
+  assert.equal(s.approvals[quill.key], undefined);
+  assert.equal(s.approvals[busy.key], undefined, 'the job a browser has loses its yes, so its last check says no');
+  assert.equal(s.jobs[busy.key].inFlight, null);
+});
+
 test('an unknown action or a bad field never reaches the skill', async () => {
   const job = setup();
   const calls = [];

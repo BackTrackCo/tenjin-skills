@@ -34,7 +34,7 @@ import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
 import { dollars, writerJobCents } from './lib/prices.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
-import { importApplied, listImports, undoImport } from './lib/import.mjs';
+import { importApplied, inLedger, listImports, undoImport } from './lib/import.mjs';
 import { FALLBACK_REASONS, FEATURES, NOT_READY, costChange, partMonths, runningMonth, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, hasChoice, paidSourcesReady, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
 import * as qs from './lib/questions.mjs';
 import { frequencyOf, intervalWords, parseInterval, periodStart } from './lib/schedule.mjs';
@@ -783,8 +783,27 @@ const commands = {
     if (flags.withdraw === true) {
       const gone = flags.all === true ? Object.keys(st.approvals) : keys;
       if (!gone.length) return out({ error: 'approve <key> --withdraw | --withdraw --all' }, 2);
-      updateState((s) => { for (const k of gone) { delete s.approvals[k]; if (s.jobs[k]) { s.jobs[k].fillOnly = false; s.jobs[k].inFlight = null; bump(s.jobs[k]); } } });
-      return out({ withdrawn: gone.length, state: 'Submitted: none. Every yes you took back is waiting for a new approval; nothing will be submitted for it.' });
+      // A job that already went out stays as it is: taking back its yes cannot take back the application. A job a browser has
+      // loses its yes, so its last check (`J may-submit`) says no, unless the form was already sent.
+      const sent = [];
+      const running = [];
+      const revoked = [];
+      const names = {};
+      updateState((s) => {
+        for (const k of gone) {
+          const j = s.jobs[k];
+          if (j) names[k] = j.company;
+          if (j && (['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'].includes(j.status) || inLedger(s, j))) { sent.push(k); continue; }
+          (j && j.inFlight ? running : revoked).push(k);
+          delete s.approvals[k];
+          if (j) { j.fillOnly = false; j.inFlight = null; bump(j); }
+        }
+      });
+      const who = (ks) => ks.map((k) => names[k] || k).join(', ');
+      const state = !sent.length && !running.length
+        ? 'Submitted: none. Every yes you took back is waiting for a new approval; nothing will be submitted for it.'
+        : [sent.length ? `Already submitted: ${who(sent)}.` : '', running.length ? `Being submitted when you took it back: ${who(running)}; it stops at its last check unless the form was already sent.` : '', revoked.length ? 'Every other yes you took back waits for a new approval.' : ''].filter(Boolean).join(' ');
+      return out({ withdrawn: running.length + revoked.length, revoked, alreadySent: sent, inFlight: running, state });
     }
     // "Ask me each job": the choice joins the approval. A job site means the person applies there; nothing is approved.
     if (flags.via !== undefined) {

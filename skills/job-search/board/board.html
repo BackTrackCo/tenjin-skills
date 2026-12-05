@@ -823,6 +823,16 @@ async function act(body) {
   if (r.code !== 0) { toast((r.result && (r.result.error || r.result.why)) || 'That did not work. Nothing changed.'); await reload(); render(true); return null; }
   return r.result || {};
 }
+// What a take-back did: the page says "nothing was sent" only when the skill says so for every job.
+function takenBack(r, clean) {
+  const sent = r.alreadySent || [], run = r.inFlight || [], co = (ks) => both(ks.map((k) => (jobOf(k) || {}).company || 'One job'));
+  if (!sent.length && !run.length) return clean;
+  return [sent.length ? `${co(sent)} ${sent.length > 1 ? 'were' : 'was'} already sent.` : '',
+    run.length ? `${co(run)} ${run.length > 1 ? 'were' : 'was'} being sent. If it went out, you’ll see it in Applications.` : '',
+    (r.revoked || []).length ? 'The rest wait for your yes again.' : ''].filter(Boolean).join(' ');
+}
+// A job still being sent stays watched, so its "sent" news still shows; the others are done.
+const forget = (r) => { for (const k of [...(r.revoked || []), ...(r.alreadySent || [])]) delete S.watch[k]; };
 async function settle(id, who, result, msg, undo = null) {
   S.done[id] = {who, result};
   if (S.open === id) S.open = null;
@@ -939,11 +949,12 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (a === 'nextready') { const rl = readyList(); return goJob(rl[(rl.indexOf(S.job) + 1) % rl.length], S.from); }
-  if (a === 'withdraw') { if (await act({action:'withdraw', keys:[S.job]})) { delete S.watch[S.job]; toast('Taken back. It waits for your yes again.'); await reload(); await loadJob(S.job); } return; }
+  if (a === 'withdraw') { const k = S.job, r = await act({action:'withdraw', keys:[k]}); if (r) { forget(r); toast(takenBack(r, 'Taken back. It waits for your yes again.')); await reload(); await loadJob(k); } return; }
   if (a === 'undo') {
     const u = S.undo; if (!u) return;
     S.undo = null; document.getElementById('toast').innerHTML = '';
-    if (await act({action:'withdraw', keys:u.keys})) { for (const k of u.keys) delete S.watch[k]; delete S.done.approve; toast('Taken back. Nothing was sent.'); await reload(); render(true); }
+    const r = await act({action:'withdraw', keys:u.keys});
+    if (r) { forget(r); delete S.done.approve; toast(takenBack(r, 'Taken back. Nothing was sent.')); await reload(); render(true); }
     return;
   }
   if (a === 'editfact') { S.editFact = Number(d.i); return render(true); }
