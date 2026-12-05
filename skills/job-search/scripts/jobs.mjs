@@ -1612,6 +1612,9 @@ const commands = {
       if (job[from]) delete job[from][nl];
       // The sheet is rebuilt in the same change, so a sheet approved with the old choice no longer matches and its yes no longer counts.
       refreshSheets(s, readProfile(), [key], { always: true });
+      // An approval of the old sheet no longer counts, so it is cleared: the report and the next pass ask for a new one.
+      const given = (s.approvals || {})[key];
+      if (given && (!job.sheet || given.sheetHash !== job.sheet.hash)) delete s.approvals[key];
       bump(job);
       return { [flags.decline === true ? 'declined' : 'acknowledged']: label.join(' '), next: `rebuild and check the sheet against the live form: J sheet build ${key} --questions <live file>, then J sheet check ${key} --live <file>` };
     }));
@@ -2031,8 +2034,8 @@ const commands = {
         const refChanged = Boolean(prev && prev.referrer && referrer && prev.referrer.trim().toLowerCase() !== referrer.toLowerCase());
         const nextRec = { ...(prev || {}), company: (prev && prev.company) || id, status: 'pending', ...(referrer ? { referrer } : {}), listedAt: (prev && prev.listedAt) || nowIso };
         if (refChanged) delete nextRec.draft;
-        // A company listed again after "in" or "without" is a new ask: the old ask's clock does not carry over.
-        if (prev && prev.status !== 'pending') { delete nextRec.askedAt; delete nextRec.pendingAt; }
+        // A company listed again after "in" or "without", or with a new referrer, is a new ask: the old ask's clock does not carry over.
+        if (prev && (prev.status !== 'pending' || refChanged)) { delete nextRec.askedAt; delete nextRec.pendingAt; }
         p.referrals[k] = nextRec;
         if (!referralListAnswered(p)) p.referralList = { answeredAt: nowIso, words };
       });
@@ -2060,7 +2063,8 @@ const commands = {
         const prev = p.referrals[key];
         const changed = Boolean(prev && prev.referrer && prev.referrer.trim().toLowerCase() !== name.toLowerCase());
         p.referrals[key] = { ...prev, referrer: name };
-        if (changed) delete p.referrals[key].draft;
+        // A new referrer is a new ask: the old message and the old ask's clock do not carry over.
+        if (changed) { delete p.referrals[key].draft; delete p.referrals[key].askedAt; delete p.referrals[key].pendingAt; }
         return changed;
       });
       return out({ recorded: 'referrer', ...(refChanged ? { clearedDraft: true } : {}), next: 'a form\'s referral field is filled with this name, and the message greets them by it (J referral message <company>)' });

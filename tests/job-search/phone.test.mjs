@@ -170,6 +170,7 @@ test('a changed consent choice rebuilds the sheet at once, so the yes given to t
   assert.deepEqual(may(), { ok: true });
   assert.equal(J('agree', job.key, STRIPE_REC, '--decline').code, 0);
   assert.deepEqual(may(), { ok: false, why: 'sheet_changed' }, 'the declined consent is a new sheet, which needs its own yes');
+  assert.equal(store.loadState().approvals[job.key], undefined, 'the old approval is cleared, so the report asks again');
 });
 
 test('optional fields the profile or resume answers are filled', () => {
