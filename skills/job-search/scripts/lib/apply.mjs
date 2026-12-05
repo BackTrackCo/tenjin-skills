@@ -250,6 +250,9 @@ export function applyPathOf(job, profile = {}) {
 // "Submit it now" on a filled form makes the skill send it, so the hold applies again: stored on the job, or (`submitNow`) when it is
 // offered or recorded, before the yes lifts fill-only.
 export const referralHeld = (job, profile = {}, overlay = { rules: [] }, { submitNow = false } = {}) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && (submitNow || ((!job.fillReady || job.submitNow) && !isFillOnly(job, overlay, profile))) && !openUrlOf(job, profile) && referralHold(profile, job) !== null;
+// A stored stop, read where it is used: a referral hold that an earlier round stored counts only while the job's current route still holds
+// it, so a switch to fill-only or to an opened page lets the job go on (`J apply next` then clears it).
+export const parkedNow = (job, profile = {}, overlay = { rules: [] }) => Boolean(job.parked) && (job.parked.reasons || []).some((r) => r !== 'referral_pending' || referralHeld(job, profile, overlay));
 
 export function jobFailure({ job, state, profile, overlay, mode, now, writingOk = false }) {
   if (profile.applyMode === 'open_only') return 'open_only_mode'; // the page is opened for the person, never filled or submitted
@@ -262,7 +265,7 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (job.openConfirmed !== true) return 'not_confirmed_open';
   if (isNeverAutomated(ep.url)) return 'platform_url';
   if (!/^https:\/\//.test(String(ep.url || ''))) return 'host_not_allowed';
-  if (job.parked) return 'parked';
+  if (parkedNow(job, profile, overlay)) return 'parked';
   if (job.noChromeTools) return 'no_chrome_tools';
   if (!job.verifiedAt || now - Date.parse(job.verifiedAt) > graph().unattendedWindow.verifiedHours * HOUR) return 'not_verified_recently';
   if (!job.sheet || !job.sheet.passed) return 'sheet_not_checked';

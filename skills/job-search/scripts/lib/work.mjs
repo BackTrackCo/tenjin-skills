@@ -3,7 +3,7 @@ import { updateState, loadState, byMarkThenScore } from './store.mjs';
 import { loadOverlay, activeLessons, ruleValue } from './overlay.mjs';
 import { readJson, stateDir } from './paths.mjs';
 import { frequencyOf, periodStart, searchIsDue } from './schedule.mjs';
-import { applyPathOf, consentStatus, periodLimit, referralHeld, unattendedNeedsYes } from './apply.mjs';
+import { applyPathOf, consentStatus, parkedNow, periodLimit, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { dollars, featureMonths, hintLines, outdatedLine } from './prices.mjs';
 import { employerName } from './employer.mjs';
@@ -319,7 +319,7 @@ function jobItems(state, overlay, now, profile, holdSetup) {
       items.push({ key: j.key, reason: 'open_ready', title: j.title, company: j.company, url: openUrl, gate: GATES.open_ready });
       continue;
     }
-    if (j.parked) {
+    if (parkedNow(j, profile, overlay)) {
       inventory.push({ key: j.key, title: j.title, company: j.company, parked: j.parked.reasons });
       continue;
     }

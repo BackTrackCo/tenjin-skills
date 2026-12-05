@@ -750,9 +750,18 @@ const commands = {
     const state = loadState();
     const open = batch.isActive(Date.now(), state);
     if (open) batch.touchBatch();
-    const res = applyNext({ state, profile: readProfile(), overlay: loadOverlay(), mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() });
+    const profile = readProfile();
+    const overlay = loadOverlay();
+    const res = applyNext({ state, profile, overlay, mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() });
     let batchClosed = false;
     updateState((s) => {
+      // A stored referral hold ends once the job's current route lets it go on (fill-only, a page opened for the person).
+      for (const j of Object.values(s.jobs)) {
+        if (!j.parked || !(j.parked.reasons || []).includes('referral_pending') || referralHeld(j, profile, overlay)) continue;
+        const rest = j.parked.reasons.filter((r) => r !== 'referral_pending');
+        if (rest.length) j.parked = { ...j.parked, reasons: rest };
+        else unpark(j);
+      }
       for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'pay_not_posted'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);

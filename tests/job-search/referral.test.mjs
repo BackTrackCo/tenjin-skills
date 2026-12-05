@@ -200,6 +200,28 @@ test('"Submit it now" on a filled form is the skill\'s submit: a pending referra
   J('batch', 'close');
 });
 
+test('a referral hold a round stored ends when the person switches to fill-only: the fill goes out, and an auto mode holds it again', () => {
+  const a = job(13, 'Acme Placeholder');
+  auto([a], prof(ANSWERED));
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+  assert.deepEqual(handout().json.queue, [{ key: a.key, reason: 'referral_pending' }]);
+  assert.deepEqual(store.loadState().jobs[a.key].parked.reasons, ['referral_pending'], 'the round stored the hold');
+  J('batch', 'close');
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'fill_only' })).code, 0);
+  const list = work.buildWorkList(store.loadState(), empty, Date.now(), profileFile());
+  assert.ok(list.items.some((i) => i.key === a.key && i.reason === 'apply_ready'), 'the work list brings the fill');
+  J('batch', 'open');
+  const fill = J('apply', 'next');
+  J('batch', 'close');
+  assert.equal(fill.json.handout && fill.json.handout.key, a.key, 'the stored hold stops no fill');
+  assert.equal(fill.json.handout.submit, false);
+  assert.equal(store.loadState().jobs[a.key].parked, null, 'and it is cleared');
+  store.updateState((s) => { delete s.jobs[a.key].inFlight; });
+  J('profile', 'set', JSON.stringify({ applyMode: 'auto_write' }));
+  assert.deepEqual(handout().json.queue, [{ key: a.key, reason: 'referral_pending' }], 'the referral still holds a submit');
+  clean();
+});
+
 test('an unlisted company is asked nothing: no count, no referral work item, and the unattended handout passes', () => {
   const a = job(5, 'Acme Placeholder');
   auto([a], prof(ANSWERED));
