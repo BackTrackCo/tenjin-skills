@@ -173,6 +173,25 @@ test('"Its own site" saves the choice alone: the job then waits for its own yes,
   assert.deepEqual(board.asksOf(s, readProfile()).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [job.key]);
 });
 
+test('an employer card still open after the person chose the job site saves no yes and no answer', async () => {
+  const job = setup([], { job: { siteLinks: INDEED } });
+  assert.equal(J('approve', job.key, '--via', 'site').code, 0, 'the choice in another tab');
+  const r = await real({ action: 'approve', key: job.key, hash: job.sheet.hash });
+  assert.equal(store.loadState().approvals[job.key], undefined);
+  assert.deepEqual(loadAnswers().entries, []);
+  assert.deepEqual([r.code, r.json.why], [4, 'site']);
+});
+
+test('the last submit check says no once the person chose the job site, for a job already handed to Chrome', () => {
+  const job = setup([], { job: { siteLinks: INDEED } });
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  assert.equal(J('batch', 'open').code, 0);
+  assert.equal(J('apply', 'next').code, 0);
+  assert.equal(J('approve', job.key, '--via', 'site').code, 0);
+  const r = J('may-submit', job.key, job.sheet.hash);
+  assert.deepEqual([r.code, r.json.why], [4, 'site_path']);
+});
+
 test('a sheet rebuilt while the yes is on its way is refused, even when the rebuild cleared what the board showed', async () => {
   const job = setup();
   // A referral update rebuilds the sheet between the click and the command, as the review found.

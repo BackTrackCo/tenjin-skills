@@ -838,7 +838,10 @@ const commands = {
         const j = s.jobs[key];
         if (!j || !j.sheet || !['prepared', 'apply_ready'].includes(j.status)) return { refused: 'gone', error: 'This application is not ready any more.' };
         if (j.sheet.hash !== flags.hash || j.sheet.passed !== true || j.parked) return changed;
-        if (applyPathOf(j, profile) === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
+        const route = applyPathOf(j, profile);
+        if (route === 'ask') return { refused: 'where', error: 'Pick where to apply first.' };
+        // A yes is for the employer's own form: a card still open after the person chose the job site is refused.
+        if (route !== 'employer') return { refused: 'site', error: 'You chose to apply on the job site for this one, so I don’t send it.' };
         const fresh = j.sheet.fields.filter((f) => f.tag === 'new_writing');
         for (const l of Object.keys(edits)) if (!fresh.some((f) => f.label === l) || typeof edits[l] !== 'string') return { refused: 'bad_edit', error: `Only a new answer can be edited here: ${l}` };
         let sheet = j.sheet;
