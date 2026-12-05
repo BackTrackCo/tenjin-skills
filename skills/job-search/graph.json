@@ -10,6 +10,11 @@
     "clera",
     "jobgether"
   ],
+  "demoBoards": [
+    "leverdemo-8",
+    "leverdemo-60",
+    "olympicagency"
+  ],
   "applyHostNames": {
     "greenhouse": [
       "boards.greenhouse.io",

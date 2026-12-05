@@ -1,0 +1,63 @@
+{
+ "_note": "Trimmed copies of the public board answers read on 2026-12-05: vendor demo boards. Texts are cut.",
+ "lever:leverdemo-8": [
+  {
+   "id": "d1df8559-76bb-4c89-ae0b-c9ab0f2a6846",
+   "text": "Senior Software Engineer",
+   "categories": {
+    "department": "Engineering",
+    "location": "Toronto, ON",
+    "team": "Web Development",
+    "allLocations": [
+     "Toronto, ON"
+    ]
+   },
+   "country": "CA",
+   "workplaceType": "unspecified",
+   "createdAt": 1608049319550,
+   "descriptionPlain": "________This is an example!________\n\nPLEASE READ: these jobs are testing jobs of Lever's testing environment - please do not apply for this job.\n\nLever was founded ten years ago to tackle the most strategic challenge that companies face: how to recruit and hire top talent. We’re building the next generation of hiring software that companies like Netflix, Yelp, Cirque du Soleil, Shopify, and Spotif",
+   "lists": [],
+   "additionalPlain": "THE LEVER STORY\nLever builds modern recruiting software for teams to source, interview, and hire top talent. Our team strives to set a new bar for enterprise software with modern, well-designed, real-"
+  }
+ ],
+ "lever:leverdemo": [
+  {
+   "id": "d3afdff4-3005-4d29-a548-3b106436eabe",
+   "text": "Senior Sales Engineer",
+   "categories": {
+    "department": "Sales",
+    "location": "Toronto, Ontario",
+    "team": "Sales Engineering",
+    "allLocations": [
+     "Toronto, Ontario"
+    ]
+   },
+   "country": "CA",
+   "workplaceType": "onsite",
+   "createdAt": 1499363737955,
+   "descriptionPlain": "Lever is looking for an experienced Solutions Engineer to join our growing go-to-market team. In this role, you’ll work directly with sales, product, and customer success to help establish a clear fit for the Sisu platform within our customers’ analytics and business intelligence workflows. In addition to helping bring new customers to the platform, you’ll lead the technical pre-sales relationship",
+   "lists": [],
+   "additionalPlain": "Best of luck! \n"
+  }
+ ],
+ "greenhouse:olympicagency": {
+  "jobs": [
+   {
+    "id": 4754922004,
+    "title": "DEMO JOB - Design Director",
+    "company_name": "Olympic Agency",
+    "location": {
+     "name": "alabama"
+    },
+    "updated_at": "2026-04-10T12:45:20-04:00",
+    "first_published": "2024-10-23T13:55:04-04:00",
+    "offices": [
+     {
+      "name": "Toronto"
+     }
+    ],
+    "content": "&lt;div class=&quot;content-intro&quot;&gt;&lt;h3 class=&quot;careers__details__label heading--s&quot;&gt;About the position&lt;/h3&gt;\n&lt;div class=&quot;careers__details__content redactor__content&quot;&gt;\n&lt;div class=&quot;content-intro&quot;&gt;\n&lt;p&gt;We believe in the power of hiring. Because the potential for people to do something outstanding has everything to do with being in the right role, on the right team, at the right time. That’s where Greenhouse comes in – from recruiting to on-boarding, we make software to help every company be great at hiring.&lt;/p&gt;\n&lt;/div&gt;\n&lt"
+   }
+  ]
+ }
+}

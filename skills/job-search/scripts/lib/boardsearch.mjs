@@ -147,6 +147,10 @@ export function rowMatches(row, w) {
 // ---- recruiter boards ----------------------------------------------------------------------------------------------------------
 export const isRecruiter = (token, company) => graph().recruiterBoards.some((r) => String(token || '').toLowerCase().includes(r) || String(company || '').toLowerCase().includes(r));
 const RECRUITER_WARNING = 'recruiter board: the company shown may not be the employer, and its remote mark may be wrong';
+// A vendor's demo board answers the public API like a real board (in a test, 6 of the 7 jobs that the web searches added were demo
+// jobs). A board on graph.json demoBoards, a token that starts with "leverdemo" and a title that starts with "DEMO JOB" are never stored.
+export const isFakeBoard = (token) => { const t = String(token || '').toLowerCase(); return t.startsWith('leverdemo') || graph().demoBoards.includes(t); };
+export const isFakeJob = (j) => isFakeBoard(String(j.board || '').split(':')[1]) || /^demo job\b/i.test(String(j.title || '').trim());
 
 // ---- the board lists (CSV) and the daily job file, each fetched at most one time a day, the last good copy kept ----------------
 export function parseCsv(text) {
@@ -322,7 +326,7 @@ async function readOneBoard(b, { w, eff, overlay, fetch, now, countries = new Ma
   const res = await fetchBoard({ ...b, keepFull: w.text.length > 0 }, fetch);
   if (!res.ok) return { b, ok: false, reason: res.reason, take: [], dropped: [] };
   const ic = (j) => countries.get(normalizeUrl(j.url)) || '';
-  const hits = res.jobs.filter((j) => jobMatches(j, w, ic(j)));
+  const hits = res.jobs.filter((j) => !isFakeJob(j) && jobMatches(j, w, ic(j)));
   // how many jobs the country rule left out (they would match with no countries in the box)
   const countryOut = w.countries.length ? res.jobs.filter((j) => jobMatches(j, { ...w, countries: [] }, ic(j)) && !jobMatches(j, w, ic(j))).length : 0;
   for (const j of res.jobs) delete j.fullText;
@@ -358,7 +362,7 @@ export async function runBoxSweep({ state, profile, overlay, words, fetch, now =
   const eff = effectiveProfile(profile, overlay);
   eff.windowDays = catchUpDays(state, now, profile.windowDays || 14);
   const at = new Date(now).toISOString();
-  const all = [...boards.values()];
+  const all = [...boards.values()].filter((b) => !isFakeBoard(b.token));
   const estimate = sweepEstimate(all.length);
   if (onSelected) onSelected(estimate);
   const notes = [...listNotes, ...idx.notes];
@@ -485,6 +489,7 @@ export function storeOne(state, job, { profile, overlay, now = Date.now() }) {
   const screen = screenJob(job, eff, overlay, now, { source: 'watched' });
   const at = new Date(now).toISOString();
   const recruiter = isRecruiter(job.board.split(':')[1], job.company);
+  if (isFakeJob(job)) return { added: 0, dropped: ['demo_board'] };
   if (screen.drop.length) return { added: 0, dropped: screen.drop };
   const added = mergeJobs(state, [{ ...job, slice: false, warnings: [...screen.warnings, ...(recruiter ? [RECRUITER_WARNING] : [])] }], at);
   return { added: added.length, dropped: [] };

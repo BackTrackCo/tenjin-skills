@@ -8,7 +8,7 @@ import { careersFromLinks, classifyLinks, probeBoards, resolveFromCareersPage } 
 import { HN_SITE, isNeverAutomated, isYc, linkedinOf, siteLinksOf } from './platforms.mjs';
 import { parseBoardUrl } from './boards.mjs';
 import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
-import { noteFoundBoards, pool } from './boardsearch.mjs';
+import { isFakeJob, noteFoundBoards, pool } from './boardsearch.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { catchUpDays } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
@@ -273,7 +273,11 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     slots[i].push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? cutEnds(sourceText) : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
     plan.unresolved++;
   });
-  for (const sl of slots) plan.jobs.push(...sl);
+  for (const j of slots.flat()) {
+    // a job of a demo board is no job: it is never stored, and its board never joins the list
+    if (isFakeJob(j)) plan.refused.push({ title: j.title || '', company: j.company || '', url: j.url || '', why: 'a demo board or a demo job, not a real job' });
+    else plan.jobs.push(j);
+  }
   return plan;
 }
 

@@ -297,6 +297,21 @@ test('remote knows the country, the text filter reads the posting, and perCompan
   assert.deepEqual(per.counts.map((c) => c.kept).sort(), [1, 1]);
 });
 
+test('a demo board and a demo job are never read into the state: a listed board, a leverdemo token and a DEMO JOB title', async () => {
+  reset();
+  const fake = JSON.parse(fs.readFileSync(path.join(FIX, 'fake-boards.json'), 'utf8'));
+  const st = store.emptyState();
+  const b = (ats, token) => ({ name: token, ats, token, region: 'us', from: 'found', lastRead: null });
+  st.search.boards = [b('lever', 'leverdemo-8'), b('lever', 'leverdemo'), b('greenhouse', 'olympicagency'), b('greenhouse', 'acme')];
+  // the real demo job of Greenhouse's demo board, served on a board that is on no list: its title alone keeps it out
+  const acme = { jobs: [...fake['greenhouse:olympicagency'].jobs, ...gh([104, 'Backend Engineer', 'Berlin, Germany']).jobs] };
+  const f = world({ files: false, lists: false, boards: { [`${LV}leverdemo-8`]: fake['lever:leverdemo-8'], [`${LV}leverdemo`]: fake['lever:leverdemo'], [`${GH}olympicagency`]: fake['greenhouse:olympicagency'], [`${GH}acme`]: acme } });
+  const p = await bs.runBoxSweep({ state: st, profile: {}, overlay: empty, words: { title: ['engineer', 'director'] }, fetch: f, now: NOW, zstd: true });
+  assert.deepEqual(p.jobs.map((j) => j.title), ['Backend Engineer']);
+  assert.equal(p.boardsAsked, 1, 'a demo board is not read');
+  assert.ok(!f.calls.some((c) => /leverdemo|olympicagency/.test(c.url)));
+});
+
 test('a recruiter board is marked in the job warnings, and the names are data in one place', async () => {
   reset();
   const st = store.emptyState();
