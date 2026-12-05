@@ -917,7 +917,8 @@ async function act(body) {
   let r;
   try { r = (await api('/api/act', body)).data; } catch (e) { r = {code: 2, result: {error: e.fatal ? 'The board link is out of date. Ask Claude Code to open the board again.' : 'The board is not reachable.'}}; }
   S.busy = false; document.body.classList.remove('busy');
-  if (r.code !== 0) { lastError = (r.result && (r.result.error || r.result.why)) || 'That did not work. Nothing changed.'; toast(lastError); await reload(); render(true); return null; }
+  // A refusal keeps the Undo on screen: the yes it takes back is still on file.
+  if (r.code !== 0) { lastError = (r.result && (r.result.error || r.result.why)) || 'That did not work. Nothing changed.'; toast(lastError, S.undo); await reload(); render(true); return null; }
   return r.result || {};
 }
 // What a take-back did: the page says "nothing was sent" only when the skill says so for every job.

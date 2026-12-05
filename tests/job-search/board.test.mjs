@@ -758,6 +758,19 @@ test('"I applied" on a job Chrome already sent says it was already sent, on Toda
   assert.match(pg.toast(), /Co96 was already sent\./, 'in job detail');
 });
 
+test('a refused "I applied" on another job keeps the Undo of a job approved just before', async () => {
+  const [sent, busy, other] = [readyJob(97, { fit: 95 }), readyJob(98, { openedAt: ago(DAY), fit: 90 }), readyJob(99, { openedAt: ago(DAY), fit: 85 })];
+  const act = (body) => (body.action === 'submitted' ? { code: 4, result: { error: 'This application is being sent right now. Look again after the result is in.', why: 'sending' } } : { code: 0, result: {} });
+  const pg = await openPage(stateOf([sent, busy, other]), { applyMode: 'attended' }, { act });
+  await pg.press('Send Co97');
+  assert.deepEqual([...pg.P.S.undo.keys], [sent.key]);
+  await pg.press('I applied'); // Co98's old card, while Chrome sends it
+  assert.deepEqual(pg.sent.at(-1), { action: 'submitted', key: busy.key });
+  assert.match(pg.toast(), /being sent right now/);
+  assert.match(pg.toast(), />Undo</, 'the Undo for Co97 stays');
+  assert.deepEqual([...pg.P.S.undo.keys], [sent.key]);
+});
+
 test('a sent notice and a resume notice in one poll leave Undo for the job that has not gone out', async () => {
   const [a, b] = [readyJob(61), readyJob(62)];
   const st = stateOf([a, b], { held: [{ reason: 'chrome_disconnected', at: ago(0) }] });
