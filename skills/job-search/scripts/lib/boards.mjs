@@ -114,9 +114,11 @@ export const strip = (h, full = false) => {
 };
 // With `entry.keepFull` a read also returns each posting's whole stripped text as `fullText`, for a word filter that runs before the cut.
 // The caller deletes it after the filter: it never goes into the state.
-// With `entry.keepLocation` a job also carries the whole place text of the board as `rawLocation`, for the box's country rule. It is
-// dropped after the filter and never stored.
-const withLoc = (entry, loc) => (entry.keepLocation ? { rawLocation: String(loc || '') } : {});
+// Every job keeps the whole place text of the board as `rawLocation`: each place it lists, then the board's other place fields
+// (Greenhouse offices, Lever allLocations, Ashby secondaryLocations), joined by " | ". The review and the place checks read it; city
+// and region are the first place, for display.
+const names = (xs, f = (x) => x) => (Array.isArray(xs) ? xs.map(f) : []);
+const withLoc = (...xs) => ({ rawLocation: [...new Set(xs.flat().map((x) => String(x || '').trim()).filter(Boolean))].join(' | ') });
 const withFull = (entry, raw) => (entry.keepFull ? { fullText: strip(raw, true) } : {});
 // The first place of a list ("New York, NY • Remote"), cut at a separator outside brackets. A place with brackets stays whole:
 // its commas and bars list places ("Remote (United States | Canada)"), they do not split a city from a region.
@@ -135,7 +137,7 @@ export function normalizeGreenhouse(json, entry) {
     return {
       url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
       city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
-      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content), ...withLoc(entry, j.location && j.location.name),
+      posted: j.first_published || j.updated_at || null, type: '', salary: null, applyLinks: [url], desc: strip(j.content), ...withFull(entry, j.content), ...withLoc(j.location && j.location.name, names(j.offices, (o) => o && o.name)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -155,7 +157,7 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(entry, c.location),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(c.location, names(c.allLocations)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -177,8 +179,9 @@ export function normalizeAshby(json, entry) {
     return {
       url, ats: 'ashby', board: `ashby:${entry.token}`, title: j.title, company: entry.name || entry.token,
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
-      remote: j.isRemote === true || j.workplaceType === 'Remote', posted: j.publishedAt || null, type: j.employmentType || '',
-      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(entry, j.location),
+      // a hybrid or on-site job is not remote, whatever isRemote says
+      remote: j.workplaceType === 'Remote' || (j.isRemote === true && !['Hybrid', 'OnSite'].includes(j.workplaceType)), posted: j.publishedAt || null, type: j.employmentType || '',
+      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(j.location, names(j.secondaryLocations, (x) => (typeof x === 'string' ? x : x && x.location))),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });

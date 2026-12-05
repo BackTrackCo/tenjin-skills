@@ -75,7 +75,8 @@ export function reviewView(j) {
     key: j.key,
     title: j.title,
     company: j.company,
-    place: [j.city, j.region, j.country].filter(Boolean).join(', ') || null,
+    // the whole place text of the board when the job has it (every place it lists), else the city and region
+    place: [j.rawLocation || [j.city, j.region].filter(Boolean).join(', '), j.country].filter(Boolean).join(', ') || null,
     remote: j.remote === true,
     pay: j.salary || null,
     posted: j.posted || null,
