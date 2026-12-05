@@ -367,7 +367,8 @@ export function completeFromLive(job, live, profile = {}) {
       sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true });
       changed = true;
     } else {
-      sheet.unanswered.push(kind ? { label: f.label, why: 'needs the person\'s own yes', ack: kind, live: true } : { label: f.label, why: 'required on the live form with no answer on the sheet', live: true, options: f.options || [], ...(hasParts(f) ? { type: f.type, parts: f.parts || null } : {}) });
+      // A consent keeps the live field's type and options, so its question offers the form's own decline answer ("No").
+      sheet.unanswered.push(kind ? { label: f.label, why: 'needs the person\'s own yes', ack: kind, live: true, type: f.type, options: f.options || [] } : { label: f.label, why: 'required on the live form with no answer on the sheet', live: true, options: f.options || [], ...(hasParts(f) ? { type: f.type, parts: f.parts || null } : {}) });
       added.push(f.label);
     }
   }

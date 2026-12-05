@@ -304,7 +304,8 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
   const facts = [];
   const plainFacts = [];
   for (const u of (sheet.unanswered || []).filter((x) => x.factKey || x.ack || x.live || x.ask)) {
-    const form = (job.questions || []).find((x) => x.label === u.label) || {};
+    // A consent found only on the live form is not in job.questions: its own entry carries the live type and options.
+    const form = (job.questions || []).find((x) => x.label === u.label) || (u.live && u.ack ? { label: u.label, type: u.type, options: u.options, required: true } : {});
     const options = (form.options || u.options || []).filter(Boolean);
     // A legal acknowledgment (and the fill-only attestation) is its own yes, asked here with the job's other questions, before the fill.
     const where = placeOf(job, { ...form, label: u.label });

@@ -125,6 +125,22 @@ test('a consent question shows the whole terms and offers the form\'s own declin
   assert.deepEqual([held.code, held.json.ask.questions.find((q) => q.ack).options.map((o) => o.label)], [4, ['Yes, I accept', 'Skip this job']], held.stdout);
 });
 
+test('a required consent found only on the live form offers the form\'s own decline answer, as on a prepared form', () => {
+  reset();
+  const prepared = [Q('Email')];
+  const live = [Q('Email'), Q(STRIPE_REC, { type: 'multi_value_single_select', options: ['Yes', 'No'] })];
+  const job = withSheet(prepared);
+  build(job, file(prepared));
+  const r = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(r.code, 4, r.stdout);
+  assert.deepEqual(r.json.ask.questions.find((q) => q.ack === STRIPE_REC).options.map((o) => o.label), ['Yes, I accept', 'Answer "No"', 'Skip this job']);
+  assert.equal(J('agree', job.key, STRIPE_REC, '--decline').code, 0);
+  build(job, file(live));
+  const ok = J('sheet', 'check', job.key, '--live', file(live));
+  assert.equal(ok.code, 0, ok.stdout);
+  assert.equal(store.loadState().jobs[job.key].sheet.fields.find((f) => f.label === STRIPE_REC).value, 'No');
+});
+
 test('optional fields the profile or resume answers are filled', () => {
   reset();
   const qsList = [Q('Email'), Q('GitHub', { required: false }), Q('Current company', { required: false }), Q('Cover letter', { required: false })];
