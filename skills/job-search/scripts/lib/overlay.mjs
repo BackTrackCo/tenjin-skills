@@ -156,7 +156,8 @@ const DOLLAR_PREFIX = /\b(CA|C|AU|A|NZ|SG|S|US)\$/g;
 const PREFIX_CODE = { CA: 'CAD', C: 'CAD', AU: 'AUD', A: 'AUD', NZ: 'NZD', SG: 'SGD', S: 'SGD', US: 'USD' };
 const CURRENCY_SIGN = { '€': 'EUR', '£': 'GBP', '$': 'USD', '₹': 'INR', '¥': 'JPY' };
 const DOLLAR_CODES = ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'MXN'];
-const NOT_YEARLY = /\/\s*(?:h|hr|hour|day|week|wk|mo|month)\b|\bper\s+(?:hour|day|week|month)\b|\b(?:hourly|daily|weekly|monthly)\b|\ban?\s+(?:hour|day|week|month)\b/i;
+// Any period but the year: by the hour, day, week, two weeks or month, or once ("/hr", "/1 month" from Ashby, "per two weeks" from Lever).
+const NOT_YEARLY = /\/\s*(?:\d+\s*)?(?:h|hr|hour|day|week|wk|mo|month)s?\b|\bper\s+(?:hour|day|week|two\s+weeks|month)\b|\b(?:hourly|daily|weekly|bi-?weekly|monthly|one[\s-]time)\b|\ban?\s+(?:hour|day|week|month)\b/i;
 export function payCurrencies(salary) {
   const text = String(salary || '');
   const codes = [...text.matchAll(CURRENCY_CODE)].map((m) => m[1].toUpperCase()).concat([...text.matchAll(DOLLAR_PREFIX)].map((m) => PREFIX_CODE[m[1]]));

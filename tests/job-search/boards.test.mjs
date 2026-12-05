@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ROOT, fakeFetch, fixture } from './helpers/env.mjs';
 import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl, payOf } from '../../skills/job-search/scripts/lib/boards.mjs';
 import { normalizeUrl } from '../../skills/job-search/scripts/lib/dedupe.mjs';
+import { maxPay } from '../../skills/job-search/scripts/lib/overlay.mjs';
 import { ALLOWED_HOSTS, guardedFetch } from '../../skills/job-search/scripts/lib/net.mjs';
 
 test('board URLs parse for each host, including gh_jid pages', () => {
@@ -195,6 +196,19 @@ test('a Lever pay that is not by the year names its period', () => {
   assert.equal(pay({ max: 17000, min: 15000, currency: 'MXN', interval: 'per-month-salary' }), '15000-17000 MXN per month');
   assert.equal(pay({ min: 24, max: 28, currency: 'USD', interval: 'bi-week-salary' }), '24-28 USD per two weeks');
   assert.equal(pay({ min: 98000, max: 115000, interval: 'per-year-salary', currency: 'USD' }), '98000-115000 USD', 'a pay by the year, as before');
+});
+
+test('a pay by the hour, day, week, two weeks or month keeps its period, and the pay floor never reads it as yearly', () => {
+  const gh = (text) => normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Toronto' }, content: `<p>${text}</p>` }] }, { token: 'acme', name: 'Acme', region: 'us' })[0].salary;
+  // the pay the audit found by the hour and by the month
+  assert.equal(gh('Pay: $85/hr for this contract.'), '$85 per hour');
+  assert.equal(gh('Compensation: $5,000\u2013$20,000/month, depending on scope.'), '$5,000\u2013$20,000 per month');
+  assert.equal(gh('Base pay: $5,000 monthly.'), '$5,000 per month', 'the m of monthly is not millions');
+  assert.equal(gh('Monthly salary: \u20ac5,000 - \u20ac6,000.'), '\u20ac5,000 - \u20ac6,000 per month', 'a pay word right before names it');
+  assert.equal(gh('Pay range: $4,000 - $5,000 every two weeks.'), '$4,000 - $5,000 per two weeks');
+  assert.equal(gh('Salary: $150,000 - $180,000 USD per year.'), '$150,000 - $180,000 USD', 'a pay by the year, as before');
+  for (const pay of [gh('Pay: $85/hr for this contract.'), gh('Compensation: $5,000\u2013$20,000/month, depending on scope.'), '24-28 USD per two weeks', '150000-190000 USD/1 month']) assert.equal(maxPay(pay, 'USD'), null, pay);
+  assert.equal(maxPay('150000-190000 USD/1 year', 'USD'), 190000);
 });
 
 test('a long posting keeps its pay line when the pay sits above a long closing text', () => {

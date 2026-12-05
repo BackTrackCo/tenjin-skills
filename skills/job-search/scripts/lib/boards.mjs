@@ -83,7 +83,7 @@ const decode = (t) => decodeOnce(decodeOnce(t));
 // large Greenhouse boards, the cut lost the salary of most postings that named one). An amount carries a currency sign or code; one
 // after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. A code
 // before the amount stays with it ("CAD $181,000"), so the pay floor does not read those dollars as US dollars.
-const NUM = '\\d[\\d,.]*\\s?[kKmM]?';
+const NUM = '\\d[\\d,.]*(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"
 const SIGN = '[$\\u20ac\\u00a3]';
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
 const MONEY = new RegExp(`(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
@@ -113,15 +113,26 @@ function payLine(t, from, to) {
 // field (Greenhouse) has its pay only in the text. The board, the review and the pay floor read it, so only a salary counts: amounts
 // of 1,000 or more, or an hourly amount that the text names as hourly. A sum in millions ("$40B raised", "$500 M"), a "$40" stipend
 // or a "$0" fee is not one (on 23,370 saved Greenhouse jobs, half of the amounts the finder took were such). Null beats a wrong pay.
-const HOURLY = /\b(?:hourly|per hour|an hour|\/\s?(?:hr|hour))\b/i;
+// A period other than the year stays with the pay (" per hour", " per month"), so the pay floor never reads it as yearly: named right
+// after the amount ("$85/hr", "$5,000\u2013$20,000/month", "an hour") or by a pay word right before it ("Hourly rate:", "monthly salary").
+const PERIOD_AFTER = /^\s?(?:(?:\/\s*|(?:per|an?|each|every)\s+)(hr|hour|h|day|week|wk|two\s+weeks|month|mo|year|yr|annum)|(hourly|daily|weekly|bi-?weekly|monthly|yearly|annually))\b/i;
+const PERIOD_BEFORE = /\b(hourly|daily|weekly|bi-?weekly|monthly|annual|yearly)\s+(?:base\s+)?(?:pay|rate|wage|salary|compensation)\b[^.\d]{0,30}$/i;
+const PERIOD_OF = { hr: 'hour', hour: 'hour', h: 'hour', hourly: 'hour', day: 'day', daily: 'day', week: 'week', wk: 'week', weekly: 'week', 'two weeks': 'two weeks', biweekly: 'two weeks', 'bi-weekly': 'two weeks', month: 'month', mo: 'month', monthly: 'month' };
+function periodOf(t, from, end) {
+  const a = PERIOD_AFTER.exec(t.slice(end, end + 30));
+  const word = a ? a[1] || a[2] : (PERIOD_BEFORE.exec(t.slice(Math.max(0, from - 60), from)) || [])[1];
+  const p = word && PERIOD_OF[word.toLowerCase().replace(/\s+/g, ' ')];
+  return p ? ` per ${p}` : '';
+}
 const amountOf = (n) => (/k$/i.test(n) ? parseFloat(n) * 1000 : /^\d{1,3}(?:\.\d{3})+$/.test(n) ? Number(n.replace(/\./g, '')) : parseFloat(n.replace(/,/g, '')));
 function salaryText(t, m) {
   const end = m.index + m[0].length;
   if (/\d\s?[mM]\b/.test(m[0]) || /^\s?(?:bn?|million|billion|mm?)\b/i.test(t.slice(end, end + 12))) return null;
   const vals = (m[0].match(/\d[\d,.]*(?:\s?[kK])?/g) || []).map((n) => amountOf(n.replace(/\s/g, '').replace(/[.,]$/, '')));
   const text = m[0].trim().replace(/[.,;:]+$/, '').slice(0, 60);
-  if (vals.length && vals.every((v) => v >= 1000)) return text;
-  if (vals.length && vals.every((v) => v > 0) && (HOURLY.test(t.slice(end, end + 20)) || HOURLY.test(t.slice(Math.max(0, m.index - 60), m.index)))) return `${text} per hour`;
+  const per = periodOf(t, m.index, end);
+  if (vals.length && vals.every((v) => v >= 1000)) return `${text}${per}`;
+  if (vals.length && vals.every((v) => v > 0) && per === ' per hour') return `${text}${per}`;
   return null;
 }
 export const payOf = (raw) => {
