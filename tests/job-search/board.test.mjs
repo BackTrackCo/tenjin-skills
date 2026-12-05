@@ -342,7 +342,7 @@ test('a held job’s referral is on Today with its message: Copy records the ask
   await pg.click({ job: job.key });
   assert.ok(pg.html().includes('Jo Park can refer you at Acme.') && pg.button('Copy message'));
   await pg.click({ go: 'settings' });
-  assert.ok(pg.html().includes('Acme (Jo Park), waiting'));
+  assert.ok(pg.html().includes('Acme · Jo Park · waiting'));
   await pg.click({ go: 'today' });
   await pg.press('Copy message');
   assert.equal(pg.copied, text, 'the message is on the clipboard');
@@ -992,6 +992,16 @@ test('a closed Today row keeps its buttons out of reach until it opens', async (
   assert.match(pg.html(), new RegExp(`data-row="${id}"[^>]*><button class="nsum" data-open="${id}"[\\s\\S]*?<div class="nbody" inert>`));
   await pg.click({ open: id });
   assert.equal(pg.rows[id].nbody.inert, false, 'its buttons work once it is open');
+});
+
+test('Settings lists each referral once with who and where it stands, and says once how to change the list', async () => {
+  const referrals = { acme: { company: 'Acme', status: 'pending', referrer: 'Jo Park' }, umbrella: { company: 'Umbrella', status: 'in', referrer: 'Kim Wu' }, globo: { company: 'Globo', status: 'without' }, hooli: { company: 'Hooli', status: 'pending' } };
+  const pg = await openPage(stateOf([]), { applyMode: 'attended', ...LISTED, referrals });
+  await pg.click({ go: 'settings' });
+  const list = /<span>Referrals<\/span><\/div><div class="val">(.*?)<\/div>/.exec(pg.html())[1].split('<br>').map(unesc);
+  assert.deepEqual(list, ['Acme · Jo Park · waiting', 'Umbrella · Kim Wu · referral in', 'Globo · applying without one', 'Hooli · waiting']);
+  const companies = pg.html().slice(pg.html().indexOf('id="s-co"'));
+  assert.equal(companies.match(/ask Claude Code/g).length, 1, 'one line says how to add or remove one');
 });
 
 test('Settings shows "Every 3 hours" as chosen when the profile stores it', async () => {
