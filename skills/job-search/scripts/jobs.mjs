@@ -883,9 +883,13 @@ const commands = {
       const job = st.jobs[keys[0]];
       if (!job) return out({ error: `unknown job: ${keys[0]}` }, 2);
       if (flags.via === 'site' && !(job.siteLinks || []).length) return out({ error: 'that job has no job-site link' }, 2);
-      updateState((s) => {
+      const refused = updateState((s) => {
         const j = s.jobs[keys[0]];
+        // A job past its last submit check (`mayAt`) may be going out on the employer's site now: its route stays until the result is in.
+        if (j.mayAt && ['prepared', 'apply_ready'].includes(j.status)) return { why: 'sending', error: 'This application is being sent right now. Change where to apply after the result is in.' };
         j.applyVia = flags.via;
+        // On a job site the person applies: an employer yes on file sends nothing there, so it goes, and the board shows their own steps.
+        if (flags.via === 'site') delete s.approvals[keys[0]];
         // The choice answers a round that held the job for it (where_needs_answer): the job goes on as chosen.
         if (j.parked && j.parked.reasons.includes('where_needs_answer')) {
           const rest = j.parked.reasons.filter((r) => r !== 'where_needs_answer');
@@ -893,7 +897,9 @@ const commands = {
           else unpark(j);
         }
         bump(j);
+        return null;
       });
+      if (refused) return out({ error: refused.error, why: refused.why }, 4);
       if (flags.via === 'site') return out({ key: keys[0], via: 'site', next: 'J site show <key>: it opens the job\'s page in the person\'s Chrome and prints the answers; you do nothing on the site' });
       if (flags['choice-only'] === true) return out({ key: keys[0], via: 'employer', approved: 0, next: `the sheet waits for the person's yes: J ask approval --key ${keys[0]}` });
       st = loadState();

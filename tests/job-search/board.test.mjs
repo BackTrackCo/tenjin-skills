@@ -195,6 +195,29 @@ test('the last submit check says no once the person chose the job site, for a jo
   assert.deepEqual([r.code, r.json.why], [4, 'site_path']);
 });
 
+test('a switch to the job site after an employer yes drops that yes, and job detail shows the person\'s own steps', async () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
+  assert.equal((await real({ action: 'approve', key: job.key, hash: job.sheet.hash })).code, 0);
+  assert.equal(J('approve', job.key, '--via', 'site').code, 0, 'the switch, in chat');
+  const st = store.loadState();
+  assert.equal(st.approvals[job.key], undefined);
+  assert.notEqual(board.boardView({ state: st, profile: readProfile() }).jobs.find((j) => j.key === job.key).stage, 'approved', 'Today does not say it goes out next round');
+  const pg = await openPage(st, readProfile());
+  await pg.click({ job: job.key });
+  assert.ok(pg.button('Open on Indeed'));
+});
+
+test('the route stays while a submit that passed its last check has no result yet', () => {
+  const job = setup([], { job: { siteLinks: INDEED }, profile: EMPLOYER_FIRST });
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  store.updateState((s) => { Object.assign(s.jobs[job.key], { mayAt: ago(0), inFlight: SENDING(job.sheet.hash) }); });
+  const r = J('approve', job.key, '--via', 'site');
+  assert.deepEqual([r.code, r.json.why], [4, 'sending']);
+  const s = store.loadState();
+  assert.equal(s.jobs[job.key].applyVia, undefined);
+  assert.ok(s.approvals[job.key], 'the yes stays with the application that may be going out');
+});
+
 test('a sheet rebuilt while the yes is on its way is refused, even when the rebuild cleared what the board showed', async () => {
   const job = setup();
   // A referral update rebuilds the sheet between the click and the command, as the review found.
