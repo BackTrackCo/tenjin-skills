@@ -126,7 +126,7 @@ test('"none" in any wording saves an empty answered list, and unattended handout
   assert.equal(J('referral', 'list', 'set', '--words', 'none').code, 2, 'and the list read from them');
 });
 
-test('a listed company holds unattended submits only; an attended approval offers to wait; fill-only and open-only show the note and never hold', () => {
+test('a listed company holds unattended submits only; an attended approval shows the pending referral; fill-only and open-only show the note and never hold', () => {
   const a = job(4, 'Acme Placeholder');
   auto([a]);
   const set = J('referral', 'list', 'set', '--words', 'Acme Placeholder (Pat Placeholder)', '--json', '[{"company": "Acme Placeholder", "referrer": "Pat Placeholder"}]');
@@ -140,7 +140,8 @@ test('a listed company holds unattended submits only; an attended approval offer
   assert.equal(J('may-submit', a.key, 'h4').json.why, 'referral_pending');
   clean();
   const q = qs.approvalQuestions(a, 'employer', { referral: ref.recordOf(profileFile(), a.company) });
-  assert.ok(q.questions[0].options.some((o) => o.label === 'Wait for the referral'));
+  assert.ok(q.application.includes('referral pending at Acme Placeholder: Pat Placeholder'));
+  assert.deepEqual(q.questions[0].options.map((o) => o.label), ['Yes, apply (Recommended)', 'Fill it, I submit', 'Not this one'], 'no option to wait: the hold is the referral\'s own');
   for (const applyMode of ['fill_only', 'open_only']) {
     const p = { ...profileFile(), applyMode };
     assert.equal(ref.referralNote(p, a), 'referral pending at Acme Placeholder: Pat Placeholder', applyMode);
@@ -187,7 +188,7 @@ test('adding and removing later come only from the person\'s words; setting the 
   assert.equal(J('referral', 'remove', 'Gamma Placeholder', '--words', 'x').code, 2, 'not on the list');
 });
 
-test('the follow-up comes 7 days after the first planned job, or after the person\'s own delay, and "Not yet" restarts the clock', () => {
+test('the follow-up comes 7 days after the first planned job, or after the person\'s own delay, and "Not yet" and "I asked" restart the clock', () => {
   const t0 = Date.parse('2026-11-01T00:00:00Z');
   const a = job(7, 'Acme Placeholder', { firstSeen: new Date(t0).toISOString() });
   const b = job(8, 'Acme Placeholder', { firstSeen: new Date(t0 + 3 * 86400000).toISOString() });
@@ -204,6 +205,14 @@ test('the follow-up comes 7 days after the first planned job, or after the perso
   assert.ok(at >= before - 1000);
   assert.equal(waiting(at + 6 * 86400000), 0, 'restarted');
   assert.equal(waiting(at + 8 * 86400000), 1);
+  // "I asked" starts the clock again from now, and is kept
+  const t1 = Date.now();
+  assert.equal(J('referral', 'asked', 'Acme Placeholder').code, 0);
+  const rec = profileFile().referrals['acme placeholder'];
+  assert.ok(Date.parse(rec.askedAt) >= t1 - 1000 && rec.pendingAt === rec.askedAt, JSON.stringify(rec));
+  assert.equal(waiting(Date.parse(rec.askedAt) + 6 * 86400000), 0, 'a week from the ask, not from the job');
+  assert.equal(waiting(Date.parse(rec.askedAt) + 7 * 86400000), 1);
+  assert.equal(J('referral', 'wait', a.key).code, 2, 'J referral wait is gone');
   const f = ref.followUpQuestion('Acme Placeholder').questions[0];
   assert.deepEqual(f.options.map((o) => o.label), ['Yes, apply now', 'Not yet', 'Apply without it']);
   const ask = J('ask', 'referral');

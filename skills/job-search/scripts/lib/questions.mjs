@@ -291,7 +291,6 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
     : chromeQ('Apply', `Apply to ${job.title} at ${job.company} with the application shown above?`, [
       { label: 'Yes, apply (Recommended)', description: 'Records your yes for this exact application, then fills it and submits it in one pass.' },
       fill,
-      ...(referral && referral.status === 'pending' ? [{ label: 'Wait for the referral', description: `Your referral at ${job.company} is pending${referral.referrer ? ` (${referral.referrer})` : ''}: nothing is applied now, and I ask again when it is due.` }] : []),
       { label: 'Not this one', description: 'Skip this job.' },
     ], { chromeOff, needs })];
   // A fact the form needs: its own options word for word (at most 3, plus Skip) in a choice, else a plain question listing them.

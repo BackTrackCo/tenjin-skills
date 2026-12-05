@@ -2017,12 +2017,7 @@ const commands = {
       updateState((s) => syncReferralState(s, savedProfile));
       return out({ removed: id, next: 'the jobs at this company go on under the apply mode' });
     }
-    if (sub === 'wait') {
-      const job = loadState().jobs[id];
-      if (!job) return out({ error: `unknown job: ${id}` }, 2);
-      return out({ key: id, waiting: true, next: 'nothing is applied now; the follow-up asks when the referral is due' });
-    }
-    if (!['name', 'in', 'notyet', 'without', 'message', 'draft', 'draft-save'].includes(sub) || !id) return out({ error: 'referral list [set --words "<their words>"] | add <company> [--referrer <name>] --words w | remove <company> --words w | name <company> <name> | in|notyet|without <company> | message <company> | draft <company> | draft-save <company> --text file | wait <job key>' }, 2);
+    if (!['name', 'asked', 'in', 'notyet', 'without', 'message', 'draft', 'draft-save'].includes(sub) || !id) return out({ error: 'referral list [set --words "<their words>"] | add <company> [--referrer <name>] --words w | remove <company> --words w | name <company> <name> | asked|in|notyet|without <company> | message <company> | draft <company> | draft-save <company> --text file' }, 2);
     const hit = referralEntry(profile, id);
     if (!hit) return out({ error: `${id} is not on the referral list: J referral add <company> --words "<their words>" only from the person's own message` }, 2);
     const key = hit.key;
@@ -2045,6 +2040,8 @@ const commands = {
       updateState((s) => syncReferralState(s, savedProfile));
       return out({ recorded: 'in', next: 'the jobs at this company go on under the apply mode; if the company uses a link the employee sends, the person applies through it and says so: J submitted <key> --referral-link' });
     }
+    // The person asked the referrer: the follow-up clock starts now.
+    if (sub === 'asked') { save((p) => { p.referrals[key] = { ...p.referrals[key], askedAt: nowIso, pendingAt: nowIso }; }); return out({ recorded: 'asked', next: 'the follow-up asks whether the referral is in once the delay has passed' }); }
     if (sub === 'notyet') { save((p) => { p.referrals[key] = { ...p.referrals[key], pendingAt: nowIso }; }); return out({ recorded: 'not yet' }); }
     if (sub === 'without') {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'without' }; });

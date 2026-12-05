@@ -8,6 +8,7 @@ import { byMarkThenScore } from './store.mjs';
 // company is kept in profile.referrals: {company, status, referrer, listedAt, pendingAt, draft}. The person sends the message to the
 // referrer themselves, in any channel; the skill never sends it.
 //   pending: someone can refer the person, who waits for it    in: the referral is in, apply now    without: apply without it
+// askedAt is when the person said they asked the referrer.
 const LEGAL_WORDS = new Set(['inc', 'incorporated', 'llc', 'ltd', 'limited', 'corp', 'corporation', 'co', 'company', 'plc', 'gmbh', 'ag', 'sa', 'bv', 'oy', 'ab', 'pte', 'pty']);
 function refWords(company) {
   const w = [...employerWords(company)];
@@ -100,8 +101,8 @@ export function messageOf(state, profile, key) {
   return { company: r.company || key, referrer: r.referrer || null, jobKey: job ? job.key : null, text: r.draft ? r.draft.text : referralMessage(r, job, String((profile.facts || {}).first_name || '').trim()) };
 }
 
-// The follow-up due: a pending referral at a company with a planned job, after the delay. The clock is pendingAt ("Not yet") or, when
-// that is absent, the earliest planned job at the company (its firstSeen), computed and never written.
+// The follow-up due: a pending referral at a company with a planned job, after the delay. The clock is pendingAt (the person asked, or
+// said "Not yet") or, when that is absent, the earliest planned job at the company (its firstSeen), computed and never written.
 export function referralWaiting(state, profile, overlay, now = Date.now()) {
   const groups = new Map();
   for (const j of Object.values(state.jobs)) {
