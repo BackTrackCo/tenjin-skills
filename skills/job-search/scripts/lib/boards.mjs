@@ -109,8 +109,32 @@ function payLine(t, from, to) {
   return { from: s, to: Math.min(s + PAY_KEEP, t.length) };
 }
 // The pay of a whole posting text by the same rule, as a short text ("$149,500 \u2014 $187,000 CAD"), or null. A board that gives no pay
-// field (Greenhouse) has its pay only in the text.
-export const payOf = (t) => { const p = payAt(String(t || '')); return p ? p.text.trim().slice(0, 60) : null; };
+// field (Greenhouse) has its pay only in the text. The board, the review and the pay floor read it, so only a salary counts: amounts
+// of 1,000 or more, or an hourly amount that the text names as hourly. A sum in millions ("$40B raised", "$500 M"), a "$40" stipend
+// or a "$0" fee is not one (on 23,370 saved Greenhouse jobs, half of the amounts the finder took were such). Null beats a wrong pay.
+const HOURLY = /\b(?:hourly|per hour|an hour|\/\s?(?:hr|hour))\b/i;
+const amountOf = (n) => (/k$/i.test(n) ? parseFloat(n) * 1000 : /^\d{1,3}(?:\.\d{3})+$/.test(n) ? Number(n.replace(/\./g, '')) : parseFloat(n.replace(/,/g, '')));
+function salaryText(t, m) {
+  const end = m.index + m[0].length;
+  if (/\d\s?[mM]\b/.test(m[0]) || /^\s?(?:bn?|million|billion|mm?)\b/i.test(t.slice(end, end + 12))) return null;
+  const vals = (m[0].match(/\d[\d,.]*(?:\s?[kK])?/g) || []).map((n) => amountOf(n.replace(/\s/g, '').replace(/[.,]$/, '')));
+  const text = m[0].trim().replace(/[.,;:]+$/, '').slice(0, 60);
+  if (vals.length && vals.every((v) => v >= 1000)) return text;
+  if (vals.length && vals.every((v) => v > 0) && (HOURLY.test(t.slice(end, end + 20)) || HOURLY.test(t.slice(Math.max(0, m.index - 60), m.index)))) return `${text} per hour`;
+  return null;
+}
+export const payOf = (raw) => {
+  const t = String(raw || '');
+  let range = null;
+  for (const m of t.matchAll(MONEY)) {
+    if (!CURRENCY.test(m[0])) continue;
+    const s = salaryText(t, m);
+    if (!s) continue;
+    if (PAY_WORD.test(t.slice(Math.max(0, m.index - 80), m.index))) return s;
+    if (!range && RANGE.test(m[0])) range = s;
+  }
+  return range;
+};
 // The same rule for any text a job record keeps: the start and the end, with a gap between them, and the pay line when the gap holds it.
 export const cutEnds = (t) => {
   if (t.length <= TEXT_KEEP) return t;

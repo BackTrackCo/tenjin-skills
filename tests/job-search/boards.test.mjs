@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, fakeFetch, fixture } from './helpers/env.mjs';
-import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl } from '../../skills/job-search/scripts/lib/boards.mjs';
+import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl, payOf } from '../../skills/job-search/scripts/lib/boards.mjs';
 import { normalizeUrl } from '../../skills/job-search/scripts/lib/dedupe.mjs';
 import { ALLOWED_HOSTS, guardedFetch } from '../../skills/job-search/scripts/lib/net.mjs';
 
@@ -155,6 +155,16 @@ test('a Greenhouse job takes its pay from its text: the salary after a pay word,
   const pay = fixture('greenhouse-pay.json');
   assert.equal(read(pay.raisin, 'raisin'), '$105,000 \u2014 $120,000 USD', 'the salary, not the development budget of $2,200 before it');
   assert.equal(read(pay.scaleops, 'scaleops'), null, '"$210M in funding" is no pay');
+});
+
+test('the pay of a posting text is a salary or nothing: no funding sum, stipend or fee, and an hourly amount says so', () => {
+  assert.equal(payOf('Backed by $40B in funding. We pay well: the base salary range is $150,000 - $180,000 USD.'), '$150,000 - $180,000 USD');
+  assert.equal(payOf('Compensation: we pay a $40 home office stipend each month.'), null, 'a stipend is not the pay');
+  assert.equal(payOf('Our pay process: we pay $0 for the application.'), null);
+  assert.equal(payOf('We raised $500 M. Base pay is not listed.'), null);
+  assert.equal(payOf('Hourly rate: $28 \u2014 $32 USD'), '$28 \u2014 $32 USD per hour');
+  assert.equal(payOf('Salary: \u20ac205.000 \u2014 \u20ac265.000 EUR'), '\u20ac205.000 \u2014 \u20ac265.000 EUR');
+  assert.equal(payOf('The salary range is $240,000 - $300,000.'), '$240,000 - $300,000');
 });
 
 test('Ashby is asked for the pay, and a posting gives it as salary', () => {
