@@ -72,9 +72,13 @@ export function parseCareersUrl(raw) {
 
 // Normalizers -----------------------------------------------------------
 // The board text the state keeps: the start and the end of the posting, about 2,000 characters. The start names the work and the end
-// holds the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, so it is decoded once first.
+// holds the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, and the HTML has entities of its
+// own ("&amp;mdash;" in the answer), so the text is decoded twice. Left in, "&mdash;" broke a pay range in two for the pay finder.
 export const TEXT_KEEP = 2000;
-const decode = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&amp;/g, '&');
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '\u2014', ndash: '\u2013', rsquo: '\u2019', lsquo: '\u2018', rdquo: '\u201d', ldquo: '\u201c', hellip: '\u2026' };
+const code = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : null);
+const decodeOnce = (t) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m, hex, dec, name) => (hex ? code(parseInt(hex, 16)) : dec ? code(Number(dec)) : ENTITY[name]) ?? m);
+const decode = (t) => decodeOnce(decodeOnce(t));
 // The pay line of a long posting. Many boards put the pay above a long legal and benefits text, so the end alone misses it (on six
 // large Greenhouse boards, the cut lost the salary of most postings that named one). An amount carries a currency sign or code; one
 // after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range.

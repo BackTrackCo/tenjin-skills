@@ -123,7 +123,7 @@ test('board text keeps the start and the end of the posting, about 2,000 charact
   assert.equal(normalizeLever([{ id: 'b', text: 'Short', categories: {}, descriptionPlain: 'a short posting' }], { token: 'acme', name: 'Acme', region: 'us' })[0].desc, 'a short posting', 'a short text is kept whole');
 });
 
-test('a Greenhouse answer carries its HTML entity-escaped: the text is decoded once and the tags are removed', () => {
+test('a Greenhouse answer carries its HTML entity-escaped: the text is decoded and the tags are removed', () => {
   const [j] = normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content: '&lt;p&gt;Build &amp; ship things.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Pay: 120k&lt;/li&gt;&lt;/ul&gt;' }] }, { token: 'acme', name: 'Acme', region: 'us' });
   assert.equal(j.desc, 'Build & ship things. Pay: 120k');
 });
@@ -138,6 +138,15 @@ test('an Ashby job with no workplaceType and no isRemote is remote when its plac
   ];
   assert.deepEqual(normalizeAshby({ jobs }, { token: 'acme', name: 'Acme' }).map((j) => j.remote), [true, true, true, false]);
   assert.equal(normalizeAshby({ jobs: [{ ...jobs[0], workplaceType: 'Hybrid' }] }, { token: 'acme', name: 'Acme' })[0].remote, false, 'a hybrid job stays not remote');
+});
+
+test('a Greenhouse answer with entities inside its escaped HTML loses no entity, and its pay range survives the cut', () => {
+  // DoorDash Canada writes the range as "$149,500</span><span>&mdash;</span><span>$187,000 CAD", which the API escapes again
+  const [j] = normalizeGreenhouse(fixture('greenhouse-doordashcanada.json'), { token: 'doordashcanada', name: 'DoorDash', region: 'us' });
+  assert.match(j.desc, /\$149,500 \u2014 \$187,000 CAD/);
+  assert.ok(j.desc.length < 2400, 'the text is cut');
+  assert.doesNotMatch(j.desc, /&[a-z]+;|&#\d+;/, 'no entity is left');
+  assert.equal(normalizeGreenhouse({ jobs: [{ id: 1, title: 'T', location: { name: 'X' }, content: '&lt;p&gt;caf&amp;#233; &amp;amp; bar&amp;hellip;&amp;#99999999;&lt;/p&gt;' }] }, { token: 'x', name: 'X', region: 'us' })[0].desc, 'caf\u00e9 & bar\u2026&#99999999;', 'numeric entities too; a code that is no character stays as it is');
 });
 
 test('Ashby is asked for the pay, and a posting gives it as salary', () => {
