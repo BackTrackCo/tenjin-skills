@@ -387,10 +387,6 @@
         "value": 1,
         "basis": "assumed: one intro for each job that gets a hiring manager; these ride in the round's writer call"
       },
-      "referralsPerMonth": {
-        "value": 2,
-        "basis": "assumed: referral requests are rare; each is its own writer job with the fixed part"
-      },
       "perCallLimitUsd": 1,
       "perCallLimitShare": 0.8
     }
