@@ -985,3 +985,15 @@ test('a job that waits for a fact has its own stage, and the page says what its 
   await pg.click({ job: j.key });
   assert.doesNotMatch(pg.html(), /Needs your approval/, 'the timeline says it too');
 });
+
+test('the first board visit counts the last day as new, so the first view already shows the news the next poll would', async () => {
+  const { stateDir } = await import(`${S}paths.mjs`);
+  fs.rmSync(path.join(stateDir(), 'board.json'), { force: true });
+  const now = Date.now();
+  const since = board.lastSeen({ touch: true, now });
+  const j = mkJob({ key: 'https://boards.greenhouse.io/co74/jobs/74', company: 'Co74', status: 'reviewed', fit: 80, firstSeen: ago(3600000) });
+  const old = mkJob({ key: 'https://boards.greenhouse.io/co75/jobs/75', company: 'Co75', status: 'reviewed', fit: 80, firstSeen: ago(3 * DAY) });
+  const jobs = board.boardView({ state: stateOf([j, old]), profile: { applyMode: 'attended' }, overlay: NO_RULES, prefs: {}, since }).jobs;
+  assert.deepEqual(jobs.map((x) => [x.company, x.isNew]), [['Co74', true], ['Co75', false]]);
+  assert.equal(board.lastSeen({ touch: true, now: now + 60000 }), since, 'a reload within the hour keeps the same start');
+});

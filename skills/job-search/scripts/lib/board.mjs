@@ -255,12 +255,12 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
 }
 
 // "Since your last visit" counts from the visit before this one. Opening the board again within the hour keeps the same start, so a
-// reload never wipes the news.
+// reload never wipes the news. With no visit before, the last day counts, as the page counts it, so the first view already has its news.
 const VISIT_GAP_MS = 3600000;
 export function lastSeen({ touch = false, now = Date.now() } = {}) {
   const f = readJson(seenFile(), {});
   const fresh = f.seenAt && now - Date.parse(f.seenAt) < VISIT_GAP_MS;
-  const since = fresh ? f.prevAt || null : f.seenAt || null;
+  const since = (fresh ? f.prevAt : f.seenAt) || new Date(now - DAY).toISOString();
   if (touch) { ensureDir(stateDir()); writeJsonAtomic(seenFile(), { seenAt: new Date(now).toISOString(), prevAt: since }); }
   return since;
 }
