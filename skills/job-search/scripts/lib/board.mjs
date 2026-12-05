@@ -21,7 +21,7 @@ import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
 import { loadPrefs } from './prefs.mjs';
 import { collectFacts } from './facts.mjs';
-import { importedMatch } from './dedupe.mjs';
+import { importMatcher } from './dedupe.mjs';
 
 const DAY = 86400000;
 const OPEN = ['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready'];
@@ -181,11 +181,12 @@ function appStatus(a, j) {
 // Applications: each sent job once, newest first. An application whose job is gone keeps its company from the record. Imports for
 // different roles at one careers link are each their own row, and one takes a saved job's title only when that job matches it.
 function appsOf(state) {
+  const importedMatch = importMatcher(state);
   const seen = new Map();
   for (const a of state.applications || []) seen.set(a.source === 'import' ? `${a.key}|${a.companyKey}` : a.key, a);
   return [...seen.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).map((a) => {
     const saved = state.jobs[a.key];
-    const j = saved && (a.source !== 'import' || importedMatch(state, saved) === a) ? saved : null;
+    const j = saved && (a.source !== 'import' || importedMatch(saved) === a) ? saved : null;
     const [co, ti] = String(a.companyKey || '|').split('|');
     return {
       key: saved && !j ? null : a.key, company: j ? j.company : co, title: j ? j.title : ti, at: a.at, status: appStatus(a, j),
