@@ -1956,16 +1956,19 @@ const commands = {
   async referral([sub, id, ...rest], flags) {
     const profile = readProfile();
     const nowIso = new Date().toISOString();
-    let savedProfile = profile;
-    const save = (fn) => {
-      const next = { ...profile, referrals: { ...(profile.referrals || {}) } };
+    // One state lock holds the batch check, a fresh read of the profile, its write and the sheets it changes: a board click ("Copy
+    // message", "Not yet") and a change in chat run in two processes, and neither may write an older profile over the other.
+    const save = (fn) => updateState((st) => {
+      if (batch.isBatchDenied('referral', sub, batch.batchMode(st), flags) && batch.isActive(Date.now(), st)) throw new Error(`referral ${sub} is refused while a batch is open; close it in an attended session first`);
+      const cur = readProfile();
+      const next = { ...cur, referrals: { ...(cur.referrals || {}) } };
       const r = fn(next);
       const bad = validateProfile(next);
       if (bad.length) throw new Error(bad.join('; '));
       writeJsonAtomic(profileFile(), next);
-      savedProfile = next;
+      syncReferralState(st, next);
       return r;
-    };
+    });
     const words = typeof flags.words === 'string' ? flags.words.trim() : '';
     if (sub === 'list' && (id === undefined || id === 'show')) {
       return out({ answered: referralListAnswered(profile), words: (profile.referralList || {}).words || null, companies: Object.values(profile.referrals || {}).map((r) => ({ company: r.company, status: r.status, ...(r.referrer ? { referrer: r.referrer } : {}) })) });
@@ -1991,24 +1994,22 @@ const commands = {
         }
         p.referralList = { answeredAt: nowIso, words };
       });
-      updateState((s) => syncReferralState(s, savedProfile));
       return out({ saved: true, companies: parsed, next: parsed.length ? 'read the list back in one line and say they can add or remove a company any time' : 'say in one line that no company is listed, so nothing waits for a referral' });
     }
     if (sub === 'add') {
       if (!id) return out({ error: 'referral add <company> [--referrer <name>] --words "<their words>"' }, 2);
       if (!words) return out({ error: 'referral add needs --words with the person\'s own message' }, 2);
-      const hit = referralEntry(profile, id);
-      const k = hit ? hit.key : referralKey(id);
       const referrer = typeof flags.referrer === 'string' ? flags.referrer.trim() : '';
       save((p) => {
-        const prev = (p.referrals || {})[k];
+        const hit = referralEntry(p, id);
+        const k = hit ? hit.key : referralKey(id);
+        const prev = p.referrals[k];
         const refChanged = Boolean(prev && prev.referrer && referrer && prev.referrer.trim().toLowerCase() !== referrer.toLowerCase());
         const nextRec = { ...(prev || {}), company: (prev && prev.company) || id, status: 'pending', ...(referrer ? { referrer } : {}), listedAt: (prev && prev.listedAt) || nowIso };
         if (refChanged) delete nextRec.draft;
         p.referrals[k] = nextRec;
         if (!referralListAnswered(p)) p.referralList = { answeredAt: nowIso, words };
       });
-      updateState((s) => syncReferralState(s, savedProfile));
       return out({ added: id, next: 'the jobs at this company now wait until the referral is in or the person applies without it; say so in one line' });
     }
     if (sub === 'remove') {
@@ -2018,7 +2019,6 @@ const commands = {
       if (!hit) return out({ error: `${id} is not on the referral list` }, 2);
       const k = hit.key;
       save((p) => { delete p.referrals[k]; });
-      updateState((s) => syncReferralState(s, savedProfile));
       return out({ removed: id, next: 'the jobs at this company go on under the apply mode' });
     }
     if (!['name', 'asked', 'in', 'notyet', 'without', 'message', 'draft', 'draft-save'].includes(sub) || !id) return out({ error: 'referral list [set --words "<their words>"] | add <company> [--referrer <name>] --words w | remove <company> --words w | name <company> <name> | asked|in|notyet|without <company> | message <company> | draft <company> | draft-save <company> --text file' }, 2);
@@ -2030,18 +2030,17 @@ const commands = {
     if (sub === 'name') {
       const name = rest.join(' ').trim();
       if (!name) return out({ error: 'referral name <company> <name>' }, 2);
-      const refChanged = Boolean(rec.referrer && rec.referrer.trim().toLowerCase() !== name.toLowerCase());
-      save((p) => {
-        const nextRec = { ...p.referrals[key], referrer: name };
-        if (refChanged) delete nextRec.draft;
-        p.referrals[key] = nextRec;
+      const refChanged = save((p) => {
+        const prev = p.referrals[key];
+        const changed = Boolean(prev && prev.referrer && prev.referrer.trim().toLowerCase() !== name.toLowerCase());
+        p.referrals[key] = { ...prev, referrer: name };
+        if (changed) delete p.referrals[key].draft;
+        return changed;
       });
-      updateState((s) => syncReferralState(s, savedProfile));
       return out({ recorded: 'referrer', ...(refChanged ? { clearedDraft: true } : {}), next: 'a form\'s referral field is filled with this name, and the message greets them by it (J referral message <company>)' });
     }
     if (sub === 'in') {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'in', inAt: nowIso }; });
-      updateState((s) => syncReferralState(s, savedProfile));
       return out({ recorded: 'in', next: 'the jobs at this company go on under the apply mode; if the company uses a link the employee sends, the person applies through it and says so: J submitted <key> --referral-link' });
     }
     // The person asked the referrer: the follow-up clock starts now.
@@ -2049,7 +2048,6 @@ const commands = {
     if (sub === 'notyet') { save((p) => { p.referrals[key] = { ...p.referrals[key], pendingAt: nowIso }; }); return out({ recorded: 'not yet' }); }
     if (sub === 'without') {
       save((p) => { p.referrals[key] = { ...p.referrals[key], status: 'without' }; });
-      updateState((s) => syncReferralState(s, savedProfile));
       return out({ recorded: 'without' });
     }
     // The message the person sends, as they copy it: a draft they asked for, else the one built in code (no model, no cost).

@@ -14,6 +14,7 @@ const work = await import(`${S}work.mjs`);
 const warm = await import(`${S}warmpath.mjs`);
 const routed = await import(`${S}routed.mjs`);
 const router = await import(`${S}router.mjs`);
+const jobsCli = await import('../../skills/job-search/scripts/jobs.mjs');
 const J = (...a) => runJobs(home, a);
 const EEO = 'Decline every voluntary demographic question (test placeholder).';
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minScore: 50, hosts: ['*'] };
@@ -307,6 +308,25 @@ test('the referral commands are refused in an unattended batch', () => {
   reset([job(11, 'Acme Placeholder')], prof(ANSWERED));
   J('batch', 'open', '--unattended');
   for (const args of [['list', 'set', '--words', 'none', '--json', '[]'], ['add', 'Acme Placeholder', '--words', 'x'], ['remove', 'Acme Placeholder', '--words', 'x']]) assert.equal(J('referral', ...args).code, 4, args[0]);
+});
+
+// One referral step run in this process; `between` runs after the step's first read of the profile and before its write, as a second
+// process would (the person's change in chat while the board sends a click).
+async function stepWith(args, between) {
+  const realWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = () => true;
+  try { await jobsCli.commands.referral(args, { get words() { between(); return undefined; } }); } finally { process.stdout.write = realWrite; process.exitCode = 0; }
+}
+test('a board step and a change in chat that overlap keep both: the step reads the profile and checks the batch again in the state lock', async () => {
+  reset([job(12, 'Acme Placeholder')], prof(ANSWERED));
+  J('referral', 'add', 'Acme Placeholder', '--words', 'add Acme Placeholder');
+  await stepWith(['notyet', 'acme placeholder'], () => J('referral', 'add', 'Beta Placeholder', '--words', 'add Beta Placeholder'));
+  const p = profileFile();
+  assert.ok(p.referrals['acme placeholder'].pendingAt, '"Not yet" is recorded');
+  assert.equal(p.referrals['beta placeholder'].status, 'pending', 'and the company added in chat is kept');
+  await assert.rejects(stepWith(['in', 'acme placeholder'], () => J('batch', 'open', '--unattended')), /refused while a batch is open/, 'a batch opened in the gap refuses a step that releases a job');
+  assert.equal(profileFile().referrals['acme placeholder'].status, 'pending');
+  J('batch', 'close');
 });
 
 // ---- the "also worked at" hints --------------------------------------------------------------------------------
