@@ -826,7 +826,11 @@ const commands = {
       });
       if (refused) return out({ error: refused.error, why: refused.why }, 4);
       const who = (ks) => ks.map((k) => names[k] || k).join(', ');
-      const state = !sent.length && !running.length
+      // A skip ends the job, so its line says that, not what a take-back says. It promises only what the skip makes true: the last
+      // submit check (`J may-submit`) refuses a skipped job. It never says nothing went out: after a browser crash `J stop` clears
+      // `mayAt`, so a form sent before the crash can no longer be told apart.
+      const state = skip !== undefined ? `Skipped: ${who(keys)}. I won't submit it.`
+        : !sent.length && !running.length
         ? 'Submitted: none. Every yes you took back is waiting for a new approval; nothing will be submitted for it.'
         : [sent.length ? `Already submitted: ${who(sent)}.` : '', running.length ? `Being submitted when you took it back: ${who(running)}; it stops at its last check unless the form was already sent.` : '', revoked.length ? 'Every other yes you took back waits for a new approval.' : ''].filter(Boolean).join(' ');
       return out({ withdrawn: running.length + revoked.length, revoked, alreadySent: sent, inFlight: running, state, ...(skip !== undefined ? { skipped: keys[0] } : {}) });
