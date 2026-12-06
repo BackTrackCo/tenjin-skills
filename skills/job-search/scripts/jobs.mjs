@@ -83,8 +83,6 @@ export function reviewView(j) {
     warnings: j.warnings || [],
     text: j.desc || '',
     url: j.url,
-    // the version of this text: the rank sends it back, so the review counts for the text it read
-    rev: j.hash || null,
   };
 }
 hintLedger.on = true;
@@ -626,7 +624,8 @@ const commands = {
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
-      jobs: keys.map((k) => reviewView(st.jobs[k])),
+      // rev: the version of the text shown; the rank sends it back, so the review counts for the text it read
+      jobs: keys.map((k) => ({ ...reviewView(st.jobs[k]), rev: st.jobs[k].hash || null })),
     });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.

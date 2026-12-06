@@ -262,6 +262,7 @@ test('a rank counts for the text it read (its rev): a posting that changed durin
   assert.equal(stale(), true, 'a retry of the same rank counts the same');
   // a due job takes no rank without its rev, and the contact lookup's titles leave the review due
   assert.match(rank().json.error, /needs the rev that J review show gave/);
+  assert.match(rank('').json.error, /rank rev must be the rev that J review show gave/);
   assert.equal(ops([{ op: 'titles', key: base.key, contactTitles: ['Head of Design'] }]).code, 0);
   assert.deepEqual([stale(), store.loadState().jobs[base.key].contactTitles], [true, ['Head of Design']]);
   assert.equal(rank(second).code, 0);

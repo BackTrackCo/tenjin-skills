@@ -183,7 +183,7 @@ export function applyOp(state, op) {
       job.placeFitFor = op.placeFitFor || null;
       // The review covers the text it read: the `rev` that `J review show` gave with the job. A rank of an older text leaves the job
       // due (reviewStale), also on a retry. A job due again takes a rank only with its `rev`.
-      if (op.rev !== undefined && typeof op.rev !== 'string') throw new Error('rank rev must be the rev that J review show gave');
+      if (op.rev !== undefined && !(typeof op.rev === 'string' && op.rev.trim())) throw new Error('rank rev must be the rev that J review show gave');
       if (op.rev === undefined && reviewStale(job)) throw new Error(`rank of ${op.key} needs the rev that J review show gave with it: its posting changed since its last review`);
       job.reviewedHash = op.rev || job.hash;
       if (job.reviewedHash === job.hash) delete job.reviewAgain;
