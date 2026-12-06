@@ -208,13 +208,22 @@ test('pay that the board itself showed and then removed is gone; pay another rea
   store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'routed', salary: '$180,000 - $210,000' }], new Date(NOW).toISOString()); });
   assert.equal(store.loadState().jobs[key].salary, null);
   // pay from a hiring post (the company's own words) on a board job with no pay field value: a board read with no pay keeps it
-  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'hn', postReview: true, postSource: 'hn', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'hn', postReview: true, postSource: 'hn', fromPost: 'hn:1', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
   assert.equal(store.loadState().jobs[key].salary, '$150,000 - $170,000');
   // a job-board copy after it does not replace the hiring post's range, so the next board read cannot clear it
   store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'routed', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
   assert.deepEqual([store.loadState().jobs[key].salary, store.loadState().jobs[key].salaryFrom], ['$150,000 - $170,000', 'post']);
+  // the company edits its HN post and takes the pay out: the same post read again (its board still shows none) clears the range
+  store.updateState((s) => { const x = s.jobs[key]; x.reviewedHash = x.hash; delete x.reviewAgain; });
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], via: 'hn', postReview: true, postSource: 'hn', fromPost: 'hn:1' }], new Date(NOW).toISOString()); });
+  const edited = store.loadState().jobs[key];
+  assert.deepEqual([edited.salary, edited.salaryPost, dedupe.reviewStale(edited)], [null, undefined, true]);
+  // a range that the board itself shows is never replaced by an HN post's range (read where its board check failed)
+  store.updateState((s) => { dedupe.mergeJobs(s, read({ min: 100000, max: 120000, currency: 'USD' }), new Date(NOW).toISOString()); });
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'hn', postReview: true, postSource: 'hn', fromPost: 'hn:2', salary: '$180,000 - $210,000' }], new Date(NOW).toISOString()); });
+  assert.deepEqual([store.loadState().jobs[key].salary, store.loadState().jobs[key].salaryFrom], ['100000-120000 USD', 'board']);
   // pay saved before its source was recorded (no salaryFrom): the board's own read with no pay clears it, and the job is reviewed again
   store.updateState((s) => { const x = s.jobs[key]; x.salary = '180000-210000 USD'; delete x.salaryFrom; x.hash = x.reviewedHash = dedupe.contentHash(x); delete x.reviewAgain; });
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
