@@ -209,7 +209,7 @@ export function greenhousePay(ranges) {
     const max = r.max_cents / 100;
     const hourly = GH_HOUR.test(label) || (!GH_YEAR.test(label) && max < 1000);
     if (!hourly && max < 1000) continue;
-    out.push(`${label ? `${label}: ` : ''}${min}-${max} ${r.currency_type}${hourly ? ' per hour' : ''}`);
+    out.push(`${label ? `${label}: ` : ''}${min === max ? min : `${min}-${max}`} ${r.currency_type}${hourly ? ' per hour' : ''}`);
   }
   return out.length ? out.join('; ') : null;
 }

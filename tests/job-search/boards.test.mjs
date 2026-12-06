@@ -278,6 +278,7 @@ test('Greenhouse pay comes from the pay box data, with the unit from its title; 
   assert.equal(maxPay(hourly.salary), null, 'an hourly box is not a yearly pay');
   assert.match(hourly.salary, /per hour/);
   assert.match(intern.salary, /per hour/, 'a box under 1,000 with no unit in its title is by the hour');
+  assert.doesNotMatch(intern.salary, /46-46/, 'a box with one amount shows it once');
   assert.equal(maxPay(placeholder.salary, 'USD'), 190000, 'a $1 to $2 yearly placeholder falls back to the text');
   assert.equal(maxPay(none.salary, 'USD'), 190000, 'a job with no box falls back to the text');
 });

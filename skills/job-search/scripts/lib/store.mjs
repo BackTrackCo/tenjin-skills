@@ -323,6 +323,8 @@ const PRUNE_JOB_MS = 90 * 86400000;
 // An ended job keeps the start and the end of its posting, 2,000 characters, until it is pruned: only a live job needs the whole text.
 // Its hash stays, so a read of the same posting later is not a change.
 const ENDED_TEXT_KEEP = 2000;
+// Each side, so that the two sides and the " ... " between them fit the cap and a later compaction leaves the text alone.
+const ENDED_SIDE = Math.floor((ENDED_TEXT_KEEP - 5) / 2);
 const PRUNE_POST_MS = 30 * 86400000;
 const MAX_HN_SEEN = 2000;
 const MAX_LOG_ENTRIES = 500;
@@ -333,7 +335,7 @@ export function compactState(state, now = Date.now()) {
   const prunedKeys = new Set();
   for (const [key, j] of Object.entries(state.jobs || {})) {
     if (!j || !PRUNE_STATUSES.has(j.status)) continue;
-    if (!j.appliedImport && typeof j.desc === 'string' && j.desc.length > ENDED_TEXT_KEEP) j.desc = `${j.desc.slice(0, ENDED_TEXT_KEEP / 2).trimEnd()} ... ${j.desc.slice(-ENDED_TEXT_KEEP / 2).trimStart()}`;
+    if (!j.appliedImport && typeof j.desc === 'string' && j.desc.length > ENDED_TEXT_KEEP) j.desc = `${j.desc.slice(0, ENDED_SIDE).trimEnd()} ... ${j.desc.slice(-ENDED_SIDE).trimStart()}`;
     const ts = Date.parse(j.statusAt || j.lastSeen || j.firstSeen || '');
     if (!Number.isFinite(ts) || now - ts <= PRUNE_JOB_MS) continue;
     for (const a of state.applications || []) if (a.key === key && a.source !== 'import') a.status = j.status;

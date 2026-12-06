@@ -488,7 +488,10 @@ test('compaction keeps the whole posting of a live job and a short text for an e
   const hash = s.jobs.ended.hash;
   store.compactState(s, NOW);
   assert.equal(s.jobs.live.desc, text);
-  assert.ok(s.jobs.ended.desc.length <= 2010 && s.jobs.ended.desc.startsWith('START') && s.jobs.ended.desc.endsWith('END'));
+  assert.ok(s.jobs.ended.desc.length <= 2000 && s.jobs.ended.desc.startsWith('START') && s.jobs.ended.desc.endsWith('END'));
+  const once = s.jobs.ended.desc;
+  store.compactState(s, NOW);
+  assert.equal(s.jobs.ended.desc, once, 'a second compaction leaves the short text alone');
   assert.equal(s.jobs.ended.hash, hash);
   const v = s.jobs.ended.v;
   dedupe.mergeJobs(s, [{ ...s.jobs.ended, desc: text, url: 'ended' }], new Date(NOW).toISOString());
@@ -517,6 +520,7 @@ test('review show gives a long list in pages under 30,000 characters, and --from
     assert.equal(r.code, 0, r.stderr);
     assert.ok(r.stdout.length < 30000, `one output is ${r.stdout.length} characters`);
     for (const j of r.json.jobs) { assert.equal(j.text, posting, 'each posting whole'); seen.push(j.key); }
+    assert.equal(Boolean(r.json.person), from === 0, 'the person\'s part is on the first page only');
     if (!r.json.more) break;
     from = r.json.more.from;
   }

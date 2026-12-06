@@ -633,8 +633,11 @@ const commands = {
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay, ...(profile.unattended.minPayCurrency ? { minPayCurrency: profile.unattended.minPayCurrency } : {}) } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
     };
+    // The person's part comes on the first page only: the check reads the pages in one context, and on real postings a page holds
+    // about 2 jobs, so repeating it would print the note and the resume start about 10 times for one list.
+    const top = from === 0 ? head : {};
     const jobs = [];
-    let size = JSON.stringify(head, null, 2).length;
+    let size = JSON.stringify(top, null, 2).length;
     for (const k of keys.slice(from)) {
       // rev: the version of the text shown; the rank sends it back, so the review counts for the text it read
       const v = { ...reviewView(st.jobs[k]), rev: st.jobs[k].hash || null };
@@ -644,7 +647,7 @@ const commands = {
       size += n;
     }
     const rest = from + jobs.length;
-    return out({ ...head, jobs, ...(rest < keys.length ? { more: { from: rest, left: keys.length - rest, next: `run the same J review show with --from ${rest} for the next ${keys.length - rest} jobs; mark every job of the list` } } : {}) });
+    return out({ ...top, jobs, ...(rest < keys.length ? { more: { from: rest, left: keys.length - rest, next: `run the same J review show with --from ${rest} for the next ${keys.length - rest} jobs (the person's part is on the first page); mark every job of the list` } } : {}) });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
   async prefs([sub], flags) {
