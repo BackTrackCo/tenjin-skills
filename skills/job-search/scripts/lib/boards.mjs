@@ -152,7 +152,7 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, payField: true, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(entry, c.location),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(entry, c.location),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -175,7 +175,7 @@ export function normalizeAshby(json, entry) {
       url, ats: 'ashby', board: `ashby:${entry.token}`, title: j.title, company: entry.name || entry.token,
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
       remote: j.isRemote === true || j.workplaceType === 'Remote', posted: j.publishedAt || null, type: j.employmentType || '',
-      salary: ashbyPay(j.compensation), payField: true, applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(entry, j.location),
+      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(entry, j.location),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });

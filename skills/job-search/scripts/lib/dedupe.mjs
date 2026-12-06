@@ -119,10 +119,9 @@ export function mergeJobs(state, swept, nowIso) {
       existing = state.jobs[key];
     }
     if (existing) {
-      // Pay follows payAfter: a read with no pay keeps a hiring post's range (one posting read two ways keeps its hash, its place
-      // verdict and its review), and the employer board's own pay field has the last word over a copy of its listing.
-      const pay = payAfter(existing, j);
-      const { salary } = pay;
+      // Pay is best effort: a read with pay sets it, a read with none keeps the saved pay (one posting read two ways keeps its hash,
+      // its place verdict and its review). Saved pay can go stale.
+      const salary = j.salary || existing.salary || null;
       const h = contentHash({ ...j, salary });
       const changed = h !== existing.hash;
       const kept = {};
@@ -131,12 +130,9 @@ export function mergeJobs(state, swept, nowIso) {
       // A job two searches found is one job: it keeps the search that found it first, and names the others.
       const other = j.foundBy && existing.foundBy && j.foundBy !== existing.foundBy ? [...new Set([...(existing.alsoFoundBy || []), j.foundBy])] : existing.alsoFoundBy;
       const prevSlice = existing.slice; // how the job was first stored stays
-      Object.assign(existing, { ...j, key, hash: h, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
+      Object.assign(existing, { ...j, salary, key, hash: h, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
       // how the job was first stored stays; a pasted link or the post review clears the flag (the person's job, or a post's, is read first)
       if (j.slice === false) existing.slice = false; else if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
-      setPay(existing, pay);
-      delete existing.payField;
-      delete existing.postPay;
       if (changed) {
         delete existing.placeFit;
         delete existing.placeFitFor;
@@ -146,75 +142,19 @@ export function mergeJobs(state, swept, nowIso) {
       continue;
     }
     // The same posting found again under another link: a job whose employer posting is this link, or the same company, title and
-    // place already live (looked for after the first kind). A different opening on the same board (another job id) and a repost
-    // after a close are separate jobs.
-    const postedHere = (x) => x.employerPosting && normalizeUrl(x.employerPosting.url) === key;
-    const twin = Object.values(state.jobs).find(postedHere) || Object.values(state.jobs).find((x) => (companyTitleKey(x) === companyTitleKey(j) && x.place === j.place && x.status !== 'closed' && !(x.sourceId && j.sourceId && x.sourceId !== j.sourceId) && !(x.board && j.board && x.board === j.board && x.sourceId !== j.sourceId)));
+    // place already live. A different opening on the same board (another job id) and a repost after a close are separate jobs.
+    const twin = Object.values(state.jobs).find((x) => (x.employerPosting && normalizeUrl(x.employerPosting.url) === key) || (companyTitleKey(x) === companyTitleKey(j) && x.place === j.place && x.status !== 'closed' && !(x.sourceId && j.sourceId && x.sourceId !== j.sourceId) && !(x.board && j.board && x.board === j.board && x.sourceId !== j.sourceId)));
     if (twin) {
-      // only the same posting (its employer posting is this link, or the same board job) changes its pay, never a look-alike opening
-      if (postedHere(twin) || sameJobOnBoard(twin, j)) reconcileBoardPay(twin, j);
       twin.alsoAt = [...new Set([...(twin.alsoAt || []), key])];
       if (j.foundBy && twin.foundBy && j.foundBy !== twin.foundBy) twin.alsoFoundBy = [...new Set([...(twin.alsoFoundBy || []), j.foundBy])];
       twin.lastSeen = nowIso;
       continue;
     }
-    const pay = payAfter({}, j);
-    state.jobs[key] = { ...j, salary: pay.salary, v: 1, key, hash: contentHash({ ...j, salary: pay.salary }), employerPosting: j.employerPosting !== undefined ? j.employerPosting : derivePosting(j, nowIso), openConfirmed: j.openConfirmed !== undefined ? j.openConfirmed : Boolean(j.sourceId && j.board && ['greenhouse', 'lever', 'ashby'].includes(j.ats)), status: 'new', firstSeen: nowIso, lastSeen: nowIso, verifiedAt: nowIso, warnings: j.warnings || [], parked: null };
-    setPay(state.jobs[key], pay);
-    delete state.jobs[key].payField;
-    delete state.jobs[key].postPay;
+    state.jobs[key] = { ...j, v: 1, key, hash: contentHash(j), employerPosting: j.employerPosting !== undefined ? j.employerPosting : derivePosting(j, nowIso), openConfirmed: j.openConfirmed !== undefined ? j.openConfirmed : Boolean(j.sourceId && j.board && ['greenhouse', 'lever', 'ashby'].includes(j.ats)), status: 'new', firstSeen: nowIso, lastSeen: nowIso, verifiedAt: nowIso, warnings: j.warnings || [], parked: null };
     added.push(key);
   }
   reconcileImports(state);
   return added;
-}
-
-// Where a job's pay came from (`salaryFrom`): 'board', the employer board's own pay field (Lever, Ashby: `payField`), also when it
-// shows none; 'post', an HN "Who is hiring" post (the post review's `postSource`), which the company writes; 'other', a job-board
-// copy of the listing, a search result, an X post (a newsletter or a recruiter can quote a range the employer removed) or another
-// page. A record saved before this has none.
-// HN pay also records its post (`salaryPost`): the same post read again without pay withdraws it.
-const fromHiringPost = (j) => j.postSource === 'hn';
-const postWithdrew = (existing, j) => existing.salaryFrom === 'post' && fromHiringPost(j) && j.fromPost === existing.salaryPost && !j.salary && !j.postPay;
-function payAfter(existing, j) {
-  const post = (salary) => ({ salary, salaryFrom: 'post', salaryPost: j.fromPost });
-  const keep = { salary: existing.salary || null, salaryFrom: existing.salaryFrom, salaryPost: existing.salaryPost };
-  if (j.payField === true) {
-    if (j.salary) return { salary: j.salary, salaryFrom: 'board' };
-    // the board shows no pay: a hiring post's range (this read's `postPay`, or the saved one while its post still states it) stays;
-    // pay the board gave, a copy's or one of unknown source goes
-    if (j.postPay && fromHiringPost(j)) return post(j.postPay);
-    return existing.salary && existing.salaryFrom === 'post' && !postWithdrew(existing, j) ? keep : { salary: null, salaryFrom: 'board' };
-  }
-  // an HN post fills pay that the board's own field does not show, never a range that the board shows
-  if (j.salary && fromHiringPost(j)) return existing.salaryFrom === 'board' && existing.salary ? keep : post(j.salary);
-  if (postWithdrew(existing, j)) return { salary: null, salaryFrom: undefined };
-  // a copy never overrides the board's own pay field (a range, or none) or a hiring post's range
-  if (j.salary && !['board', 'post'].includes(existing.salaryFrom)) return { salary: j.salary, salaryFrom: 'other' };
-  return keep;
-}
-// Saves the pay and where it came from on a job record.
-function setPay(job, { salary, salaryFrom, salaryPost }) {
-  job.salary = salary;
-  if (salaryFrom) job.salaryFrom = salaryFrom; else delete job.salaryFrom;
-  if (salaryFrom === 'post' && salaryPost) job.salaryPost = salaryPost; else delete job.salaryPost;
-}
-
-// A board read that meets a job saved under another link (its twin, or a job a careers page confirmed): the same pay rule. A pay
-// change is a posting change, so the job is reviewed again.
-export function reconcileBoardPay(job, b) {
-  if (!b || b.payField !== true) return;
-  const pay = payAfter(job, b);
-  const before = job.salary || null;
-  setPay(job, pay);
-  if ((pay.salary || null) === before) return;
-  const h = contentHash(job);
-  if (h === job.hash) return;
-  job.hash = h;
-  delete job.placeFit;
-  delete job.placeFitFor;
-  if (job.reviewedHash) job.reviewAgain = true;
-  bump(job);
 }
 
 // A job read from a Greenhouse, Lever or Ashby board is the employer's own posting.
