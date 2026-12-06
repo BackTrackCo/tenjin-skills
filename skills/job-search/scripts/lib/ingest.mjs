@@ -7,7 +7,7 @@ import { applyOp, bump, normLabel } from './store.mjs';
 import { careersFromLinks, classifyLinks, probeBoards, resolveFromCareersPage } from './employer.mjs';
 import { HN_SITE, isNeverAutomated, isYc, linkedinOf, siteLinksOf } from './platforms.mjs';
 import { parseBoardUrl } from './boards.mjs';
-import { mergeJobs, normalizeUrl, reconcileBoardPay, sha } from './dedupe.mjs';
+import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
 import { isFakeJob, noteFoundBoards, pool } from './boardsearch.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { catchUpDays } from './sweep.mjs';
@@ -258,10 +258,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     }
     if (tooOld && ep) screen.warnings.push(`posted ${String(p.postedAt).slice(0, 10)}, still open`);
     if (ep) {
-      // A board with its own pay field decides the pay (dedupe payAfter): the listing's pay goes as `postPay`, which counts only for
-      // an HN hiring post, never a job-board copy or an X post that may repeat pay the employer removed.
-      const listingPay = salaryText(p.salary);
-      slots[i].push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.payField ? boardJob.salary : boardJob.salary || listingPay, ...(boardJob.payField && !boardJob.salary && listingPay ? { postPay: listingPay } : {}), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
+      slots[i].push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.salary || salaryText(p.salary), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
       return;
     }
     // Unresolved (including older postings with no confirming Greenhouse/Lever/Ashby board): kept with a warning so review and
@@ -535,7 +532,6 @@ export function persistIngest(plan, now = Date.now()) {
         j.openConfirmed = true;
         j.verifiedAt = at;
         j.warnings = (j.warnings || []).filter((w) => !/not confirmed open/i.test(w));
-        reconcileBoardPay(j, r.job);
       } else if (plan.careers.reverify) {
         // the page could not be read this time (a sign-in, no listings): nothing changes about an open job
       } else {
