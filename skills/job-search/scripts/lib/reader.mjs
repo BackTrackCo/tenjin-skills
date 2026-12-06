@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SKILL_DIR } from './paths.mjs';
+import { cutEnds } from './boards.mjs';
 import { canonInput } from './suppliers/index.mjs';
 import { nameMatches } from './company.mjs';
 
@@ -171,7 +172,7 @@ const SHAPES = {
     for (const o of objs(r.applyOptions)) { const u = pick(o, ['apply_link', 'applyLink', 'url', 'link'], 'string'); if (u) links.push({ url: u, publisher: pick(o, ['publisher'], 'string') }); }
     if (r.applyLink && !links.some((l) => l.url === r.applyLink)) links.unshift({ url: r.applyLink, publisher: r.publisher });
     const salary = r.salaryMin !== '' || r.salaryMax !== '' ? { min: r.salaryMin === '' ? null : r.salaryMin, max: r.salaryMax === '' ? null : r.salaryMax, currency: r.currency || 'USD', period: r.period.toLowerCase() || 'year' } : null;
-    return { title: r.title, employer: r.employer, employerWebsite: r.employerWebsite || undefined, city: r.city, region: r.region, country: r.country, remote: r.remote === true, postedAt: r.postedAt || null, employmentType: r.employmentType, salary, applyLinks: links, description: String(r.description || '').slice(0, 2000), sourceUrl: links[0] ? links[0].url : r.pageLink || 'router:no-link' };
+    return { title: r.title, employer: r.employer, employerWebsite: r.employerWebsite || undefined, city: r.city, region: r.region, country: r.country, remote: r.remote === true, postedAt: r.postedAt || null, employmentType: r.employmentType, salary, applyLinks: links, description: cutEnds(String(r.description || '')), sourceUrl: links[0] ? links[0].url : r.pageLink || 'router:no-link' };
   }) }),
   // A post: its link, its text (a repost's text after it), the author handle, the date, and the links it carries: the service's own
   // expanded links when it has that field, else the https links in the text and any linked article.

@@ -71,6 +71,9 @@ export function readySheets(st, profile = readProfile(), overlay = loadOverlay()
 const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
 const REVIEW_MAX = 20;
+// One `review show` output stays under this many characters: a longer tool result reaches the agent cut (30,000 in Claude Code). The
+// rest of the list comes with `--from`.
+const REVIEW_PAGE_CHARS = 24000;
 const RESUME_EXCERPT = 1500;
 export function reviewView(j) {
   return {
@@ -620,15 +623,27 @@ const commands = {
     const profile = readProfile();
     const unknown = keys.filter((k) => !st.jobs[k]);
     if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
+    const from = flags.from === undefined ? 0 : Number(flags.from);
+    if (!Number.isInteger(from) || from < 0 || from >= keys.length) return out({ error: `--from takes a number from 0 to ${keys.length - 1}` }, 2);
     const s = profile.search || {};
     const resume = String(profile.resumeText || '').trim();
-    return out({
+    const head = {
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay, ...(profile.unattended.minPayCurrency ? { minPayCurrency: profile.unattended.minPayCurrency } : {}) } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+    };
+    const jobs = [];
+    let size = JSON.stringify(head, null, 2).length;
+    for (const k of keys.slice(from)) {
       // rev: the version of the text shown; the rank sends it back, so the review counts for the text it read
-      jobs: keys.map((k) => ({ ...reviewView(st.jobs[k]), rev: st.jobs[k].hash || null })),
-    });
+      const v = { ...reviewView(st.jobs[k]), rev: st.jobs[k].hash || null };
+      const n = JSON.stringify(v, null, 4).length;
+      if (jobs.length && size + n > REVIEW_PAGE_CHARS) break;
+      jobs.push(v);
+      size += n;
+    }
+    const rest = from + jobs.length;
+    return out({ ...head, jobs, ...(rest < keys.length ? { more: { from: rest, left: keys.length - rest, next: `run the same J review show with --from ${rest} for the next ${keys.length - rest} jobs; mark every job of the list` } } : {}) });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
   async prefs([sub], flags) {

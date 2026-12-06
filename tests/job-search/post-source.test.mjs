@@ -22,7 +22,7 @@ const file = (url, postings, outcomes) => ({ need: 'hn_hiring_posts', status: 'f
 const posting = (url, over = {}) => ({ title: 'Backend Engineer', employer: 'Acme', city: 'Toronto', region: '', country: 'CA', employmentType: '', remote: false, postedAt: null, salary: null, applyLinks: [{ url, publisher: 'X' }], description: 'A short line from the model.', sourceUrl: url, ...over });
 const run = (obj) => ing.ingest({ obj, state: store.loadState(), profile, overlay: empty, fetch: fakeFetch({}), now: NOW });
 
-test('a job that the post review makes from a post carries the post\'s own text, the start and the end, with no model copy', async () => {
+test('a job that the post review makes from a post carries the post\'s own whole text, with no model copy', async () => {
   reset();
   const long = `We are hiring a senior backend engineer. ${'Go services and Kubernetes. '.repeat(120)}Pay 180k to 220k, Toronto or remote Canada.`;
   const url = 'https://x.com/acme/status/1';
@@ -33,10 +33,7 @@ test('a job that the post review makes from a post carries the post\'s own text,
   assert.ok(post.body.length > 3000 && post.body.length <= 6000, `the whole text stays on the post: ${post.body.length}`);
   await run(file(url, [posting(url)], [{ url, outcome: 'job' }]));
   const job = Object.values(store.loadState().jobs).find((j) => j.company === 'Acme');
-  assert.ok(job.desc.length > 1900 && job.desc.length <= 2010, `${job.desc.length}`);
-  assert.match(job.desc, /^We are hiring a senior backend engineer/);
-  assert.match(job.desc, / \.\.\. /, 'a gap between the start and the end');
-  assert.match(job.desc, /Pay 180k to 220k, Toronto or remote Canada\.$/, 'the end, where the pay and the place terms are');
+  assert.equal(job.desc, long.replace(/\s+/g, ' ').trim(), 'the whole post: the review reads all of it');
   assert.doesNotMatch(job.desc, /A short line from the model/);
 });
 

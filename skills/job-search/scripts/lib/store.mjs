@@ -169,7 +169,7 @@ export function applyOp(state, op) {
     case 'rank':
       if (typeof op.fit !== 'number' || op.fit < 0 || op.fit > 100) throw new Error('rank needs fit 0..100');
       if (!MARKS.includes(op.mark)) throw new Error('rank needs mark "fit" or "possible" (a job that does not fit is a transition to skipped with a reason)');
-      if (op.mark === 'possible' && !String(op.line || '').trim()) throw new Error('a possible job names its one doubt in line');
+      if (op.mark === 'possible' && !String(op.line || '').trim()) throw new Error('a possible job names its doubts in line');
       // The titles of the people on this job's own team, for the contact search: the check judges them from the posting.
       if (op.contactTitles !== undefined && !(Array.isArray(op.contactTitles) && op.contactTitles.length >= 1 && op.contactTitles.length <= CONTACT_TITLES_MAX && op.contactTitles.every((x) => typeof x === 'string' && x.trim() && x.trim().length <= 60))) throw new Error(`rank contactTitles is 1 to ${CONTACT_TITLES_MAX} job titles of up to 60 characters`);
       job.fit = op.fit;
@@ -332,7 +332,7 @@ export function compactState(state, now = Date.now()) {
   const prunedKeys = new Set();
   for (const [key, j] of Object.entries(state.jobs || {})) {
     if (!j || !PRUNE_STATUSES.has(j.status)) continue;
-    if (typeof j.desc === 'string' && j.desc.length > ENDED_TEXT_KEEP) j.desc = `${j.desc.slice(0, ENDED_TEXT_KEEP / 2).trimEnd()} ... ${j.desc.slice(-ENDED_TEXT_KEEP / 2).trimStart()}`;
+    if (!j.appliedImport && typeof j.desc === 'string' && j.desc.length > ENDED_TEXT_KEEP) j.desc = `${j.desc.slice(0, ENDED_TEXT_KEEP / 2).trimEnd()} ... ${j.desc.slice(-ENDED_TEXT_KEEP / 2).trimStart()}`;
     const ts = Date.parse(j.statusAt || j.lastSeen || j.firstSeen || '');
     if (!Number.isFinite(ts) || now - ts <= PRUNE_JOB_MS) continue;
     for (const a of state.applications || []) if (a.key === key && a.source !== 'import') a.status = j.status;

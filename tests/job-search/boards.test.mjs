@@ -117,8 +117,8 @@ test('board text keeps the whole posting up to 20,000 characters, and the start 
   const reqs = `<li>${'requirement words '.repeat(600)}</li>`;
   const raw = [{ id: 'a-1', text: 'Backend Engineer', categories: { location: 'Toronto, ON', commitment: 'Full-time' }, descriptionPlain: intro, lists: [{ text: 'Requirements', content: reqs }], additionalPlain: 'Pay range $190K - $240K. Remote in Canada. END-OF-POSTING', workplaceType: 'onsite' }];
   const [j] = normalizeLever(raw, { token: 'acme', name: 'Acme', region: 'us' });
-  assert.ok(j.desc.length <= TEXT_KEEP + 10, `kept ${j.desc.length}`);
-  assert.ok(j.desc.length > TEXT_KEEP - 100);
+  assert.ok(j.desc.length <= TEXT_KEEP, `kept ${j.desc.length}`);
+  assert.ok(j.desc.length > TEXT_KEEP - 400);
   assert.ok(j.desc.startsWith('START-OF-POSTING'));
   assert.ok(j.desc.endsWith('END-OF-POSTING'));
   assert.match(j.desc, /Pay range \$190K - \$240K\. Remote in Canada\./, 'the end holds the pay and the place terms from additionalPlain');
@@ -232,7 +232,7 @@ test('a long posting keeps its pay line when the pay sits above a long closing t
   const content = `${filler('Build')}<p>The annual base salary for this role is $180,000 to $220,000 USD.</p>${filler('Benefits')}`;
   const [paid] = normalizeGreenhouse({ jobs: [{ id: 8, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content }] }, { token: 'acme', name: 'Acme', region: 'us' });
   assert.match(paid.desc, /\$180,000 to \$220,000/);
-  assert.ok(paid.desc.length < TEXT_KEEP + 400, 'the kept text stays within the cut');
+  assert.ok(paid.desc.length <= TEXT_KEEP, `the kept text stays within the cut: ${paid.desc.length}`);
   // No pay in the middle: the start and the end only, as before.
   const [plain] = normalizeGreenhouse({ jobs: [{ id: 9, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content: `${filler('Build')}<p>We raised $100M last year.</p>${filler('Benefits')}` }] }, { token: 'acme', name: 'Acme', region: 'us' });
   assert.doesNotMatch(plain.desc, /\$100M/);
@@ -250,6 +250,12 @@ test('the kept pay line is the salary, not an earlier amount, and survives the e
   const edge = cutEnds(`${'x '.repeat(TEXT_KEEP / 2)}Base Pay Range: Toronto $93,500 to $110,000 CAD. ${'y '.repeat(TEXT_KEEP * 0.24)}`);
   assert.match(edge, /\$93,500 to \$110,000 CAD/);
   assert.equal(edge.split(' ... ').length, 2);
+  // A range with no pay word near it that the cut of the kept end would split, at each place of the cut: it stays whole, within the cap.
+  const range = '$93,500 to $110,000 CAD.';
+  for (let n = TEXT_KEEP / 2 - 400; n <= TEXT_KEEP / 2 + 10; n++) {
+    const cut = cutEnds(`${'x '.repeat(TEXT_KEEP / 2)}The team offers Toronto ${range} ${'y'.repeat(n - range.length - 1)}`);
+    assert.ok(cut.includes(range) && cut.length <= TEXT_KEEP, `cut at ${n}: ${cut.length}`);
+  }
   // A range in thousands with no pay word near it is still the pay of the middle
   const k = `${pad}The team is hiring for this role at $180k - $220k depending on level. ${pad}`;
   assert.match(cutEnds(k), /\$180k - \$220k/);

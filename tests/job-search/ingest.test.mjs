@@ -74,8 +74,8 @@ test('a schema failure holds the source, with the reason, and invents nothing', 
   assert.equal(r.added, 0);
   assert.match(r.held[0], /routed:job_postings: posting 0: title and employer are required/);
   const long = doc();
-  long.postings[0].description = 'x'.repeat(2001);
-  assert.match((await run(long)).held[0], /at most 2,000 characters/);
+  long.postings[0].description = 'x'.repeat(20001);
+  assert.match((await run(long)).held[0], /at most 20,000 characters/);
   const noLinks = doc();
   noLinks.postings[0].applyLinks = [{ url: 'u' }];
   assert.match((await run(noLinks)).held[0], /apply link/);

@@ -1,6 +1,6 @@
 import { graph } from './graph.mjs';
 import { recordPaidCall } from './money.mjs';
-import { boardTarget, cutEnds, fetchBoard } from './boards.mjs';
+import { TEXT_KEEP, boardTarget, cutEnds, fetchBoard } from './boards.mjs';
 import { employerName } from './employer.mjs';
 import { companyNames, nameMatches } from './company.mjs';
 import { applyOp, bump, normLabel } from './store.mjs';
@@ -119,7 +119,7 @@ export function validateIngest(o) {
       if (s !== null && !(s && typeof s === 'object' && ['min', 'max'].every((k) => s[k] === null || typeof s[k] === 'number') && typeof s.currency === 'string' && typeof s.period === 'string')) f.push(`${at}: salary must be null or {min, max, currency, period}`);
       if (Array.isArray(p.applyLinks) && p.applyLinks.some((l) => l && isStr(l.url) && !/^https?:\/\//i.test(l.url))) f.push(`${at}: every apply link must start with http:// or https://`);
       if (!Array.isArray(p.applyLinks) || p.applyLinks.some((l) => !l || !isStr(l.url) || typeof l.publisher !== 'string')) f.push(`${at}: applyLinks must be a list of {url, publisher}`);
-      if (typeof p.description !== 'string' || p.description.length > 2000) f.push(`${at}: description must be text of at most 2,000 characters`);
+      if (typeof p.description !== 'string' || p.description.length > TEXT_KEEP) f.push(`${at}: description must be text of at most ${TEXT_KEEP.toLocaleString('en-US')} characters`);
       if (!isStr(p.sourceUrl)) f.push(`${at}: sourceUrl is required`);
       if (f.length) return f.join('; ');
     } else {

@@ -493,6 +493,35 @@ test('compaction keeps the whole posting of a live job and a short text for an e
   const v = s.jobs.ended.v;
   dedupe.mergeJobs(s, [{ ...s.jobs.ended, desc: text, url: 'ended' }], new Date(NOW).toISOString());
   assert.equal(s.jobs.ended.v, v, 'the same posting read again is not a change');
+  // A job an import skipped can be live again after an undo: it keeps its whole posting.
+  s.jobs.imported = mkReadyJob(32, 'ImportCo', { key: 'imported', status: 'skipped', statusAt: recent, desc: text, appliedImport: { importId: 'i1', prevStatus: 'new' } });
+  store.compactState(s, NOW);
+  assert.equal(s.jobs.imported.desc, text);
+});
+
+// The whole posting of 20 jobs is more than one tool result shows (30,000 characters in Claude Code): the check reads it in pages.
+test('review show gives a long list in pages under 30,000 characters, and --from reads every job once', () => {
+  const posting = `START ${'posting words '.repeat(700)}END`;
+  const keys = [];
+  store.updateState((s) => {
+    for (let i = 0; i < 20; i++) {
+      const j = mkReadyJob(40 + i, `PageCo${i}`, { key: `page-${i}`, status: 'new', desc: posting });
+      s.jobs[j.key] = j;
+      keys.push(j.key);
+    }
+  });
+  const seen = [];
+  let from = 0;
+  for (let calls = 0; calls < 20; calls++) {
+    const r = J('review', 'show', JSON.stringify(keys), ...(from ? ['--from', String(from)] : []));
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.stdout.length < 30000, `one output is ${r.stdout.length} characters`);
+    for (const j of r.json.jobs) { assert.equal(j.text, posting, 'each posting whole'); seen.push(j.key); }
+    if (!r.json.more) break;
+    from = r.json.more.from;
+  }
+  assert.deepEqual(seen, keys, 'every job once, in order');
+  assert.equal(J('review', 'show', JSON.stringify(keys), '--from', '20').code, 2);
 });
 
 test('R3 #11: compactState prunes old terminal jobs, old processed posts and caps hn.seen; pruneResults preserves referenced files', () => {
