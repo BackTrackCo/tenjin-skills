@@ -35,7 +35,7 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs *) TaskCreate Task
 
 On wake or user request, run `J work --commit` (`--unattended` on wake), handle each item by its gate (the item's `gate` names its text in `gates`) and the file below, and start `J watch` last, after `J work --commit` claimed everything handed out. Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (the one writer call stays single). Say `hint` in one line.
 
-| Reason | Beyond the `gate` text | Read |
+| Reason | Beyond the gate's text | Read |
 | --- | --- | --- |
 | `search_due`, `need_due`, `post_review`, `employer_page` | Subagents: Agent `model: "haiku"`. Each uses only `J` commands to change state; a `web` slice also uses the web search tool. | `references/search.md` |
 | `new_job`, `review_due` | Agent `model: "haiku"`. | `references/review.md` |
