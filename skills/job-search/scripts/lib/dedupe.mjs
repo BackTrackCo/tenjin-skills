@@ -145,11 +145,13 @@ export function mergeJobs(state, swept, nowIso) {
       continue;
     }
     // The same posting found again under another link: a job whose employer posting is this link, or the same company, title and
-    // place already live. A different opening on the same board (another job id) and a repost after a close are separate jobs.
-    const twin = Object.values(state.jobs).find((x) => (x.employerPosting && normalizeUrl(x.employerPosting.url) === key) || (companyTitleKey(x) === companyTitleKey(j) && x.place === j.place && x.status !== 'closed' && !(x.sourceId && j.sourceId && x.sourceId !== j.sourceId) && !(x.board && j.board && x.board === j.board && x.sourceId !== j.sourceId)));
+    // place already live (looked for after the first kind). A different opening on the same board (another job id) and a repost
+    // after a close are separate jobs.
+    const postedHere = (x) => x.employerPosting && normalizeUrl(x.employerPosting.url) === key;
+    const twin = Object.values(state.jobs).find(postedHere) || Object.values(state.jobs).find((x) => (companyTitleKey(x) === companyTitleKey(j) && x.place === j.place && x.status !== 'closed' && !(x.sourceId && j.sourceId && x.sourceId !== j.sourceId) && !(x.board && j.board && x.board === j.board && x.sourceId !== j.sourceId)));
     if (twin) {
       // only the same posting (its employer posting is this link, or the same board job) changes its pay, never a look-alike opening
-      if ((twin.employerPosting && normalizeUrl(twin.employerPosting.url) === key) || sameJobOnBoard(twin, j)) reconcileBoardPay(twin, j);
+      if (postedHere(twin) || sameJobOnBoard(twin, j)) reconcileBoardPay(twin, j);
       twin.alsoAt = [...new Set([...(twin.alsoAt || []), key])];
       if (j.foundBy && twin.foundBy && j.foundBy !== twin.foundBy) twin.alsoFoundBy = [...new Set([...(twin.alsoFoundBy || []), j.foundBy])];
       twin.lastSeen = nowIso;
@@ -167,9 +169,10 @@ export function mergeJobs(state, swept, nowIso) {
 }
 
 // Where a job's pay came from (`salaryFrom`): 'board', the employer board's own pay field (Lever, Ashby: `payField`), also when it
-// shows none; 'post', a hiring post on HN or X (the post review's `postSource`), the company's own words; 'other', a job-board copy
-// of the listing, a search result or another page. A record saved before this has none.
-const fromHiringPost = (j) => ['hn', 'x'].includes(j.postSource);
+// shows none; 'post', an HN "Who is hiring" post (the post review's `postSource`), which the company writes; 'other', a job-board
+// copy of the listing, a search result, an X post (a newsletter or a recruiter can quote a range the employer removed) or another
+// page. A record saved before this has none.
+const fromHiringPost = (j) => j.postSource === 'hn';
 function payAfter(existing, j) {
   if (j.payField === true) {
     if (j.salary) return { salary: j.salary, salaryFrom: 'board' };

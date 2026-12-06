@@ -243,8 +243,8 @@ test('a job-board copy does not bring back pay that the employer board removed; 
   const j = Object.values(store.loadState().jobs).find((x) => x.board === 'ashby:linear');
   assert.ok(j, 'the job is on its board');
   assert.deepEqual([j.salary || null, j.salaryFrom], [null, 'board'], 'the copy\'s old pay is not kept');
-  // the post review's job from a hiring post on HN, with its own range: the company's words stay when the board shows none; the
-  // same range from a web page (not a hiring post) does not
+  // the post review's job from an HN hiring post, with its own range: the company's words stay when the board shows none; the
+  // same range from a web page or an X post does not
   const fromPost = (source) => async () => {
     reset();
     const post = 'hn:4242';
@@ -255,4 +255,5 @@ test('a job-board copy does not bring back pay that the employer board removed; 
   };
   assert.deepEqual(await fromPost('hn')(), [true, 'post', undefined]);
   assert.deepEqual(await fromPost('web')(), [false, 'board', undefined]);
+  assert.deepEqual(await fromPost('x')(), [false, 'board', undefined], 'an X post can be a newsletter quoting a removed range');
 });
