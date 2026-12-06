@@ -257,3 +257,24 @@ test('a job-board copy does not bring back pay that the employer board removed; 
   assert.deepEqual(await fromPost('web')(), [false, 'board', undefined]);
   assert.deepEqual(await fromPost('x')(), [false, 'board', undefined], 'an X post can be a newsletter quoting a removed range');
 });
+
+test('an HN post\'s range on a board job with no pay never meets a pay floor without the person', async () => {
+  reset();
+  const ashby = fixture('ashby-linear.json');
+  const j0 = ashby.jobs[0];
+  const post = 'hn:4242';
+  // the HN poll: the post gives a range, the employer board shows none
+  store.updateState((s) => { s.posts = [{ url: post, source: 'hn', status: 'reviewed' }]; });
+  await run({ need: 'hn_hiring_posts', query: { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-16' }, status: 'fulfilled', cost: '$0.01', postings: [{ title: j0.title, employer: 'Linear', city: '', region: '', country: '', remote: true, postedAt: '2026-11-20T09:00:00Z', employmentType: 'Full-time', salary: { min: 150000, max: 180000, currency: 'USD', period: 'year' }, applyLinks: [{ url: `https://jobs.ashbyhq.com/linear/${j0.id}`, publisher: 'Ashby' }], description: 'Build Linear.', sourceUrl: post }] }, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
+  // the board refresh: the watch sweep reads the board again, still with no pay; the HN range stays
+  sweep.persist(await sweep.runSweep({ state: store.loadState(), profile: { includeOld: true, watch: [{ url: 'https://jobs.ashbyhq.com/linear' }] }, overlay: empty, fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }), now: NOW }));
+  const x = Object.values(store.loadState().jobs).find((y) => y.board === 'ashby:linear' && y.title === j0.title);
+  assert.deepEqual([/^150000-180000 USD/.test(x.salary), x.salaryFrom], [true, 'post']);
+  // the post may have lost its range since: with a $150k floor the job waits for the person; the board's own range would go
+  const { unattendedRuleFailure, UNATTENDED_FIT_BAR } = await import('../../skills/job-search/scripts/lib/apply.mjs');
+  const p = { unattended: { hosts: ['ashby'], roles: [''], places: ['Berlin'], minPay: 150000, minScore: 70 } };
+  const ready = { ...x, placeFit: 'yes', placeFitFor: ['Berlin'], mark: 'fit', fit: UNATTENDED_FIT_BAR };
+  assert.equal(unattendedRuleFailure(ready, p, empty, NOW), 'pay_only_in_hn_post');
+  assert.equal(unattendedRuleFailure({ ...ready, salaryFrom: 'board' }, p, empty, NOW), null);
+  assert.equal(unattendedRuleFailure(ready, { unattended: { ...p.unattended, minPay: undefined } }, empty, NOW), null, 'no floor, no hold');
+});

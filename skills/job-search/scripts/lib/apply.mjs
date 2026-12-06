@@ -140,6 +140,8 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   if (typeof floor === 'number') {
     const top = maxPay(job.salary);
     if (top !== null && top < floor) return 'below_pay_floor';
+    // Pay that only an HN post shows is not read again: an edit to the post never reaches the job, so it waits for the person.
+    if (job.salaryFrom === 'post') return 'pay_only_in_hn_post';
   }
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
   if (excluded.some((c) => c && companyExcludedBy(job.company, c))) return 'company_excluded';
