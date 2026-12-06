@@ -182,12 +182,12 @@ export function applyOp(state, op) {
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
-      // The review covers the text it read: the `rev` that `J review show` gave with the job. A rank of an older text leaves the job
-      // due (reviewStale), also on a retry. A job due again takes a rank only with its `rev`.
+      // The review covers the text it read: the `rev` that `J review show` gave with the job (applyOps drops a rank of an older
+      // text). A job due again takes a rank only with its `rev`.
       if (op.rev !== undefined && !(typeof op.rev === 'string' && op.rev.trim())) throw new Error('rank rev must be the rev that J review show gave');
       if (op.rev === undefined && reviewStale(job)) throw new Error(`rank of ${op.key} needs the rev that J review show gave with it: its posting changed since its last review`);
-      job.reviewedHash = op.rev || job.hash;
-      if (job.reviewedHash === job.hash) delete job.reviewAgain;
+      job.reviewedHash = job.hash;
+      delete job.reviewAgain;
       break;
     case 'titles':
       // The contact lookup's titles for a job's own team: nothing else changes, so a review that is due stays due.
@@ -288,11 +288,15 @@ export function companyTitleKey(job) {
 
 export function applyOps(ops) {
   return updateState((state) => {
+    // A review of text that changed since it was read is superseded: none of that job's ops in the hand-in land (its rank, its
+    // warnings, its transition), so a newer review stays and a job due for review stays due.
+    const superseded = [...new Set((Array.isArray(ops) ? ops : []).filter((o) => o && o.op === 'rank' && typeof o.rev === 'string' && o.rev.trim() && state.jobs[o.key] && o.rev !== state.jobs[o.key].hash).map((o) => o.key))];
+    const live = superseded.length ? ops.filter((o) => !(o && superseded.includes(o.key))) : ops;
     // validate the whole batch on a copy first, so a bad op lands nothing
     const copy = JSON.parse(JSON.stringify(state));
-    for (const op of ops) applyOp(copy, op);
-    for (const op of ops) applyOp(state, op);
-    return { applied: ops.length };
+    for (const op of live) applyOp(copy, op);
+    for (const op of live) applyOp(state, op);
+    return { applied: live.length, ...(superseded.length ? { superseded, next: 'these jobs changed after the review read them: nothing of theirs was saved; J work lists any of them that still needs a review' } : {}) };
   });
 }
 
