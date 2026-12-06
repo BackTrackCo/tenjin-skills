@@ -71,10 +71,11 @@ export function parseCareersUrl(raw) {
 }
 
 // Normalizers -----------------------------------------------------------
-// The board text the state keeps: the start and the end of the posting, about 2,000 characters. The start names the work and the end
-// holds the place terms, which the check reads. A Greenhouse answer carries its HTML entity-escaped, and the HTML has entities of its
+// The board text the state keeps: the whole posting, up to 20,000 characters, so the check reads all of it (owner decision). A longer
+// page keeps its start, which names the work, and its end, which holds the place terms. A job that ends (skipped, closed) goes back to
+// a short text when the state is compacted (store.mjs). A Greenhouse answer carries its HTML entity-escaped, and the HTML has entities of its
 // own ("&amp;mdash;" in the answer), so the text is decoded twice. Left in, "&mdash;" broke a pay range in two for the pay finder.
-export const TEXT_KEEP = 2000;
+export const TEXT_KEEP = 20000;
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '\u2014', ndash: '\u2013', rsquo: '\u2019', lsquo: '\u2018', rdquo: '\u201d', ldquo: '\u201c', hellip: '\u2026' };
 const code = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : null);
 const decodeOnce = (t) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m, hex, dec, name) => (hex ? code(parseInt(hex, 16)) : dec ? code(Number(dec)) : ENTITY[name]) ?? m);

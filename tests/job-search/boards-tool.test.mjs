@@ -514,9 +514,9 @@ test('the country filter compares a code whole and a name as whole words', () =>
   for (const c of ['IN', 'ES', 'US']) assert.equal(bs.jobMatches(job(c), gb), false, c);
 });
 
-test('the text filter reads the whole posting, and the stored text stays the kept 2,000 characters with no full text in the state', async () => {
+test('the text filter reads the whole posting, and the stored text stays within the kept 20,000 characters with no full text in the state', async () => {
   reset();
-  const long = `${'start words '.repeat(300)} we use figmaword every day ${'end words '.repeat(300)}`;
+  const long = `${'start words '.repeat(1000)} we use figmaword every day ${'end words '.repeat(1100)}`;
   const st = store.emptyState();
   st.search.boards = [{ name: 'Long Co', ats: 'greenhouse', token: 'longco', region: 'us', from: 'model', lastRead: null }];
   const board = { jobs: [{ id: 9, title: 'Product Designer', location: { name: 'Berlin' }, content: long, first_published: '2026-11-20T00:00:00Z', company_name: 'Long Co' }] };
@@ -525,7 +525,7 @@ test('the text filter reads the whole posting, and the stored text stays the kep
   reset();
   const p = await run(['figmaword']);
   assert.equal(p.jobs.length, 1);
-  assert.ok(p.jobs[0].desc.length <= 2010 && !p.jobs[0].desc.includes('figmaword'), 'the stored text is the start and the end only');
+  assert.ok(p.jobs[0].desc.length <= boardsLib.TEXT_KEEP + 10 && !p.jobs[0].desc.includes('figmaword'), 'the stored text is the start and the end only');
   assert.equal('fullText' in p.jobs[0], false);
   assert.ok(!JSON.stringify(store.loadState().jobs).includes('figmaword'));
 });

@@ -477,6 +477,24 @@ test('R3 #10: write-prompt passes company context without raw event quotes', () 
 });
 
 // ---- Finding 11: state compaction & results pruning --------------------------------------------------------------
+test('compaction keeps the whole posting of a live job and a short text for an ended one, with its hash, so a new read is no change', async () => {
+  const dedupe = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
+  const s = store.emptyState();
+  const text = `START ${'posting words '.repeat(1000)}END`;
+  const recent = new Date(NOW - 5 * 86400000).toISOString();
+  s.jobs.ended = mkReadyJob(30, 'EndCo', { key: 'ended', status: 'skipped', statusAt: recent, desc: text });
+  s.jobs.live = mkReadyJob(31, 'LiveCo', { key: 'live', status: 'reviewed', statusAt: recent, desc: text });
+  for (const j of Object.values(s.jobs)) j.hash = dedupe.contentHash(j);
+  const hash = s.jobs.ended.hash;
+  store.compactState(s, NOW);
+  assert.equal(s.jobs.live.desc, text);
+  assert.ok(s.jobs.ended.desc.length <= 2010 && s.jobs.ended.desc.startsWith('START') && s.jobs.ended.desc.endsWith('END'));
+  assert.equal(s.jobs.ended.hash, hash);
+  const v = s.jobs.ended.v;
+  dedupe.mergeJobs(s, [{ ...s.jobs.ended, desc: text, url: 'ended' }], new Date(NOW).toISOString());
+  assert.equal(s.jobs.ended.v, v, 'the same posting read again is not a change');
+});
+
 test('R3 #11: compactState prunes old terminal jobs, old processed posts and caps hn.seen; pruneResults preserves referenced files', () => {
   const s = store.emptyState();
   const old100 = new Date(NOW - 100 * 86400000).toISOString();
