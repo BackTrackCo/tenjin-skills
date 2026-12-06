@@ -158,6 +158,9 @@ export function updateState(fn) {
   });
 }
 
+// A job whose posting changed after its review, until a rank of the current text.
+export const reviewStale = (j) => j.reviewAgain === true || (Boolean(j.reviewedHash) && j.reviewedHash !== j.hash);
+
 export function applyOp(state, op) {
   const g = graph();
   if (!op || !g.ops.includes(op.op)) throw new Error(`unknown op: ${op && op.op}`);
@@ -179,8 +182,17 @@ export function applyOp(state, op) {
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
-      job.reviewedHash = job.hash;
-      delete job.reviewAgain;
+      // The review covers the text it read: the `rev` that `J review show` gave with the job. A rank of an older text leaves the job
+      // due (reviewStale), also on a retry. A job due again takes a rank only with its `rev`.
+      if (op.rev !== undefined && !(typeof op.rev === 'string' && op.rev.trim())) throw new Error('rank rev must be the rev that J review show gave');
+      if (op.rev === undefined && reviewStale(job)) throw new Error(`rank of ${op.key} needs the rev that J review show gave with it: its posting changed since its last review`);
+      job.reviewedHash = op.rev || job.hash;
+      if (job.reviewedHash === job.hash) delete job.reviewAgain;
+      break;
+    case 'titles':
+      // The contact lookup's titles for a job's own team: nothing else changes, so a review that is due stays due.
+      if (!(Array.isArray(op.contactTitles) && op.contactTitles.length >= 1 && op.contactTitles.length <= CONTACT_TITLES_MAX && op.contactTitles.every((x) => typeof x === 'string' && x.trim() && x.trim().length <= 60))) throw new Error(`titles needs contactTitles: 1 to ${CONTACT_TITLES_MAX} titles of at most 60 characters`);
+      job.contactTitles = [...new Set(op.contactTitles.map((x) => x.trim()))];
       break;
     case 'warn':
       if (op.hold !== undefined && typeof op.hold !== 'boolean') throw new Error('warn hold must be true or false');
@@ -190,7 +202,7 @@ export function applyOp(state, op) {
       break;
     case 'transition': {
       const allowed = g.transitions[job.status] || [];
-      if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets only a rank op, never a transition (mark it possible and name the reason in line)'}`);
+      if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets a rank op and any warn op it needs, never a transition (mark it possible and name the reason in line)'}`);
       job.status = op.to;
       bump(job);
       job.statusAt = op.at || new Date().toISOString();

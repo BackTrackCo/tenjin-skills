@@ -322,16 +322,17 @@ function tenjinReady(feature = 'sources') {
 // (the read-back, the last check, the outcome, a stop), so no path leaves a copy behind.
 const STAGE_STALE_MS = 30 * 60000;
 function releaseStage(key) {
-  const gone = key ? [key] : [];
-  const left = updateState((s) => {
+  // The files go under the same lock as the records: a copy staged meanwhile (`J uploads stage` takes this lock too) is either
+  // recorded before this runs, or made after it, never removed half-way.
+  return updateState((s) => {
+    const gone = key ? [key] : [];
     if (key) delete (s.staged || {})[key];
     // a copy staged for a job that was skipped meanwhile goes at once, whatever its age; each one goes with its own folder, so
     // another job's upload in progress keeps only its own copy
     for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS || stoppedForGood(s.jobs[k])) { delete s.staged[k]; gone.push(k); }
-    return Object.keys(s.staged || {}).length;
+    for (const k of gone) removeJobStage(k);
+    return Object.keys(s.staged || {}).length ? { unstaged: true, kept: 'another job is still uploading' } : { unstaged: true, ...removeStage() };
   });
-  for (const k of gone) removeJobStage(k);
-  return left ? { unstaged: true, kept: 'another job is still uploading' } : { unstaged: true, ...removeStage() };
 }
 
 // A fact the records already give (the profile, an earlier answer) is filled with no question: the sheets that still miss a fact are
@@ -631,7 +632,8 @@ const commands = {
     const jobs = [];
     let size = JSON.stringify(head, null, 2).length;
     for (const k of keys.slice(from)) {
-      const v = reviewView(st.jobs[k]);
+      // rev: the version of the text shown; the rank sends it back, so the review counts for the text it read
+      const v = { ...reviewView(st.jobs[k]), rev: st.jobs[k].hash || null };
       const n = JSON.stringify(v, null, 4).length;
       if (jobs.length && size + n > REVIEW_PAGE_CHARS) break;
       jobs.push(v);
@@ -724,12 +726,13 @@ const commands = {
     }
     if (sub === 'check') {
       const live = flags.live ? readJsonArg(flags.live) : null;
-      // The browser's first step: a job the person skipped after it was handed out ("Not for me") is not filled at all.
-      if (live && stoppedForGood(loadState().jobs[key])) return out(SKIPPED_NO_FILL, 4);
       { const bad = partsProblems(live || []); if (bad.length) return out({ error: bad.join('; ') }, 2); }
       const unattendedTurn = flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended');
       const res = updateState((s) => {
         const job = s.jobs[key];
+        // The browser's first step: a job the person skipped after it was handed out ("Not for me") is not filled at all. Read under
+        // the same lock as the check, so a skip lands either before it (no fill) or after it (the skip's own cleanup).
+        if (live && stoppedForGood(job)) return { skippedNoFill: true };
         if (!job || !job.sheet) throw new Error('build the sheet first');
         // A complete sheet before any fill: every required field on the live form has an answer on the sheet (facts, profile, records,
         // saved answers, the resume or drafted writing). One without is asked in the session first, and the job waits as needs_facts
@@ -747,6 +750,7 @@ const commands = {
         }
         return r;
       });
+      if (res.skippedNoFill) return out(SKIPPED_NO_FILL, 4);
       return out(res, res.ok ? 0 : 4);
     }
     if (sub === 'readback') {
@@ -826,7 +830,6 @@ const commands = {
       // recorded. Any other job loses its yes and its handout and ends at skipped with the reason.
       const skip = flags.skip;
       if (skip !== undefined && (skip === true || !String(skip).trim() || flags.all === true || keys.length !== 1)) return out({ error: 'approve <key> --withdraw --skip "<reason>" takes one job and a reason' }, 2);
-      if (skip !== undefined) releaseStage(keys[0]);
       // A job that already went out stays as it is: taking back its yes cannot take back the application. A job a browser has
       // loses its yes, so its last check (`J may-submit`) says no, unless the form was already sent. A job past that check (`mayAt`)
       // stays reported as being sent until its result is recorded, on every take-back.
@@ -856,6 +859,8 @@ const commands = {
         return null;
       });
       if (refused) return out({ error: refused.error, why: refused.why }, 4);
+      // after the skip is saved: a copy staged before it goes now, and staging refuses the job from here on
+      if (skip !== undefined) releaseStage(keys[0]);
       const who = (ks) => ks.map((k) => names[k] || k).join(', ');
       // A skip ends the job, so its line says that, not what a take-back says. It promises only what the skip makes true: the last
       // submit check (`J may-submit`) refuses a skipped job. It never says nothing went out: after a browser crash `J stop` clears
@@ -1513,20 +1518,29 @@ const commands = {
   async uploads([sub, key]) {
     const profile = readProfile();
     if (sub === 'stage') {
-      const job = loadState().jobs[key];
-      if (!job) return out({ error: `unknown job: ${key}` }, 2);
-      // No resume goes into the form of a job the person skipped after it was handed out.
-      if (stoppedForGood(job)) return out(SKIPPED_NO_FILL, 4);
-      const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
-      const source = resumeSourceFor(job, profile);
-      if (!needsFile || !source) return out({ staged: null, note: 'this form takes no file' });
-      const r = stageUpload(source, { jobKey: key });
-      if (!r.ok) {
-        const line = `${job.company}: the resume was not attached (${r.why}); the form is filled without the file, so attach it in the form`;
-        updateState((s) => { (s.uploadLines ||= []); if (!s.uploadLines.includes(line)) s.uploadLines.push(line); });
-        return out({ staged: null, line });
-      }
-      updateState((s) => { (s.staged ||= {})[key] = new Date().toISOString(); });
+      // The skip check, the copy and its record are one step under the state lock: a skip lands either before it (no copy) or after
+      // it (the skip's own cleanup removes the copy). No resume goes into the form of a job the person skipped after its handout.
+      const r = updateState((s) => {
+        const job = s.jobs[key];
+        if (!job) return { unknown: true };
+        if (stoppedForGood(job)) return { skipped: true };
+        const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
+        const source = resumeSourceFor(job, profile);
+        if (!needsFile || !source) return { none: true };
+        const up = stageUpload(source, { jobKey: key });
+        if (!up.ok) {
+          const line = `${job.company}: the resume was not attached (${up.why}); the form is filled without the file, so attach it in the form`;
+          (s.uploadLines ||= []);
+          if (!s.uploadLines.includes(line)) s.uploadLines.push(line);
+          return { line };
+        }
+        (s.staged ||= {})[key] = new Date().toISOString();
+        return up;
+      });
+      if (r.unknown) return out({ error: `unknown job: ${key}` }, 2);
+      if (r.skipped) return out(SKIPPED_NO_FILL, 4);
+      if (r.none) return out({ staged: null, note: 'this form takes no file' });
+      if (r.line) return out({ staged: null, line: r.line });
       return out({ staged: r.path, name: r.name, next: `upload exactly this path, then J uploads unstage ${key}` });
     }
     if (sub === 'unstage') {

@@ -223,7 +223,7 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}${leverPeriod(sr.interval)}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(c.location, names(c.allLocations)),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}${leverPeriod(sr.interval)}` : null, payField: true, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(c.location, names(c.allLocations)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -251,7 +251,7 @@ export function normalizeAshby(json, entry) {
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
       // a hybrid or on-site job is not remote, whatever isRemote says; with no workplaceType and no isRemote, the place text decides
       remote: j.workplaceType === 'Remote' || (j.isRemote === true && !['Hybrid', 'OnSite'].includes(j.workplaceType)) || (!j.workplaceType && isRemote(j.location)), posted: j.publishedAt || null, type: j.employmentType || '',
-      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(j.location, names(j.secondaryLocations, (x) => (typeof x === 'string' ? x : x && x.location))),
+      salary: ashbyPay(j.compensation), payField: true, applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(j.location, names(j.secondaryLocations, (x) => (typeof x === 'string' ? x : x && x.location))),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });

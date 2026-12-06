@@ -5,7 +5,7 @@ When the person asks for hiring managers, run `J contacts request [key...]`. If 
 ## Finding contacts
 
 1. **Code first:** a hiring post's author (X handle, or email in the post) is already a contact. With Tenjin, `J contacts route` runs the company lookup and the people search in code, for the job's `contactTitles` and city. Code drops people of another company and reads no title, headline or place, so judge from them whether to suggest a contact. Never open `profileUrl` yourself.
-2. **`notSearched`:** report each as `"not searched: <reason>"`; say `"returned nothing"` only when a search ran and came back empty. A job with no titles: `J review show <key>`, then a `rank` op in `J ops` with the same mark and score plus `contactTitles` (accepted at any status).
+2. **`notSearched`:** report each as `"not searched: <reason>"`; say `"returned nothing"` only when a search ran and came back empty. A job with no titles: `J review show <key>`, then a `titles` op in `J ops`: `{"op":"titles","key":"..","contactTitles":[".."]}` (accepted at any status; it changes nothing else).
 3. **Free ways:** one Agent `model: "haiku"` subagent, as the next section says.
 
 ## Free ways (subagent)
