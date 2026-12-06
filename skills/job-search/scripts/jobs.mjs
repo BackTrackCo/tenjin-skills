@@ -55,7 +55,7 @@ import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
 import { alreadyApplied, fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
-import { openBoard, startBoard } from './lib/board.mjs';
+import { ensureBoard, forgetBoard, liveBoard, openBoard, recordBoard, startBoard } from './lib/board.mjs';
 
 function loopStatus(st, missing = [], now = Date.now()) {
   const ws = watcherStatus(st, now);
@@ -1302,6 +1302,8 @@ const commands = {
     const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: [...money.lines, ...writerLines], askReferral };
     const full = renderReport(s, loadOverlay(), base);
     const text = all ? full : renderReport(s, loadOverlay(), { ...base, short: true });
+    // JOB_SEARCH_BOARD=off: no board (the tests set it, so no test leaves a server running).
+    const board = process.env.JOB_SEARCH_BOARD === 'off' ? null : await ensureBoard(fileURLToPath(import.meta.url));
     const dir = ensureDir(path.join(stateDir(), 'reports'));
     fs.appendFileSync(path.join(dir, `${new Date().toISOString().slice(0, 10)}.md`), `${full}\n\n`, { mode: 0o600 });
     updateState((st) => {
@@ -1322,6 +1324,8 @@ const commands = {
       if (!all) for (const k of Object.keys(st.shown || {})) if (k.startsWith('update:')) delete st.shown[k];
     });
     process.stdout.write(text + '\n');
+    // The board's link ends every report; the report starts the board when none runs. It is not part of the report file.
+    if (board) process.stdout.write(`\nYour board: ${board.url}\n`);
     if (askReferral) process.stdout.write(`\n${qs.referralQuestion().plain}\n`);
     if (all) flushHints(text); else takeHints(); // the short report carries no hint line: nothing is recorded as shown
     // The reply ends with one line on what Tenjin adds. It is not part of the report file. No price.
@@ -2434,15 +2438,20 @@ const commands = {
   },
 
   // The board: a page on 127.0.0.1 for the person, beside the chat. It prints its link, then serves until no request came for half an
-  // hour or the process is stopped. `--open` also opens the link in the person's browser once the server listens. Every click on it
-  // runs a J command; the agent never clicks it for the person.
+  // hour or the process is stopped. A board that already runs answers with its own link, and this call ends at once (`reused`); a
+  // `--port` always starts a new one. `--open` also opens the link in the person's browser. Every click on it runs a J command; the
+  // agent never clicks it for the person.
   async board(_, flags) {
     const port = flags.port === undefined ? 0 : Number(flags.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) return out({ error: 'board [--port <number>] [--open]' }, 2);
-    const b = await startBoard({ jobsPath: fileURLToPath(import.meta.url), port });
-    out({ url: b.url, next: flags.open === true ? 'it opens in the person\'s browser now; give them this link too, in case it does not; it stops after half an hour with no request' : 'open this link in the Browser pane, and give it to the person; it stops after half an hour with no request' });
+    const live = flags.port === undefined ? await liveBoard() : null;
+    const b = live || await startBoard({ jobsPath: fileURLToPath(import.meta.url), port });
+    if (!live) recordBoard(b);
+    out({ url: b.url, ...(live ? { reused: true } : {}), next: flags.open === true ? 'it opens in the person\'s browser now; give them this link too, in case it does not; it stops after half an hour with no request' : 'open this link in the Browser pane, and give it to the person; it stops after half an hour with no request' });
     if (flags.open === true) openBoard(b.url);
+    if (live) return;
     await b.closed;
+    forgetBoard(b);
   },
   // A yes on the board: a running watcher ends its wait and ticks now, so the approved job starts at once, not at the next tick. The
   // board pokes once for each click, after the last yes of a group. The tick's own wake rules decide what wakes the session.

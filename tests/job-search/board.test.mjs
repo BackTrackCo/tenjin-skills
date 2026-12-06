@@ -561,6 +561,43 @@ test('an answer with a character split across two request chunks reaches the ski
   }
 });
 
+// The board by default: each report starts the board when none runs and ends with its link. `J board` and the next report reuse a
+// running board; after it stops, the next report starts a new one. Every server this test starts is stopped before it ends.
+test('a report starts the board and ends with its link; J board and the next report reuse it, and a stopped board starts again', async () => {
+  const env = { ...process.env, HOME: home, TENJIN_SKILLS_DIR: path.join(home, '.tenjin-skills'), PATH: '/usr/bin:/bin', JOB_SEARCH_BOARD: 'on' };
+  const run = (...a) => spawnSync(process.execPath, [JOBS, ...a], { encoding: 'utf8', env, timeout: 15000 });
+  const record = path.join(home, '.tenjin-skills', 'job-search', 'board-server.json');
+  const linkOf = (text) => (text.match(/^Your board: (http:\/\/127\.0\.0\.1:\d+\/#t=[\w-]{32})$/m) || [])[1];
+  const answers = async (url) => (await fetch(url.replace(/#.*$/, 'api/view'), { headers: { 'x-board-token': url.split('#t=')[1] } })).status;
+  const pids = [];
+  const stop = async (pid) => {
+    try { process.kill(pid); } catch {}
+    for (let i = 0; i < 100 && lease.pidAlive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+  };
+  try {
+    const first = run('report');
+    assert.equal(first.status, 0, first.stderr);
+    const url = linkOf(first.stdout);
+    assert.ok(url, `the report ends with the board link: ${first.stdout.slice(-300)}`);
+    pids.push(JSON.parse(fs.readFileSync(record, 'utf8')).pid);
+    assert.equal(await answers(url), 200, 'the link opens a running board');
+    assert.ok(!fs.readFileSync(path.join(home, '.tenjin-skills', 'job-search', 'reports', `${new Date().toISOString().slice(0, 10)}.md`), 'utf8').includes(url), 'the report file keeps no link');
+
+    const again = run('board');
+    assert.equal(again.status, 0, 'J board ends at once when a board runs');
+    assert.deepEqual([JSON.parse(again.stdout).url, JSON.parse(again.stdout).reused], [url, true], 'the same link');
+    assert.equal(linkOf(run('report').stdout), url, 'the next report reuses the board');
+
+    await stop(pids[0]);
+    const next = linkOf(run('report').stdout);
+    assert.ok(next && next !== url, 'a report after the board stopped starts a new one');
+    pids.push(JSON.parse(fs.readFileSync(record, 'utf8')).pid);
+    assert.equal(await answers(next), 200);
+  } finally {
+    for (const pid of pids) await stop(pid);
+  }
+});
+
 // `J board --open` with a stand-in opener: it records the link it got and whether the page answered at that moment. A missing opener and
 // one that fails still leave the link printed and the board serving.
 test('J board --open gives the opener the exact link with its token once the page answers, and a failed opener still prints the link', async () => {

@@ -9,6 +9,8 @@ export const SKILL = path.join(ROOT, 'skills', 'job-search');
 export const JOBS = path.join(SKILL, 'scripts', 'jobs.mjs');
 export const FIX = path.join(ROOT, 'tests', 'job-search', 'fixtures');
 export const fixture = (n) => JSON.parse(fs.readFileSync(path.join(FIX, n), 'utf8'));
+// `J report` starts a board server when none runs. No test leaves one running: a test of that path turns it back on itself.
+process.env.JOB_SEARCH_BOARD ??= 'off';
 
 // Every test that touches settings or state runs in a temporary HOME. Never the real one.
 export function tmpHome() {

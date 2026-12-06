@@ -406,6 +406,45 @@ export function openBoard(url, { run = spawn, platform = process.platform, env =
   } catch {}
 }
 
+// ---- one board at a time: the running server records its link, and `J board` and `J report` reuse it -------------------------
+const serverFile = () => path.join(stateDir(), 'board-server.json');
+export function recordBoard(b) { writeJsonAtomic(serverFile(), { url: b.url, port: b.port, pid: process.pid, at: new Date().toISOString() }); }
+export function forgetBoard(b) {
+  const l = readJson(serverFile(), null);
+  if (l && l.port === b.port && l.pid === process.pid) fs.rmSync(serverFile(), { force: true });
+}
+// A board counts as running only when it answers to its own token: a record left by a killed server, or a port now used by
+// another program, does not.
+export function liveBoard({ timeoutMs = 1000 } = {}) {
+  const l = readJson(serverFile(), null);
+  if (!l || typeof l.url !== 'string' || !Number.isInteger(l.port)) return Promise.resolve(null);
+  const token = l.url.split('#t=')[1] || '';
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port: l.port, path: '/api/ping', headers: { 'x-board-token': token }, timeout: timeoutMs }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200 ? l : null);
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+  });
+}
+// The report starts a board when none runs: a detached `J board` that outlives the report and stops after its quiet half hour.
+export async function ensureBoard(jobsPath, { run = spawn, waitMs = 5000 } = {}) {
+  const live = await liveBoard();
+  if (live) return live;
+  try {
+    const child = run(process.execPath, [jobsPath, 'board'], { stdio: 'ignore', detached: true, windowsHide: true });
+    child.on('error', () => {});
+    child.unref();
+  } catch { return null; }
+  for (const end = Date.now() + waitMs; Date.now() < end;) {
+    await new Promise((r) => setTimeout(r, 100));
+    const b = await liveBoard();
+    if (b) return b;
+  }
+  return null;
+}
+
 // ---- the server: 127.0.0.1 only, a token in the page's fragment for every API call, and an exit after a quiet half hour ----------
 export function startBoard({ jobsPath, port = 0, idleMs = 30 * 60000, J = (args) => runJ(jobsPath, args) } = {}) {
   const token = crypto.randomBytes(24).toString('base64url');
@@ -437,6 +476,7 @@ export function startBoard({ jobsPath, port = 0, idleMs = 30 * 60000, J = (args)
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return send(res, 200, fs.readFileSync(PAGE, 'utf8'), 'text/html; charset=utf-8');
     if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     if (!authed(req)) return send(res, 401, { error: 'the board link is out of date: run J board again' });
+    if (req.method === 'GET' && url.pathname === '/api/ping') return send(res, 200, { ok: true });
     if (req.method === 'GET' && url.pathname === '/api/view') {
       const first = url.searchParams.get('first') === '1';
       const since = lastSeen({ touch: first });
