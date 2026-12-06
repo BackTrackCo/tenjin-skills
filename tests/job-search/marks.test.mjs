@@ -191,6 +191,25 @@ test('a job past review whose posting text changed is reviewed again, and an unc
   assert.deepEqual([store.loadState().jobs[base.key].status, store.loadState().jobs[base.key].placeFit], ['apply_ready', 'yes']);
 });
 
+test('pay that the board itself showed and then removed is gone; pay another read found stays when the board has none', async () => {
+  const { normalizeLever } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const raw = (salaryRange) => [{ id: 'p1', text: 'Backend Engineer', categories: { location: 'Berlin' }, descriptionPlain: 'Build the editor.', hostedUrl: 'https://jobs.lever.co/acme/p1', ...(salaryRange ? { salaryRange } : {}) }];
+  const read = (salaryRange) => normalizeLever(raw(salaryRange), { token: 'acme', name: 'Acme', region: 'us' });
+  reset();
+  store.updateState((s) => { dedupe.mergeJobs(s, read({ min: 180000, max: 210000, currency: 'USD' }), new Date(NOW).toISOString()); });
+  const key = Object.keys(store.loadState().jobs)[0];
+  assert.equal(store.loadState().jobs[key].salary, '180000-210000 USD');
+  assert.equal(ops([{ op: 'rank', key, mark: 'fit', fit: 92, line: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  const j = store.loadState().jobs[key];
+  assert.deepEqual([j.salary, j.placeFit, dedupe.reviewStale(j)], [null, undefined, true], 'the withdrawn range is gone and the job is reviewed again');
+  assert.equal(j.payField, undefined, 'the read flag is not stored');
+  // pay from a hiring post on a board job with no pay field value: a board read with no pay keeps it
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  assert.equal(store.loadState().jobs[key].salary, '$150,000 - $170,000');
+});
+
 test('an automatic round never hands out or holds a job whose posting changed after its review: it waits for the review, then goes', async () => {
   const apply = await import('../../skills/job-search/scripts/lib/apply.mjs');
   const batch = await import('../../skills/job-search/scripts/lib/batch.mjs');
@@ -212,7 +231,27 @@ test('an automatic round never hands out or holds a job whose posting changed af
   batch.openBatch({ mode: 'unattended', uploadPath: null });
   const after = runJobs(home, ['apply', 'next', '--unattended']);
   assert.equal(after.json.handout && after.json.handout.key, j.key, JSON.stringify(after.json));
+  // the posting changes while the form is filled: the last check before the automatic submit refuses the job
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[j.key], url: j.key, desc: 'Build the editor. Pay: $120,000 - $140,000.' }], new Date().toISOString()); });
+  const may = runJobs(home, ['may-submit', j.key, 'sh96']);
+  assert.deepEqual([may.code, may.json.why], [4, 'review_due']);
   batch.closeBatch();
+});
+
+test('a rank counts for the text that review show gave it: a posting that changed during the review stays due', () => {
+  const base = job(97, { status: 'apply_ready', fit: 88, mark: 'fit', fitLine: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'], desc: 'Build the editor.' });
+  base.hash = base.reviewedHash = dedupe.contentHash(base);
+  reset(base);
+  const refresh = (desc) => store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[base.key], url: base.key, desc }], new Date(NOW).toISOString()); });
+  const rank = () => ops([{ op: 'rank', key: base.key, mark: 'fit', fit: 90, line: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code;
+  refresh('Build the editor. Pay: $180,000.');
+  assert.equal(runJobs(home, ['review', 'show', base.key]).code, 0);
+  refresh('Build the editor. Pay: $120,000.');
+  assert.equal(rank(), 0);
+  assert.equal(dedupe.reviewStale(store.loadState().jobs[base.key]), true, 'the rank read the older text, so the job is still due');
+  assert.equal(runJobs(home, ['review', 'show', base.key]).code, 0);
+  assert.equal(rank(), 0);
+  assert.equal(dedupe.reviewStale(store.loadState().jobs[base.key]), false, 'a rank of the current text closes it');
 });
 
 test('a review_due job at apply_ready that no longer fits is marked possible with a rank op alone: it stays, asks for the yes, and unattended apply refuses it', async () => {
@@ -226,11 +265,11 @@ test('a review_due job at apply_ready that no longer fits is marked possible wit
   store.updateState((s) => { apply.recordConsent(s, profile, ov.loadOverlay(), Date.now(), 'skip'); s.consent.dryRun = { records: [{ key: 'd' }], confirmedAt: new Date().toISOString(), rulesHash: ov.rulesHash(profile, ov.loadOverlay()) }; });
   const due = work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.filter((i) => i.reason === 'review_due');
   assert.deepEqual(due.map((i) => i.key), [old.key]);
-  assert.match(due[0].gate, /never a transition/);
+  assert.match(due[0].gate, /a rank op and any warn op it needs \(a warning with its hold\), never a transition/);
   // a transition to skipped is illegal at apply_ready, and the refusal names the job and what to send
   const bad = ops([{ op: 'transition', key: old.key, to: 'skipped', reason: 'level: x' }]);
   assert.equal(bad.code, 2);
-  assert.match(bad.json.error, /illegal transition apply_ready -> skipped for .*jobs\/90: a job that is already reviewed or further gets only a rank op/);
+  assert.match(bad.json.error, /illegal transition apply_ready -> skipped for .*jobs\/90: a job that is already reviewed or further gets a rank op and any warn op it needs/);
   // the rank op alone is accepted
   assert.equal(ops([{ op: 'rank', key: old.key, mark: 'possible', fit: 55, line: 'level is one step above the person', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
   const j = store.loadState().jobs[old.key];

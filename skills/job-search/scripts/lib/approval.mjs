@@ -3,6 +3,7 @@ import { AUTO_MODES, applyPathOf, companyExcluded, consentStatus, dryRunDone, pe
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { inLedger } from './import.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
+import { reviewStale } from './dedupe.mjs';
 
 // What the person is told after every approval, from code and as given: what was and was not submitted. It names companies
 // only, never personal details. The model never says it is "recording your yes" without this line.
@@ -45,6 +46,8 @@ export function maySubmit(state, profile, overlay, key, sheetHash, batchActive, 
   if (h.sheetHash && h.sheetHash !== sheetHash) return { ok: false, why: 'sheet_changed' };
   if (mode === 'unattended') {
     if (h.mode !== 'unattended' || h.submit !== true) return { ok: false, why: 'not_handed_out_for_submit' };
+    // A posting that changed after its review (also while the form was filled) is reviewed again before any automatic submit.
+    if (reviewStale(job)) return { ok: false, why: 'review_due' };
     if (profile.applyMode && !AUTO_MODES.includes(profile.applyMode)) return { ok: false, why: 'not_auto_mode' };
     if (!referralListAnswered(profile)) return { ok: false, why: 'referral_list_unanswered' };
     { const held = referralHold(profile, job); if (held) return { ok: false, why: held }; }

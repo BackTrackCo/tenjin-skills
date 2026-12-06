@@ -613,7 +613,12 @@ const commands = {
     }
     if (!keys.length) return out({ error: 'review show needs at least one job key' }, 2);
     if (keys.length > REVIEW_MAX) return out({ error: `review show takes at most ${REVIEW_MAX} jobs at a time` }, 2);
-    const st = loadState();
+    // The version of the text each job is shown with: its rank counts as a review of that version only, so a posting that changes
+    // while the review runs stays due for review.
+    const st = updateState((x) => {
+      for (const k of keys) if (x.jobs[k]) x.jobs[k].shownHash = x.jobs[k].hash;
+      return x;
+    });
     const profile = readProfile();
     const unknown = keys.filter((k) => !st.jobs[k]);
     if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
@@ -710,12 +715,13 @@ const commands = {
     }
     if (sub === 'check') {
       const live = flags.live ? readJsonArg(flags.live) : null;
-      // The browser's first step: a job the person skipped after it was handed out ("Not for me") is not filled at all.
-      if (live && stoppedForGood(loadState().jobs[key])) return out(SKIPPED_NO_FILL, 4);
       { const bad = partsProblems(live || []); if (bad.length) return out({ error: bad.join('; ') }, 2); }
       const unattendedTurn = flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended');
       const res = updateState((s) => {
         const job = s.jobs[key];
+        // The browser's first step: a job the person skipped after it was handed out ("Not for me") is not filled at all. Read under
+        // the same lock as the check, so a skip lands either before it (no fill) or after it (the skip's own cleanup).
+        if (live && stoppedForGood(job)) return { skippedNoFill: true };
         if (!job || !job.sheet) throw new Error('build the sheet first');
         // A complete sheet before any fill: every required field on the live form has an answer on the sheet (facts, profile, records,
         // saved answers, the resume or drafted writing). One without is asked in the session first, and the job waits as needs_facts
@@ -733,6 +739,7 @@ const commands = {
         }
         return r;
       });
+      if (res.skippedNoFill) return out(SKIPPED_NO_FILL, 4);
       return out(res, res.ok ? 0 : 4);
     }
     if (sub === 'readback') {
@@ -1462,20 +1469,29 @@ const commands = {
   async uploads([sub, key]) {
     const profile = readProfile();
     if (sub === 'stage') {
-      const job = loadState().jobs[key];
-      if (!job) return out({ error: `unknown job: ${key}` }, 2);
-      // No resume goes into the form of a job the person skipped after it was handed out.
-      if (stoppedForGood(job)) return out(SKIPPED_NO_FILL, 4);
-      const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
-      const source = resumeSourceFor(job, profile);
-      if (!needsFile || !source) return out({ staged: null, note: 'this form takes no file' });
-      const r = stageUpload(source, { jobKey: key });
-      if (!r.ok) {
-        const line = `${job.company}: the resume was not attached (${r.why}); the form is filled without the file, so attach it in the form`;
-        updateState((s) => { (s.uploadLines ||= []); if (!s.uploadLines.includes(line)) s.uploadLines.push(line); });
-        return out({ staged: null, line });
-      }
-      updateState((s) => { (s.staged ||= {})[key] = new Date().toISOString(); });
+      // The skip check, the copy and its record are one step under the state lock: a skip lands either before it (no copy) or after
+      // it (the skip's own cleanup removes the copy). No resume goes into the form of a job the person skipped after its handout.
+      const r = updateState((s) => {
+        const job = s.jobs[key];
+        if (!job) return { unknown: true };
+        if (stoppedForGood(job)) return { skipped: true };
+        const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
+        const source = resumeSourceFor(job, profile);
+        if (!needsFile || !source) return { none: true };
+        const up = stageUpload(source, { jobKey: key });
+        if (!up.ok) {
+          const line = `${job.company}: the resume was not attached (${up.why}); the form is filled without the file, so attach it in the form`;
+          (s.uploadLines ||= []);
+          if (!s.uploadLines.includes(line)) s.uploadLines.push(line);
+          return { line };
+        }
+        (s.staged ||= {})[key] = new Date().toISOString();
+        return up;
+      });
+      if (r.unknown) return out({ error: `unknown job: ${key}` }, 2);
+      if (r.skipped) return out(SKIPPED_NO_FILL, 4);
+      if (r.none) return out({ staged: null, note: 'this form takes no file' });
+      if (r.line) return out({ staged: null, line: r.line });
       return out({ staged: r.path, name: r.name, next: `upload exactly this path, then J uploads unstage ${key}` });
     }
     if (sub === 'unstage') {

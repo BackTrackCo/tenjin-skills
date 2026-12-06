@@ -178,7 +178,9 @@ export function applyOp(state, op) {
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
-      job.reviewedHash = job.hash;
+      // The review covers the text `J review show` gave it. When the posting changed since, the job stays due (reviewStale).
+      job.reviewedHash = job.shownHash || job.hash;
+      delete job.shownHash;
       delete job.reviewAgain;
       break;
     case 'warn':
@@ -189,7 +191,7 @@ export function applyOp(state, op) {
       break;
     case 'transition': {
       const allowed = g.transitions[job.status] || [];
-      if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets only a rank op, never a transition (mark it possible and name the reason in line)'}`);
+      if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets a rank op and any warn op it needs, never a transition (mark it possible and name the reason in line)'}`);
       job.status = op.to;
       bump(job);
       job.statusAt = op.at || new Date().toISOString();
