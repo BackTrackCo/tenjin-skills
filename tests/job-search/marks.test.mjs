@@ -94,7 +94,7 @@ test('review show prints each job\'s text, place, pay, open state and warnings, 
   assert.deepEqual([x.title, x.company, x.place, x.remote, x.pay, x.posted, x.open, x.warnings, x.text], ['Backend Engineer', 'Acme', 'Toronto, ON, CA', false, '$190K - $240K', '2026-11-28T00:00:00Z', 'yes', ['layoffs in october'], 'START ... END of the stored text']);
   assert.deepEqual([y.place, y.remote, y.pay, y.open, y.text], [null, true, null, 'unknown', '']);
   assert.equal(z.open, 'no', 'a closed job says it is closed');
-  assert.deepEqual(Object.keys(x).sort(), ['company', 'key', 'open', 'pay', 'place', 'posted', 'remote', 'text', 'title', 'url', 'warnings']);
+  assert.deepEqual(Object.keys(x).sort(), ['company', 'key', 'open', 'pay', 'place', 'posted', 'remote', 'status', 'text', 'title', 'url', 'warnings']);
 });
 
 test('review show refuses an unknown key (naming it), no key, and more than 20 keys', () => {
@@ -179,6 +179,10 @@ test('a job past review whose posting text changed is reviewed again, and an unc
   const refresh = (desc) => store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[base.key], url: base.key, desc }], new Date(NOW).toISOString()); });
   refresh(base.desc);
   assert.deepEqual(due(), [], 'the same text keeps the review and its place verdict');
+  // a hiring post's pay range on the record, then a board sweep that reads no pay: the same posting, no new review
+  store.updateState((s) => { s.jobs[base.key].salary = '$180,000 - $210,000'; s.jobs[base.key].hash = s.jobs[base.key].reviewedHash = dedupe.contentHash(s.jobs[base.key]); });
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[base.key], url: base.key, salary: null }], new Date(NOW).toISOString()); });
+  assert.deepEqual([due(), store.loadState().jobs[base.key].salary], [[], '$180,000 - $210,000']);
   assert.equal(store.loadState().jobs[base.key].placeFit, 'yes');
   // a longer cut now keeps the pay line from the middle of the posting: the text the review read changed
   refresh('Build the editor. Pay: $180,000 - $210,000. Long legal text.');
@@ -187,6 +191,30 @@ test('a job past review whose posting text changed is reviewed again, and an unc
   assert.equal(ops([{ op: 'rank', key: base.key, mark: 'fit', fit: 90, line: 'pay shown and above the floor', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
   assert.deepEqual(due(), [], 'one rank closes it');
   assert.deepEqual([store.loadState().jobs[base.key].status, store.loadState().jobs[base.key].placeFit], ['apply_ready', 'yes']);
+});
+
+test('an automatic round never hands out or holds a job whose posting changed after its review: it waits for the review, then goes', async () => {
+  const apply = await import('../../skills/job-search/scripts/lib/apply.mjs');
+  const batch = await import('../../skills/job-search/scripts/lib/batch.mjs');
+  const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
+  const profile = { applyMode: 'auto_write', eeoText: 'Decline every voluntary demographic question (test placeholder).', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' }, unattended: { roles: ['engineer'], places: ['Berlin'], minScore: 50, hosts: ['*'] } };
+  runJobs(home, ['profile', 'set', JSON.stringify(profile)]);
+  const j = job(96, { status: 'apply_ready', fit: 95, mark: 'fit', fitLine: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'], openConfirmed: true, verifiedAt: new Date().toISOString(), sheet: { hash: 'sh96', passed: true, eeoMissing: false, fields: [] }, desc: 'Build the editor.' });
+  j.reviewedHash = j.hash = dedupe.contentHash(j);
+  reset(j);
+  store.updateState((s) => { apply.recordConsent(s, profile, ov.loadOverlay(), Date.now(), 'skip'); s.consent.dryRun = { records: [{ key: 'd' }], confirmedAt: new Date().toISOString(), rulesHash: ov.rulesHash(profile, ov.loadOverlay()) }; });
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[j.key], url: j.key, desc: 'Build the editor. Pay: $180,000 - $210,000.' }], new Date().toISOString()); });
+  batch.openBatch({ mode: 'unattended', uploadPath: null });
+  const before = runJobs(home, ['apply', 'next', '--unattended']);
+  assert.deepEqual([before.json.handout, before.json.queue.map((q) => q.reason)], [null, ['review_due']]);
+  assert.equal(store.loadState().jobs[j.key].parked || null, null, 'no hold that would outlive the review');
+  assert.equal(ops([{ op: 'rank', key: j.key, mark: 'fit', fit: 95, line: 'pay shown', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
+  // nothing went out, so the round closed its batch; the next round opens a new one
+  assert.equal(before.json.batchClosed, true);
+  batch.openBatch({ mode: 'unattended', uploadPath: null });
+  const after = runJobs(home, ['apply', 'next', '--unattended']);
+  assert.equal(after.json.handout && after.json.handout.key, j.key, JSON.stringify(after.json));
+  batch.closeBatch();
 });
 
 test('a review_due job at apply_ready that no longer fits is marked possible with a rank op alone: it stays, asks for the yes, and unattended apply refuses it', async () => {

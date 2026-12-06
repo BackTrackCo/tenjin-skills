@@ -117,18 +117,21 @@ export function mergeJobs(state, swept, nowIso) {
       existing = state.jobs[key];
     }
     if (existing) {
-      // A read with no place text keeps the stored one. A hash stored before the place text counted still matches while the place
-      // text is the same (or was not kept then), so an unchanged job keeps its hash and its review after the upgrade.
+      // A read with no place text keeps the stored one, and a read with no pay (a board sweep) keeps the pay another read found for
+      // the same posting (a hiring post's range): one posting read two ways keeps its hash, its place verdict and its review. A hash
+      // stored before the place text counted still matches while the place text is the same (or was not kept then), so an unchanged
+      // job keeps its hash and its review after the upgrade.
       const loc = j.rawLocation !== undefined ? j.rawLocation : existing.rawLocation;
-      const h = contentHash({ ...j, rawLocation: loc });
-      const changed = h !== existing.hash && !(contentHash({ ...j, rawLocation: '' }) === existing.hash && (existing.rawLocation === undefined || existing.rawLocation === loc));
+      const salary = j.salary || existing.salary || null;
+      const h = contentHash({ ...j, salary, rawLocation: loc });
+      const changed = h !== existing.hash && !(contentHash({ ...j, salary, rawLocation: '' }) === existing.hash && (existing.rawLocation === undefined || existing.rawLocation === loc));
       const kept = {};
       // A repeat that carries no employer posting does not wipe the one a careers page or a board probe confirmed.
       if (!j.employerPosting && existing.employerPosting) for (const f of RESOLVED) if (existing[f] !== undefined) kept[f] = existing[f];
       // A job two searches found is one job: it keeps the search that found it first, and names the others.
       const other = j.foundBy && existing.foundBy && j.foundBy !== existing.foundBy ? [...new Set([...(existing.alsoFoundBy || []), j.foundBy])] : existing.alsoFoundBy;
       const prevSlice = existing.slice; // how the job was first stored stays
-      Object.assign(existing, { ...j, key, hash: changed ? h : existing.hash, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
+      Object.assign(existing, { ...j, salary, key, hash: changed ? h : existing.hash, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
       // how the job was first stored stays; a pasted link or the post review clears the flag (the person's job, or a post's, is read first)
       if (j.slice === false) existing.slice = false; else if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
       if (changed) {

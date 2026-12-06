@@ -293,6 +293,9 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
     if (a.sheetHash !== job.sheet.hash) return 'sheet_changed_needs_new_yes';
     return null;
   }
+  // A posting whose text changed after its review waits for the new review (`J work` lists it as review_due): the merge dropped its
+  // place verdict, and a place hold set now would outlive that review. It is never parked.
+  if (job.reviewedHash && job.reviewedHash !== job.hash) return 'review_due';
   const rule = unattendedRuleFailure(job, profile, overlay, now);
   if (rule) return rule;
   // New writing needs its own consent. Optional writing follows the recorded skip or wait.

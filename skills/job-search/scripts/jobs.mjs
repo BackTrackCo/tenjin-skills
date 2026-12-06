@@ -76,6 +76,7 @@ const RESUME_EXCERPT = 1500;
 export function reviewView(j) {
   return {
     key: j.key,
+    status: j.status,
     title: j.title,
     company: j.company,
     // the whole place text of the board when the job has it (every place it lists), else the city and region
@@ -757,17 +758,17 @@ const commands = {
     releaseStage(null);
     // A batch idle past its window stays closed: it is cleaned up here, never revived by this call.
     batch.cleanupStale();
-    const open = batch.isActive(Date.now(), loadState());
-    if (open) batch.touchBatch();
+    if (batch.isActive(Date.now(), loadState())) batch.touchBatch();
     const profile = readProfile();
     const overlay = loadOverlay();
-    const ctx = { profile, overlay, mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() };
+    const ctx = { profile, overlay, mode, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() };
     let res;
     let batchClosed = false;
     updateState((s) => {
       // Planned under the same lock that records the handouts: a job skipped a moment before ("Not for me" runs during a round) is
       // never handed out from an older read of the state.
-      res = applyNext({ ...ctx, state: s });
+      // The batch is read under the lock too: a batch the person closed a moment before hands out nothing.
+      res = applyNext({ ...ctx, batchOpen: batch.isActive(Date.now(), s), state: s });
       // A stored referral hold ends once the job's current route lets it go on (fill-only, a page opened for the person).
       for (const j of Object.values(s.jobs)) {
         if (!j.parked || !(j.parked.reasons || []).includes('referral_pending') || referralHeld(j, profile, overlay)) continue;
@@ -775,7 +776,7 @@ const commands = {
         if (rest.length) j.parked = { ...j.parked, reasons: rest };
         else unpark(j);
       }
-      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'pay_not_posted'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
+      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'pay_not_posted', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
         (s.handouts ||= []).push({ key: h.key, at: new Date().toISOString(), counted: Boolean(h.submit || h.fillOnly) });
