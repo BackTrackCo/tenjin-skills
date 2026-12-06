@@ -262,3 +262,22 @@ test('the kept pay line is the salary, not an earlier amount, and survives the e
   assert.match(cutEnds(k), /\$180k - \$220k/);
   assert.equal(payOf(k), '$180k - $220k');
 });
+
+test('Greenhouse pay comes from the pay box data, with the unit from its title; a placeholder or no box falls back to the text', () => {
+  assert.match(boardApiUrl({ ats: 'greenhouse', token: 'acme' }), /[?&]pay_transparency=true\b/, 'the board read asks for the pay box');
+  const text = '<p>Build things.</p><p>The base salary for this role is $150,000 - $190,000 USD.</p>';
+  const job = (id, ranges) => ({ id, title: 'Engineer', content: text, location: { name: 'Remote' }, ...(ranges ? { pay_input_ranges: ranges } : {}) });
+  const [annual, hourly, intern, placeholder, none] = normalizeGreenhouse({ jobs: [
+    job(1, [{ title: 'Annual Salary:', min_cents: 32000000, max_cents: 40500000, currency_type: 'USD' }]),
+    job(2, [{ title: 'Hourly Base Pay Range:', min_cents: 2696, max_cents: 2696, currency_type: 'USD' }]),
+    job(3, [{ title: 'Internship', min_cents: 4600, max_cents: 4600, currency_type: 'USD' }]),
+    job(4, [{ title: 'Annual Salary:', min_cents: 100, max_cents: 200, currency_type: 'USD' }]),
+    job(5),
+  ] }, { token: 'acme', name: 'Acme', region: 'us' });
+  assert.equal(maxPay(annual.salary, 'USD'), 405000, 'the box wins over the text');
+  assert.equal(maxPay(hourly.salary), null, 'an hourly box is not a yearly pay');
+  assert.match(hourly.salary, /per hour/);
+  assert.match(intern.salary, /per hour/, 'a box under 1,000 with no unit in its title is by the hour');
+  assert.equal(maxPay(placeholder.salary, 'USD'), 190000, 'a $1 to $2 yearly placeholder falls back to the text');
+  assert.equal(maxPay(none.salary, 'USD'), 190000, 'a job with no box falls back to the text');
+});

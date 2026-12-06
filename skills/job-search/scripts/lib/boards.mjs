@@ -46,7 +46,7 @@ export function hostedUrl({ ats, region = 'us', token, jobId }) {
 export function boardApiUrl({ ats, region = 'us', token }) {
   if (!/^[A-Za-z0-9._-]+$/.test(token || '')) throw new Error('bad board token');
   // An EU Lever board answers only on api.eu.lever.co (checked 2026-12-01). boards-api.eu.greenhouse.io does not resolve: Greenhouse is always read on the US API host, which answers for EU boards (see `apiRegion` in boardsearch.mjs).
-  if (ats === 'greenhouse') return `https://${region === 'eu' ? 'boards-api.eu.greenhouse.io' : 'boards-api.greenhouse.io'}/v1/boards/${token}/jobs?content=true`;
+  if (ats === 'greenhouse') return `https://${region === 'eu' ? 'boards-api.eu.greenhouse.io' : 'boards-api.greenhouse.io'}/v1/boards/${token}/jobs?content=true&pay_transparency=true`;
   if (ats === 'lever') return `https://${region === 'eu' ? 'api.eu.lever.co' : 'api.lever.co'}/v0/postings/${token}?mode=json`;
   if (ats === 'ashby') return `https://api.ashbyhq.com/posting-api/job-board/${token}?includeCompensation=true`;
   throw new Error(`unsupported ats: ${ats}`);
@@ -112,8 +112,8 @@ function payLine(t, from, to) {
   const s = Math.max(t.lastIndexOf('. ', p.at) + 2, p.at - 120, from);
   return { from: s, to: Math.min(s + PAY_KEEP, t.length) };
 }
-// The pay of a whole posting text by the same rule, as a short text ("$149,500 \u2014 $187,000 CAD"), or null. A board that gives no pay
-// field (Greenhouse) has its pay only in the text. The board, the review and the pay floor read it, so only a salary counts: amounts
+// The pay of a whole posting text by the same rule, as a short text ("$149,500 \u2014 $187,000 CAD"), or null. A Greenhouse job with no
+// pay box (or a placeholder in it) has its pay only in the text. The board, the review and the pay floor read it, so only a salary counts: amounts
 // of 1,000 or more, or an hourly amount that the text names as hourly. A sum in millions ("$40B raised", "$500 M"), a "$40" stipend
 // or a "$0" fee is not one (on 23,370 saved Greenhouse jobs, half of the amounts the finder took were such). Null beats a wrong pay.
 // A posting can give a pay for each country or level ("Canada: Base $55,000 CAD ... US: Base $50,000 USD"), and the pay floor must see
@@ -193,6 +193,27 @@ function splitPlace(loc) {
 }
 const isRemote = (...xs) => xs.some((x) => /remote/i.test(String(x || '')));
 
+// Greenhouse gives its pay box as data when asked (`pay_transparency=true`): `pay_input_ranges`, each with `min_cents`, `max_cents`,
+// `currency_type` and a `title`. The unit is only in the title: an hour ("Hourly Base Pay Range:"), else a year ("Annual Salary:",
+// "Base Salary", "On Target Earnings"). An untitled-unit range under 1,000 ("Internship", $46) is by the hour. Some boards post a
+// placeholder of $1 to $2 a year: a yearly range under 1,000 is not pay, and the posting text is read instead. Checked on the
+// Anthropic, Figma and Discord boards (2026-12-06): every job whose text showed pay also had the field.
+const GH_HOUR = /\bhour/i;
+const GH_YEAR = /\b(?:annual|year|salary|earnings)\b/i;
+export function greenhousePay(ranges) {
+  const out = [];
+  for (const r of Array.isArray(ranges) ? ranges : []) {
+    if (!r || !Number.isFinite(r.min_cents) || !Number.isFinite(r.max_cents) || !/^[A-Z]{3}$/.test(r.currency_type || '')) continue;
+    const label = String(r.title || '').trim().replace(/:$/, '');
+    const min = r.min_cents / 100;
+    const max = r.max_cents / 100;
+    const hourly = GH_HOUR.test(label) || (!GH_YEAR.test(label) && max < 1000);
+    if (!hourly && max < 1000) continue;
+    out.push(`${label ? `${label}: ` : ''}${min}-${max} ${r.currency_type}${hourly ? ' per hour' : ''}`);
+  }
+  return out.length ? out.join('; ') : null;
+}
+
 export function normalizeGreenhouse(json, entry) {
   return (json.jobs || []).map((j) => {
     const place = splitPlace(j.location && j.location.name);
@@ -201,7 +222,7 @@ export function normalizeGreenhouse(json, entry) {
     return {
       url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
       city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
-      posted: j.first_published || j.updated_at || null, type: '', salary: payOf(text), applyLinks: [url], desc: cutEnds(text), ...withFull(entry, j.content), ...withLoc(j.location && j.location.name, names(j.offices, (o) => o && o.name)),
+      posted: j.first_published || j.updated_at || null, type: '', salary: greenhousePay(j.pay_input_ranges) || payOf(text), applyLinks: [url], desc: cutEnds(text), ...withFull(entry, j.content), ...withLoc(j.location && j.location.name, names(j.offices, (o) => o && o.name)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
