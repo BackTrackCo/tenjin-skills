@@ -94,6 +94,10 @@ export function normalizeUrl(u) {
   return s;
 }
 
+// A review the merge made stale: the posting text changed after the review and the merge dropped its place verdict. It stays stale
+// until a new rank replaces the verdict, also when a later read brings back the old text (`reviewAgain`).
+export const reviewStale = (j) => j.reviewAgain === true || (Boolean(j.reviewedHash) && j.reviewedHash !== j.hash);
+
 // The whole place text (`rawLocation`) counts too: a board that drops a second place changes the job, so its old place verdict goes.
 // A job with no place text keeps the hash it had before the place text counted.
 export function contentHash(job) {
@@ -137,6 +141,7 @@ export function mergeJobs(state, swept, nowIso) {
       if (changed) {
         delete existing.placeFit;
         delete existing.placeFitFor;
+        if (existing.reviewedHash) existing.reviewAgain = true;
         bump(existing); // new data for this job: a changed posting
       }
       continue;
