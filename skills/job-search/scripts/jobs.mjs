@@ -72,6 +72,7 @@ const RESUME_EXCERPT = 1500;
 export function reviewView(j) {
   return {
     key: j.key,
+    status: j.status,
     title: j.title,
     company: j.company,
     place: [j.city, j.region, j.country].filter(Boolean).join(', ') || null,
@@ -758,16 +759,16 @@ const commands = {
     releaseStage(null);
     // A batch idle past its window stays closed: it is cleaned up here, never revived by this call.
     batch.cleanupStale();
-    const open = batch.isActive(Date.now(), loadState());
-    if (open) batch.touchBatch();
-    const ctx = { profile: readProfile(), overlay: loadOverlay(), mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() };
+    if (batch.isActive(Date.now(), loadState())) batch.touchBatch();
+    const ctx = { profile: readProfile(), overlay: loadOverlay(), mode, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() };
     let res;
     let batchClosed = false;
     updateState((s) => {
       // Planned under the same lock that records the handouts: a job skipped a moment before ("Not for me" runs during a round) is
       // never handed out from an older read of the state.
-      res = applyNext({ ...ctx, state: s });
-      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
+      // The batch is read under the lock too: a batch the person closed a moment before hands out nothing.
+      res = applyNext({ ...ctx, batchOpen: batch.isActive(Date.now(), s), state: s });
+      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
         (s.handouts ||= []).push({ key: h.key, at: new Date().toISOString(), counted: Boolean(h.submit || h.fillOnly) });
