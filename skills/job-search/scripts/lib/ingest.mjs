@@ -258,8 +258,8 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     }
     if (tooOld && ep) screen.warnings.push(`posted ${String(p.postedAt).slice(0, 10)}, still open`);
     if (ep) {
-      // A board with its own pay field decides the pay (dedupe payAfter): the listing's pay goes as `postPay`, which counts only when
-      // the listing is a hiring post (HN, X), never a job-board copy that may repeat pay the employer removed.
+      // A board with its own pay field decides the pay (dedupe payAfter): the listing's pay goes as `postPay`, which counts only for
+      // an HN hiring post, never a job-board copy or an X post that may repeat pay the employer removed.
       const listingPay = salaryText(p.salary);
       slots[i].push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.payField ? boardJob.salary : boardJob.salary || listingPay, ...(boardJob.payField && !boardJob.salary && listingPay ? { postPay: listingPay } : {}), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
       return;
