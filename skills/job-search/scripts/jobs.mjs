@@ -472,14 +472,16 @@ const commands = {
   async money([sub, ...words], flags = {}) {
     if (sub === 'pick') {
       if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no money pick in an unattended turn: nobody can answer' }, 4);
-      // An empty answer, "none" or "free" typed in Other is the free path, and so is text that names no feature (said in one line).
+      // Only feature IDs, or an empty answer, "none" or "free" (the free path). Other words are refused and nothing is recorded: a guess
+      // from free text could turn on a feature the person declined.
       const { features, unrecognized } = parseFeatures(words);
+      if (unrecognized.length) return out({ error: `not a feature ID: ${unrecognized.join(', ')}; nothing was recorded`, why: 'not_ids', next: 'pass the IDs of the picked options: "More job sources" is sources, "Hiring managers" is contacts, "Better writing" is writing. For typed text, pass only the features the person picked, never one they declined; if the answer is unclear, ask them once' }, 2);
       const now = Date.now();
       const profile = readProfile();
       const overlay = loadOverlay();
       if (!features.length) {
         updateState((s) => { s.money = { ...moneyOf(s), answer: 'free', answeredAt: new Date(now).toISOString(), noDay: dayOf(now), features: [], sourcesOff: false, amount: null }; clearQueuedLookups(s); });
-        return out({ recorded: 'none', features: [], ...(unrecognized ? { note: 'the answer named no feature, so it is recorded as none: say so in one line' } : {}), next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' });
+        return out({ recorded: 'none', features: [], next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' });
       }
       featureOn(features, { replace: true });
       updateState((s) => { clearQueuedLookups(s); });
