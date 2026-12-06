@@ -133,8 +133,12 @@ test('a copy staged for a job that was skipped meanwhile is removed at the next 
     J('apply', 'next');
     J('uploads', 'stage', job.key);
     assert.ok(fs.existsSync(path.join(dir, '.job-search-upload')));
-    // "Not for me" landed while the copy was made, and the browser stopped before its unstage step
-    store.updateState((s) => { s.jobs[job.key].status = 'skipped'; });
+    // "Not for me" landed while the copy was made, and the browser stopped before its unstage step; another job's upload is running
+    store.updateState((s) => { s.jobs[job.key].status = 'skipped'; s.staged.other = new Date().toISOString(); });
+    J('apply', 'next');
+    assert.equal(fs.existsSync(up.jobStageDirOf(job.key, dir)), false, 'the skipped job\'s copy goes');
+    assert.ok(fs.existsSync(path.join(dir, '.job-search-upload')), 'the running upload keeps the folder');
+    store.updateState((s) => { delete s.staged.other; });
     J('apply', 'next');
     assert.equal(fs.existsSync(path.join(dir, '.job-search-upload')), false);
   } finally { delete process.env.CLAUDE_PROJECT_DIR; }

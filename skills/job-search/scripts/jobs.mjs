@@ -319,13 +319,15 @@ function tenjinReady(feature = 'sources') {
 // (the read-back, the last check, the outcome, a stop), so no path leaves a copy behind.
 const STAGE_STALE_MS = 30 * 60000;
 function releaseStage(key) {
+  const gone = key ? [key] : [];
   const left = updateState((s) => {
     if (key) delete (s.staged || {})[key];
-    // a copy staged for a job that was skipped meanwhile goes at once, whatever its age
-    for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS || stoppedForGood(s.jobs[k])) delete s.staged[k];
+    // a copy staged for a job that was skipped meanwhile goes at once, whatever its age; each one goes with its own folder, so
+    // another job's upload in progress keeps only its own copy
+    for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS || stoppedForGood(s.jobs[k])) { delete s.staged[k]; gone.push(k); }
     return Object.keys(s.staged || {}).length;
   });
-  if (key) removeJobStage(key);
+  for (const k of gone) removeJobStage(k);
   return left ? { unstaged: true, kept: 'another job is still uploading' } : { unstaged: true, ...removeStage() };
 }
 
