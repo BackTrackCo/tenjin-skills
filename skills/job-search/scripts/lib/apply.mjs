@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { graph } from './graph.mjs';
-import { duplicateWithin, sha } from './dedupe.mjs';
+import { duplicateWithin, reviewStale, sha } from './dedupe.mjs';
 import { isFillOnly } from './fillonly.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hostOf, isNeverAutomated } from './platforms.mjs';
@@ -269,7 +269,7 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   }
   // A posting whose text changed after its review waits for the new review (`J work` lists it as review_due): the merge dropped its
   // place verdict, and a place hold set now would outlive that review. It is never parked.
-  if (job.reviewedHash && job.reviewedHash !== job.hash) return 'review_due';
+  if (reviewStale(job)) return 'review_due';
   const rule = unattendedRuleFailure(job, profile, overlay, now);
   if (rule) return rule;
   // No unattended submit while the company's referral is pending.

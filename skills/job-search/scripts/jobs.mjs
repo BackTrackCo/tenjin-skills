@@ -323,7 +323,8 @@ const STAGE_STALE_MS = 30 * 60000;
 function releaseStage(key) {
   const left = updateState((s) => {
     if (key) delete (s.staged || {})[key];
-    for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS) delete s.staged[k];
+    // a copy staged for a job that was skipped meanwhile goes at once, whatever its age
+    for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS || stoppedForGood(s.jobs[k])) delete s.staged[k];
     return Object.keys(s.staged || {}).length;
   });
   if (key) removeJobStage(key);

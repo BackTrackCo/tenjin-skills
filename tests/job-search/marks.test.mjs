@@ -183,6 +183,9 @@ test('a job past review whose posting text changed is reviewed again, and an unc
   refresh('Build the editor. Pay: $180,000 - $210,000. Long legal text.');
   assert.equal(store.loadState().jobs[base.key].placeFit, undefined, 'the merge drops the old place verdict');
   assert.deepEqual(due(), [base.key], 'so the job is reviewed again, not left without a verdict');
+  // a later read that brings back the old text (one posting read two ways) does not end the due review: the verdict is still gone
+  refresh(base.desc);
+  assert.deepEqual([due(), store.loadState().jobs[base.key].placeFit], [[base.key], undefined]);
   assert.equal(ops([{ op: 'rank', key: base.key, mark: 'fit', fit: 90, line: 'pay shown and above the floor', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
   assert.deepEqual(due(), [], 'one rank closes it');
   assert.deepEqual([store.loadState().jobs[base.key].status, store.loadState().jobs[base.key].placeFit], ['apply_ready', 'yes']);

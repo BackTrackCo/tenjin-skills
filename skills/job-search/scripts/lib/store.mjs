@@ -179,6 +179,7 @@ export function applyOp(state, op) {
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
       job.reviewedHash = job.hash;
+      delete job.reviewAgain;
       break;
     case 'warn':
       if (op.hold !== undefined && typeof op.hold !== 'boolean') throw new Error('warn hold must be true or false');

@@ -94,6 +94,10 @@ export function normalizeUrl(u) {
   return s;
 }
 
+// A review the merge made stale: the posting text changed after the review and the merge dropped its place verdict. It stays stale
+// until a new rank replaces the verdict, also when a later read brings back the old text (`reviewAgain`).
+export const reviewStale = (j) => j.reviewAgain === true || (Boolean(j.reviewedHash) && j.reviewedHash !== j.hash);
+
 export function contentHash(job) {
   return sha([job.title, job.company, job.city, job.region, job.country, job.remote, job.type, job.salary, job.desc].join('\u0001')).slice(0, 16);
 }
@@ -132,6 +136,7 @@ export function mergeJobs(state, swept, nowIso) {
       if (changed) {
         delete existing.placeFit;
         delete existing.placeFitFor;
+        if (existing.reviewedHash) existing.reviewAgain = true;
         bump(existing); // new data for this job: a changed posting
       }
       continue;
