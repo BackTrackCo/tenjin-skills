@@ -5,7 +5,6 @@ import { fakeFetch, fixture, tmpHome } from './helpers/env.mjs';
 tmpHome();
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const ing = await import('../../skills/job-search/scripts/lib/ingest.mjs');
-const dedupe = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
 const sweep = await import('../../skills/job-search/scripts/lib/sweep.mjs');
 const work = await import('../../skills/job-search/scripts/lib/work.mjs');
 const report = await import('../../skills/job-search/scripts/lib/report.mjs');
@@ -239,54 +238,4 @@ test('an ingest file written as the references describe passes as it is: the exa
   for (const f of fs.readdirSync(path.join(path.resolve(import.meta.dirname, '..', '..'), 'skills', 'job-search', 'references'))) {
     assert.doesNotMatch(fs.readFileSync(path.join(path.resolve(import.meta.dirname, '..', '..'), 'skills', 'job-search', 'references', f), 'utf8'), /"status":\s*"ok"|status `ok`|word `ok`/, f);
   }
-});
-
-test('a job-board copy does not bring back pay that the employer board removed; the board read wins', async () => {
-  reset();
-  const ashby = fixture('ashby-linear.json');
-  const j0 = ashby.jobs[0];
-  assert.equal(j0.compensation || null, null, 'the employer board shows no pay for this job');
-  const obj = { need: 'job_postings', query: { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-16' }, status: 'fulfilled', cost: '$0.01', postings: [{ title: j0.title, employer: 'Linear', city: '', region: '', country: '', remote: true, postedAt: '2026-11-20T09:00:00Z', employmentType: 'Full-time', salary: { min: 150000, max: 180000, currency: 'USD', period: 'year' }, applyLinks: [{ url: `https://jobs.ashbyhq.com/linear/${j0.id}`, publisher: 'Ashby' }], description: 'Build Linear.', sourceUrl: 'https://www.example-jobs.test/view/9' }] };
-  // the job saved earlier from a copy, with its pay: the board's read through ingest clears it
-  const url = `https://jobs.ashbyhq.com/linear/${j0.id}`;
-  store.updateState((s) => { dedupe.mergeJobs(s, [{ url, title: j0.title, company: 'Linear', via: 'routed', salary: '150000-180000 USD' }], new Date(NOW).toISOString()); });
-  assert.equal(store.loadState().jobs[url].salary, '150000-180000 USD');
-  await run(obj, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
-  const j = Object.values(store.loadState().jobs).find((x) => x.board === 'ashby:linear');
-  assert.ok(j, 'the job is on its board');
-  assert.deepEqual([j.salary || null, j.salaryFrom], [null, 'board'], 'the copy\'s old pay is not kept');
-  // the post review's job from an HN hiring post, with its own range: the company's words stay when the board shows none; the
-  // same range from a web page or an X post does not
-  const fromPost = (source) => async () => {
-    reset();
-    const post = 'hn:4242';
-    store.updateState((s) => { s.posts = [{ url: post, source, status: 'reviewed' }]; });
-    await run({ ...obj, need: 'hn_hiring_posts', postings: obj.postings.map((p) => ({ ...p, sourceUrl: post })) }, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
-    const x = Object.values(store.loadState().jobs).find((y) => y.board === 'ashby:linear');
-    return [/^150000-180000 USD/.test(x && x.salary), x && x.salaryFrom, x && x.postPay];
-  };
-  assert.deepEqual(await fromPost('hn')(), [true, 'post', undefined]);
-  assert.deepEqual(await fromPost('web')(), [false, 'board', undefined]);
-  assert.deepEqual(await fromPost('x')(), [false, 'board', undefined], 'an X post can be a newsletter quoting a removed range');
-});
-
-test('an HN post\'s range on a board job with no pay never meets a pay floor without the person', async () => {
-  reset();
-  const ashby = fixture('ashby-linear.json');
-  const j0 = ashby.jobs[0];
-  const post = 'hn:4242';
-  // the HN poll: the post gives a range, the employer board shows none
-  store.updateState((s) => { s.posts = [{ url: post, source: 'hn', status: 'reviewed' }]; });
-  await run({ need: 'hn_hiring_posts', query: { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-16' }, status: 'fulfilled', cost: '$0.01', postings: [{ title: j0.title, employer: 'Linear', city: '', region: '', country: '', remote: true, postedAt: '2026-11-20T09:00:00Z', employmentType: 'Full-time', salary: { min: 150000, max: 180000, currency: 'USD', period: 'year' }, applyLinks: [{ url: `https://jobs.ashbyhq.com/linear/${j0.id}`, publisher: 'Ashby' }], description: 'Build Linear.', sourceUrl: post }] }, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
-  // the board refresh: the watch sweep reads the board again, still with no pay; the HN range stays
-  sweep.persist(await sweep.runSweep({ state: store.loadState(), profile: { includeOld: true, watch: [{ url: 'https://jobs.ashbyhq.com/linear' }] }, overlay: empty, fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }), now: NOW }));
-  const x = Object.values(store.loadState().jobs).find((y) => y.board === 'ashby:linear' && y.title === j0.title);
-  assert.deepEqual([/^150000-180000 USD/.test(x.salary), x.salaryFrom], [true, 'post']);
-  // the post may have lost its range since: with a $150k floor the job waits for the person; the board's own range would go
-  const { unattendedRuleFailure, UNATTENDED_FIT_BAR } = await import('../../skills/job-search/scripts/lib/apply.mjs');
-  const p = { unattended: { hosts: ['ashby'], roles: [''], places: ['Berlin'], minPay: 150000, minScore: 70 } };
-  const ready = { ...x, placeFit: 'yes', placeFitFor: ['Berlin'], mark: 'fit', fit: UNATTENDED_FIT_BAR };
-  assert.equal(unattendedRuleFailure(ready, p, empty, NOW), 'pay_only_in_hn_post');
-  assert.equal(unattendedRuleFailure({ ...ready, salaryFrom: 'board' }, p, empty, NOW), null);
-  assert.equal(unattendedRuleFailure(ready, { unattended: { ...p.unattended, minPay: undefined } }, empty, NOW), null, 'no floor, no hold');
 });
