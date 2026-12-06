@@ -48,6 +48,21 @@ const GATES = {
   follow_up_due: 'Ask the person for the status. Do not contact the employer.',
 };
 const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
+// The printed work list names each item's gate by its id and holds each gate's text once in `gates`: a list of 20 reviews
+// printed the same text 20 times into the main session's context.
+const GATE_ID = new Map(Object.entries(GATES).map(([id, text]) => [text, id]));
+export function gatesOnce(wl) {
+  const gates = {};
+  const items = wl.items.map((i) => {
+    if (!i.gate) return i;
+    const id = GATE_ID.get(i.gate);
+    if (!id) throw new Error(`gate text not in GATES: ${i.reason}`);
+    gates[id] = i.gate;
+    return { ...i, gate: id };
+  });
+  return { ...wl, items, gates };
+}
+
 
 export function park(job, reasons) {
   const key = `${job.key}@${job.hash}`;

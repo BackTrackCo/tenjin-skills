@@ -230,9 +230,10 @@ test('funded Tenjin uses the Sources choice for J search plan, J tenjin, J start
       assert.equal(plan.queries.length, 5, `${label}: free queries returned`);
       assert.equal(plan.tenjinReady, undefined, `${label}: planner does not claim paid sources are on`);
       assert.equal(plan.note, undefined, `${label}: planner does not block free search`);
-      const w = J('work').json.items.find((i) => i.reason === 'search_due');
+      const wl = J('work').json;
+      const w = wl.items.find((i) => i.reason === 'search_due');
       assert.equal(w.routed, false, `${label}: J work gives free search`);
-      assert.doesNotMatch(w.gate, /No funded Tenjin/, `${label}: gate matches sources-off state`);
+      assert.doesNotMatch(wl.gates[w.gate], /No funded Tenjin/, `${label}: gate matches sources-off state`);
       const tj = J('tenjin').json;
       assert.equal(tj.status, 'ready', label);
       assert.match(tj.next, /paid job sources are off/i, `${label}: J tenjin notes sources off`);
