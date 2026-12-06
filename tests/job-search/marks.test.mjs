@@ -209,10 +209,38 @@ test('pay that the board itself showed and then removed is gone; pay another rea
   const j = store.loadState().jobs[key];
   assert.deepEqual([j.salary, j.placeFit, dedupe.reviewStale(j)], [null, undefined, true], 'the withdrawn range is gone and the job is reviewed again');
   assert.equal(j.payField, undefined, 'the read flag is not stored');
-  // pay from a hiring post on a board job with no pay field value: a board read with no pay keeps it
-  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
+  // a job-board copy of the listing never brings back pay that the board's own field no longer shows
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'routed', salary: '$180,000 - $210,000' }], new Date(NOW).toISOString()); });
+  assert.equal(store.loadState().jobs[key].salary, null);
+  // pay from a hiring post (the company's own words) on a board job with no pay field value: a board read with no pay keeps it
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'hn', postReview: true, postSource: 'hn', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
   assert.equal(store.loadState().jobs[key].salary, '$150,000 - $170,000');
+  // a job-board copy after it does not replace the hiring post's range, so the next board read cannot clear it
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'routed', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  assert.deepEqual([store.loadState().jobs[key].salary, store.loadState().jobs[key].salaryFrom], ['$150,000 - $170,000', 'post']);
+  // pay saved before its source was recorded (no salaryFrom): the board's own read with no pay clears it, and the job is reviewed again
+  store.updateState((s) => { const x = s.jobs[key]; x.salary = '180000-210000 USD'; delete x.salaryFrom; x.hash = x.reviewedHash = dedupe.contentHash(x); delete x.reviewAgain; });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  const old = store.loadState().jobs[key];
+  assert.deepEqual([old.salary, dedupe.reviewStale(old)], [null, true]);
+  // the same job saved under a job site's link (a copy with pay), its employer posting confirmed on the board: the board read clears it
+  const copyKey = 'https://www.example-jobs.test/view/7';
+  store.updateState((s) => {
+    const b = s.jobs[key];
+    delete s.jobs[key];
+    s.jobs[copyKey] = { ...b, key: copyKey, url: copyKey, salary: '$180,000 - $210,000', salaryFrom: 'other', employerPosting: { url: key, system: 'lever', token: 'acme', jobId: 'p1', source: 'careers_page', confidence: 'exact' } };
+    s.jobs[copyKey].hash = s.jobs[copyKey].reviewedHash = dedupe.contentHash(s.jobs[copyKey]);
+    delete s.jobs[copyKey].reviewAgain;
+  });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  const twin = store.loadState().jobs[copyKey];
+  assert.deepEqual([store.loadState().jobs[key], twin.salary, dedupe.reviewStale(twin)], [undefined, null, true]);
+  // a look-alike opening (same company, title and place, no employer posting or board job id) keeps its own pay
+  store.updateState((s) => { const t = s.jobs[copyKey]; t.salary = '$90,000'; t.salaryFrom = 'other'; delete t.employerPosting; delete t.board; delete t.sourceId; t.hash = dedupe.contentHash(t); });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  assert.equal(store.loadState().jobs[copyKey].salary, '$90,000');
 });
 
 test('an automatic round never hands out or holds a job whose posting changed after its review: it waits for the review, then goes', async () => {
@@ -247,31 +275,41 @@ test('an automatic round never hands out or holds a job whose posting changed af
   batch.closeBatch();
 });
 
-test('a rank counts for the text it read (its rev): a posting that changed during the review stays due, also on a retry', () => {
+test('a rank counts for the text it read (its rev): a review of older text is dropped whole, and a newer review stays', () => {
   const base = job(97, { status: 'apply_ready', fit: 88, mark: 'fit', fitLine: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'], desc: 'Build the editor.' });
   base.hash = base.reviewedHash = dedupe.contentHash(base);
   reset(base);
   const refresh = (desc) => store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[base.key], url: base.key, desc }], new Date(NOW).toISOString()); });
-  const rank = (rev) => ops([{ op: 'rank', key: base.key, ...(rev === undefined ? {} : { rev }), mark: 'fit', fit: 90, line: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'] }]);
+  const hand = (rev, fit, more = []) => ops([{ op: 'rank', key: base.key, ...(rev === undefined ? {} : { rev }), mark: 'fit', fit, line: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'] }, ...more]);
+  const layoff = [{ op: 'warn', key: base.key, warning: 'layoff in October', hold: true }];
   const shown = () => runJobs(home, ['review', 'show', base.key]).json.jobs[0].rev;
-  const stale = () => dedupe.reviewStale(store.loadState().jobs[base.key]);
+  const now = () => { const j = store.loadState().jobs[base.key]; return [j.fit, dedupe.reviewStale(j), (j.holdWarnings || []).length]; };
   refresh('Build the editor. Pay: $180,000.');
   const first = shown();
   refresh('Build the editor. Pay: $120,000.');
   const second = shown();
   assert.notEqual(first, second);
-  // the first reviewer read the older text: its rank lands after the second reviewer's view, and again on a retry
-  assert.equal(rank(first).code, 0);
-  assert.equal(stale(), true, 'the rank read the older text, so the job is still due');
-  assert.equal(rank(first).code, 0);
-  assert.equal(stale(), true, 'a retry of the same rank counts the same');
+  // the first reviewer read the older text: nothing of its hand-in for this job lands (score, verdict, warning hold, titles, a
+  // transition), also on a retry; another job of the same hand-in lands
+  const other = job(98, { status: 'new', desc: 'Build the sync engine.' });
+  other.hash = dedupe.contentHash(other);
+  store.updateState((s) => { s.jobs[other.key] = other; });
+  const late = hand(first, 83, [...layoff, { op: 'titles', key: base.key, contactTitles: ['Old Title'] }, { op: 'transition', key: base.key, to: 'skipped', reason: 'pay: old text' }, { op: 'rank', key: other.key, rev: other.hash, mark: 'fit', fit: 91, line: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'] }, { op: 'transition', key: other.key, to: 'reviewed' }]);
+  assert.deepEqual([late.code, late.json.superseded, late.json.applied], [0, [base.key], 2]);
+  assert.deepEqual(now(), [88, true, 0], 'the job is still due, with no hold from the old review');
+  assert.deepEqual([store.loadState().jobs[base.key].status, (store.loadState().jobs[base.key].contactTitles || []).includes('Old Title')], ['apply_ready', false]);
+  assert.deepEqual([store.loadState().jobs[other.key].status, store.loadState().jobs[other.key].fit], ['reviewed', 91]);
+  assert.deepEqual(hand(first, 83, layoff).json.superseded, [base.key]);
   // a due job takes no rank without its rev, and the contact lookup's titles leave the review due
-  assert.match(rank().json.error, /needs the rev that J review show gave/);
-  assert.match(rank('').json.error, /rank rev must be the rev that J review show gave/);
+  assert.match(hand(undefined, 90).json.error, /needs the rev that J review show gave/);
+  assert.match(hand('', 90).json.error, /rank rev must be the rev that J review show gave/);
   assert.equal(ops([{ op: 'titles', key: base.key, contactTitles: ['Head of Design'] }]).code, 0);
-  assert.deepEqual([stale(), store.loadState().jobs[base.key].contactTitles], [true, ['Head of Design']]);
-  assert.equal(rank(second).code, 0);
-  assert.equal(stale(), false, 'a rank of the current text closes it');
+  assert.deepEqual([now()[1], store.loadState().jobs[base.key].contactTitles], [true, ['Head of Design']]);
+  // the second reviewer read the current text: its rank closes the review; the first one's hand-in, coming later, changes nothing
+  assert.equal(hand(second, 96).json.superseded, undefined);
+  assert.deepEqual(now(), [96, false, 0]);
+  assert.deepEqual(hand(first, 83, layoff).json.superseded, [base.key]);
+  assert.deepEqual(now(), [96, false, 0], 'the newer review stays');
 });
 
 test('a review_due job at apply_ready that no longer fits is marked possible with a rank op alone: it stays, asks for the yes, and unattended apply refuses it', async () => {
