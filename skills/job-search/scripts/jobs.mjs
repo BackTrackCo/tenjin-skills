@@ -321,16 +321,17 @@ function tenjinReady(feature = 'sources') {
 // (the read-back, the last check, the outcome, a stop), so no path leaves a copy behind.
 const STAGE_STALE_MS = 30 * 60000;
 function releaseStage(key) {
-  const gone = key ? [key] : [];
-  const left = updateState((s) => {
+  // The files go under the same lock as the records: a copy staged meanwhile (`J uploads stage` takes this lock too) is either
+  // recorded before this runs, or made after it, never removed half-way.
+  return updateState((s) => {
+    const gone = key ? [key] : [];
     if (key) delete (s.staged || {})[key];
     // a copy staged for a job that was skipped meanwhile goes at once, whatever its age; each one goes with its own folder, so
     // another job's upload in progress keeps only its own copy
     for (const [k, at] of Object.entries(s.staged || {})) if (Date.now() - Date.parse(at) > STAGE_STALE_MS || stoppedForGood(s.jobs[k])) { delete s.staged[k]; gone.push(k); }
-    return Object.keys(s.staged || {}).length;
+    for (const k of gone) removeJobStage(k);
+    return Object.keys(s.staged || {}).length ? { unstaged: true, kept: 'another job is still uploading' } : { unstaged: true, ...removeStage() };
   });
-  for (const k of gone) removeJobStage(k);
-  return left ? { unstaged: true, kept: 'another job is still uploading' } : { unstaged: true, ...removeStage() };
 }
 
 // A fact the records already give (the profile, an earlier answer) is filled with no question: the sheets that still miss a fact are
@@ -613,15 +614,15 @@ const commands = {
     }
     if (!keys.length) return out({ error: 'review show needs at least one job key' }, 2);
     if (keys.length > REVIEW_MAX) return out({ error: `review show takes at most ${REVIEW_MAX} jobs at a time` }, 2);
+    const unknown = keys.filter((k) => !loadState().jobs[k]);
+    if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
     // The version of the text each job is shown with: its rank counts as a review of that version only, so a posting that changes
-    // while the review runs stays due for review.
-    const st = updateState((x) => {
+    // while the review runs stays due for review. `--titles` (the contact lookup, which sends back the same mark) records nothing.
+    const st = flags.titles === true ? loadState() : updateState((x) => {
       for (const k of keys) if (x.jobs[k]) x.jobs[k].shownHash = x.jobs[k].hash;
       return x;
     });
     const profile = readProfile();
-    const unknown = keys.filter((k) => !st.jobs[k]);
-    if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
     const s = profile.search || {};
     const resume = String(profile.resumeText || '').trim();
     return out({
@@ -810,7 +811,6 @@ const commands = {
       // recorded. Any other job loses its yes and its handout and ends at skipped with the reason.
       const skip = flags.skip;
       if (skip !== undefined && (skip === true || !String(skip).trim() || flags.all === true || keys.length !== 1)) return out({ error: 'approve <key> --withdraw --skip "<reason>" takes one job and a reason' }, 2);
-      if (skip !== undefined) releaseStage(keys[0]);
       // A job that already went out stays as it is: taking back its yes cannot take back the application. A job a browser has
       // loses its yes, so its last check (`J may-submit`) says no, unless the form was already sent. A job past that check (`mayAt`)
       // stays reported as being sent until its result is recorded, on every take-back.
@@ -840,6 +840,8 @@ const commands = {
         return null;
       });
       if (refused) return out({ error: refused.error, why: refused.why }, 4);
+      // after the skip is saved: a copy staged before it goes now, and staging refuses the job from here on
+      if (skip !== undefined) releaseStage(keys[0]);
       const who = (ks) => ks.map((k) => names[k] || k).join(', ');
       // A skip ends the job, so its line says that, not what a take-back says. It promises only what the skip makes true: the last
       // submit check (`J may-submit`) refuses a skipped job. It never says nothing went out: after a browser crash `J stop` clears

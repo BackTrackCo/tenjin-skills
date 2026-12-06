@@ -178,9 +178,9 @@ export function applyOp(state, op) {
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
-      // The review covers the text `J review show` gave it. When the posting changed since, the job stays due (reviewStale).
+      // The review covers the text `J review show` last gave it (kept, so a retry of the same rank counts the same). When the
+      // posting changed since, the job stays due (reviewStale).
       job.reviewedHash = job.shownHash || job.hash;
-      delete job.shownHash;
       delete job.reviewAgain;
       break;
     case 'warn':

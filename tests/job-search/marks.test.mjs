@@ -235,6 +235,10 @@ test('an automatic round never hands out or holds a job whose posting changed af
   store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[j.key], url: j.key, desc: 'Build the editor. Pay: $120,000 - $140,000.' }], new Date().toISOString()); });
   const may = runJobs(home, ['may-submit', j.key, 'sh96']);
   assert.deepEqual([may.code, may.json.why], [4, 'review_due']);
+  // the new review finds a doubt before the submit: the last check reads the new mark, as the handout would
+  assert.equal(runJobs(home, ['review', 'show', j.key]).code, 0);
+  assert.equal(ops([{ op: 'rank', key: j.key, mark: 'possible', fit: 70, line: 'pay now under the floor', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
+  assert.deepEqual(runJobs(home, ['may-submit', j.key, 'sh96']).json.why, 'possible_job');
   batch.closeBatch();
 });
 
@@ -247,8 +251,15 @@ test('a rank counts for the text that review show gave it: a posting that change
   refresh('Build the editor. Pay: $180,000.');
   assert.equal(runJobs(home, ['review', 'show', base.key]).code, 0);
   refresh('Build the editor. Pay: $120,000.');
+  // the contact lookup's view and a refused view record nothing
+  assert.equal(runJobs(home, ['review', 'show', base.key, '--titles']).code, 0);
+  assert.equal(runJobs(home, ['review', 'show', base.key, 'no-such-job']).code, 2);
+  const seen = store.loadState().jobs[base.key];
+  assert.equal(work.itemVersion(seen), work.itemVersion({ ...seen, shownHash: 'other' }), 'the record of a view is not a change for the person');
   assert.equal(rank(), 0);
   assert.equal(dedupe.reviewStale(store.loadState().jobs[base.key]), true, 'the rank read the older text, so the job is still due');
+  assert.equal(rank(), 0);
+  assert.equal(dedupe.reviewStale(store.loadState().jobs[base.key]), true, 'a retry of the same rank counts the same');
   assert.equal(runJobs(home, ['review', 'show', base.key]).code, 0);
   assert.equal(rank(), 0);
   assert.equal(dedupe.reviewStale(store.loadState().jobs[base.key]), false, 'a rank of the current text closes it');

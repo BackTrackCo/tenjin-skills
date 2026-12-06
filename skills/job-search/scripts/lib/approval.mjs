@@ -1,5 +1,5 @@
 import { isFillOnly } from './fillonly.mjs';
-import { AUTO_MODES, applyPathOf, companyExcluded, consentStatus, dryRunDone, periodLimit, writingConsentCurrent } from './apply.mjs';
+import { AUTO_MODES, applyPathOf, companyExcluded, consentStatus, dryRunDone, periodLimit, unattendedRuleFailure, writingConsentCurrent } from './apply.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { inLedger } from './import.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
@@ -53,6 +53,8 @@ export function maySubmit(state, profile, overlay, key, sheetHash, batchActive, 
     { const held = referralHold(profile, job); if (held) return { ok: false, why: held }; }
     const cs = consentStatus(state, profile, overlay);
     if (!cs.ok) return { ok: false, why: cs.reason };
+    // A new review during the fill (a possible mark, a lower score, a warning with a hold) is read here too: the same rules as the handout.
+    { const rule = unattendedRuleFailure(job, profile, overlay, now); if (rule) return { ok: false, why: rule }; }
     if (!dryRunDone(state, profile, overlay)) return { ok: false, why: 'dry_run_not_confirmed' };
     const nw = (job.sheet.fields || []).filter((f) => f.tag === 'new_writing');
     if (profile.applyMode === 'auto_no_new' && nw.length) return { ok: false, why: 'new_answer_needs_yes' };
