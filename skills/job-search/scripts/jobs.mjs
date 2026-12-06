@@ -398,6 +398,11 @@ function featureSwitch(feature, sub) {
   }
   return out({ feature, on: featuresOf(loadState()).includes(feature), next: `${feature === 'sources' ? 'J sources' : feature === 'contacts' ? 'J contacts' : 'J writing'} on|off` });
 }
+// A job the person skipped, or one that closed, is never filled: the browser stops at its first step (`J sheet check --live`) and stages
+// no resume. The last submit check refuses it too; this stops it before any field is typed or any file is attached.
+const stoppedForGood = (job) => Boolean(job) && ['skipped', 'closed'].includes(job.status);
+const SKIPPED_NO_FILL = { error: 'This job was skipped or closed after it was handed out: do not fill it.', why: 'skipped', next: 'close its tab without filling anything and return status "skipped"; nothing is recorded' };
+
 const commands = {
   // Only sets the hint state the hint moments read. It never stops the start and asks nothing.
   async tenjin([sub, answer], flags = {}) {
@@ -464,14 +469,16 @@ const commands = {
   async money([sub, ...words], flags = {}) {
     if (sub === 'pick') {
       if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no money pick in an unattended turn: nobody can answer' }, 4);
-      // An empty answer, "none" or "free" typed in Other is the free path, and so is text that names no feature (said in one line).
+      // Only feature IDs, or an empty answer, "none" or "free" (the free path). Other words are refused and nothing is recorded: a guess
+      // from free text could turn on a feature the person declined.
       const { features, unrecognized } = parseFeatures(words);
+      if (unrecognized.length) return out({ error: `not a feature ID: ${unrecognized.join(', ')}; nothing was recorded`, why: 'not_ids', next: 'pass the IDs of the picked options: "More job sources" is sources, "Hiring managers" is contacts, "Better writing" is writing. For typed text, pass only the features the person picked, never one they declined; if the answer is unclear, ask them once' }, 2);
       const now = Date.now();
       const profile = readProfile();
       const overlay = loadOverlay();
       if (!features.length) {
         updateState((s) => { s.money = { ...moneyOf(s), answer: 'free', answeredAt: new Date(now).toISOString(), noDay: dayOf(now), features: [], sourcesOff: false, amount: null }; clearQueuedLookups(s); });
-        return out({ recorded: 'none', features: [], ...(unrecognized ? { note: 'the answer named no feature, so it is recorded as none: say so in one line' } : {}), next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' });
+        return out({ recorded: 'none', features: [], next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' });
       }
       featureOn(features, { replace: true });
       updateState((s) => { clearQueuedLookups(s); });
@@ -697,6 +704,8 @@ const commands = {
     }
     if (sub === 'check') {
       const live = flags.live ? readJsonArg(flags.live) : null;
+      // The browser's first step: a job the person skipped after it was handed out ("Not for me") is not filled at all.
+      if (live && stoppedForGood(loadState().jobs[key])) return out(SKIPPED_NO_FILL, 4);
       { const bad = partsProblems(live || []); if (bad.length) return out({ error: bad.join('; ') }, 2); }
       const unattendedTurn = flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended');
       const res = updateState((s) => {
@@ -747,14 +756,17 @@ const commands = {
     releaseStage(null);
     // A batch idle past its window stays closed: it is cleaned up here, never revived by this call.
     batch.cleanupStale();
-    const state = loadState();
-    const open = batch.isActive(Date.now(), state);
+    const open = batch.isActive(Date.now(), loadState());
     if (open) batch.touchBatch();
     const profile = readProfile();
     const overlay = loadOverlay();
-    const res = applyNext({ state, profile, overlay, mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() });
+    const ctx = { profile, overlay, mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() };
+    let res;
     let batchClosed = false;
     updateState((s) => {
+      // Planned under the same lock that records the handouts: a job skipped a moment before ("Not for me" runs during a round) is
+      // never handed out from an older read of the state.
+      res = applyNext({ ...ctx, state: s });
       // A stored referral hold ends once the job's current route lets it go on (fill-only, a page opened for the person).
       for (const j of Object.values(s.jobs)) {
         if (!j.parked || !(j.parked.reasons || []).includes('referral_pending') || referralHeld(j, profile, overlay)) continue;
@@ -1474,6 +1486,8 @@ const commands = {
     if (sub === 'stage') {
       const job = loadState().jobs[key];
       if (!job) return out({ error: `unknown job: ${key}` }, 2);
+      // No resume goes into the form of a job the person skipped after it was handed out.
+      if (stoppedForGood(job)) return out(SKIPPED_NO_FILL, 4);
       const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
       const source = resumeSourceFor(job, profile);
       if (!needsFile || !source) return out({ staged: null, note: 'this form takes no file' });
