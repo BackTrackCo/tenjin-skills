@@ -3,6 +3,7 @@ import { AUTO_MODES, applyPathOf, companyExcluded, consentStatus, dryRunDone, pe
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { inLedger } from './import.mjs';
 import { referralListAnswered } from './referral.mjs';
+import { reviewStale } from './dedupe.mjs';
 
 // What the person is told after every approval, from code and as given: what was and was not submitted. It names companies
 // only, never personal details. The model never says it is "recording your yes" without this line.
@@ -47,11 +48,14 @@ export function maySubmit(state, profile, overlay, key, sheetHash, batchActive, 
   if (h.sheetHash && h.sheetHash !== sheetHash) return { ok: false, why: 'sheet_changed' };
   if (mode === 'unattended') {
     if (h.mode !== 'unattended' || h.submit !== true) return { ok: false, why: 'not_handed_out_for_submit' };
+    // A posting that changed after its review (also while the form was filled) is reviewed again before any automatic submit.
+    if (reviewStale(job)) return { ok: false, why: 'review_due' };
     if (profile.applyMode && !AUTO_MODES.includes(profile.applyMode)) return { ok: false, why: 'not_auto_mode' };
     if (!referralListAnswered(profile)) return { ok: false, why: 'referral_list_unanswered' };
     const cs = consentStatus(state, profile, overlay);
     if (!cs.ok) return { ok: false, why: cs.reason };
     if (!dryRunDone(state, profile, overlay)) return { ok: false, why: 'dry_run_not_confirmed' };
+    // A new review during the fill (a possible mark, a lower score, a warning with a hold) is read here too: the same rules as the handout.
     const rule = unattendedRuleFailure(job, profile, overlay, now);
     if (rule) return { ok: false, why: rule };
     const nw = (job.sheet.fields || []).filter((f) => f.tag === 'new_writing');

@@ -96,7 +96,7 @@ export function normalizeUrl(u) {
 
 // A review the merge made stale: the posting text changed after the review and the merge dropped its place verdict. It stays stale
 // until a new rank replaces the verdict, also when a later read brings back the old text (`reviewAgain`).
-export const reviewStale = (j) => j.reviewAgain === true || (Boolean(j.reviewedHash) && j.reviewedHash !== j.hash);
+export { reviewStale } from './store.mjs';
 
 // The whole place text (`rawLocation`) counts too: a board that drops a second place changes the job, so its old place verdict goes.
 // A job with no place text keeps the hash it had before the place text counted.
@@ -122,11 +122,14 @@ export function mergeJobs(state, swept, nowIso) {
     }
     if (existing) {
       // A read with no place text keeps the stored one, and a read with no pay (a board sweep) keeps the pay another read found for
-      // the same posting (a hiring post's range): one posting read two ways keeps its hash, its place verdict and its review. A hash
-      // stored before the place text counted still matches while the place text is the same (or was not kept then), so an unchanged
-      // job keeps its hash and its review after the upgrade.
+      // the same posting (a hiring post's range): one posting read two ways keeps its hash, its place verdict and its review. A board
+      // with its own pay field (Lever, Ashby, `payField`) that gave the kept pay is its source: when that board drops it, it goes. A
+      // hash stored before the place text counted still matches while the place text is the same (or was not kept then), so an
+      // unchanged job keeps its hash and its review after the upgrade.
       const loc = j.rawLocation !== undefined ? j.rawLocation : existing.rawLocation;
-      const salary = j.salary || existing.salary || null;
+      const dropped = !j.salary && j.payField === true && existing.salaryFrom === 'board';
+      const salary = j.salary || (dropped ? null : existing.salary) || null;
+      const salaryFrom = j.salary ? salarySource(j) : salary ? existing.salaryFrom : undefined;
       const h = contentHash({ ...j, salary, rawLocation: loc });
       const changed = h !== existing.hash && !(contentHash({ ...j, salary, rawLocation: '' }) === existing.hash && (existing.rawLocation === undefined || existing.rawLocation === loc));
       const kept = {};
@@ -135,9 +138,11 @@ export function mergeJobs(state, swept, nowIso) {
       // A job two searches found is one job: it keeps the search that found it first, and names the others.
       const other = j.foundBy && existing.foundBy && j.foundBy !== existing.foundBy ? [...new Set([...(existing.alsoFoundBy || []), j.foundBy])] : existing.alsoFoundBy;
       const prevSlice = existing.slice; // how the job was first stored stays
-      Object.assign(existing, { ...j, salary, key, hash: changed ? h : existing.hash, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
+      Object.assign(existing, { ...j, salary, salaryFrom, key, hash: changed ? h : existing.hash, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
       // how the job was first stored stays; a pasted link or the post review clears the flag (the person's job, or a post's, is read first)
       if (j.slice === false) existing.slice = false; else if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
+      delete existing.payField;
+      if (!salaryFrom) delete existing.salaryFrom;
       if (changed) {
         delete existing.placeFit;
         delete existing.placeFitFor;
@@ -156,11 +161,16 @@ export function mergeJobs(state, swept, nowIso) {
       continue;
     }
     state.jobs[key] = { ...j, v: 1, key, hash: contentHash(j), employerPosting: j.employerPosting !== undefined ? j.employerPosting : derivePosting(j, nowIso), openConfirmed: j.openConfirmed !== undefined ? j.openConfirmed : Boolean(j.sourceId && j.board && ['greenhouse', 'lever', 'ashby'].includes(j.ats)), status: 'new', firstSeen: nowIso, lastSeen: nowIso, verifiedAt: nowIso, warnings: j.warnings || [], parked: null };
+    delete state.jobs[key].payField;
+    if (j.salary) state.jobs[key].salaryFrom = salarySource(j);
     added.push(key);
   }
   reconcileImports(state);
   return added;
 }
+
+// Where a job's pay came from: the board's own pay field, or another read (a search result, a hiring post).
+const salarySource = (j) => (j.payField === true ? 'board' : 'other');
 
 // A job read from a Greenhouse, Lever or Ashby board is the employer's own posting.
 function derivePosting(j, nowIso) {
