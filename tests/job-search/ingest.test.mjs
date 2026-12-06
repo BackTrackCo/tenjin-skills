@@ -227,3 +227,15 @@ test('an ingest file written as the references describe passes as it is: the exa
     assert.doesNotMatch(fs.readFileSync(path.join(path.resolve(import.meta.dirname, '..', '..'), 'skills', 'job-search', 'references', f), 'utf8'), /"status":\s*"ok"|status `ok`|word `ok`/, f);
   }
 });
+
+test('a job-board copy does not bring back pay that the employer board removed; the board read wins', async () => {
+  reset();
+  const ashby = fixture('ashby-linear.json');
+  const j0 = ashby.jobs[0];
+  assert.equal(j0.compensation || null, null, 'the employer board shows no pay for this job');
+  const obj = { need: 'job_postings', query: { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-16' }, status: 'fulfilled', cost: '$0.01', postings: [{ title: j0.title, employer: 'Linear', city: '', region: '', country: '', remote: true, postedAt: '2026-11-20T09:00:00Z', employmentType: 'Full-time', salary: { min: 150000, max: 180000, currency: 'USD', period: 'year' }, applyLinks: [{ url: `https://jobs.ashbyhq.com/linear/${j0.id}`, publisher: 'Ashby' }], description: 'Build Linear.', sourceUrl: 'https://www.example-jobs.test/view/9' }] };
+  await run(obj, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
+  const j = Object.values(store.loadState().jobs).find((x) => x.board === 'ashby:linear');
+  assert.ok(j, 'the job is on its board');
+  assert.equal(j.salary || null, null, 'the copy\'s old pay is not kept');
+});

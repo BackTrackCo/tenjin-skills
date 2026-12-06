@@ -208,6 +208,11 @@ test('pay that the board itself showed and then removed is gone; pay another rea
   store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
   assert.equal(store.loadState().jobs[key].salary, '$150,000 - $170,000');
+  // pay saved before its source was recorded (no salaryFrom): the board's own read with no pay clears it, and the job is reviewed again
+  store.updateState((s) => { const x = s.jobs[key]; x.salary = '180000-210000 USD'; delete x.salaryFrom; x.hash = x.reviewedHash = dedupe.contentHash(x); delete x.reviewAgain; });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  const old = store.loadState().jobs[key];
+  assert.deepEqual([old.salary, dedupe.reviewStale(old)], [null, true]);
 });
 
 test('an automatic round never hands out or holds a job whose posting changed after its review: it waits for the review, then goes', async () => {
@@ -242,31 +247,35 @@ test('an automatic round never hands out or holds a job whose posting changed af
   batch.closeBatch();
 });
 
-test('a rank counts for the text it read (its rev): a posting that changed during the review stays due, also on a retry', () => {
+test('a rank counts for the text it read (its rev): a review of older text is dropped whole, and a newer review stays', () => {
   const base = job(97, { status: 'apply_ready', fit: 88, mark: 'fit', fitLine: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'], desc: 'Build the editor.' });
   base.hash = base.reviewedHash = dedupe.contentHash(base);
   reset(base);
   const refresh = (desc) => store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[base.key], url: base.key, desc }], new Date(NOW).toISOString()); });
-  const rank = (rev) => ops([{ op: 'rank', key: base.key, ...(rev === undefined ? {} : { rev }), mark: 'fit', fit: 90, line: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'] }]);
+  const hand = (rev, fit, more = []) => ops([{ op: 'rank', key: base.key, ...(rev === undefined ? {} : { rev }), mark: 'fit', fit, line: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'] }, ...more]);
+  const layoff = [{ op: 'warn', key: base.key, warning: 'layoff in October', hold: true }];
   const shown = () => runJobs(home, ['review', 'show', base.key]).json.jobs[0].rev;
-  const stale = () => dedupe.reviewStale(store.loadState().jobs[base.key]);
+  const now = () => { const j = store.loadState().jobs[base.key]; return [j.fit, dedupe.reviewStale(j), (j.holdWarnings || []).length]; };
   refresh('Build the editor. Pay: $180,000.');
   const first = shown();
   refresh('Build the editor. Pay: $120,000.');
   const second = shown();
   assert.notEqual(first, second);
-  // the first reviewer read the older text: its rank lands after the second reviewer's view, and again on a retry
-  assert.equal(rank(first).code, 0);
-  assert.equal(stale(), true, 'the rank read the older text, so the job is still due');
-  assert.equal(rank(first).code, 0);
-  assert.equal(stale(), true, 'a retry of the same rank counts the same');
+  // the first reviewer read the older text: nothing of its hand-in lands (score, verdict, warning hold), also on a retry
+  const late = hand(first, 83, layoff);
+  assert.deepEqual([late.code, late.json.superseded], [0, [base.key]]);
+  assert.deepEqual(now(), [88, true, 0], 'the job is still due, with no hold from the old review');
+  assert.deepEqual(hand(first, 83, layoff).json.superseded, [base.key]);
   // a due job takes no rank without its rev, and the contact lookup's titles leave the review due
-  assert.match(rank().json.error, /needs the rev that J review show gave/);
-  assert.match(rank('').json.error, /rank rev must be the rev that J review show gave/);
+  assert.match(hand(undefined, 90).json.error, /needs the rev that J review show gave/);
+  assert.match(hand('', 90).json.error, /rank rev must be the rev that J review show gave/);
   assert.equal(ops([{ op: 'titles', key: base.key, contactTitles: ['Head of Design'] }]).code, 0);
-  assert.deepEqual([stale(), store.loadState().jobs[base.key].contactTitles], [true, ['Head of Design']]);
-  assert.equal(rank(second).code, 0);
-  assert.equal(stale(), false, 'a rank of the current text closes it');
+  assert.deepEqual([now()[1], store.loadState().jobs[base.key].contactTitles], [true, ['Head of Design']]);
+  // the second reviewer read the current text: its rank closes the review; the first one's hand-in, coming later, changes nothing
+  assert.equal(hand(second, 96).json.superseded, undefined);
+  assert.deepEqual(now(), [96, false, 0]);
+  assert.deepEqual(hand(first, 83, layoff).json.superseded, [base.key]);
+  assert.deepEqual(now(), [96, false, 0], 'the newer review stays');
 });
 
 test('a review_due job at apply_ready that no longer fits is marked possible with a rank op alone: it stays, asks for the yes, and unattended apply refuses it', async () => {

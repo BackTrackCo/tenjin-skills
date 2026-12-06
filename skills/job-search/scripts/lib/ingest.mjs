@@ -258,7 +258,10 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     }
     if (tooOld && ep) screen.warnings.push(`posted ${String(p.postedAt).slice(0, 10)}, still open`);
     if (ep) {
-      slots[i].push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.salary || salaryText(p.salary), payField: Boolean(boardJob.payField && (boardJob.salary || !salaryText(p.salary))), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
+      // A job-board listing copies the employer's posting, pay too: when the employer's own pay field shows none, the copy's pay is
+      // one the employer removed. A hiring post (HN) is the company's own words, so its pay stays.
+      const otherPay = need === 'job_postings' && boardJob.payField ? null : salaryText(p.salary);
+      slots[i].push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.salary || otherPay, payField: Boolean(boardJob.payField && (boardJob.salary || !otherPay)), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
       return;
     }
     // Unresolved (including older postings with no confirming Greenhouse/Lever/Ashby board): kept with a warning so review and

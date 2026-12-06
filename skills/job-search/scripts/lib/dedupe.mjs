@@ -121,8 +121,9 @@ export function mergeJobs(state, swept, nowIso) {
     if (existing) {
       // A read with no pay (a board sweep) keeps the pay another read found for the same posting (a hiring post's range). Without
       // it, the same posting read two ways would change its hash, drop its place verdict and be reviewed again each time. A board
-      // with its own pay field (Lever, Ashby, `payField`) that gave the kept pay is its source: when that board drops it, it goes.
-      const dropped = !j.salary && j.payField === true && existing.salaryFrom === 'board';
+      // with its own pay field (Lever, Ashby, `payField`) that shows no pay clears pay that it gave, and pay saved before its source
+      // was recorded (no `salaryFrom`); pay from another read (a hiring post) stays.
+      const dropped = !j.salary && j.payField === true && existing.salary && existing.salaryFrom !== 'other';
       const salary = j.salary || (dropped ? null : existing.salary) || null;
       const salaryFrom = j.salary ? salarySource(j) : salary ? existing.salaryFrom : undefined;
       const h = contentHash({ ...j, salary });
