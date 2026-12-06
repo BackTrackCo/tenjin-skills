@@ -14,13 +14,13 @@ const reset = (...jobs) => store.updateState((s) => { Object.assign(s, store.emp
 const ops = (list) => runJobs(home, ['ops', JSON.stringify(list)]);
 const job = (n, over = {}) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, company: `Co${n}`, title: `Engineer ${n}`, status: 'new', hash: `h${n}`, ...over });
 
-test('rank takes a mark and a score: fit, or possible with its one doubt named', () => {
+test('rank takes a mark and a score: fit, or possible with its doubts named', () => {
   reset(job(1), job(2));
   const [a, b] = Object.keys(store.loadState().jobs);
   assert.equal(ops([{ op: 'rank', key: a, fit: 80, line: 'ok' }]).code, 2, 'a rank with no mark is refused');
   assert.match(ops([{ op: 'rank', key: a, fit: 80, mark: 'maybe', line: 'ok' }]).json.error, /mark "fit" or "possible"/);
   assert.match(ops([{ op: 'rank', key: a, fit: 80, mark: 'no', line: 'ok' }]).json.error, /transition to skipped/, 'a no is a transition to skipped, not a rank');
-  assert.match(ops([{ op: 'rank', key: a, fit: 70, mark: 'possible', line: '  ' }]).json.error, /one doubt/);
+  assert.match(ops([{ op: 'rank', key: a, fit: 70, mark: 'possible', line: '  ' }]).json.error, /names its doubts/);
   assert.equal(ops([{ op: 'rank', key: a, fit: 91, mark: 'fit', line: 'Go backend, Toronto, pay shown' }, { op: 'transition', key: a, to: 'reviewed' }, { op: 'rank', key: b, fit: 66, mark: 'possible', line: 'pay range crosses the floor' }, { op: 'transition', key: b, to: 'reviewed' }]).code, 0);
   const s = store.loadState();
   assert.deepEqual([s.jobs[a].mark, s.jobs[a].fit, s.jobs[a].status], ['fit', 91, 'reviewed']);

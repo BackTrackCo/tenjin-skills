@@ -93,12 +93,13 @@ const RANGE = /\d\s?[kK]?\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/; // two amounts,
 const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;
 const PAY_KEEP = 300;
 const PAY_TEXT_KEEP = 120;
-// The pay amount between `from` and `to`: {at, text}, or null.
+// The pay amount that starts between `from` and `to`: {at, text}, or null. An amount that starts before `to` is read whole, also past it.
 function payAt(t, from = 0, to = t.length) {
   let range = null;
-  for (const m of t.slice(from, to).matchAll(MONEY)) {
+  for (const m of t.slice(from, Math.min(t.length, to + 60)).matchAll(MONEY)) {
     if (!CURRENCY.test(m[0])) continue;
     const i = from + m.index;
+    if (i >= to) break;
     if (PAY_WORD.test(t.slice(Math.max(0, i - 80), i))) return { at: i, text: m[0] };
     if (!range && RANGE.test(m[0])) range = { at: i, text: m[0] };
   }
@@ -159,11 +160,13 @@ export const payOf = (raw) => {
   return all.length ? all.reduce((a, s) => (a.length + s.length + 2 <= PAY_TEXT_KEEP ? `${a}; ${s}` : a)) : null;
 };
 // The same rule for any text a job record keeps: the start and the end, with a gap between them, and the pay line when the gap holds it.
-export const cutEnds = (t) => {
-  if (t.length <= TEXT_KEEP) return t;
-  const head = t.slice(0, TEXT_KEEP / 2).trimEnd();
-  const tailAt = t.length - TEXT_KEEP / 2;
-  const pay = payLine(t, TEXT_KEEP / 2, tailAt);
+// The start and the end are short enough that the pay line and the gaps fit in `keep` too. The writers take a shorter cut of the same kind.
+export const cutEnds = (t, keep = TEXT_KEEP) => {
+  if (t.length <= keep) return t;
+  const side = Math.floor((keep - PAY_KEEP - 10) / 2);
+  const head = t.slice(0, side).trimEnd();
+  const tailAt = t.length - side;
+  const pay = payLine(t, side, tailAt);
   if (!pay) return `${head} ... ${t.slice(tailAt).trimStart()}`;
   if (pay.to >= tailAt) return `${head} ... ${t.slice(pay.from).trimStart()}`;
   return `${head} ... ${t.slice(pay.from, pay.to).trim()} ... ${t.slice(tailAt).trimStart()}`;

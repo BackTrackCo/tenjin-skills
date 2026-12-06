@@ -11,7 +11,7 @@ import { graph } from './graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
 import { byMarkThenScore, loadState } from './store.mjs';
 import { readProfile } from './watcher.mjs';
-import { watcherStatus } from './lease.mjs';
+import { pidAlive, watcherStatus } from './lease.mjs';
 import { WRITING_HOLDS, applyPathOf, consentStatus, inFlight, parkReasons, payHold, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
@@ -408,21 +408,24 @@ export function openBoard(url, { run = spawn, platform = process.platform, env =
 
 // ---- one board at a time: the running server records its link, and `J board` and `J report` reuse it -------------------------
 const serverFile = () => path.join(stateDir(), 'board-server.json');
-export function recordBoard(b) { writeJsonAtomic(serverFile(), { url: b.url, port: b.port, pid: process.pid, at: new Date().toISOString() }); }
+export function recordBoard(b) { writeJsonAtomic(serverFile(), { port: b.port, token: b.token, pid: process.pid, at: new Date().toISOString() }); }
 export function forgetBoard(b) {
-  const l = readJson(serverFile(), null);
-  if (l && l.port === b.port && l.pid === process.pid) fs.rmSync(serverFile(), { force: true });
+  try {
+    const l = readJson(serverFile(), null);
+    if (l && l.port === b.port && l.pid === process.pid) fs.rmSync(serverFile(), { force: true });
+  } catch {}
 }
-// A board counts as running only when it answers to its own token: a record left by a killed server, or a port now used by
-// another program, does not.
+// A board counts as running only when the process that recorded it still runs and the board answers to its own token. A record left
+// by a killed server is not used, so its token never goes to a program that took the port later.
 export function liveBoard({ timeoutMs = 1000 } = {}) {
-  const l = readJson(serverFile(), null);
-  if (!l || typeof l.url !== 'string' || !Number.isInteger(l.port)) return Promise.resolve(null);
-  const token = l.url.split('#t=')[1] || '';
+  let l;
+  try { l = readJson(serverFile(), null); } catch { return Promise.resolve(null); }
+  if (!l || !Number.isInteger(l.port) || typeof l.token !== 'string' || !/^[\w-]+$/.test(l.token) || !pidAlive(l.pid)) return Promise.resolve(null);
+  const url = `http://127.0.0.1:${l.port}/#t=${l.token}`;
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port: l.port, path: '/api/ping', headers: { 'x-board-token': token }, timeout: timeoutMs }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port: l.port, path: '/api/ping', headers: { 'x-board-token': l.token }, timeout: timeoutMs }, (res) => {
       res.resume();
-      resolve(res.statusCode === 200 ? l : null);
+      resolve(res.statusCode === 200 ? { url, port: l.port, pid: l.pid } : null);
     });
     req.on('timeout', () => req.destroy());
     req.on('error', () => resolve(null));

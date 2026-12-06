@@ -72,6 +72,9 @@ export function readySheets(st, profile = readProfile(), overlay = loadOverlay()
 const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
 const REVIEW_MAX = 20;
+// One `review show` output stays under this many characters: a longer tool result reaches the agent cut (30,000 in Claude Code). The
+// rest of the list comes with `--from`.
+const REVIEW_PAGE_CHARS = 24000;
 const RESUME_EXCERPT = 1500;
 export function reviewView(j) {
   return {
@@ -616,14 +619,26 @@ const commands = {
     const profile = readProfile();
     const unknown = keys.filter((k) => !st.jobs[k]);
     if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
+    const from = flags.from === undefined ? 0 : Number(flags.from);
+    if (!Number.isInteger(from) || from < 0 || from >= keys.length) return out({ error: `--from takes a number from 0 to ${keys.length - 1}` }, 2);
     const s = profile.search || {};
     const resume = String(profile.resumeText || '').trim();
-    return out({
+    const head = {
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay, ...(profile.unattended.minPayCurrency ? { minPayCurrency: profile.unattended.minPayCurrency } : {}) } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
-      jobs: keys.map((k) => reviewView(st.jobs[k])),
-    });
+    };
+    const jobs = [];
+    let size = JSON.stringify(head, null, 2).length;
+    for (const k of keys.slice(from)) {
+      const v = reviewView(st.jobs[k]);
+      const n = JSON.stringify(v, null, 4).length;
+      if (jobs.length && size + n > REVIEW_PAGE_CHARS) break;
+      jobs.push(v);
+      size += n;
+    }
+    const rest = from + jobs.length;
+    return out({ ...head, jobs, ...(rest < keys.length ? { more: { from: rest, left: keys.length - rest, next: `run the same J review show with --from ${rest} for the next ${keys.length - rest} jobs; mark every job of the list` } } : {}) });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
   async prefs([sub], flags) {
@@ -1302,8 +1317,6 @@ const commands = {
     const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: [...money.lines, ...writerLines], askReferral };
     const full = renderReport(s, loadOverlay(), base);
     const text = all ? full : renderReport(s, loadOverlay(), { ...base, short: true });
-    // JOB_SEARCH_BOARD=off: no board (the tests set it, so no test leaves a server running).
-    const board = process.env.JOB_SEARCH_BOARD === 'off' ? null : await ensureBoard(fileURLToPath(import.meta.url));
     const dir = ensureDir(path.join(stateDir(), 'reports'));
     fs.appendFileSync(path.join(dir, `${new Date().toISOString().slice(0, 10)}.md`), `${full}\n\n`, { mode: 0o600 });
     updateState((st) => {
@@ -1323,8 +1336,12 @@ const commands = {
       // the short report does not list the update lines, so they stay unshown for the full report and the push
       if (!all) for (const k of Object.keys(st.shown || {})) if (k.startsWith('update:')) delete st.shown[k];
     });
+    // The report starts the board when none runs, after its own state is saved; a board that does not start costs only the link.
+    // JOB_SEARCH_BOARD=off: no board (the test helper sets it, so no test leaves a server running).
+    let board = null;
+    if (process.env.JOB_SEARCH_BOARD !== 'off') try { board = await ensureBoard(fileURLToPath(import.meta.url)); } catch {}
     process.stdout.write(text + '\n');
-    // The board's link ends every report; the report starts the board when none runs. It is not part of the report file.
+    // The board's link follows the report. It is not part of the report file.
     if (board) process.stdout.write(`\nYour board: ${board.url}\n`);
     if (askReferral) process.stdout.write(`\n${qs.referralQuestion().plain}\n`);
     if (all) flushHints(text); else takeHints(); // the short report carries no hint line: nothing is recorded as shown
@@ -2446,12 +2463,16 @@ const commands = {
     if (!Number.isInteger(port) || port < 0 || port > 65535) return out({ error: 'board [--port <number>] [--open]' }, 2);
     const live = flags.port === undefined ? await liveBoard() : null;
     const b = live || await startBoard({ jobsPath: fileURLToPath(import.meta.url), port });
-    if (!live) recordBoard(b);
+    // Only a board on a port of its own choice is the one that reports reuse; a board on a `--port` is not recorded.
+    const recorded = !live && flags.port === undefined;
+    if (recorded) {
+      try { recordBoard(b); } catch (e) { b.server.close(); return out({ error: `the board could not record its link (${e.message})` }, 1); }
+    }
     out({ url: b.url, ...(live ? { reused: true } : {}), next: flags.open === true ? 'it opens in the person\'s browser now; give them this link too, in case it does not; it stops after half an hour with no request' : 'open this link in the Browser pane, and give it to the person; it stops after half an hour with no request' });
     if (flags.open === true) openBoard(b.url);
     if (live) return;
     await b.closed;
-    forgetBoard(b);
+    if (recorded) forgetBoard(b);
   },
   // A yes on the board: a running watcher ends its wait and ticks now, so the approved job starts at once, not at the next tick. The
   // board pokes once for each click, after the last yes of a group. The tick's own wake rules decide what wakes the session.
