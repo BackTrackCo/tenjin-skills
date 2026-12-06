@@ -171,6 +171,24 @@ test('a reviewed job with a score and no mark gets one more check, and the rank 
   assert.deepEqual(due(), ['80'], 'one rank closes it');
 });
 
+test('a job past review whose posting text changed is reviewed again, and an unchanged refresh asks nothing', () => {
+  const base = job(95, { status: 'apply_ready', fit: 88, mark: 'fit', fitLine: 'ok', placeFit: 'yes', placeFitFor: ['Berlin'], desc: 'Build the editor. Long legal text.' });
+  base.hash = base.reviewedHash = dedupe.contentHash(base);
+  reset(base);
+  const due = () => work.buildWorkList(store.loadState(), empty, NOW, {}).items.filter((i) => i.reason === 'review_due').map((i) => i.key);
+  const refresh = (desc) => store.updateState((s) => { dedupe.mergeJobs(s, [{ ...s.jobs[base.key], url: base.key, desc }], new Date(NOW).toISOString()); });
+  refresh(base.desc);
+  assert.deepEqual(due(), [], 'the same text keeps the review and its place verdict');
+  assert.equal(store.loadState().jobs[base.key].placeFit, 'yes');
+  // a longer cut now keeps the pay line from the middle of the posting: the text the review read changed
+  refresh('Build the editor. Pay: $180,000 - $210,000. Long legal text.');
+  assert.equal(store.loadState().jobs[base.key].placeFit, undefined, 'the merge drops the old place verdict');
+  assert.deepEqual(due(), [base.key], 'so the job is reviewed again, not left without a verdict');
+  assert.equal(ops([{ op: 'rank', key: base.key, mark: 'fit', fit: 90, line: 'pay shown and above the floor', placeFit: 'yes', placeFitFor: ['Berlin'] }]).code, 0);
+  assert.deepEqual(due(), [], 'one rank closes it');
+  assert.deepEqual([store.loadState().jobs[base.key].status, store.loadState().jobs[base.key].placeFit], ['apply_ready', 'yes']);
+});
+
 test('a review_due job at apply_ready that no longer fits is marked possible with a rank op alone: it stays, asks for the yes, and unattended apply refuses it', async () => {
   const apply = await import('../../skills/job-search/scripts/lib/apply.mjs');
   const batch = await import('../../skills/job-search/scripts/lib/batch.mjs');

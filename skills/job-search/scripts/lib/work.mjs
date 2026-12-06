@@ -310,9 +310,11 @@ function jobItems(state, overlay, now, profile, holdSetup) {
       inventory.push({ key: j.key, title: j.title, company: j.company, left: j.left.reason });
       continue;
     }
-    // A job ranked before marks existed has a score and no mark: the check reads it once more, so the unattended gate and the lists can
-    // use its mark. The rank op is accepted at any status.
-    if (['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && typeof j.fit === 'number' && !j.mark) { add(j, 'review_due'); items[items.length - 1].places = verdictPlaces(profile); }
+    // A job ranked before marks existed has a score and no mark, and a job whose posting text changed after its review lost its place
+    // verdict in the merge: the check reads it once more, so the unattended gate and the lists can use its mark and verdict. The rank
+    // op is accepted at any status.
+    const textChanged = Boolean(j.reviewedHash) && j.reviewedHash !== j.hash;
+    if (['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && ((typeof j.fit === 'number' && !j.mark) || textChanged)) { add(j, 'review_due'); items[items.length - 1].places = verdictPlaces(profile); }
     // A page the skill opens for the person: "Just open the pages", and the fallback in every stronger mode for a job it must not
     // or cannot fill (a deny-listed host, a login, a bot check). Pages open only in an attended turn.
     const openUrl = openUrlOf(j, profile);

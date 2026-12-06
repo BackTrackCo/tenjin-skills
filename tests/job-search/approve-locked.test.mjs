@@ -146,6 +146,22 @@ test('"Not for me" after Chrome passed its last check refuses, so the job stays 
   J('batch', 'close');
 });
 
+test('"Not for me" after Chrome got the job stops it at its first step: no live check, no resume staged, and the last check says no', () => {
+  const job = setup();
+  assert.equal(J('approve', job.key, '--hash', job.sheet.hash).code, 0);
+  assert.equal(J('batch', 'open').code, 0);
+  assert.equal(J('apply', 'next').json.handout.key, job.key, 'Chrome has the job');
+  assert.equal(J('approve', job.key, '--withdraw', '--skip', 'pay').code, 0);
+  const live = path.join(home, 'live.json');
+  fs.writeFileSync(live, JSON.stringify(QUESTIONS));
+  const check = J('sheet', 'check', job.key, '--live', live);
+  assert.deepEqual([check.code, check.json.why], [4, 'skipped'], 'the browser fills nothing');
+  const stage = J('uploads', 'stage', job.key);
+  assert.deepEqual([stage.code, stage.json.why], [4, 'skipped'], 'no resume goes into the form');
+  assert.notEqual(J('may-submit', job.key, job.sheet.hash).code, 0);
+  J('batch', 'close');
+});
+
 test('"Not for me" in an unattended round stops a job Chrome has not checked yet, and waits for one that passed its last check', () => {
   const [queued, checked] = [readyJob(71), readyJob(72)];
   store.updateState((s) => { Object.assign(s, stateOf([queued, checked])); s.jobs[queued.key].inFlight = SENDING('h71'); Object.assign(s.jobs[checked.key], { inFlight: SENDING('h72'), mayAt: ago(0) }); });
