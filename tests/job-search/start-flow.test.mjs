@@ -277,7 +277,7 @@ test('every consent change and writing approval gets a notification and a report
   assert.doesNotMatch(runJobs(home, ['report']).stdout, /## Consent changes/, 'shown once, then acknowledged');
 });
 
-// ---- no DeepSeek, no guard, no model switch, one Fable line ------------------------------------
+// ---- no DeepSeek, no guard, no model switch ------------------------------------
 test('the skill asks nothing about DeepSeek, reads no Tenjin setting, and has no hook', () => {
   const root = path.join(import.meta.dirname, '..', '..');
   const files = ['README.md', 'skills/job-search/SKILL.md', ...fs.readdirSync(path.join(root, 'skills/job-search/references')).map((f) => `skills/job-search/references/${f}`), ...fs.readdirSync(path.join(root, 'skills/job-search/scripts/lib'), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => `skills/job-search/scripts/lib/${f}`), 'skills/job-search/scripts/jobs.mjs'];
@@ -290,13 +290,10 @@ test('the skill asks nothing about DeepSeek, reads no Tenjin setting, and has no
   assert.equal(fs.existsSync(path.join(root, 'skills/job-search/scripts/lib/batch.mjs')), true);
 });
 
-test('SKILL.md: no model or effort in the frontmatter; one Fable line, once per session, never unattended; the question tool rule', () => {
+test('SKILL.md: no model or effort in the frontmatter; the question tool rule', () => {
   const skill = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'SKILL.md'), 'utf8');
   const fm = /^---\n([\s\S]*?)\n---/.exec(skill)[1];
   assert.doesNotMatch(fm, /^(model|effort):/m);
-  assert.match(skill, /Fable 5\.2 at high effort/);
-  assert.match(skill, /`\/model fable`/);
-  assert.match(skill, /`\/effort high`/);
   assert.match(skill, /AskUserQuestion/);
   assert.match(skill, /never in an unattended turn/i);
   assert.match(skill, /rule in the browser subagent|browser subagent's task/i);

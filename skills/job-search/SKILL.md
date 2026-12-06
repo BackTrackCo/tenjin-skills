@@ -29,11 +29,11 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs *) TaskCreate Task
 - **Every start, after compaction or `/resume`:** `J tenjin`, `J start status`, `J chrome set on|off`, `J rc set on|unknown`, `J arm`, then `J work --commit`, then `J watch` last (Bash tool, `run_in_background`; exits on due work, it refuses while due work is unclaimed; start it again after each round and on `watcher: stopped`).
 - **First run (`references/setup.md` has the order):** say the `next` text of `J start status` as given, wait for the resume (`J resume set --file|--url|--text`), save the search fields (`J profile set`) and the note (`J prefs set`), make the bring-your-setup offer, then `J ask plan` -> `J start record`, the money choice if unanswered, the first search and the report. If you have a task list tool, make the setup list with it; never write the steps as text. Never stop mid-setup; end setup/round replies with one Loop status line.
 - **Tenjin & questions:** For `ask: money` or a LinkedIn resume install offer, follow setup.md. Questions: references/questions.md has every rule (AskUserQuestion via `J ask <kind>`, never in an unattended turn: hold, notify). Missing form facts: `J ask facts`.
-- **Model:** needs Opus at medium effort or more; below that, say so once (`/model opus`). Unless Fable 5.2, say once (attended only) it works best on Fable 5.2 at high effort (`/model fable`, `/effort high`).
+- **Model:** needs Opus at medium effort or more; below that, say so once (`/model opus`).
 
 ## The round
 
-On wake or user request, run `J work --commit` (`--unattended` on wake), handle each item by its `gate` text and the file below, and start `J watch` last, after `J work --commit` claimed everything handed out. Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (the one writer call stays single). Say `hint` in one line.
+On wake or user request, run `J work --commit` (`--unattended` on wake), handle each item by its gate (the item's `gate` names its text in `gates`) and the file below, and start `J watch` last, after `J work --commit` claimed everything handed out. Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (the one writer call stays single). Say `hint` in one line.
 
 | Reason | Beyond the `gate` text | Read |
 | --- | --- | --- |

@@ -42,6 +42,18 @@ test('every item carries its closed reason and gate text', () => {
   for (const i of wl.items) assert.ok(i.gate);
 });
 
+test('J work prints each gate text once: items name their gate, and the text of every named gate is in gates', () => {
+  reset([mkJob(), mkJob(), mkJob(), mkJob({ status: 'apply_ready' })]);
+  const lib = work.workList({ now: NOW });
+  const printed = runJobs(home, ['work']).json;
+  assert.equal(printed.items.filter((i) => i.reason === 'new_job').length, 3);
+  assert.deepEqual(Object.keys(printed.gates).sort(), ['apply_ready', 'new_job']);
+  for (const i of printed.items) {
+    const own = lib.items.find((x) => x.key === i.key && x.reason === i.reason);
+    assert.equal(printed.gates[i.gate], own.gate, `${i.reason}: the printed text is the item's own gate`);
+  }
+});
+
 test('a parked item never wakes the model again until its key or reasons change', () => {
   const j = mkJob();
   reset([j]);
