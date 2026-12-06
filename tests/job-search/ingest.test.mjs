@@ -5,6 +5,7 @@ import { fakeFetch, fixture, tmpHome } from './helpers/env.mjs';
 tmpHome();
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const ing = await import('../../skills/job-search/scripts/lib/ingest.mjs');
+const dedupe = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
 const sweep = await import('../../skills/job-search/scripts/lib/sweep.mjs');
 const work = await import('../../skills/job-search/scripts/lib/work.mjs');
 const report = await import('../../skills/job-search/scripts/lib/report.mjs');
@@ -234,8 +235,17 @@ test('a job-board copy does not bring back pay that the employer board removed; 
   const j0 = ashby.jobs[0];
   assert.equal(j0.compensation || null, null, 'the employer board shows no pay for this job');
   const obj = { need: 'job_postings', query: { role: 'software engineer', place: 'Berlin', remote: false, since: '2026-11-16' }, status: 'fulfilled', cost: '$0.01', postings: [{ title: j0.title, employer: 'Linear', city: '', region: '', country: '', remote: true, postedAt: '2026-11-20T09:00:00Z', employmentType: 'Full-time', salary: { min: 150000, max: 180000, currency: 'USD', period: 'year' }, applyLinks: [{ url: `https://jobs.ashbyhq.com/linear/${j0.id}`, publisher: 'Ashby' }], description: 'Build Linear.', sourceUrl: 'https://www.example-jobs.test/view/9' }] };
+  // the job saved earlier from a copy, with its pay: the board's read through ingest clears it
+  const url = `https://jobs.ashbyhq.com/linear/${j0.id}`;
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ url, title: j0.title, company: 'Linear', via: 'routed', salary: '150000-180000 USD' }], new Date(NOW).toISOString()); });
+  assert.equal(store.loadState().jobs[url].salary, '150000-180000 USD');
   await run(obj, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
   const j = Object.values(store.loadState().jobs).find((x) => x.board === 'ashby:linear');
   assert.ok(j, 'the job is on its board');
-  assert.equal(j.salary || null, null, 'the copy\'s old pay is not kept');
+  assert.deepEqual([j.salary || null, j.salaryFrom], [null, 'board'], 'the copy\'s old pay is not kept');
+  // an HN hiring post for the same job, with its own range: the company's words stay when the board shows none
+  reset();
+  await run({ ...obj, need: 'hn_hiring_posts' }, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
+  const hn = Object.values(store.loadState().jobs).find((x) => x.board === 'ashby:linear');
+  assert.deepEqual([/^150000-180000 USD/.test(hn && hn.salary), hn && hn.salaryFrom], [true, 'post']);
 });

@@ -581,9 +581,10 @@ const commands = {
 
   async ops([arg]) {
     const ops = readJsonArg(arg);
-    if (Array.isArray(ops)) for (const o of ops) if (o && o.op === 'transition' && o.key) releaseStage(o.key);
     if (Array.isArray(ops) && ops.some((o) => o && o.op === 'approve') && batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'ops approve is refused while an unattended batch is open' }, 4);
     const r = applyOps(ops);
+    // a staged resume goes only with a transition that landed (a superseded review's transition does not)
+    for (const o of ops) if (o && o.op === 'transition' && o.key && !(r.superseded || []).includes(o.key)) releaseStage(o.key);
     const ranked = (Array.isArray(ops) ? ops : []).filter((o) => o.op === 'rank' && !(r.superseded || []).includes(o.key)).length;
     if (ranked) updateState((s) => logRun(s, 'review', ranked));
     return out(r);

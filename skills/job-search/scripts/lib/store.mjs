@@ -295,7 +295,7 @@ export function applyOps(ops) {
     const copy = JSON.parse(JSON.stringify(state));
     for (const op of live) applyOp(copy, op);
     for (const op of live) applyOp(state, op);
-    return { applied: live.length, ...(superseded.length ? { superseded, next: 'these jobs changed after the review read them: nothing of theirs was saved, and J work lists them again for a new review' } : {}) };
+    return { applied: live.length, ...(superseded.length ? { superseded, next: 'these jobs changed after the review read them: nothing of theirs was saved; J work lists any of them that still needs a review' } : {}) };
   });
 }
 

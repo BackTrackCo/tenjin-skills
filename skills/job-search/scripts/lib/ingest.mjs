@@ -7,7 +7,7 @@ import { applyOp, bump, normLabel } from './store.mjs';
 import { careersFromLinks, classifyLinks, probeBoards, resolveFromCareersPage } from './employer.mjs';
 import { HN_SITE, isNeverAutomated, isYc, linkedinOf, siteLinksOf } from './platforms.mjs';
 import { parseBoardUrl } from './boards.mjs';
-import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
+import { mergeJobs, normalizeUrl, reconcileBoardPay, sha } from './dedupe.mjs';
 import { noteFoundBoards, pool } from './boardsearch.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { catchUpDays } from './sweep.mjs';
@@ -531,6 +531,7 @@ export function persistIngest(plan, now = Date.now()) {
         j.openConfirmed = true;
         j.verifiedAt = at;
         j.warnings = (j.warnings || []).filter((w) => !/not confirmed open/i.test(w));
+        reconcileBoardPay(j, r.job);
       } else if (plan.careers.reverify) {
         // the page could not be read this time (a sign-in, no listings): nothing changes about an open job
       } else {
