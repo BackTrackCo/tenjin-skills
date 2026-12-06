@@ -208,9 +208,13 @@ test('pay that the board itself showed and then removed is gone; pay another rea
   store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'routed', salary: '$180,000 - $210,000' }], new Date(NOW).toISOString()); });
   assert.equal(store.loadState().jobs[key].salary, null);
   // pay from a hiring post (the company's own words) on a board job with no pay field value: a board read with no pay keeps it
-  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'hn', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'hn', postReview: true, postSource: 'hn', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
   assert.equal(store.loadState().jobs[key].salary, '$150,000 - $170,000');
+  // a job-board copy after it does not replace the hiring post's range, so the next board read cannot clear it
+  store.updateState((s) => { dedupe.mergeJobs(s, [{ ...read(null)[0], payField: false, via: 'routed', salary: '$150,000 - $170,000' }], new Date(NOW).toISOString()); });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  assert.deepEqual([store.loadState().jobs[key].salary, store.loadState().jobs[key].salaryFrom], ['$150,000 - $170,000', 'post']);
   // pay saved before its source was recorded (no salaryFrom): the board's own read with no pay clears it, and the job is reviewed again
   store.updateState((s) => { const x = s.jobs[key]; x.salary = '180000-210000 USD'; delete x.salaryFrom; x.hash = x.reviewedHash = dedupe.contentHash(x); delete x.reviewAgain; });
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
@@ -228,6 +232,10 @@ test('pay that the board itself showed and then removed is gone; pay another rea
   store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
   const twin = store.loadState().jobs[copyKey];
   assert.deepEqual([store.loadState().jobs[key], twin.salary, dedupe.reviewStale(twin)], [undefined, null, true]);
+  // a look-alike opening (same company, title and place, no employer posting or board job id) keeps its own pay
+  store.updateState((s) => { const t = s.jobs[copyKey]; t.salary = '$90,000'; t.salaryFrom = 'other'; delete t.employerPosting; delete t.board; delete t.sourceId; t.hash = dedupe.contentHash(t); });
+  store.updateState((s) => { dedupe.mergeJobs(s, read(null), new Date(NOW).toISOString()); });
+  assert.equal(store.loadState().jobs[copyKey].salary, '$90,000');
 });
 
 test('an automatic round never hands out or holds a job whose posting changed after its review: it waits for the review, then goes', async () => {

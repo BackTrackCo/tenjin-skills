@@ -258,10 +258,10 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     }
     if (tooOld && ep) screen.warnings.push(`posted ${String(p.postedAt).slice(0, 10)}, still open`);
     if (ep) {
-      // A job-board listing copies the employer's posting, pay too: when the employer's own pay field shows none, the copy's pay is
-      // one the employer removed. A hiring post (HN) is the company's own words, so its pay stays.
-      const otherPay = need === 'job_postings' && boardJob.payField ? null : salaryText(p.salary);
-      slots[i].push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.salary || otherPay, payField: Boolean(boardJob.payField && (boardJob.salary || !otherPay)), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
+      // A board with its own pay field decides the pay (dedupe payAfter): the listing's pay goes as `postPay`, which counts only when
+      // the listing is a hiring post (HN, X), never a job-board copy that may repeat pay the employer removed.
+      const listingPay = salaryText(p.salary);
+      slots[i].push({ ...boardJob, siteLinks: siteLinksOf(p.applyLinks), openConfirmed: true, company: boardJob.company && boardJob.company !== ep.token ? boardJob.company : p.employer, salary: boardJob.payField ? boardJob.salary : boardJob.salary || listingPay, ...(boardJob.payField && !boardJob.salary && listingPay ? { postPay: listingPay } : {}), posted: boardJob.posted || p.postedAt, warnings: screen.warnings, via, employerPosting: ep, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), fromPost: p.sourceUrl });
       return;
     }
     // Unresolved (including older postings with no confirming Greenhouse/Lever/Ashby board): kept with a warning so review and

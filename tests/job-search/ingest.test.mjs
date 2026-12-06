@@ -243,9 +243,16 @@ test('a job-board copy does not bring back pay that the employer board removed; 
   const j = Object.values(store.loadState().jobs).find((x) => x.board === 'ashby:linear');
   assert.ok(j, 'the job is on its board');
   assert.deepEqual([j.salary || null, j.salaryFrom], [null, 'board'], 'the copy\'s old pay is not kept');
-  // an HN hiring post for the same job, with its own range: the company's words stay when the board shows none
-  reset();
-  await run({ ...obj, need: 'hn_hiring_posts' }, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
-  const hn = Object.values(store.loadState().jobs).find((x) => x.board === 'ashby:linear');
-  assert.deepEqual([/^150000-180000 USD/.test(hn && hn.salary), hn && hn.salaryFrom], [true, 'post']);
+  // the post review's job from a hiring post on HN, with its own range: the company's words stay when the board shows none; the
+  // same range from a web page (not a hiring post) does not
+  const fromPost = (source) => async () => {
+    reset();
+    const post = 'hn:4242';
+    store.updateState((s) => { s.posts = [{ url: post, source, status: 'reviewed' }]; });
+    await run({ ...obj, need: 'hn_hiring_posts', postings: obj.postings.map((p) => ({ ...p, sourceUrl: post })) }, { fetch: fakeFetch({ 'https://api.ashbyhq.com/': ashby }) });
+    const x = Object.values(store.loadState().jobs).find((y) => y.board === 'ashby:linear');
+    return [/^150000-180000 USD/.test(x && x.salary), x && x.salaryFrom, x && x.postPay];
+  };
+  assert.deepEqual(await fromPost('hn')(), [true, 'post', undefined]);
+  assert.deepEqual(await fromPost('web')(), [false, 'board', undefined]);
 });
