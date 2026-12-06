@@ -185,9 +185,9 @@ export function refreshClaims(state, reason, now = Date.now()) {
 export const unclaimedDue = (state, items, now = Date.now()) => items.filter((i) => !i.waitsForPerson && !claimActive(state, i, now));
 
 // Every write to an item raises its state version: the version is a hash of the job's own record, apart from the clocks
-// that a re-verify touches without any news, and the text version `J review show` recorded.
+// that a re-verify touches without any news.
 export function itemVersion(job) {
-  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, foundBy, alsoFoundBy, finder, shownHash, ...rest } = job;
+  const { lastSeen, verifiedAt, firstSeen, statusAt, siteShownAt, siteAskedV, broughtAt, inFlight, openedAt, foundBy, alsoFoundBy, finder, ...rest } = job;
   return sha(canonical(rest)).slice(0, 10);
 }
 // What waits for the person never wakes the model: a sheet that needs their yes (unless they gave it, or the mode is auto),

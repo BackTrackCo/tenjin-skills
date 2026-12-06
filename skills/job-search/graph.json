@@ -145,6 +145,7 @@
   ],
   "ops": [
     "rank",
+    "titles",
     "warn",
     "transition",
     "contact",

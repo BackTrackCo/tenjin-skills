@@ -83,6 +83,8 @@ export function reviewView(j) {
     warnings: j.warnings || [],
     text: j.desc || '',
     url: j.url,
+    // the version of this text: the rank sends it back, so the review counts for the text it read
+    rev: j.hash || null,
   };
 }
 hintLedger.on = true;
@@ -614,15 +616,10 @@ const commands = {
     }
     if (!keys.length) return out({ error: 'review show needs at least one job key' }, 2);
     if (keys.length > REVIEW_MAX) return out({ error: `review show takes at most ${REVIEW_MAX} jobs at a time` }, 2);
-    const unknown = keys.filter((k) => !loadState().jobs[k]);
-    if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
-    // The version of the text each job is shown with: its rank counts as a review of that version only, so a posting that changes
-    // while the review runs stays due for review. `--titles` (the contact lookup, which sends back the same mark) records nothing.
-    const st = flags.titles === true ? loadState() : updateState((x) => {
-      for (const k of keys) if (x.jobs[k]) x.jobs[k].shownHash = x.jobs[k].hash;
-      return x;
-    });
+    const st = loadState();
     const profile = readProfile();
+    const unknown = keys.filter((k) => !st.jobs[k]);
+    if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
     const s = profile.search || {};
     const resume = String(profile.resumeText || '').trim();
     return out({
