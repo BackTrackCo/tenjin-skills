@@ -401,6 +401,11 @@ function featureSwitch(feature, sub) {
   }
   return out({ feature, on: featuresOf(loadState()).includes(feature), next: `${feature === 'sources' ? 'J sources' : feature === 'contacts' ? 'J contacts' : 'J writing'} on|off` });
 }
+// A job the person skipped, or one that closed, is never filled: the browser stops at its first step (`J sheet check --live`) and stages
+// no resume. The last submit check refuses it too; this stops it before any field is typed or any file is attached.
+const stoppedForGood = (job) => Boolean(job) && ['skipped', 'closed'].includes(job.status);
+const SKIPPED_NO_FILL = { error: 'This job was skipped or closed after it was handed out: do not fill it.', why: 'skipped', next: 'close its tab without filling anything and return status "skipped"; nothing is recorded' };
+
 const commands = {
   // Only sets the hint state the hint moments read. It never stops the start and asks nothing.
   async tenjin([sub, answer], flags = {}) {
@@ -699,6 +704,8 @@ const commands = {
     }
     if (sub === 'check') {
       const live = flags.live ? readJsonArg(flags.live) : null;
+      // The browser's first step: a job the person skipped after it was handed out ("Not for me") is not filled at all.
+      if (live && stoppedForGood(loadState().jobs[key])) return out(SKIPPED_NO_FILL, 4);
       { const bad = partsProblems(live || []); if (bad.length) return out({ error: bad.join('; ') }, 2); }
       const unattendedTurn = flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended');
       const res = updateState((s) => {
@@ -749,12 +756,15 @@ const commands = {
     releaseStage(null);
     // A batch idle past its window stays closed: it is cleaned up here, never revived by this call.
     batch.cleanupStale();
-    const state = loadState();
-    const open = batch.isActive(Date.now(), state);
+    const open = batch.isActive(Date.now(), loadState());
     if (open) batch.touchBatch();
-    const res = applyNext({ state, profile: readProfile(), overlay: loadOverlay(), mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() });
+    const ctx = { profile: readProfile(), overlay: loadOverlay(), mode, batchOpen: open, writingRulesText: readWritingRules(), all: flags.all === true, workingFolder: workingFolder() };
+    let res;
     let batchClosed = false;
     updateState((s) => {
+      // Planned under the same lock that records the handouts: a job skipped a moment before ("Not for me" runs during a round) is
+      // never handed out from an older read of the state.
+      res = applyNext({ ...ctx, state: s });
       for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
@@ -1448,6 +1458,8 @@ const commands = {
     if (sub === 'stage') {
       const job = loadState().jobs[key];
       if (!job) return out({ error: `unknown job: ${key}` }, 2);
+      // No resume goes into the form of a job the person skipped after it was handed out.
+      if (stoppedForGood(job)) return out(SKIPPED_NO_FILL, 4);
       const needsFile = ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'upload');
       const source = resumeSourceFor(job, profile);
       if (!needsFile || !source) return out({ staged: null, note: 'this form takes no file' });
