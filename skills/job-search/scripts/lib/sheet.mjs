@@ -6,7 +6,6 @@ import { recordOf } from './referral.mjs';
 import { normLabel } from './store.mjs';
 import { matchAnswer } from './answers.mjs';
 import { hasParts, matchParts } from './parts.mjs';
-import { PLACE_KEYS, factHolds, fieldCountry, homeCountry, placeBound } from './country.mjs';
 
 // Fail-closed stops by label, a layer under the writer's own mapping: a required field stops when one of these matches OR the writer marks
 // it sensitive; an optional one is left empty. They only ever stop or ask; they never fill a value.
@@ -18,40 +17,37 @@ const PLACEHOLDER = /\[[^\]]*(path|insert|your|company|name|todo)[^\]]*\]|\bTODO
 // A resume given as text only has no work history with titles: a form that asks for one holds the job, which asks once for the file.
 export const NEEDS_HISTORY = /work history|employment history|job titles?|previous (employer|job|role)s?|most recent (role|employer)|current (title|role)/i;
 
-// A legal acknowledgment (an arbitration agreement, a privacy notice, terms) always needs the person's own yes. An attestation is only a
-// statement that the application itself is accurate, true or complete: its information, answers or statements ("I certify the
-// information is true and correct"); "complete" alone ("I confirm I can complete the internship") is not one. It is covered by the
-// approval in the submit modes; in fill-only (the mode, the job's switch or a fill_only rule), which has no per-job yes, it is asked with
-// the acknowledgments, because the person may submit later, or from the phone, without rereading. Any other confirmation ("I confirm I
-// have read the AI policy") is legal, also when it names a place ("transfer of my data to offices abroad"). Any other place-bound label
-// (the right to work, sponsorship, a visa, citizenship, a clearance, relocation or office work, country.mjs) is never an acknowledgment:
-// it is a fact or the person's own answer, kept for its country.
-const LEGAL = /\b(arbitration|privacy (notice|policy|statement)|terms (of (use|service)|and conditions)|data (processing|protection)|i (agree|accept|consent|acknowledge)|consent to|acknowledg)/i;
-const ATTEST = /\b(i (confirm|certify|attest|declare|affirm)|accurate and complete|true and (correct|complete)|information (provided |given )?is (true|accurate))/i;
-const ACCURATE = /\b(information|application|answers?|responses?|statements?|details|data|submission|above|foregoing|everything)\b[^.]*\b(is|are|was|were|be|been)\s+(\w+\s+)?(accurate|true|truthful|correct|complete)\b|\b(accurate|true|truthful|correct|complete) (information|answers|responses|statements|details)\b/i;
-const NOT_ACCURACY = /\b(polic(y|ies)|guidelines?|terms|notice|agreement|code of conduct)\b/i;
-export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : placeBound(label) ? null : ATTEST.test(label) ? (ACCURATE.test(label) && !NOT_ACCURACY.test(label) ? 'attest' : 'legal') : null);
+// A box that can bind the person: terms, a consent, an attestation. What kind it is, is the writer's call (its map says "attest",
+// "legal" or "work"); these words only keep such a box from being filled from storage before the writer has said. A legal
+// acknowledgment always needs the person's own yes. An attestation (the application's own information is true, accurate or complete) is
+// covered by the approval in the submit modes; in fill-only (the mode, the job's switch or a fill_only rule), which has no per-job yes,
+// it is asked with the acknowledgments, because the person may submit later, or from the phone, without rereading. A box the writer has
+// not called attest or work is legal.
+const AGREEMENT = /\b(arbitration|privacy (notice|policy|statement)|terms (of (use|service)|and conditions)|data (processing|protection)|i (agree|accept|consent|acknowledge)|consent to|acknowledg|i (confirm|certify|attest|declare|affirm)|accurate and complete|true and (correct|complete)|information (provided |given )?is (true|accurate))/i;
+export const ACK_KINDS = ['attest', 'legal'];
+const ackKindOf = (m, q) => (m && ACK_KINDS.includes(m.source) ? m.source : m && m.source === 'work' ? null : AGREEMENT.test(q.label) ? 'legal' : null);
 // Fill-only as the person set it for this job (fillonly.mjs). "Submit it now" does not lift it here: the attestation was asked before
 // that fill, and a lift tied to the sheet's hash must not decide what goes on the sheet.
 const attestAsked = (job, profile, overlay) => isFillOnly({ ...job, submitNow: null }, overlay, profile);
-// The kind and the value an acknowledgment takes: a checkbox is ticked; a dropdown of one or two options (Greenhouse's "I agree", or
-// "Yes / No") takes the form's own agreeing option. Both only after the same yes. `decline` is the form's other option ("No"), if any.
+// The value an acknowledgment takes: a checkbox is ticked; a dropdown of one or two options (Greenhouse's "I agree", or "Yes / No")
+// takes the form's own agreeing option. Both only after the same yes. `decline` is the form's other option ("No"), if any. Null for any
+// other field, which the person answers.
 const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i consent|consent|confirmed?|i confirm|i understand)\b/i;
 export function ackOf(q) {
-  const kind = ackKind(q.label);
-  if (!kind) return null;
-  if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { kind, value: 'checked', decline: null };
+  if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { value: 'checked', decline: null };
   const opts = (q.options || []).filter(Boolean);
   const yes = /select/i.test(q.type) && opts.length <= 2 ? opts.find((o) => AGREE.test(o.trim())) : null;
-  return yes ? { kind, value: yes, decline: opts.find((o) => o !== yes) || null } : null;
+  return yes ? { value: yes, decline: opts.find((o) => o !== yes) || null } : null;
 }
 
 // ---- what fills a field: the writer's mapping, checked in code ----------------------------------------------------------
 // What a label means is the writer's judgment (the round's writer call maps every field once, `J write-prompt --round`). Code only
 // checks the answer's shape and fills the exact stored value: a profile fact by its key, the resume file, the referrer's name, where the
 // skill found the job. A key it does not know, or a value it does not have, goes to the person or to new writing, never a guess.
-export const FACT_KEYS = ['first_name', 'last_name', 'full_name', 'email', 'phone', 'linkedin', 'github', 'website', 'current_company', 'location', 'requires_sponsorship', 'authorized_to_work', 'salary_expectation', 'us_citizen', 'security_clearance', 'current_title', 'school', 'start_date', 'notice_period', 'student_status'];
-export const SOURCES = [...FACT_KEYS, 'resume', 'referral', 'heard_about', 'sensitive', 'none'];
+// The right to work, a visa, sponsorship, citizenship, a clearance and relocation are no fact key: their answer depends on the job's
+// place, so the writer answers them for each job ("work").
+export const FACT_KEYS = ['first_name', 'last_name', 'full_name', 'email', 'phone', 'linkedin', 'github', 'website', 'current_company', 'location', 'salary_expectation', 'current_title', 'school', 'start_date', 'notice_period', 'student_status'];
+export const SOURCES = [...FACT_KEYS, 'resume', 'referral', 'heard_about', 'work', ...ACK_KINDS, 'sensitive', 'none'];
 // Greenhouse's own field names for its standard fields (the questions API's fields[].name) name the fact exactly.
 const GREENHOUSE_FIELDS = { first_name: 'first_name', last_name: 'last_name', email: 'email', phone: 'phone', resume: 'resume' };
 export const isFile = (q) => /file/i.test(String(q.type || ''));
@@ -82,8 +78,10 @@ export function normMap(questions, given, ctx) {
   return out;
 }
 export const sourceOf = (job, q) => (q.ghField && GREENHOUSE_FIELDS[q.ghField] ? { source: GREENHOUSE_FIELDS[q.ghField] } : validSource(((job && job.fieldMap) || {})[normLabel(q.label)], q));
-// A place-bound field (country.mjs) and the country its answer holds for (null: not known); null for any other field.
-export const placeOf = (job, q) => (placeBound(q.label, (sourceOf(job, q) || {}).source) ? { country: fieldCountry(job, q.label) } : null);
+// A question about the right to work or a place ("work"): its answer holds for its own job only.
+export const isWork = (job, q) => (sourceOf(job, q) || {}).source === 'work';
+// The job's place as the writer and the person read it: every place the board lists (else the city and region), the country, remote.
+export const placeText = (job) => [job.rawLocation || [job.city, job.region].filter(Boolean).join(', '), job.country, job.remote ? 'remote' : null].filter(Boolean).join(', ');
 
 // Where the skill found the job, from the URLs and the record it keeps (a fact): the answer to "where did you hear about us".
 export function recordedSource(job) {
@@ -146,7 +144,7 @@ export const TAGS = ['fact', 'upload', 'answer', 'record', 'ack', 'new_writing']
 //   fact: a profile value by the writer's mapped key, or the referrer's name the person gave (a voluntary demographic answer matched
 //         from the person's own text included)
 //   upload: the resume file
-//   answer: an earlier answer the person gave to the same normalized question (for a place-bound field, one given for the same country)
+//   answer: an earlier answer the person gave to the same normalized question (for a work field, one given on the same job)
 //   record: where the skill found the job, as a phrase, or the form's own option the writer picked for it
 //   new_writing: drafted text the person has not approved for this exact question
 // A field nobody has mapped yet waits for the round's writer call while the job is being prepared (`unmapped`); after that, a required
@@ -161,7 +159,6 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
   const eeoFields = [];
   const preparing = !job.mappedAt && ['new', 'reviewed', 'shortlisted'].includes(job.status);
   const ctx = mapContext(job, profile);
-  const home = homeCountry(profile);
   for (const q of questions) {
     const m = sourceOf(job, q);
     if (FORBIDDEN.test(q.label)) {
@@ -177,8 +174,13 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
     if (isFile(q) && m && m.source === 'resume') {
       value = '<resume>';
       tag = 'upload';
-    } else if (ackOf(q)) {
-      const { kind, value: yes, decline } = ackOf(q);
+    } else if (!m && preparing && AGREEMENT.test(q.label)) {
+      unmapped.push(q.label); // the writer says what kind of box it is
+      continue;
+    } else if (ackKindOf(m, q) && ackOf(q)) {
+      const kind = ackKindOf(m, q);
+      const { value: yes, decline } = ackOf(q);
+      src = kind;
       const needsAsk = kind === 'legal' || attestAsked(job, profile, overlay);
       if (!needsAsk || (job.acks || {})[nl]) {
         value = yes;
@@ -192,6 +194,8 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
         unanswered.push({ label: q.label, why: kind === 'legal' ? 'a legal acknowledgment needs the person\'s own yes' : 'the attestation is asked in fill-only', ack: kind });
         continue;
       }
+    } else if (ackKindOf(m, q)) {
+      open = ask('an agreement in a field the person fills themselves');
     } else if (isEeo(q)) {
       // The person's own text (profile.eeoText) is kept in code; matching it to this form's own options is judgment in the skill,
       // recorded per job and field with `J eeo answer`. A field the text does not answer is never guessed: it is asked again, as a
@@ -216,8 +220,8 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
       if (!m && preparing) { unmapped.push(q.label); continue; } // the writer says whether it takes the resume
       open = { label: q.label, why: 'a file field the skill has no file for', file: true };
     } else {
-      const where = placeOf(job, q);
-      const earlier = matchAnswer(q, answers, where && { country: where.country, job: job.key });
+      const work = m && m.source === 'work';
+      const earlier = matchAnswer(q, answers, work ? job.key : null);
       const options = (q.options || []).filter(Boolean);
       // The referrer's name the person gave wins over an earlier answer, never a guess.
       if (m && m.source === 'referral' && ctx.referrer && !options.length) {
@@ -235,23 +239,21 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
         if (preparing) unmapped.push(q.label);
         else open = ask('no one said what fills this field');
         if (preparing) continue;
+      } else if (work) {
+        // The writer's answer for this job's place, the form's own option when it has options; null when the person's note does not
+        // settle it, and then the person answers for this job.
+        const d = typeof drafts[q.label] === 'string' ? drafts[q.label] : null;
+        const pick = d && (options.length ? options.find((o) => same(o, d)) : d);
+        if (pick) { value = pick; tag = 'new_writing'; } else open = ask('the person\'s note does not settle it for this job\'s place');
       } else if (FACT_KEYS.includes(m.source)) {
-        // A stored right to work, sponsorship, citizenship or clearance holds for the one country it was given for (country.mjs). In the one
-        // country the search covers, a field it does not hold for asks for the fact again; a field for any other country, or for one not
-        // known, is asked for its own country and never takes the stored value.
-        const held = !PLACE_KEYS.includes(m.source) || factHolds(profile, m.source, where.country);
-        const v = held ? facts[m.source] : undefined;
-        if (!held && !(where.country && where.country === home)) open = ask('the stored answer holds only for the country it was given for');
-        else if (v === undefined || v === '') open = { label: q.label, why: 'no fact, earlier answer or checked draft', factKey: m.source, ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) };
+        const v = facts[m.source];
+        if (v === undefined || v === '') open = { label: q.label, why: 'no fact, earlier answer or checked draft', factKey: m.source, ...(hasParts(q) ? { type: q.type, parts: q.parts || null } : {}) };
         else if (!options.length) { value = String(v); tag = 'fact'; }
         else {
           // The stored value, only when it is one of the form's own options; anything else is the person's choice, never a guess.
           const hit = options.find((o) => same(o, v));
           if (hit) { value = hit; tag = 'fact'; } else open = ask('the profile value is not one of the form\'s options');
         }
-      } else if (where && !options.length) {
-        // A yes or a text about the right to work, sponsorship or a place that no fact answers is the person's own, never a draft.
-        open = ask('an answer about the right to work, sponsorship or a place is the person\'s own');
       } else if (m.source === 'heard_about') {
         if (!options.length) { value = ctx.heard; tag = 'record'; src = 'heard_about'; }
         else if (m.option && sameContext(m.by, ctx)) { value = m.option; tag = 'record'; src = 'heard_about'; }
@@ -347,9 +349,9 @@ export function checkReadBack(sheet, read, skip = []) {
 }
 
 // A complete sheet before any fill: every required field on the live form must have an answer on the sheet. A required field the
-// sheet lacks is added to `unanswered` (a legal acknowledgment, and in fill-only the attestation, as `ack`; anything else as `live`);
-// an attestation in a submit mode is covered by the approval, so the sheet gets a ticked field for it. Returns the labels added.
-export function completeFromLive(job, live, profile = {}, overlay = loadOverlay()) {
+// sheet lacks is added to `unanswered`: a box that reads as an agreement as a legal `ack` (the writer never saw it, so it never says it is
+// only an attestation), anything else as `live`. Returns the labels added.
+export function completeFromLive(job, live, profile = {}) {
   const sheet = job.sheet;
   const known = new Set(sheet.fields.map((f) => normLabel(f.label)));
   const asked = new Set((sheet.unanswered || []).map((u) => normLabel(u.label)));
@@ -370,13 +372,10 @@ export function completeFromLive(job, live, profile = {}, overlay = loadOverlay(
       }
       continue;
     }
-    const ack = ackOf(f);
-    const kind = ack ? ack.kind : null;
+    const ack = AGREEMENT.test(f.label) ? ackOf(f) : null;
+    const kind = ack ? 'legal' : null;
     if (kind && (job.acks || {})[nl]) {
-      sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true });
-      changed = true;
-    } else if (kind === 'attest' && !attestAsked(job, profile, overlay)) {
-      sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true });
+      sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true, src: kind });
       changed = true;
     } else {
       // A consent keeps the live field's type and options, so its question offers the form's own decline answer ("No").

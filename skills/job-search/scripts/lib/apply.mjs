@@ -10,8 +10,7 @@ import { inLedger } from './import.mjs';
 import { NEEDS_HISTORY } from './sheet.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
 import { companyExcludedBy } from './employer.mjs';
-import { activeLessons, canonical, maxPay, payCurrencies, rulesHash, ruleValue } from './overlay.mjs';
-import { jobCountry } from './country.mjs';
+import { activeLessons, canonical, rulesHash, ruleValue } from './overlay.mjs';
 
 export const WRITING_SCOPE = 'application_free_text';
 // The holds on a new answer that waits for the person's yes: no current writing consent, or "only saved answers" (auto_no_new).
@@ -124,30 +123,10 @@ export function companyExcluded(job, profile, overlay) {
 // ---- the unattended rules against one job ---------------------------------
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
-// Why a pay floor has no posted yearly pay to compare with, or null: 'no_pay' (no amount posted), 'not_yearly' (by the hour, day, week
-// or month), 'several_currencies' (in more than one) or 'other_currency' (in another currency than the floor's, a sign the code does not
-// know too, or in none that the code reads). Such a job waits for a yes. The rule check below and the board read this one reason.
-// A bare "$" in a country whose own money is a dollar or a peso written "$" may be that money ("$150,000" in Toronto), so a floor in a
-// currency does not compare it: the job waits for a yes (no conversion, no guess). Elsewhere a bare "$" is US dollars, as before, and a
-// floor with no currency compares the numbers.
-const OWN_DOLLAR = ['ca', 'au', 'nz', 'sg', 'hk', 'mx'];
-function floorPay(job, u) {
-  const top = maxPay(job.salary, u.minPayCurrency);
-  if (top === null || !u.minPayCurrency) return top;
-  const c = jobCountry(job);
-  const bareDollar = payCurrencies(job.salary).join() === 'USD' && !/\bUSD\b|\bUS\$/i.test(String(job.salary));
-  return OWN_DOLLAR.includes(c) && bareDollar ? null : top;
-}
-export function payHold(job, profile = {}) {
-  const u = profile.unattended || {};
-  if (typeof u.minPay !== 'number' || floorPay(job, u) !== null) return null;
-  if (!/\d/.test(String(job.salary || ''))) return 'no_pay';
-  return maxPay(job.salary) === null ? 'not_yearly' : payCurrencies(job.salary).length > 1 ? 'several_currencies' : 'other_currency';
-}
-export const payUnknown = (job, profile = {}) => payHold(job, profile) !== null;
-// A job the unattended gate will never take (not a fit job, a score under the bar, or no pay to check against the floor): in an auto
-// mode it waits for the person's yes, and that yes sends it through the attended path.
-export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR || payUnknown(job, profile);
+// A job the unattended gate will never take (not a fit job, or a score under the bar): in an auto mode it waits for the person's yes,
+// and that yes sends it through the attended path. The pay floor is the review's to judge: a fit job at 90 or more shows pay that is
+// not below the floor, in any currency, and a job that shows no pay scores under 90 (references/review.md).
+export const unattendedNeedsYes = (job) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR;
 const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
 export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
@@ -159,11 +138,6 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   // (a "Remote - US only" job is not a yes for a person in Canada). No verdict, "no", "unsure" or another place list goes to attended.
   if (job.placeFit !== 'yes' || !samePlaces(job.placeFitFor, u.places)) return 'place_not_in_rules';
   if ((u.excludeLevels || []).some((l) => title.includes(String(l).toLowerCase()))) return 'level_excluded';
-  const floor = u.minPay;
-  if (typeof floor === 'number') {
-    const top = floorPay(job, u);
-    if (top !== null && top < floor) return 'below_pay_floor';
-  }
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
   if (excluded.some((c) => c && companyExcludedBy(job.company, c))) return 'company_excluded';
   if (typeof job.fit !== 'number' || job.fit < u.minScore) return 'score_below_rule';
@@ -179,8 +153,6 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
     if (l.effect === 'host_attended' && l.subject === job.ats) return 'lesson_host_attended';
     if (l.effect === 'company_attended' && String(job.company).toLowerCase() === String(l.subject).toLowerCase()) return 'lesson_company_attended';
   }
-  // With a pay floor, a job that posts no pay to check it against waits for the person's yes.
-  if (payUnknown(job, profile)) return 'pay_not_posted';
   return null;
 }
 

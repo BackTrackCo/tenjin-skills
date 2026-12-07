@@ -11,7 +11,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
-import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, recheckPlaceBound, syncReferralState, writableFields } from './lib/prepare.mjs';
+import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
 import * as rs from './lib/resume.mjs';
@@ -20,12 +20,11 @@ import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
 import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, referralHeld, revokeConsent } from './lib/apply.mjs';
-import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, writingAnswers } from './lib/answers.mjs';
+import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, withWorkNote, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
-import { buildSheet, checkReadBack, checkSheet, completeFromLive, mapContext, parseGreenhouseQuestions, placeOf } from './lib/sheet.mjs';
-import { fieldCountry, homeCountry, jobCountry, pinFacts, withFact } from './lib/country.mjs';
+import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
 import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
@@ -228,8 +227,9 @@ function roundGaps(st, r, part, rec = null) {
     for (const q of x.fields) if (q.required && (!Object.hasOwn(ans, q.label) || empty(ans[q.label]))) gaps.push(`${name(x.key)}: no answer for "${q.label}"`);
     const mp = r.map[x.key] && typeof r.map[x.key] === 'object' ? r.map[x.key] : {};
     for (const q of x.map) if (!Object.hasOwn(mp, q.label)) gaps.push(`${name(x.key)}: "${q.label}" is not mapped`);
-    // a field mapped to `none` that the prompt asked to write as free text needs its answer (null says it cannot answer); a dropdown left for the person needs none
-    for (const q of x.map) if (mp[q.label] === 'none' && q.required && q.needsAnswer && !Object.hasOwn(ans, q.label)) gaps.push(`${name(x.key)}: no answer for "${q.label}"`);
+    // a field mapped to `none` that the prompt asked to write as free text, or to `work`, needs its answer (null says it cannot answer); a
+    // dropdown left for the person needs none
+    for (const q of x.map) if (((mp[q.label] === 'none' && q.needsAnswer) || mp[q.label] === 'work') && q.required && !Object.hasOwn(ans, q.label)) gaps.push(`${name(x.key)}: no answer for "${q.label}"`);
   }
   for (const url of work.leads) if (!r.leads[url]) gaps.push(`no intro for the lead ${url}`);
   for (const x of work.intros) for (const n of x.names) if (!(r.intros[x.key] && r.intros[x.key][n])) gaps.push(`${name(x.key)}: no intro for ${n}`);
@@ -357,8 +357,6 @@ function refreshSheets(state, profile, keys = null, { always = false } = {}) {
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
   }
-  // an answer about the right to work, sponsorship or a place that changed reaches every ready sheet, so an approval never shows the old one
-  recheckPlaceBound(state, profile);
 }
 // A switch into or out of the fill_only mode changes who says yes to a form's attestation (that mode has no approval for each job), so
 // every ready sheet is built again.
@@ -568,16 +566,14 @@ const commands = {
       if (!given || typeof given !== 'object' || Array.isArray(given)) return out({ error: 'profile set takes a JSON object, for example {"remote": true}' }, 2);
       // A field from an earlier version is never converted: it is refused with its name, and removed with null.
       const prev = readProfile();
-      // A stored right to work or sponsorship with no country stays with the countries the search had (country.mjs).
-      const next = pinFacts(prev, { ...prev, ...given });
+      const next = { ...prev, ...given };
       for (const o of oldFields(given)) {
         if (given[o.field] === null) delete next[o.field];
       }
       const bad = validateProfile(next);
       if (bad.length) return out({ error: `the profile was not saved: ${bad.join('; ')}` }, 2);
       writeJsonAtomic(profileFile(), next);
-      // a changed search can change the country a stored answer holds for
-      updateState((s) => (fillOnlyFlip(prev, next) ? refreshSheets(s, next, null, { always: true }) : recheckPlaceBound(s, next)));
+      if (fillOnlyFlip(prev, next)) updateState((s) => refreshSheets(s, next, null, { always: true }));
       return out({ saved: Object.keys(next), resumed: resumeHeld(next) });
     }
     return out({ error: 'profile get | set <json>' }, 2);
@@ -820,11 +816,7 @@ const commands = {
       // Planned under the same lock that records the handouts: a job skipped a moment before ("Not for me" runs during a round) is
       // never handed out from an older read of the state.
       // The batch is read under the lock too: a batch the person closed a moment before hands out nothing.
-      // A sheet whose answer about the right to work, sponsorship or another place-bound question no longer holds is built again first.
-      const open = batch.isActive(Date.now(), s);
-      const rebuilt = open ? recheckPlaceBound(s, profile) : [];
-      res = applyNext({ ...ctx, batchOpen: open, state: s });
-      if (rebuilt.length) res.rebuilt = { keys: rebuilt, why: 'an answer about the right to work, sponsorship or a place changed since these sheets were approved: they were built again and need a new yes' };
+      res = applyNext({ ...ctx, batchOpen: batch.isActive(Date.now(), s), state: s });
       // A stored referral hold ends once the job's current route lets it go on (fill-only, a page opened for the person).
       for (const j of Object.values(s.jobs)) {
         if (!j.parked || !(j.parked.reasons || []).includes('referral_pending') || referralHeld(j, profile, overlay)) continue;
@@ -832,7 +824,7 @@ const commands = {
         if (rest.length) j.parked = { ...j.parked, reasons: rest };
         else unpark(j);
       }
-      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'pay_not_posted', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
+      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
         (s.handouts ||= []).push({ key: h.key, at: new Date().toISOString(), counted: Boolean(h.submit || h.fillOnly) });
@@ -991,10 +983,7 @@ const commands = {
       if (keys.length !== 1) return out({ error: 'approve <key> --facts <json> takes one job' }, 2);
       const given = readJsonArg(String(flags.facts));
       const profile = readProfile();
-      // A right to work or sponsorship holds for the country of the field it answers on this job (country.mjs).
-      const job0 = st.jobs[keys[0]];
-      const at = (k) => { const u = ((job0 && job0.sheet && job0.sheet.unanswered) || []).find((x) => x.factKey === k); return job0 ? (u ? fieldCountry(job0, u.label) : jobCountry(job0)) : undefined; };
-      const next = Object.entries(given && typeof given === 'object' ? given : {}).reduce((p, [k, v]) => withFact(p, k, v, at(k)), profile);
+      const next = { ...profile, facts: { ...(profile.facts || {}), ...given } };
       const bad = validateProfile(next);
       if (bad.length) return out({ error: bad.join('; ') }, 2);
       writeJsonAtomic(profileFile(), next);
@@ -1115,8 +1104,10 @@ const commands = {
     if (sub !== 'add') return out({ error: 'answer add --label L --value V [--key jobkey]' }, 2);
     const job = flags.key ? loadState().jobs[flags.key] : null;
     const q = ((job && job.questions) || []).find((x) => x.label === flags.label) || {};
-    const where = placeOf(job, { ...q, label: flags.label });
-    const entry = addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, ...(where ? { country: where.country } : {}) });
+    // An answer to a work question holds for this job only, and goes into the person's note for the writer's next jobs.
+    const work = Boolean(job) && isWork(job, { ...q, label: flags.label });
+    const entry = addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, perJob: work });
+    if (work) writeJsonAtomic(profileFile(), withWorkNote(readProfile(), job, flags.label, flags.value));
     // The job's sheet is built and checked again with the answer, so the next approval shows it and does not ask again.
     if (job) updateState((s) => refreshSheets(s, readProfile(), [flags.key]));
     return out(entry);
@@ -2214,16 +2205,15 @@ const commands = {
     const value = rest.join(' ').trim();
     if (!value) return out({ error: 'facts answer <id> <value>' }, 2);
     const profile = readProfile();
-    // A place-bound answer becomes the profile fact, with its country, only for the one country the person searches in; elsewhere it
-    // stays an answer for its own country.
-    const ownCountry = plan[id].country === undefined || (plan[id].country !== null && plan[id].country === homeCountry(profile));
-    if (plan[id].factKey && ownCountry) {
-      const next = withFact(profile, plan[id].factKey, value, plan[id].country);
+    if (plan[id].factKey) {
+      const next = { ...profile, facts: { ...(profile.facts || {}), [plan[id].factKey]: value } };
       const bad = validateProfile(next);
       if (bad.length) return out({ error: bad.join('; ') }, 2);
       writeJsonAtomic(profileFile(), next);
     }
     const r = applyFactAnswer(loadState(), readProfile(), plan, id, value, addAnswer);
+    // An answer to a work question goes into the person's note, with its job and place, for the writer's next jobs.
+    if (plan[id].work) { const jb = plan[id].jobs[0]; writeJsonAtomic(profileFile(), withWorkNote(readProfile(), loadState().jobs[jb.key] || { company: jb.company }, jb.label, value)); }
     const left = updateState((s) => {
       refreshSheets(s, readProfile());
       delete s.factPlan[id];
@@ -2236,14 +2226,10 @@ const commands = {
     const profile = readProfile();
     // `account` is a list of hosts where the person has an account: each call adds one.
     const value = name === 'account' ? [...new Set([...String((profile.facts || {}).account || '').split(/[\s,]+/).filter(Boolean), ...rest.join(' ').split(/[\s,]+/).filter(Boolean)])].join(' ') : rest.join(' ');
-    // The same value saved again keeps the country it holds for: the board's Settings saves the shown answer back, and that must not move a
-    // Canadian answer to the US after the search moved. A new value is the person's answer for the country searched now.
-    const fc = profile.factCountry || {};
-    const next = withFact(profile, name, value, (profile.facts || {})[name] === value && Object.hasOwn(fc, name) ? fc[name] : undefined);
+    const next = { ...profile, facts: { ...(profile.facts || {}), [name]: value } };
     const bad = validateProfile(next);
     if (bad.length) return out({ error: bad.join('; ') }, 2);
     writeJsonAtomic(profileFile(), next);
-    updateState((s) => recheckPlaceBound(s, next));
     return out({ saved: name, resumed: resumeHeld(next) });
   },
   // The watch list: boards the person asked for in their own message, kept in profile.watch until they remove them.
