@@ -40,7 +40,7 @@ Slice: <one or two lines naming the words file, company names file, paid file, o
 J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read ${CLAUDE_SKILL_DIR}/references/review.md, then run J review show --file <path>, read the whole file it names, mark each job and hand the result in with J ops.
 ```
 
-**Post review:** each `post_review` item names its batch file (`file`, with the gate and the posts) and its `count`.
+**Post review:** each `post_review` item names its batch file (`file`, with the gate, the posts and, until the person answers the freelance question, `freelanceCheck`; `lines`, its line count) and its `count`.
 
 ```
 J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read the post review batch <path>, follow its gate, write one ingest file and run J ingest on it.

@@ -23,13 +23,14 @@ export const NEEDS_HISTORY = /work history|employment history|job titles?|previo
 // information is true and correct"); "complete" alone ("I confirm I can complete the internship") is not one. It is covered by the
 // approval in the submit modes; in fill-only (the mode, the job's switch or a fill_only rule), which has no per-job yes, it is asked with
 // the acknowledgments, because the person may submit later, or from the phone, without rereading. Any other confirmation ("I confirm I
-// have read the AI policy") is legal. A place-bound label (the right to work, sponsorship, a visa, citizenship, a clearance, relocation or
-// office work, country.mjs) is never an acknowledgment: it takes the fact flow, with its saved answers and country checks.
+// have read the AI policy") is legal, also when it names a place ("transfer of my data to offices abroad"). Any other place-bound label
+// (the right to work, sponsorship, a visa, citizenship, a clearance, relocation or office work, country.mjs) is never an acknowledgment:
+// it is a fact or the person's own answer, kept for its country.
 const LEGAL = /\b(arbitration|privacy (notice|policy|statement)|terms (of (use|service)|and conditions)|data (processing|protection)|i (agree|accept|consent|acknowledge)|consent to|acknowledg)/i;
 const ATTEST = /\b(i (confirm|certify|attest|declare|affirm)|accurate and complete|true and (correct|complete)|information (provided |given )?is (true|accurate))/i;
-const ACCURATE = /\b(information|application|answers?|responses?|statements?|details)\b[^.]*\b(is|are|was|were|be|been)\s+(\w+\s+)?(accurate|true|truthful|correct|complete)\b|\b(accurate|true|truthful|correct|complete) (information|answers|responses|statements|details)\b/i;
+const ACCURATE = /\b(information|application|answers?|responses?|statements?|details|data|submission|above|foregoing|everything)\b[^.]*\b(is|are|was|were|be|been)\s+(\w+\s+)?(accurate|true|truthful|correct|complete)\b|\b(accurate|true|truthful|correct|complete) (information|answers|responses|statements|details)\b/i;
 const NOT_ACCURACY = /\b(polic(y|ies)|guidelines?|terms|notice|agreement|code of conduct)\b/i;
-export const ackKind = (label) => (placeBound(label) ? null : LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? (ACCURATE.test(label) && !NOT_ACCURACY.test(label) ? 'attest' : 'legal') : null);
+export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : placeBound(label) ? null : ATTEST.test(label) ? (ACCURATE.test(label) && !NOT_ACCURACY.test(label) ? 'attest' : 'legal') : null);
 // Fill-only as the person set it for this job (fillonly.mjs). "Submit it now" does not lift it here: the attestation was asked before
 // that fill, and a lift tied to the sheet's hash must not decide what goes on the sheet.
 const attestAsked = (job, profile, overlay) => isFillOnly({ ...job, submitNow: null }, overlay, profile);
@@ -248,6 +249,9 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
           const hit = options.find((o) => same(o, v));
           if (hit) { value = hit; tag = 'fact'; } else open = ask('the profile value is not one of the form\'s options');
         }
+      } else if (where && !options.length) {
+        // A yes or a text about the right to work, sponsorship or a place that no fact answers is the person's own, never a draft.
+        open = ask('an answer about the right to work, sponsorship or a place is the person\'s own');
       } else if (m.source === 'heard_about') {
         if (!options.length) { value = ctx.heard; tag = 'record'; src = 'heard_about'; }
         else if (m.option && sameContext(m.by, ctx)) { value = m.option; tag = 'record'; src = 'heard_about'; }

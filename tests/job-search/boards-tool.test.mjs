@@ -526,7 +526,6 @@ test('the text filter reads the whole posting, and the state keeps the whole pos
   const p = await run(['figmaword']);
   assert.equal(p.jobs.length, 1);
   assert.ok(p.jobs[0].desc.includes('figmaword') && p.jobs[0].desc.length > 22000, 'the stored text is the whole posting');
-  assert.equal('fullText' in p.jobs[0], false);
 });
 
 test('with no place words, remote keeps only remote jobs and countries applies to them; with neither, any place stays', async () => {

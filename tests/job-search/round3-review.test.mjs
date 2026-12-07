@@ -519,6 +519,7 @@ test('review show writes 20 whole postings to a file and prints only the file an
   assert.deepEqual(r.json.jobs.map((j) => j.key), keys, 'the output lists every job, in order');
   assert.ok(!r.stdout.includes('posting words'), 'no posting text in the output');
   const f = JSON.parse(fs.readFileSync(r.json.file, 'utf8'));
+  assert.equal(r.json.lines, fs.readFileSync(r.json.file, 'utf8').split('\n').length, 'the output gives the file\'s line count, the end of the last part');
   assert.ok(f.person && f.read, 'the person\'s part and the reading rule, once');
   f.jobs.forEach((j, i) => {
     assert.equal(j.text.join(' '), posting(i), 'each posting whole, the deciding line included');

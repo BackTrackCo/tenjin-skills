@@ -75,7 +75,8 @@ const REVIEW_MAX = 20;
 // 30,000 characters in Claude Code). The file holds the person's part once, then each job with its whole text in lines of at most 160
 // characters, because a file reader can cut a long line. The output names the file and lists the jobs.
 const REVIEW_LINE = 160;
-const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). A long file comes in parts: read every part.';
+const POSTS_READ = 'Read this whole file: each post\'s `text` is its lines in order. If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines` in J work).';
+const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines`).';
 const wrapText = (t) => {
   const out = [];
   let line = '';
@@ -610,7 +611,10 @@ const commands = {
       // A rule asked as a question-tool call: the chosen option's label is the person's words, with the date.
       const words = flags['from-choice'] !== undefined ? flags['from-choice'] : flags.words;
       if (flags['from-choice'] !== undefined && (flags['from-choice'] === true || !String(flags['from-choice']).trim())) return out({ error: 'rules add --from-choice "<the option label the person chose>" --effect e --value v' }, 2);
-      return out({ ...addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words }), ...budgetNote() });
+      const added = addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words });
+      // A fill_only rule: the ready sheets are built again, so an attestation they ticked waits for the person.
+      if (flags.effect === 'fill_only') updateState((s) => refreshSheets(s, readProfile(), null, { always: true }));
+      return out({ ...added, ...budgetNote() });
     }
     if (sub === 'remove') return out({ removed: removeRule(rest[0]) });
     const o = loadOverlay();
@@ -644,8 +648,9 @@ const commands = {
     // rev: the version of the text written; the rank sends it back, so the review counts for the text it read
     const jobs = keys.map((k) => { const v = reviewView(st.jobs[k]); return { ...v, text: wrapText(v.text), rev: st.jobs[k].hash || null }; });
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-review-')), 'review.json');
-    fs.writeFileSync(file, JSON.stringify({ read: REVIEW_READ, ...head, jobs }, null, 2));
-    return out({ file, read: REVIEW_READ, jobs: jobs.map((j) => ({ key: j.key, title: j.title, company: j.company, rev: j.rev })) });
+    const body = JSON.stringify({ read: REVIEW_READ, ...head, jobs }, null, 2);
+    fs.writeFileSync(file, body);
+    return out({ file, lines: body.split('\n').length, read: REVIEW_READ, jobs: jobs.map((j) => ({ key: j.key, title: j.title, company: j.company, rev: j.rev })) });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
   async prefs([sub], flags) {
@@ -717,8 +722,10 @@ const commands = {
         if (it.reason !== 'post_review') return it;
         const { posts, freelanceCheck, ...rest } = it;
         const file = path.join(dir, `post-review-${++n}.json`);
-        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, ...(freelanceCheck ? { freelanceCheck } : {}), posts }));
-        return { ...rest, file, count: posts.length };
+        // in lines, each post's text too, so that a large batch can be read in parts (the Read tool splits a file by lines)
+        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
+        fs.writeFileSync(file, body);
+        return { ...rest, file, lines: body.split('\n').length, count: posts.length };
       });
     }
     const printed = gatesOnce(wl);
@@ -1659,6 +1666,7 @@ const commands = {
       if (!s.jobs[key]) throw new Error(`unknown job: ${key}`);
       s.jobs[key].fillOnly = onoff !== 'off';
       if (onoff !== 'off') s.jobs[key].submitNow = null; // fill-only turned on again ends a "Submit it now"
+      if (onoff !== 'off') refreshSheets(s, readProfile(), [key], { always: true }); // an attestation the sheet ticked now waits for the person
       bump(s.jobs[key]);
       return { fillOnly: s.jobs[key].fillOnly };
     }));
@@ -1839,7 +1847,8 @@ const commands = {
     writeJsonAtomic(profileFile(), nextProfile);
     const now = new Date().toISOString();
     // The referral question is a plain message that comes once, right after the first report (J report), in every apply mode. The
-    // freelance question comes at the first freelance post (the post_review item carries it). Neither is asked at setup.
+    // freelance question comes after a post review reports a freelance or contract offer (J work carries askFreelance). Neither is asked
+    // at setup.
     updateState((s) => {
       s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
     });

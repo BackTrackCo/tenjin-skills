@@ -201,3 +201,24 @@ test('a ready sheet whose sponsorship answer no longer holds is built again at t
   assert.equal(handout(), null);
   assert.equal(field(a), undefined);
 });
+
+test('fill-only set for a job or its company after its sheet was built: the attestation the sheet ticked waits for the person', () => {
+  const CERTIFY = 'I certify the information in this application is true and complete';
+  reset({ places: ['Toronto'], applyMode: 'auto_write' });
+  const build = (n, company) => {
+    const j = mkJob({ key: `https://boards.greenhouse.io/co${n}/jobs/${n}`, status: 'prepared', company, title: 'Backend Engineer', ...TORONTO });
+    store.updateState((s) => { s.jobs[j.key] = j; });
+    const file = path.join(home, `q${n}.json`);
+    fs.writeFileSync(file, JSON.stringify([{ label: 'Email', required: true, type: 'input_text' }, sel(CERTIFY)]));
+    assert.equal(J('sheet', 'build', j.key, '--questions', file).code, 0);
+    return j;
+  };
+  const waits = (j) => (store.loadState().jobs[j.key].sheet.unanswered || []).some((u) => u.label === CERTIFY && u.ack === 'attest');
+  const a = build(60, 'Initech Placeholder');
+  const b = build(61, 'Globex');
+  assert.equal(waits(a) || waits(b), false, 'an auto mode covers the attestation');
+  assert.equal(J('fillonly', a.key, 'on').code, 0);
+  assert.equal(waits(a), true, 'J fillonly on: the job\'s attestation waits');
+  assert.equal(J('rules', 'add', '--effect', 'fill_only', '--value', 'Globex', '--words', 'I submit Globex myself').code, 0);
+  assert.equal(waits(b), true, 'a fill_only rule for the company: its attestation waits');
+});

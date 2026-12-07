@@ -52,7 +52,9 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
   assert.equal(w.askFreelance, undefined, 'not asked before the review');
   assert.match(JSON.parse(fs.readFileSync(w.items.find((i) => i.reason === 'post_review').file, 'utf8')).freelanceCheck, /"freelanceOffer": true/, 'the post reviewer is asked to report an offer');
   await reviewPosts([post.url], true);
-  assert.equal(J('work', '--unattended').json.askFreelance.question, 'J ask freelance', 'asked after the review reports an offer');
+  const asks = J('work', '--unattended').json;
+  assert.equal(asks.askFreelance.question, 'J ask freelance', 'asked after the review reports an offer');
+  assert.equal(Object.keys(asks)[0], 'askFreelance', 'the question comes first, before a long list');
 
   assert.equal(J('freelance', 'set', 'bogus').code, 2);
   assert.equal(J('profile', 'set', JSON.stringify({ freelance: 'bogus' })).code, 2);

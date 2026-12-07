@@ -146,3 +146,18 @@ test('fill-only for this job or for its company makes the attestation wait for t
   // any other company in the same mode: covered by the approval
   assert.deepEqual(s.buildSheet({ job: mkJobM({ status: 'prepared' }), questions: [yesNoQ(CERTIFY)], profile: auto }).fields.map((f) => f.value), ['Yes']);
 });
+
+test('a legal acknowledgment that names a place stays legal, and the usual wording about the application is an attestation', () => {
+  for (const l of ['I acknowledge that I have read the Applicant Privacy Notice and consent to the transfer of my data to Acme offices outside my country', 'I agree to the arbitration agreement, which applies to all employees including those who relocate', 'I consent to Acme processing my personal data, including for visa and immigration purposes']) assert.equal(s.ackKind(l), 'legal', l);
+  for (const l of ['I certify that all of the above is true and correct to the best of my knowledge', 'I certify that everything stated above is true and complete', 'I certify that all data provided is accurate']) assert.equal(s.ackKind(l), 'attest', l);
+  assert.equal(s.ackKind('I confirm I can complete the internship without employer sponsorship'), null, 'an eligibility question is no acknowledgment');
+});
+
+test('a place-bound yes or text that no fact answers is the person\'s own answer, never the writer\'s draft', async () => {
+  const { normLabel } = await import('../../skills/job-search/scripts/lib/store.mjs');
+  const BOX = 'I confirm I can complete the internship without employer sponsorship';
+  const job = mkJobM({ status: 'prepared', mappedAt: '2026-12-01T00:00:00Z', fieldMap: { [normLabel(BOX)]: 'none' } });
+  const sheet = s.buildSheet({ job, questions: [{ label: BOX, required: true, type: 'checkbox' }], profile, drafts: { [BOX]: 'Yes' } });
+  assert.deepEqual(sheet.fields, [], 'the draft "Yes" is not used');
+  assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ask]), [[BOX, true]], 'asked of the person');
+});

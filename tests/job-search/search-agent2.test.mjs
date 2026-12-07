@@ -534,7 +534,8 @@ test('J work writes each post review batch to a file with its gate and prints on
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
   const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
   const st = JSON.parse(fs.readFileSync(file, 'utf8'));
-  st.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'Acme is hiring', author: 'a', postedAt: null }, { url: 'hn:2', source: 'hn', status: 'new', text: 'Beta is hiring', author: 'b', postedAt: null }];
+  const long = `Beta is hiring ${'backend engineers in Toronto '.repeat(150)}end`.trim(); // one post of about 4,000 characters
+  st.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'Acme is hiring', author: 'a', postedAt: null }, { url: 'hn:2', source: 'hn', status: 'new', text: long, author: 'b', postedAt: null }];
   fs.writeFileSync(file, JSON.stringify(st));
   const first = runJobs(h, ['work', '--commit'], { offline: true });
   assert.equal(first.code, 0, first.stdout);
@@ -542,8 +543,11 @@ test('J work writes each post review batch to a file with its gate and prints on
   assert.equal(item.posts, undefined, 'the posts are not printed');
   assert.ok(!first.stdout.includes('Acme is hiring'), 'no post text in the output');
   assert.equal(item.count, 2);
-  const batch = JSON.parse(fs.readFileSync(item.file, 'utf8'));
-  assert.deepEqual(batch.posts.map((p) => p.text), ['Acme is hiring', 'Beta is hiring']);
+  const body = fs.readFileSync(item.file, 'utf8');
+  const batch = JSON.parse(body);
+  assert.deepEqual(batch.posts.map((p) => p.text.join(' ')), ['Acme is hiring', long], 'each post whole, in lines');
+  assert.ok(body.split('\n').every((l) => l.length <= 200 || /^\s*"(read|gate|freelanceCheck)":/.test(l)), 'post text in short lines: a large batch can be read in parts by lines');
+  assert.equal(item.lines, body.split('\n').length, 'J work gives the line count');
   assert.match(batch.gate, /outcomes\[\]/);
   const r = runJobs(h, ['work', '--commit', '--groups', path.join(h, 'g')], { offline: true });
   assert.equal(r.code, 0, r.stdout);

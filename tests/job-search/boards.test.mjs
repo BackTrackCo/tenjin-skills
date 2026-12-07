@@ -234,7 +234,7 @@ test('a weekly stipend keeps its period: after a list of the same pay in other c
 
 test('the writers\' short cut of a long posting keeps its pay line when the pay sits above a long closing text', async () => {
   const { cutEnds } = await import('../../skills/job-search/scripts/lib/boards.mjs');
-  const KEEP = 20000;
+  const { WRITER_TEXT_KEEP: KEEP } = await import('../../skills/job-search/scripts/lib/writing.mjs');
   const filler = (w) => `${w} `.repeat(Math.ceil(KEEP / 10)).trim();
   const paid = { desc: cutEnds(`${filler('Build')} The annual base salary for this role is $180,000 to $220,000 USD. ${filler('Benefits')}`, KEEP) };
   assert.match(paid.desc, /\$180,000 to \$220,000/);
@@ -247,7 +247,7 @@ test('the writers\' short cut of a long posting keeps its pay line when the pay 
 
 test('the kept pay line is the salary, not an earlier amount, and survives the edge of the kept end', async () => {
   const { cutEnds: cutAt } = await import('../../skills/job-search/scripts/lib/boards.mjs');
-  const TEXT_KEEP = 20000;
+  const { WRITER_TEXT_KEEP: TEXT_KEEP } = await import('../../skills/job-search/scripts/lib/writing.mjs');
   const cutEnds = (t) => cutAt(t, TEXT_KEEP);
   const pad = 'Lorem ipsum dolor sit amet. '.repeat(Math.ceil((TEXT_KEEP * 0.84) / 28));
   const budget = cutEnds(`${pad}A training budget of $500 to $1,000 a year. ${'More text here. '.repeat(30)}Base salary: $180,000 per year. ${pad}`);
