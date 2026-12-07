@@ -287,47 +287,6 @@ test('a held job shows its referral at the step Today shows: the message until t
   assert.match(pg.toast(), /\b3 days\b/, 'the next follow-up in the person\'s own delay');
   assert.deepEqual(buttons(), ['It’s in', WITHOUT], 'Not yet waits for the next delay');
 });
-
-test('with a pay floor in an auto mode a job that posts no pay waits for a yes, and the board says why', async () => {
-  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70, minPay: 120000, minPayCurrency: 'USD' } };
-  const [none, paid] = [readyJob(81, { mark: 'fit', fit: 95, salary: null }), readyJob(82, { mark: 'fit', fit: 95, salary: '$150,000 - $170,000' })];
-  assert.deepEqual(board.asksOf(stateOf([none, paid]), auto, Date.now(), NO_RULES).find((a) => a.kind === 'approve').jobs.map((c) => c.key), [none.key], 'only the job with no pay waits');
-  const pg = await openPage(stateOf([none, paid]), auto);
-  assert.ok(pg.html().includes('No pay posted, so it waits for your yes.'));
-  await pg.click({ go: 'jobs' });
-  assert.ok(pg.html().includes('Waits for your yes · no pay posted'));
-  await pg.click({ job: none.key });
-  assert.ok(pg.html().includes('Pay not posted'));
-  await pg.click({ go: 'settings' });
-  assert.ok(pg.html().includes('120,000 USD') && pg.html().includes('Jobs whose pay I can’t check against your minimum wait for your yes.'));
-  const two = await openPage(stateOf([none, readyJob(83, { mark: 'fit', fit: 95, salary: null })]), auto);
-  assert.ok(two.html().includes('These don’t post pay, so they wait for your yes.'));
-  // with no auto mode the row says nothing about the pay; the job page still does
-  const ask = await openPage(stateOf([none]), { ...auto, applyMode: 'attended' });
-  await ask.click({ go: 'jobs' });
-  assert.ok(!ask.html().includes('no pay posted'));
-  await ask.click({ job: none.key });
-  assert.ok(ask.html().includes('Pay not posted'));
-});
-
-test('in an auto mode a job whose pay the floor cannot check (another currency, several currencies, by the hour) waits for a yes, and the board names the reason', async () => {
-  const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70, minPay: 120000, minPayCurrency: 'USD' } };
-  const [cad, hourly, hourly2] = [readyJob(84, { mark: 'fit', fit: 95, salary: 'CA$170,000 - CA$190,000' }), readyJob(85, { mark: 'fit', fit: 95, salary: '$85/hr' }), readyJob(86, { mark: 'fit', fit: 95, salary: '$90/hr' })];
-  const pg = await openPage(stateOf([cad, hourly]), auto);
-  assert.deepEqual(JSON.parse(JSON.stringify(pg.P.view().asks.find((a) => a.kind === 'approve').jobs.map((c) => c.key))).sort(), [cad.key, hourly.key].sort(), 'both wait for a yes');
-  assert.equal(/<div class="ap"><p><b>[\s\S]*?<div class="acts">/.exec(pg.html())[0].match(/<p>/g).length, 1, 'two reasons: no line under the names');
-  await pg.click({ go: 'jobs' });
-  assert.ok(pg.html().includes('Waits for your yes · pay not in USD') && pg.html().includes('Waits for your yes · pay not yearly'));
-  // Pay in US dollars and in euros is not "pay not in USD": one of its ranges is.
-  const mixed = await openPage(stateOf([readyJob(88, { mark: 'fit', fit: 95, salary: 'US: $158,000 - $216,500; Europe: €90,000 - €160,000' })]), auto);
-  await mixed.click({ go: 'jobs' });
-  assert.ok(mixed.html().includes('Waits for your yes · pay in several currencies') && !mixed.html().includes('pay not in USD'));
-  for (const [jobs, line] of [[[cad], 'The pay isn’t in USD, so it waits for your yes.'], [[hourly], 'The pay isn’t yearly, so it waits for your yes.'], [[hourly, hourly2], 'Their pay isn’t yearly, so they wait for your yes.']]) {
-    const one = await openPage(stateOf(jobs), auto);
-    assert.ok(one.html().includes(line), line);
-  }
-});
-
 test('in an auto mode a job held for a yes says "Waits for your yes" in its row, in Applications and in its steps; an attended mode says "Needs your approval"', async () => {
   const auto = { applyMode: 'auto_write', ...LISTED, unattended: { hosts: ['*'], roles: ['engineer'], places: ['Berlin'], minScore: 70 } };
   const j = readyJob(87, { mark: 'possible', fit: 95 });

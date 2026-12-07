@@ -12,7 +12,7 @@ import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic } from './pat
 import { byMarkThenScore, loadState } from './store.mjs';
 import { readProfile } from './watcher.mjs';
 import { pidAlive, watcherStatus } from './lease.mjs';
-import { WRITING_HOLDS, applyPathOf, consentStatus, inFlight, parkReasons, payHold, referralHeld, unattendedNeedsYes } from './apply.mjs';
+import { WRITING_HOLDS, applyPathOf, consentStatus, inFlight, parkReasons, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
 import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
 import { isFillOnly } from './fillonly.mjs';
@@ -41,8 +41,6 @@ const MODES = { attended: 'ask', fill_only: 'fill', open_only: 'open', auto_no_n
 const FREQUENCIES = ['every 3 hours', 'twice_daily', 'daily', 'weekly'];
 
 const modeOf = (profile) => MODES[profile.applyMode] || 'ask';
-// In an auto mode, why a job's pay keeps it for the person's yes (apply.mjs payHold), so the page can say it.
-const payHoldOf = (j, profile) => (String(profile.applyMode || '').startsWith('auto') ? payHold(j, profile) : null);
 // Each place once, whatever its case: a city of "Remote" or "Remote - US" on a remote job says it already, with no ", or remote".
 const placeOf = (j) => {
   const at = [];
@@ -77,7 +75,7 @@ const factItem = (j, base) => {
 
 function card(j, profile) {
   return {
-    key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash, pay: j.salary || null, payHold: payHoldOf(j, profile),
+    key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash, pay: j.salary || null,
     fresh: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: String(f.value ?? '') })),
     fields: fieldsOf(j),
     // A page the skill opened for the person (open-only mode, before a switch): they may have applied there already.
@@ -217,7 +215,6 @@ function rowOf(state, profile, j, readyKeys, since, now, overlay, due) {
     isNew: Boolean(since && j.firstSeen && Date.parse(j.firstSeen) >= Date.parse(since)),
     // A job that waits for a referral whose follow-up Today asks now says so on its row.
     referrer: ref ? ref.record.referrer || null : null, referralDue: Boolean(ref && due.has(ref.key)),
-    payHold: stage === 'waiting' ? payHoldOf(j, profile) : null,
   };
 }
 

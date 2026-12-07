@@ -482,18 +482,9 @@ const jobOf = (k) => BYKEY.get(k) || null;
 const sentCount = () => V.apps.length;
 const sinceSent = () => (S.since ? V.apps.filter((a) => Date.parse(a.at) >= Date.parse(S.since)).length : 0);
 const ivApps = () => V.apps.filter((a) => a.status === 'interview' || a.status === 'offer');
-// With a pay floor in an auto mode, a job whose pay the floor cannot check waits for the person's yes, and the board says why: the
-// server sends the reason (payHold) for each job and card. [the row's words, one card's line, a group's line]
-const PAY_HOLD = {
-  no_pay: () => ['no pay posted', 'No pay posted, so it waits for your yes.', 'These don’t post pay, so they wait for your yes.'],
-  other_currency: (cur) => [`pay not in ${cur}`, `The pay isn’t in ${cur}, so it waits for your yes.`, `Their pay isn’t in ${cur}, so they wait for your yes.`],
-  several_currencies: () => ['pay in several currencies', 'The pay is in several currencies, so it waits for your yes.', 'Their pay is in several currencies, so they wait for your yes.'],
-  not_yearly: () => ['pay not yearly', 'The pay isn’t yearly, so it waits for your yes.', 'Their pay isn’t yearly, so they wait for your yes.'],
-};
-const payHoldWords = (hold) => (PAY_HOLD[hold] ? PAY_HOLD[hold]((V.settings.unattended || {}).minPayCurrency) : null);
-// A job held for the person's yes: an auto mode says it waits for the yes, with the pay reason when there is one; the other modes ask
-// for the approval. Rows, Applications and the job's steps use the same words.
-const yesLine = (j) => (V.mode !== 'auto' ? STAGE.waiting : ['Waits for your yes', j.stage === 'waiting' && payHoldWords(j.payHold) ? payHoldWords(j.payHold)[0] : ''].filter(Boolean).join(' · '));
+// A job held for the person's yes: an auto mode says it waits for the yes; the other modes ask for the approval. Rows, Applications and
+// the job's steps use the same words.
+const yesLine = () => (V.mode !== 'auto' ? STAGE.waiting : 'Waits for your yes');
 const isOpenJob = (j) => OPEN_ST.includes(j.status) && j.mark && ![...GOING, 'filled', ...WAITS].includes(j.stage);
 const newJobs = () => V.jobs.filter((j) => j.isNew && isOpenJob(j));
 const strong = (js) => js.filter((j) => j.mark === 'fit');
@@ -627,11 +618,6 @@ function factBody(it) {
 }
 // Approval: an application with a new answer I wrote shows that answer in full and gets its own yes, and so does one whose page the person
 // opened. The rest use only saved answers, so one tap sends them.
-// The line under a group of saved-answer applications: the pay reason when every one waits for the same one, else none.
-function payWait(cl) {
-  const w = new Set(cl.map((c) => c.payHold)).size === 1 && payHoldWords(cl[0].payHold);
-  return w ? w[cl.length === 1 ? 1 : 2] : '';
-}
 function approveBody(it) {
   const {fresh: fr, opened: op, clean: cl} = split(it.jobs);
   let h = '';
@@ -648,7 +634,7 @@ function approveBody(it) {
       <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Send</button>${applied(c)}<button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
   if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
   if (cl.length) {
-    const cos = cl.map((c) => c.company), why = V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes.' : payWait(cl);
+    const cos = cl.map((c) => c.company), why = V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes.' : '';
     h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p>${why ? `<p>${why}</p>` : ''}
       <div class="acts"><button class="b${fr.length ? '' : ' pri'}" data-a="sendclean">${cl.length === 1 ? `Send ${esc(cos[0])}` : `Send these ${num(cl.length)}`}</button><button class="b q" data-a="read" data-k="${esc(cl[0].key)}">Look first</button></div></div>`;
   }
@@ -862,11 +848,11 @@ function settingsView() {
   const s = V.settings, u = s.unattended;
   const groups = [
     ['s-apply','How I apply', `<p class="lead">It applies from the next round.</p><div role="radiogroup" aria-label="How I apply">${Object.entries(MODES).map(([k, m]) => { const on = V.mode === k; return `<button class="radio ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-mode="${k}"><i></i><span><b>${esc(m.name)}</b><small>${esc(m.help)}</small></span></button>`; }).join('')}</div>
-      ${V.mode === 'auto' && u ? `<div class="rules">${[['Roles', (u.roles || []).join(', ')], ['Places', (u.places || []).join(', ')], ['Remote jobs too', u.remote ? 'Yes' : 'No'], ['Minimum pay', u.minPay ? `${num(u.minPay)}${u.minPayCurrency ? ` ${u.minPayCurrency}` : ''}` : 'Not set', typeof u.minPay === 'number' ? 'Jobs whose pay I can’t check against your minimum wait for your yes.' : ''], ['Skip these levels', (u.excludeLevels || []).join(', ')], ['Skip these companies', (u.excludeCompanies || []).join(', ')]].filter(([, v]) => v).map(([l, v, src]) => `<div class="fld"><div class="lab"><span>${l}</span></div><div class="val">${esc(v)}</div>${src ? `<div class="src">${esc(src)}</div>` : ''}</div>`).join('')}<p class="info">Only strong fits. Possible jobs always wait for your yes. To change these rules, ask Claude Code.</p></div>` : ''}
+      ${V.mode === 'auto' && u ? `<div class="rules">${[['Roles', (u.roles || []).join(', ')], ['Places', (u.places || []).join(', ')], ['Remote jobs too', u.remote ? 'Yes' : 'No'], ['Minimum pay', u.minPay ? `${num(u.minPay)}${u.minPayCurrency ? ` ${u.minPayCurrency}` : ''}` : 'Not set', typeof u.minPay === 'number' ? 'I check each job’s pay against it. Jobs that don’t show pay wait for your yes.' : ''], ['Skip these levels', (u.excludeLevels || []).join(', ')], ['Skip these companies', (u.excludeCompanies || []).join(', ')]].filter(([, v]) => v).map(([l, v, src]) => `<div class="fld"><div class="lab"><span>${l}</span></div><div class="val">${esc(v)}</div>${src ? `<div class="src">${esc(src)}</div>` : ''}</div>`).join('')}<p class="info">Only strong fits. Possible jobs always wait for your yes. To change these rules, ask Claude Code.</p></div>` : ''}
       ${S.autoNote ? `<p class="box">Ask Claude Code to turn this on. It shows you the rules first, and fills one form as a test before anything goes out on its own.</p>` : ''}`],
     ['s-look','What I look for', `${s.search ? `<div class="fld"><div class="lab"><span>Role</span></div><div class="val">${esc(s.search.role)}</div></div><div class="fld"><div class="lab"><span>Places</span></div><div class="val">${esc([s.search.place, s.search.remote ? 'remote' : ''].filter(Boolean).join(', or ') || 'Anywhere')}</div></div>` : ''}
       ${s.note ? `<div class="fld"><div class="lab"><span>Your note</span></div><div class="val">${esc(s.note)}</div><div class="src">I read this with every job.</div></div>` : ''}<p class="info">To change these, ask Claude Code. The next search uses them.</p>`],
-    ['s-answers','Profile facts', `<p class="lead">The facts from your profile that I use on forms, such as work authorization, notice period and pay expectations.</p>${s.facts.length ? s.facts.map((f) => f.readOnly
+    ['s-answers','Profile facts', `<p class="lead">The facts from your profile that I use on forms, such as your work status, notice period and pay expectations.</p>${s.facts.length ? s.facts.map((f) => f.readOnly
       ? `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span></div><div class="val">${esc(f.value)}</div><div class="src">Sites where you have an account. To change them, ask Claude Code.</div></div>`
       : S.editFact === f.name
       ? `<div class="fld"><div class="lab"><span>${esc(human(f.name))}</span></div><input class="in" id="fed" value="${esc(f.value)}" aria-label="${esc(human(f.name))}"><div class="acts" style="margin-top:6px"><button class="b" data-a="savefact" data-n="${esc(f.name)}">Save</button><button class="b q" data-a="cancelfact">Cancel</button></div></div>`
