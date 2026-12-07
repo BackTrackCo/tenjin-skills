@@ -110,7 +110,7 @@ Use `"salary": null` when absent. Reviewed post batches (`post_review`) use:
  "postings":[],"leads":[]}
 ```
 
-When the batch file has `freelanceCheck`, add `"freelanceOffer": true` if a post in the batch offers freelance or contract work.
+When the batch file has `freelanceCheck`, add `"freelanceOffer": true` if an employer or a client in the batch hires for freelance or contract work.
 
 **Status word rule:** every delivered ingest file uses `fulfilled`. Any other status (`unverified`, `running`, `needs_approval`, `needs_input`, `unpaid`, `failed`, `native`), schema error or empty list holds that source for the round.
 
