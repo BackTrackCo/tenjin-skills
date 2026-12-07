@@ -178,6 +178,33 @@ test('with a floor in one currency, pay in more than one currency or in another 
   assert.deepEqual(['C$90,000', 'A$90,000', 'AU$90,000', 'NZ$90,000', 'S$90,000', 'SG$90,000', 'US$90,000', 'R$90,000', '$90,000'].map((x) => ov.payCurrencies(x)[0]), ['CAD', 'AUD', 'AUD', 'NZD', 'SGD', 'SGD', 'USD', 'BRL', 'USD']);
 });
 
+test('with a floor in US dollars, a pay box in AED waits for a yes at the rule check and at the last submit check; one in US dollars goes', async () => {
+  const approval = await import('../../skills/job-search/scripts/lib/approval.mjs');
+  const { normalizeGreenhouse, payOf } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const usd = { ...profile(), unattended: { ...U, minPay: 200000, minPayCurrency: 'USD' } };
+  const floorOf = (over) => ({ ...usd, unattended: { ...usd.unattended, ...over } });
+  // Greenhouse takes any ISO code in its pay box, and the stored pay keeps it
+  const box = (currency_type) => normalizeGreenhouse({ jobs: [{ id: 1, title: 'Engineer', content: '<p>Build things.</p>', location: { name: 'Berlin' }, pay_input_ranges: [{ title: 'Annual Salary:', min_cents: 30000000, max_cents: 40000000, currency_type }] }] }, { token: 'acme', name: 'Acme' })[0].salary;
+  const fails = (salary, p = usd) => ap.unattendedRuleFailure(ready({ salary }), p, empty());
+  assert.equal(fails(box('AED')), 'pay_not_posted', '400,000 AED is not 400,000 US dollars');
+  assert.equal(ap.payHold(ready({ salary: box('AED') }), usd), 'other_currency');
+  assert.equal(fails(box('USD')), null, 'a range in the floor\'s currency is compared, as before');
+  assert.equal(fails(box('USD'), floorOf({ minPay: 450000 })), 'below_pay_floor');
+  assert.equal(fails(box('AED'), floorOf({ minPayCurrency: undefined })), null, 'a floor with no currency compares the numbers, as before');
+  // a pay that names no currency, or capitals before a dollar sign, is not US dollars; a word after the amount is no code
+  assert.deepEqual(['300000-400000', 'HK$400,000', 'MXN $400,000', '$400K OTE'].map((s) => fails(s)), ['pay_not_posted', 'pay_not_posted', 'pay_not_posted', null]);
+  assert.deepEqual(['The base salary range is MXN $500,000 - $600,000.', 'The base salary range is HK$500,000 - HK$600,000.'].map((t) => fails(payOf(t))), ['pay_not_posted', 'pay_not_posted'], 'the text keeps the currency next to the amount');
+  // the last submit check reads the same rule
+  const s = stateWith();
+  ap.recordConsent(s, usd, empty(), NOW, 'skip');
+  s.consent.dryRun = { records: [{ key: 'd' }], confirmedAt: new Date(NOW).toISOString(), rulesHash: ov.rulesHash(usd, empty()) };
+  for (const [cur, want] of [['USD', { ok: true }], ['AED', { ok: false, why: 'pay_not_posted' }]]) {
+    const j = ready({ salary: box(cur), inFlight: { at: new Date(NOW).toISOString(), host: 'boards.greenhouse.io', mode: 'unattended', submit: true, sheetHash: 'sh1' } });
+    s.jobs[j.key] = j;
+    assert.deepEqual(approval.maySubmit(s, usd, empty(), j.key, 'sh1', true, { now: NOW, mode: 'unattended' }), want, cur);
+  }
+});
+
 test('pay in US and Canadian dollars waits for a yes: each range keeps its own currency, and a posting keeps all of its ranges', async () => {
   const { payOf, normalizeAshby } = await import('../../skills/job-search/scripts/lib/boards.mjs');
   const floor = (minPay, minPayCurrency) => ({ ...profile(), unattended: { ...U, minPay, minPayCurrency } });

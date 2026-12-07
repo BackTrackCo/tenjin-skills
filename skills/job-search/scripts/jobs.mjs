@@ -11,7 +11,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
-import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
+import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, recheckPlaceBound, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
 import * as rs from './lib/resume.mjs';
@@ -72,9 +72,21 @@ export function readySheets(st, profile = readProfile(), overlay = loadOverlay()
 const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
 const REVIEW_MAX = 20;
-// One `review show` output stays under this many characters: a longer tool result reaches the agent cut (30,000 in Claude Code). The
-// rest of the list comes with `--from`.
-const REVIEW_PAGE_CHARS = 24000;
+// The check reads the jobs from a file, not from the command's output: 20 whole postings are more than one tool result shows (about
+// 30,000 characters in Claude Code). The file holds the person's part once, then each job with its whole text in lines of at most 160
+// characters, because a file reader can cut a long line. The output names the file and lists the jobs.
+const REVIEW_LINE = 160;
+const POSTS_READ = 'Read this whole file: each post\'s `text` is its lines in order. If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines` in J work).';
+const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines`).';
+const wrapText = (t) => {
+  const out = [];
+  let line = '';
+  for (const w of String(t || '').split(/\s+/).filter(Boolean)) {
+    if (line && line.length + 1 + w.length > REVIEW_LINE) { out.push(line); line = ''; }
+    line = line ? `${line} ${w}` : w;
+  }
+  return line ? [...out, line] : out;
+};
 const RESUME_EXCERPT = 1500;
 export function reviewView(j) {
   return {
@@ -345,6 +357,8 @@ function refreshSheets(state, profile, keys = null, { always = false } = {}) {
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
   }
+  // an answer about the right to work, sponsorship or a place that changed reaches every ready sheet, so an approval never shows the old one
+  recheckPlaceBound(state, profile);
 }
 
 // The contacts call also asks about events, once: "Also find events by these companies?" (the second question in the same call).
@@ -559,6 +573,7 @@ const commands = {
       const bad = validateProfile(next);
       if (bad.length) return out({ error: `the profile was not saved: ${bad.join('; ')}` }, 2);
       writeJsonAtomic(profileFile(), next);
+      updateState((s) => recheckPlaceBound(s, next)); // a changed search can change the country a stored answer holds for
       return out({ saved: Object.keys(next), resumed: resumeHeld(next) });
     }
     return out({ error: 'profile get | set <json>' }, 2);
@@ -600,7 +615,10 @@ const commands = {
       // A rule asked as a question-tool call: the chosen option's label is the person's words, with the date.
       const words = flags['from-choice'] !== undefined ? flags['from-choice'] : flags.words;
       if (flags['from-choice'] !== undefined && (flags['from-choice'] === true || !String(flags['from-choice']).trim())) return out({ error: 'rules add --from-choice "<the option label the person chose>" --effect e --value v' }, 2);
-      return out({ ...addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words }), ...budgetNote() });
+      const added = addRule({ effect: flags.effect, value: flags.value === undefined ? null : coerce(flags.value), words });
+      // A fill_only rule: the ready sheets are built again, so an attestation they ticked waits for the person.
+      if (flags.effect === 'fill_only') updateState((s) => refreshSheets(s, readProfile(), null, { always: true }));
+      return out({ ...added, ...budgetNote() });
     }
     if (sub === 'remove') return out({ removed: removeRule(rest[0]) });
     const o = loadOverlay();
@@ -624,8 +642,6 @@ const commands = {
     const profile = readProfile();
     const unknown = keys.filter((k) => !st.jobs[k]);
     if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
-    const from = flags.from === undefined ? 0 : Number(flags.from);
-    if (!Number.isInteger(from) || from < 0 || from >= keys.length) return out({ error: `--from takes a number from 0 to ${keys.length - 1}` }, 2);
     const s = profile.search || {};
     const resume = String(profile.resumeText || '').trim();
     const head = {
@@ -633,21 +649,12 @@ const commands = {
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay, ...(profile.unattended.minPayCurrency ? { minPayCurrency: profile.unattended.minPayCurrency } : {}) } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
     };
-    // The person's part comes on the first page only: the check reads the pages in one context, and on real postings a page holds
-    // about 2 jobs, so repeating it would print the note and the resume start about 10 times for one list.
-    const top = from === 0 ? head : {};
-    const jobs = [];
-    let size = JSON.stringify(top, null, 2).length;
-    for (const k of keys.slice(from)) {
-      // rev: the version of the text shown; the rank sends it back, so the review counts for the text it read
-      const v = { ...reviewView(st.jobs[k]), rev: st.jobs[k].hash || null };
-      const n = JSON.stringify(v, null, 4).length;
-      if (jobs.length && size + n > REVIEW_PAGE_CHARS) break;
-      jobs.push(v);
-      size += n;
-    }
-    const rest = from + jobs.length;
-    return out({ ...top, jobs, ...(rest < keys.length ? { more: { from: rest, left: keys.length - rest, next: `run the same J review show with --from ${rest} for the next ${keys.length - rest} jobs (the person's part is on the first page); mark every job of the list` } } : {}) });
+    // rev: the version of the text written; the rank sends it back, so the review counts for the text it read
+    const jobs = keys.map((k) => { const v = reviewView(st.jobs[k]); return { ...v, text: wrapText(v.text), rev: st.jobs[k].hash || null }; });
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-review-')), 'review.json');
+    const body = JSON.stringify({ read: REVIEW_READ, ...head, jobs }, null, 2);
+    fs.writeFileSync(file, body);
+    return out({ file, lines: body.split('\n').length, read: REVIEW_READ, jobs: jobs.map((j) => ({ key: j.key, title: j.title, company: j.company, rev: j.rev })) });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
   async prefs([sub], flags) {
@@ -710,17 +717,19 @@ const commands = {
       const grouped = new Set(keys);
       wl.items = wl.items.filter((i) => !((i.reason === 'new_job' || i.reason === 'review_due') && grouped.has(i.key)));
     }
-    // Each post review batch (up to 100 whole posts) goes to a file with its gate, and the item names the file:
+    // Each post review batch (up to 100 whole posts) goes to a file with its gate (and the freelance check, until the person answers it), and the item names the file:
     // the output stays small enough to be read whole, and the Agent prompt of a post review subagent is one line.
     if (wl.items.some((i) => i.reason === 'post_review')) {
       if (!dir) dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-posts-'));
       let n = 0;
       wl.items = wl.items.map((it) => {
         if (it.reason !== 'post_review') return it;
-        const { posts, ...rest } = it;
+        const { posts, freelanceCheck, ...rest } = it;
         const file = path.join(dir, `post-review-${++n}.json`);
-        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, posts }));
-        return { ...rest, file, count: posts.length };
+        // in lines, each post's text too, so that a large batch can be read in parts (the Read tool splits a file by lines)
+        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
+        fs.writeFileSync(file, body);
+        return { ...rest, file, lines: body.split('\n').length, count: posts.length };
       });
     }
     const printed = gatesOnce(wl);
@@ -807,7 +816,11 @@ const commands = {
       // Planned under the same lock that records the handouts: a job skipped a moment before ("Not for me" runs during a round) is
       // never handed out from an older read of the state.
       // The batch is read under the lock too: a batch the person closed a moment before hands out nothing.
-      res = applyNext({ ...ctx, batchOpen: batch.isActive(Date.now(), s), state: s });
+      // A sheet whose answer about the right to work, sponsorship or another place-bound question no longer holds is built again first.
+      const open = batch.isActive(Date.now(), s);
+      const rebuilt = open ? recheckPlaceBound(s, profile) : [];
+      res = applyNext({ ...ctx, batchOpen: open, state: s });
+      if (rebuilt.length) res.rebuilt = { keys: rebuilt, why: 'an answer about the right to work, sponsorship or a place changed since these sheets were approved: they were built again and need a new yes' };
       // A stored referral hold ends once the job's current route lets it go on (fill-only, a page opened for the person).
       for (const j of Object.values(s.jobs)) {
         if (!j.parked || !(j.parked.reasons || []).includes('referral_pending') || referralHeld(j, profile, overlay)) continue;
@@ -1668,6 +1681,7 @@ const commands = {
       if (!s.jobs[key]) throw new Error(`unknown job: ${key}`);
       s.jobs[key].fillOnly = onoff !== 'off';
       if (onoff !== 'off') s.jobs[key].submitNow = null; // fill-only turned on again ends a "Submit it now"
+      if (onoff !== 'off') refreshSheets(s, readProfile(), [key], { always: true }); // an attestation the sheet ticked now waits for the person
       bump(s.jobs[key]);
       return { fillOnly: s.jobs[key].fillOnly };
     }));
@@ -1848,7 +1862,8 @@ const commands = {
     writeJsonAtomic(profileFile(), nextProfile);
     const now = new Date().toISOString();
     // The referral question is a plain message that comes once, right after the first report (J report), in every apply mode. The
-    // freelance question comes at the first freelance post (the post_review item carries it). Neither is asked at setup.
+    // freelance question comes after a post review reports a freelance or contract offer (J work carries askFreelance). Neither is asked
+    // at setup.
     updateState((s) => {
       s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
     });
@@ -2223,6 +2238,7 @@ const commands = {
     const bad = validateProfile(next);
     if (bad.length) return out({ error: bad.join('; ') }, 2);
     writeJsonAtomic(profileFile(), next);
+    updateState((s) => recheckPlaceBound(s, next));
     return out({ saved: name, resumed: resumeHeld(next) });
   },
   // The watch list: boards the person asked for in their own message, kept in profile.watch until they remove them.

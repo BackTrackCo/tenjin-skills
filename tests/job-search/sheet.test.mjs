@@ -115,3 +115,49 @@ test('only a statement that the application is true is an attestation the approv
   const job = mkJobM({ status: 'prepared', sheet: s.buildSheet({ job: mkJobM(), questions: [], profile: auto }) });
   assert.deepEqual(s.completeFromLive(job, [twilio], auto), [TWILIO_AI]);
 });
+
+// A required Yes/No that names an eligibility, or says "complete" about something other than the application, is no attestation: the
+// approval never answers it.
+const CERTIFY = 'I certify the information in this application is true and complete';
+const yesNoQ = (label) => ({ label, required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] });
+test('an eligibility question is never an attestation: it is asked, and only the accuracy statement is covered by the approval', () => {
+  const SPONSOR = 'I confirm I can complete the internship without employer sponsorship';
+  const WEEKS = 'I confirm I can complete the full 12-week internship';
+  const auto = { ...profile, applyMode: 'auto_write' };
+  const sheet = s.buildSheet({ job: mkJobM({ status: 'prepared' }), questions: [yesNoQ(SPONSOR), yesNoQ(WEEKS), yesNoQ(CERTIFY)], profile: auto });
+  assert.deepEqual(sheet.fields.map((f) => [f.label, f.value]), [[CERTIFY, 'Yes']]);
+  assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ack]), [[SPONSOR, undefined], [WEEKS, 'legal']], 'the sponsorship question takes the fact flow; the other confirmation waits for the person');
+});
+
+test('fill-only for this job or for its company makes the attestation wait for the person\'s own yes', async () => {
+  const { addRule, removeRule } = await import('../../skills/job-search/scripts/lib/overlay.mjs');
+  const auto = { ...profile, applyMode: 'auto_write' };
+  const rule = addRule({ effect: 'fill_only', value: 'Globex', words: 'I submit Globex myself' });
+  try {
+    for (const job of [mkJobM({ status: 'prepared', fillOnly: true }), mkJobM({ status: 'prepared', company: 'Globex' })]) {
+      const sheet = s.buildSheet({ job, questions: [yesNoQ(CERTIFY)], profile: auto });
+      assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ack]), [[CERTIFY, 'attest']]);
+      const live = { ...job, sheet: s.buildSheet({ job, questions: [], profile: auto }) };
+      assert.deepEqual(s.completeFromLive(live, [yesNoQ(CERTIFY)], auto), [CERTIFY], 'the live form\'s attestation waits too');
+    }
+  } finally {
+    removeRule(rule.id);
+  }
+  // any other company in the same mode: covered by the approval
+  assert.deepEqual(s.buildSheet({ job: mkJobM({ status: 'prepared' }), questions: [yesNoQ(CERTIFY)], profile: auto }).fields.map((f) => f.value), ['Yes']);
+});
+
+test('a legal acknowledgment that names a place stays legal, and the usual wording about the application is an attestation', () => {
+  for (const l of ['I acknowledge that I have read the Applicant Privacy Notice and consent to the transfer of my data to Acme offices outside my country', 'I agree to the arbitration agreement, which applies to all employees including those who relocate', 'I consent to Acme processing my personal data, including for visa and immigration purposes']) assert.equal(s.ackKind(l), 'legal', l);
+  for (const l of ['I certify that all of the above is true and correct to the best of my knowledge', 'I certify that everything stated above is true and complete', 'I certify that all data provided is accurate']) assert.equal(s.ackKind(l), 'attest', l);
+  assert.equal(s.ackKind('I confirm I can complete the internship without employer sponsorship'), null, 'an eligibility question is no acknowledgment');
+});
+
+test('a place-bound yes or text that no fact answers is the person\'s own answer, never the writer\'s draft', async () => {
+  const { normLabel } = await import('../../skills/job-search/scripts/lib/store.mjs');
+  const BOX = 'I confirm I can complete the internship without employer sponsorship';
+  const job = mkJobM({ status: 'prepared', mappedAt: '2026-12-01T00:00:00Z', fieldMap: { [normLabel(BOX)]: 'none' } });
+  const sheet = s.buildSheet({ job, questions: [{ label: BOX, required: true, type: 'checkbox' }], profile, drafts: { [BOX]: 'Yes' } });
+  assert.deepEqual(sheet.fields, [], 'the draft "Yes" is not used');
+  assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ask]), [[BOX, true]], 'asked of the person');
+});

@@ -8,7 +8,7 @@ import { graph } from './graph.mjs';
 import { writerJobCents } from './prices.mjs';
 import { cutEnds } from './boards.mjs';
 // The writers read a short cut of the posting (the start, a pay line and the end): the review reads it whole, the writer needs less.
-const WRITER_TEXT_KEEP = 2500;
+export const WRITER_TEXT_KEEP = 2500;
 
 export const WRITER_MODEL = 'opus';
 export const MAX_RULES_CHARS = 6000;

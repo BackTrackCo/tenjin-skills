@@ -10,6 +10,7 @@ const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const { buildSheet } = await import('../../skills/job-search/scripts/lib/sheet.mjs');
 const { normalizeGreenhouse } = await import('../../skills/job-search/scripts/lib/boards.mjs');
 const { jobCountry } = await import('../../skills/job-search/scripts/lib/country.mjs');
+const { answersFile, normalizeQuestion } = await import('../../skills/job-search/scripts/lib/answers.mjs');
 const J = (...a) => runJobs(home, a);
 const dir = () => path.join(process.env.TENJIN_SKILLS_DIR, 'job-search');
 const SPONSOR = 'Will you now or in the future require sponsorship?'; // the test writer's map: requires_sponsorship
@@ -164,4 +165,63 @@ test('a posting listed in two countries has no country, and a field about a plac
   assert.equal(fill(ROBINHOOD, SPONSOR), undefined, 'the Canada fact never fills a form that may be for the US');
   assert.equal(fill(STRIPE, STRIPE_SPONSOR), undefined, 'the answer depends on the country the person picks on the form');
   assert.equal(fill(STRIPE, SPONSOR).value, 'No', 'a single-country job still takes the fact');
+});
+
+test('a posting that moved from Canada to the US is never filled with the Canada answer given on it, and the US answer wins', () => {
+  const key = 'https://boards.greenhouse.io/co50/jobs/50';
+  const ca = { q: normalizeQuestion(SPONSOR), answer: 'No', how: 'typed', type: sel(SPONSOR).type, source: key, country: 'ca' };
+  const fill = (answers) => buildSheet({ job: { ...mkJob({ key, status: 'prepared' }), ...NEW_YORK }, questions: [sel(SPONSOR)], profile: { places: ['Toronto', 'New York'] }, answers }).fields.find((f) => f.label === SPONSOR);
+  assert.equal(fill([ca]), undefined, 'the same job, now in New York: its Canada answer does not fill it');
+  assert.equal(fill([ca, { ...ca, answer: 'Yes', country: 'us' }]).value, 'Yes', 'the US answer the person gave later wins');
+});
+
+test('a search with a place of two countries has no one country: a fact saved with no country fills nothing', () => {
+  const fill = (places) => buildSheet({ job: { ...mkJob({ status: 'prepared' }), ...TORONTO }, questions: [sel(SPONSOR)], profile: { places, facts: { requires_sponsorship: 'No' } } }).fields.find((f) => f.label === SPONSOR);
+  assert.equal(fill(['Toronto']).value, 'No', 'one country searched: the fact fills its form, as before');
+  assert.equal(fill(['Toronto', 'Remote']).value, 'No', 'a place that names no country leaves the one country');
+  assert.equal(fill(['Toronto', 'Remote in the US or Canada']), undefined, 'a place that names two countries: no one country');
+});
+
+test('a ready sheet whose sponsorship answer no longer holds is built again at the handout, so its old yes sends nothing', () => {
+  reset({ places: ['Toronto', 'New York'] });
+  const a = prepared(40, 'Hudson Placeholder', NEW_YORK);
+  const b = prepared(41, 'Liberty Placeholder', NEW_YORK);
+  assert.equal(J('facts', 'answer', asked(J('ask', 'facts'))[0].id, 'No').code, 0);
+  const handout = () => { assert.equal(J('batch', 'open').code, 0); const r = J('apply', 'next'); J('batch', 'close'); return r.json; };
+  // the person changes the US answer on another job: the approved sheet is built again at once, so no approval shows the old one
+  assert.equal(J('approve', a.key).code, 0);
+  assert.equal(J('answer', 'add', '--label', SPONSOR, '--value', 'Yes', '--key', b.key).code, 0);
+  assert.equal(field(a).value, 'Yes', 'the other ready sheet holds the new answer');
+  assert.equal(store.loadState().approvals[a.key], undefined, 'the new answer needs a new yes');
+  assert.equal(handout().handout, null, 'the old answer is not sent');
+  // a sheet built from an answer saved with no country, as answers were saved before they kept one: asked again for its country
+  assert.equal(J('approve', a.key).code, 0);
+  const saved = JSON.parse(fs.readFileSync(answersFile(), 'utf8'));
+  fs.writeFileSync(answersFile(), JSON.stringify({ entries: saved.entries.map(({ country, ...e }) => e) }));
+  const r = handout();
+  assert.equal(r.handout, null);
+  assert.deepEqual(r.rebuilt.keys.sort(), [a.key, b.key].sort(), 'the handout says which sheets were built again (both held the answer with no country), and why');
+  assert.match(r.rebuilt.why, /need a new yes/);
+  assert.equal(field(a), undefined);
+});
+
+test('fill-only set for a job or its company after its sheet was built: the attestation the sheet ticked waits for the person', () => {
+  const CERTIFY = 'I certify the information in this application is true and complete';
+  reset({ places: ['Toronto'], applyMode: 'auto_write' });
+  const build = (n, company) => {
+    const j = mkJob({ key: `https://boards.greenhouse.io/co${n}/jobs/${n}`, status: 'prepared', company, title: 'Backend Engineer', ...TORONTO });
+    store.updateState((s) => { s.jobs[j.key] = j; });
+    const file = path.join(home, `q${n}.json`);
+    fs.writeFileSync(file, JSON.stringify([{ label: 'Email', required: true, type: 'input_text' }, sel(CERTIFY)]));
+    assert.equal(J('sheet', 'build', j.key, '--questions', file).code, 0);
+    return j;
+  };
+  const waits = (j) => (store.loadState().jobs[j.key].sheet.unanswered || []).some((u) => u.label === CERTIFY && u.ack === 'attest');
+  const a = build(60, 'Initech Placeholder');
+  const b = build(61, 'Globex');
+  assert.equal(waits(a) || waits(b), false, 'an auto mode covers the attestation');
+  assert.equal(J('fillonly', a.key, 'on').code, 0);
+  assert.equal(waits(a), true, 'J fillonly on: the job\'s attestation waits');
+  assert.equal(J('rules', 'add', '--effect', 'fill_only', '--value', 'Globex', '--words', 'I submit Globex myself').code, 0);
+  assert.equal(waits(b), true, 'a fill_only rule for the company: its attestation waits');
 });

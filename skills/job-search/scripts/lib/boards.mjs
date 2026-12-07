@@ -71,23 +71,26 @@ export function parseCareersUrl(raw) {
 }
 
 // Normalizers -----------------------------------------------------------
-// The board text the state keeps: the whole posting, up to 20,000 characters, so the check reads all of it (owner decision). A longer
-// page keeps its start, which names the work, and its end, which holds the place terms. A job that ends (skipped, closed) goes back to
-// a short text when the state is compacted (store.mjs). A Greenhouse answer carries its HTML entity-escaped, and the HTML has entities of its
-// own ("&amp;mdash;" in the answer), so the text is decoded twice. Left in, "&mdash;" broke a pay range in two for the pay finder.
-export const TEXT_KEEP = 20000;
+// The board text the state keeps: the whole posting, as the source gave it, so the check reads all of it (owner decision). The check
+// reads it from a file (`J review show`), so its length is not bound by what one tool result shows. A job that ends (skipped, closed)
+// goes back to a short text when the state is compacted (store.mjs). A Greenhouse answer carries its HTML entity-escaped, and the HTML
+// has entities of its own ("&amp;mdash;" in the answer), so the text is decoded twice. Left in, "&mdash;" broke a pay range in two for
+// the pay finder.
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '\u2014', ndash: '\u2013', rsquo: '\u2019', lsquo: '\u2018', rdquo: '\u201d', ldquo: '\u201c', hellip: '\u2026' };
 const code = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : null);
 const decodeOnce = (t) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m, hex, dec, name) => (hex ? code(parseInt(hex, 16)) : dec ? code(Number(dec)) : ENTITY[name]) ?? m);
 const decode = (t) => decodeOnce(decodeOnce(t));
 // The pay line of a long posting. Many boards put the pay above a long legal and benefits text, so the end alone misses it (on six
 // large Greenhouse boards, the cut lost the salary of most postings that named one). An amount carries a currency sign or code; one
-// after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. A code
-// before the amount stays with it ("CAD $181,000"), so the pay floor does not read those dollars as US dollars.
-const NUM = '\\d[\\d,.]*(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"
-const SIGN = '(?:\\b(?:CA|AU|NZ|SG|US|C|A|S|R)(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800")
+// after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. Any
+// ISO 4217 code in capitals before or after the amount stays with it ("CAD $181,000", "MXN $500,000", "$500,000 HKD"), and so do capitals
+// right before a dollar sign ("HK$500,000"), so the pay floor does not read those dollars as US dollars. Only a sign or a common code makes
+// an amount pay.
+const NUM = '\\d(?:[\\d,.]*\\d)?(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"; never the period that ends a sentence
+const SIGN = '(?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800", "HK$")
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
-const MONEY = new RegExp(`(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
+const ANY_CODE = `(?:${Intl.supportedValuesOf('currency').join('|')})`;
+const MONEY = new RegExp(`(?:\\b${ANY_CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:\\b${ANY_CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${ANY_CODE}\\b)?`, 'g');
 const CURRENCY = new RegExp(`${SIGN}|${CODE}`);
 const RANGE = /\d\s?[kK]?\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/; // two amounts, a k after the first too ("$180k - $220k")
 const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;
@@ -159,9 +162,9 @@ export const payOf = (raw) => {
   const all = [...new Set(hits.filter((h) => h.at - hits[0].at <= PAY_KEEP).map((h) => h.s))];
   return all.length ? all.reduce((a, s) => (a.length + s.length + 2 <= PAY_TEXT_KEEP ? `${a}; ${s}` : a)) : null;
 };
-// The same rule for any text a job record keeps: the start and the end, with a gap between them, and the pay line when the gap holds it.
-// The start and the end are short enough that the pay line and the gaps fit in `keep` too. The writers take a shorter cut of the same kind.
-export const cutEnds = (t, keep = TEXT_KEEP) => {
+// A short cut of a posting, for the writers (writing.mjs): the start and the end, with a gap between them, and the pay line when the gap
+// holds it. The start and the end are short enough that the pay line and the gaps fit in `keep` too.
+export const cutEnds = (t, keep) => {
   if (t.length <= keep) return t;
   const side = Math.floor((keep - PAY_KEEP - 10) / 2);
   const head = t.slice(0, side).trimEnd();
@@ -171,18 +174,12 @@ export const cutEnds = (t, keep = TEXT_KEEP) => {
   if (pay.to >= tailAt) return `${head} ... ${t.slice(pay.from).trimStart()}`;
   return `${head} ... ${t.slice(pay.from, pay.to).trim()} ... ${t.slice(tailAt).trimStart()}`;
 };
-export const strip = (h, full = false) => {
-  const t = decode(String(h || '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  return full ? t : cutEnds(t);
-};
-// With `entry.keepFull` a read also returns each posting's whole stripped text as `fullText`, for a word filter that runs before the cut.
-// The caller deletes it after the filter: it never goes into the state.
+export const strip = (h) => decode(String(h || '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 // Every job keeps the whole place text of the board as `rawLocation`: each place it lists, then the board's other place fields
 // (Greenhouse offices, Lever allLocations, Ashby secondaryLocations), joined by " | ". The review and the place checks read it; city
 // and region are the first place, for display.
 const names = (xs, f = (x) => x) => (Array.isArray(xs) ? xs.map(f) : []);
 const withLoc = (...xs) => ({ rawLocation: [...new Set(xs.flat().map((x) => String(x || '').trim()).filter(Boolean))].join(' | ') });
-const withFull = (entry, raw) => (entry.keepFull ? { fullText: strip(raw, true) } : {});
 // The first place of a list ("New York, NY • Remote"), cut at a separator outside brackets. A place with brackets stays whole:
 // its commas and bars list places ("Remote (United States | Canada)"), they do not split a city from a region.
 function splitPlace(loc) {
@@ -218,11 +215,11 @@ export function normalizeGreenhouse(json, entry) {
   return (json.jobs || []).map((j) => {
     const place = splitPlace(j.location && j.location.name);
     const url = hostedUrl({ ats: 'greenhouse', region: entry.region, token: entry.token, jobId: j.id });
-    const text = strip(j.content, true);
+    const text = strip(j.content);
     return {
       url, ats: 'greenhouse', board: `greenhouse:${entry.token}`, title: j.title, company: j.company_name || entry.name,
       city: place.city, region: place.region, country: '', remote: isRemote(j.location && j.location.name, j.title),
-      posted: j.first_published || j.updated_at || null, type: '', salary: greenhousePay(j.pay_input_ranges) || payOf(text), applyLinks: [url], desc: cutEnds(text), ...withFull(entry, j.content), ...withLoc(j.location && j.location.name, names(j.offices, (o) => o && o.name)),
+      posted: j.first_published || j.updated_at || null, type: '', salary: greenhousePay(j.pay_input_ranges) || payOf(text), applyLinks: [url], desc: text, ...withLoc(j.location && j.location.name, names(j.offices, (o) => o && o.name)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -244,7 +241,7 @@ export function normalizeLever(json, entry) {
       url, ats: 'lever', board: `lever:${entry.token}`, title: j.text, company: entry.name || entry.token,
       city: place.city, region: place.region, country: j.country || '', remote: j.workplaceType === 'remote' || isRemote(c.location),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null, type: c.commitment || '',
-      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}${leverPeriod(sr.interval)}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withFull(entry, leverText(j)), ...withLoc(c.location, names(c.allLocations)),
+      salary: sr ? `${sr.min}-${sr.max} ${sr.currency}${leverPeriod(sr.interval)}` : null, applyLinks: [url], desc: strip(leverText(j)), ...withLoc(c.location, names(c.allLocations)),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });
@@ -272,7 +269,7 @@ export function normalizeAshby(json, entry) {
       city: place.city, region: place.region, country: (j.address && j.address.postalAddress && j.address.postalAddress.addressCountry) || '',
       // a hybrid or on-site job is not remote, whatever isRemote says; with no workplaceType and no isRemote, the place text decides
       remote: j.workplaceType === 'Remote' || (j.isRemote === true && !['Hybrid', 'OnSite'].includes(j.workplaceType)) || (!j.workplaceType && isRemote(j.location)), posted: j.publishedAt || null, type: j.employmentType || '',
-      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withFull(entry, j.descriptionPlain || j.descriptionHtml), ...withLoc(j.location, names(j.secondaryLocations, (x) => (typeof x === 'string' ? x : x && x.location))),
+      salary: ashbyPay(j.compensation), applyLinks: [j.applyUrl || url], desc: strip(j.descriptionPlain || j.descriptionHtml), ...withLoc(j.location, names(j.secondaryLocations, (x) => (typeof x === 'string' ? x : x && x.location))),
       place: `${place.city}|${place.region}`, sourceId: String(j.id),
     };
   });

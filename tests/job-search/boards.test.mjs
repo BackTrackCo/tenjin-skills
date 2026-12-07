@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, fakeFetch, fixture } from './helpers/env.mjs';
-import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl, payOf, TEXT_KEEP } from '../../skills/job-search/scripts/lib/boards.mjs';
+import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl, payOf } from '../../skills/job-search/scripts/lib/boards.mjs';
 import { normalizeUrl } from '../../skills/job-search/scripts/lib/dedupe.mjs';
 import { maxPay } from '../../skills/job-search/scripts/lib/overlay.mjs';
 import { ALLOWED_HOSTS, guardedFetch } from '../../skills/job-search/scripts/lib/net.mjs';
@@ -110,7 +110,7 @@ test('the EU API hosts are allowed, and the comments say what is known', () => {
   assert.match(src, /api\.eu\.lever\.co', \/\/ verified/);
 });
 
-test('board text keeps the whole posting up to 20,000 characters, and the start and the end of a longer one', () => {
+test('board text keeps the whole posting, however long: a deciding line in the middle of a long posting is kept', () => {
   // a usual posting, longer than the old 2,000-character cut, is kept whole: the check reads all of it
   const usual = `START ${'middle words '.repeat(400)}END`;
   assert.equal(normalizeLever([{ id: 'u', text: 'Usual', categories: {}, descriptionPlain: usual }], { token: 'acme', name: 'Acme', region: 'us' })[0].desc, usual);
@@ -118,8 +118,13 @@ test('board text keeps the whole posting up to 20,000 characters, and the start 
   const reqs = `<li>${'requirement words '.repeat(600)}</li>`;
   const raw = [{ id: 'a-1', text: 'Backend Engineer', categories: { location: 'Toronto, ON', commitment: 'Full-time' }, descriptionPlain: intro, lists: [{ text: 'Requirements', content: reqs }], additionalPlain: 'Pay range $190K - $240K. Remote in Canada. END-OF-POSTING', workplaceType: 'onsite' }];
   const [j] = normalizeLever(raw, { token: 'acme', name: 'Acme', region: 'us' });
-  assert.ok(j.desc.length <= TEXT_KEEP, `kept ${j.desc.length}`);
-  assert.ok(j.desc.length > TEXT_KEEP - 400);
+  assert.ok(j.desc.length > 22000, `kept ${j.desc.length}`);
+  assert.ok(j.desc.includes('requirement words '.repeat(600).trim()), 'the requirements in the middle are kept whole');
+  // Greenhouse: a 60,000-character posting with its deciding requirement in the middle, far past the old cut, is kept whole
+  const middle = 'Requires an active security clearance.';
+  const content = `<p>${'Build things. '.repeat(2000)}</p><p>${middle}</p><p>${'Benefits text. '.repeat(2000)}</p>`;
+  const [g] = normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content }] }, { token: 'acme', name: 'Acme', region: 'us' });
+  assert.ok(g.desc.length > 55000 && g.desc.includes(middle), `kept ${g.desc.length}`);
   assert.ok(j.desc.startsWith('START-OF-POSTING'));
   assert.ok(j.desc.endsWith('END-OF-POSTING'));
   assert.match(j.desc, /Pay range \$190K - \$240K\. Remote in Canada\./, 'the end holds the pay and the place terms from additionalPlain');
@@ -228,20 +233,23 @@ test('a weekly stipend keeps its period: after a list of the same pay in other c
   assert.equal(gh('We meet weekly to plan the roadmap, and the salary is $150,000.'), '$150,000', 'a period word in another phrase names no period');
 });
 
-test('a long posting keeps its pay line when the pay sits above a long closing text', () => {
-  const filler = (w) => `<p>${`${w} `.repeat(Math.ceil(TEXT_KEEP / 10))}</p>`;
-  const content = `${filler('Build')}<p>The annual base salary for this role is $180,000 to $220,000 USD.</p>${filler('Benefits')}`;
-  const [paid] = normalizeGreenhouse({ jobs: [{ id: 8, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content }] }, { token: 'acme', name: 'Acme', region: 'us' });
+test('the writers\' short cut of a long posting keeps its pay line when the pay sits above a long closing text', async () => {
+  const { cutEnds } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const { WRITER_TEXT_KEEP: KEEP } = await import('../../skills/job-search/scripts/lib/writing.mjs');
+  const filler = (w) => `${w} `.repeat(Math.ceil(KEEP / 10)).trim();
+  const paid = { desc: cutEnds(`${filler('Build')} The annual base salary for this role is $180,000 to $220,000 USD. ${filler('Benefits')}`, KEEP) };
   assert.match(paid.desc, /\$180,000 to \$220,000/);
-  assert.ok(paid.desc.length <= TEXT_KEEP, `the kept text stays within the cut: ${paid.desc.length}`);
+  assert.ok(paid.desc.length <= KEEP, `the kept text stays within the cut: ${paid.desc.length}`);
   // No pay in the middle: the start and the end only, as before.
-  const [plain] = normalizeGreenhouse({ jobs: [{ id: 9, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content: `${filler('Build')}<p>We raised $100M last year.</p>${filler('Benefits')}` }] }, { token: 'acme', name: 'Acme', region: 'us' });
+  const plain = { desc: cutEnds(`${filler('Build')} We raised $100M last year. ${filler('Benefits')}`, KEEP) };
   assert.doesNotMatch(plain.desc, /\$100M/);
   assert.equal(plain.desc.split(' ... ').length, 2);
 });
 
 test('the kept pay line is the salary, not an earlier amount, and survives the edge of the kept end', async () => {
-  const { cutEnds } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const { cutEnds: cutAt } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const { WRITER_TEXT_KEEP: TEXT_KEEP } = await import('../../skills/job-search/scripts/lib/writing.mjs');
+  const cutEnds = (t) => cutAt(t, TEXT_KEEP);
   const pad = 'Lorem ipsum dolor sit amet. '.repeat(Math.ceil((TEXT_KEEP * 0.84) / 28));
   const budget = cutEnds(`${pad}A training budget of $500 to $1,000 a year. ${'More text here. '.repeat(30)}Base salary: $180,000 per year. ${pad}`);
   assert.match(budget, /\$180,000/);
@@ -281,4 +289,10 @@ test('Greenhouse pay comes from the pay box data, with the unit from its title; 
   assert.doesNotMatch(intern.salary, /46-46/, 'a box with one amount shows it once');
   assert.equal(maxPay(placeholder.salary, 'USD'), 190000, 'a $1 to $2 yearly placeholder falls back to the text');
   assert.equal(maxPay(none.salary, 'USD'), 190000, 'a job with no box falls back to the text');
+});
+
+test('a word in capitals is a currency only next to an amount: "ALL US LOCATIONS" and "TOP performers" do not hold a US-dollar job', () => {
+  for (const [pay, top] of [['ALL US LOCATIONS: $150,000', 150000], ['$120k + equity, TOP performers', 120000], ['ALL US LOCATIONS: 150000-200000 USD', 200000]]) assert.equal(maxPay(pay, 'USD'), top, pay);
+  for (const pay of ['300000-400000 AED', 'AED 300,000 - 400,000', 'MXN $500,000']) assert.equal(maxPay(pay, 'USD'), null, `${pay}: another currency waits for a yes`);
+  assert.equal(payOf('The base salary range for this role is $150,000 - $200,000. TOP performers are eligible for a bonus.'), '$150,000 - $200,000', 'the period ends the amount');
 });

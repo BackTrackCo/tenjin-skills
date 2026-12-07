@@ -74,8 +74,11 @@ test('a schema failure holds the source, with the reason, and invents nothing', 
   assert.equal(r.added, 0);
   assert.match(r.held[0], /routed:job_postings: posting 0: title and employer are required/);
   const long = doc();
-  long.postings[0].description = 'x'.repeat(20001);
-  assert.match((await run(long)).held[0], /at most 20,000 characters/);
+  const longText = `${'x '.repeat(15000)}Requires an active security clearance. ${'y '.repeat(15000)}`;
+  for (const p of long.postings) p.description = longText;
+  const kept = await run(long);
+  assert.ok(!(kept.held || []).some((h) => /description/.test(h)), 'a long description is no reason to hold');
+  assert.ok(Object.values(store.loadState().jobs).some((j) => j.desc === longText), 'a job with no board posting keeps it whole');
   const noLinks = doc();
   noLinks.postings[0].applyLinks = [{ url: 'u' }];
   assert.match((await run(noLinks)).held[0], /apply link/);

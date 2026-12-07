@@ -52,11 +52,13 @@ export function answersWith(list) {
 export const saveAnswersHeld = (store) => writeJsonAtomic(answersFile(), store);
 
 // The match rule: equal normalized text, the same field type, a select answer still among the form's options,
-// and text that fits the length limit. Anything else is new writing. A place-bound field (`where`: {country, job}) takes only an
-// answer given for the same known country, or for this same job.
+// and text that fits the length limit. Anything else is new writing. A place-bound field (`where`: {country, job}) whose country is known
+// takes only an answer given for that country, even on this same job; one whose country is not known takes only an answer given for this
+// same job with no country. The newest answer that fits wins.
 export function matchAnswer(field, entries, where = null) {
   const q = normalizeQuestion(field.label);
-  const e = entries.find((x) => x.q === q && x.type === (field.type || 'input_text') && (!where || (where.job && x.source === where.job) || (where.country && x.country === where.country)));
+  const holds = (x) => !where || (where.country ? x.country === where.country : Boolean(where.job) && x.source === where.job && !x.country);
+  const e = entries.findLast((x) => x.q === q && x.type === (field.type || 'input_text') && holds(x));
   if (!e) return null;
   if (Array.isArray(field.options) && field.options.length && !field.options.includes(e.answer)) return null;
   if (field.maxLength && e.answer.length > field.maxLength) return null;

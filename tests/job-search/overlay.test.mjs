@@ -129,7 +129,7 @@ test('an old rule is told once in plain words in J rules, the report and review 
   assert.match(r.json.notice, /no clearance jobs/);
   const job = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/1' });
   store.updateState((st) => { st.jobs[job.key] = job; });
-  assert.match(runJobs(home, ['review', 'show', job.key]).json.oldRules, /no clearance jobs/);
+  assert.match(JSON.parse(fs.readFileSync(runJobs(home, ['review', 'show', job.key]).json.file, 'utf8')).oldRules, /no clearance jobs/);
   const overlay = ov.loadOverlay();
   for (const short of [true, false]) {
     const text = report.renderReport(store.loadState(), overlay, { now: Date.parse('2026-12-01T00:00:00Z'), profile: {}, short });

@@ -51,8 +51,10 @@ export function fieldCountry(job, label) {
   const named = found(label, false);
   return named.size ? one(named) : jobCountry(job);
 }
-// The countries the person searches in (profile.places, else search.place), and the one country when the places name exactly one.
-const searchCountries = (profile = {}) => new Set((Array.isArray(profile.places) && profile.places.length ? profile.places : [(profile.search || {}).place].filter(Boolean)).map(placeCountry).filter(Boolean));
+// The countries the person searches in (profile.places, else search.place), and the one country when the places name exactly one. A place
+// that names two countries ("Remote in the US or Canada") adds null, so there is no one country; a place that names none ("Remote") adds
+// nothing.
+const searchCountries = (profile = {}) => new Set((Array.isArray(profile.places) && profile.places.length ? profile.places : [(profile.search || {}).place].filter(Boolean)).flatMap((p) => { const f = found(p, true); return f.size ? [one(f)] : []; }));
 export const homeCountry = (profile = {}) => one(searchCountries(profile));
 
 // A stored place-bound fact keeps the country it holds for in profile.factCountry: a code, or null for a country not known. It fills only a
