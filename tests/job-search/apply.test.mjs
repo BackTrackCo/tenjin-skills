@@ -359,3 +359,16 @@ test('the unattended bar is one named constant, 90, and a fit job under it waits
   att.approvals[Object.keys(att.jobs)[0]] = { sheetHash: 'sh1', at: new Date(NOW).toISOString() };
   assert.ok(run(att).handout, 'attended: the yes decides, not the score');
 });
+
+test('with a floor in a currency, a bare "$" in a dollar country such as Canada waits for a yes; in the US, elsewhere, or as US$ it is compared', () => {
+  const usd = { ...profile(), unattended: { ...U, minPay: 200000, minPayCurrency: 'USD' } };
+  const fails = (place, salary, p = usd) => ap.unattendedRuleFailure(ready({ salary, ...place }), p, empty());
+  const toronto = { city: 'Toronto', region: 'ON', country: 'CA' };
+  assert.equal(fails(toronto, '$250,000 - $300,000'), 'pay_not_posted', '"$" in Toronto may be Canadian dollars');
+  assert.equal(ap.payHold(ready({ salary: '$250,000 - $300,000', ...toronto }), usd), 'other_currency');
+  assert.equal(fails(toronto, 'US$250,000 - US$300,000'), null, 'a pay that names US dollars is compared');
+  assert.equal(fails({ city: 'New York', region: 'NY', country: 'US' }, '$250,000 - $300,000'), null, 'in the US, "$" is US dollars');
+  assert.equal(fails({ city: '', region: '', country: '' }, '$250,000 - $300,000'), null, 'no known country: as before');
+  assert.equal(fails({ city: 'Berlin', region: '', country: 'DE' }, '$250,000 - $300,000'), null, 'in Germany, "$" is US dollars, as before');
+  assert.equal(fails(toronto, '$250,000 - $300,000', { ...usd, unattended: { ...usd.unattended, minPayCurrency: undefined } }), null, 'a floor with no currency compares the numbers, as before');
+});
