@@ -175,10 +175,11 @@ test('a posting that moved from Canada to the US is never filled with the Canada
   assert.equal(fill([ca, { ...ca, answer: 'Yes', country: 'us' }]).value, 'Yes', 'the US answer the person gave later wins');
 });
 
-test('a search with a place of no known country, or of two countries, has no one country: a fact saved with no country fills nothing', () => {
+test('a search with a place of two countries has no one country: a fact saved with no country fills nothing', () => {
   const fill = (places) => buildSheet({ job: { ...mkJob({ status: 'prepared' }), ...TORONTO }, questions: [sel(SPONSOR)], profile: { places, facts: { requires_sponsorship: 'No' } } }).fields.find((f) => f.label === SPONSOR);
   assert.equal(fill(['Toronto']).value, 'No', 'one country searched: the fact fills its form, as before');
-  for (const places of [['Toronto', 'Remote'], ['Toronto', 'Remote in the US or Canada']]) assert.equal(fill(places), undefined, places.join(' + '));
+  assert.equal(fill(['Toronto', 'Remote']).value, 'No', 'a place that names no country leaves the one country');
+  assert.equal(fill(['Toronto', 'Remote in the US or Canada']), undefined, 'a place that names two countries: no one country');
 });
 
 test('a ready sheet whose sponsorship answer no longer holds is built again at the handout, so its old yes sends nothing', () => {
