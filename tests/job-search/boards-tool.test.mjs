@@ -484,6 +484,8 @@ test('J boards add keeps the EU region of a Lever board, J boards read takes an 
   assert.equal(rd.json.open, 'yes');
   assert.equal(rd.json.added, 1);
   assert.equal(rd.json.job.title, 'Product Designer');
+  assert.equal(rd.json.job.text, undefined, 'the posting text stays out of stdout, so a long posting never hides the result');
+  assert.ok(rd.json.job.chars > 0, 'stdout gives the length of the stored text');
 });
 
 test('a found EU Lever board keeps its region', () => {

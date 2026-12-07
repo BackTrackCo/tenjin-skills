@@ -176,6 +176,10 @@ test('with a floor in one currency, pay in more than one currency or in another 
   assert.equal(ap.unattendedRuleFailure(ready({ salary: 'CA$160,000 - CA$200,000' }), floor(150000, 'CAD'), empty()), null);
   assert.equal(ap.unattendedRuleFailure(ready({ salary: 'CA$160,000 - CA$200,000' }), floor(150000, 'USD'), empty()), 'pay_not_posted');
   assert.deepEqual(['C$90,000', 'A$90,000', 'AU$90,000', 'NZ$90,000', 'S$90,000', 'SG$90,000', 'US$90,000', 'R$90,000', '$90,000'].map((x) => ov.payCurrencies(x)[0]), ['CAD', 'AUD', 'AUD', 'NZD', 'SGD', 'SGD', 'USD', 'BRL', 'USD']);
+  // Ashby tiers in US dollars and in a sign the code does not know: the won top is never read as US dollars
+  const won = 'US: $80,000 \u2013 $90,000; Korea: \u20a9100,000,000 \u2013 \u20a9120,000,000';
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: won }), floor(100000, 'USD'), empty()), 'pay_not_posted', 'the US tier tops out under the floor');
+  assert.equal(ap.unattendedRuleFailure(ready({ salary: '\u20aa400,000' }), floor(100000, 'USD'), empty()), 'pay_not_posted', 'a sign the code does not know alone');
 });
 
 test('with a floor in US dollars, a pay box in AED waits for a yes at the rule check and at the last submit check; one in US dollars goes', async () => {
