@@ -11,6 +11,7 @@ import { NEEDS_HISTORY } from './sheet.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
 import { companyExcludedBy } from './employer.mjs';
 import { activeLessons, canonical, maxPay, payCurrencies, rulesHash, ruleValue } from './overlay.mjs';
+import { jobCountry } from './country.mjs';
 
 export const WRITING_SCOPE = 'application_free_text';
 // The holds on a new answer that waits for the person's yes: no current writing consent, or "only saved answers" (auto_no_new).
@@ -126,9 +127,20 @@ export const UNATTENDED_FIT_BAR = 90;
 // Why a pay floor has no posted yearly pay to compare with, or null: 'no_pay' (no amount posted), 'not_yearly' (by the hour, day, week
 // or month), 'several_currencies' (in more than one) or 'other_currency' (in another currency than the floor's, or in none that the code
 // reads). Such a job waits for a yes. The rule check below and the board read this one reason.
+// A bare "$" in a country whose own money is a dollar or a peso written "$" may be that money ("$150,000" in Toronto), so a floor in a
+// currency does not compare it: the job waits for a yes (no conversion, no guess). Elsewhere a bare "$" is US dollars, as before, and a
+// floor with no currency compares the numbers.
+const OWN_DOLLAR = ['ca', 'au', 'nz', 'sg', 'hk', 'mx'];
+function floorPay(job, u) {
+  const top = maxPay(job.salary, u.minPayCurrency);
+  if (top === null || !u.minPayCurrency) return top;
+  const c = jobCountry(job);
+  const bareDollar = payCurrencies(job.salary).join() === 'USD' && !/\bUSD\b|\bUS\$/i.test(String(job.salary));
+  return OWN_DOLLAR.includes(c) && bareDollar ? null : top;
+}
 export function payHold(job, profile = {}) {
   const u = profile.unattended || {};
-  if (typeof u.minPay !== 'number' || maxPay(job.salary, u.minPayCurrency) !== null) return null;
+  if (typeof u.minPay !== 'number' || floorPay(job, u) !== null) return null;
   if (!/\d/.test(String(job.salary || ''))) return 'no_pay';
   return maxPay(job.salary) === null ? 'not_yearly' : payCurrencies(job.salary).length > 1 ? 'several_currencies' : 'other_currency';
 }
@@ -149,7 +161,7 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   if ((u.excludeLevels || []).some((l) => title.includes(String(l).toLowerCase()))) return 'level_excluded';
   const floor = u.minPay;
   if (typeof floor === 'number') {
-    const top = maxPay(job.salary, u.minPayCurrency);
+    const top = floorPay(job, u);
     if (top !== null && top < floor) return 'below_pay_floor';
   }
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
