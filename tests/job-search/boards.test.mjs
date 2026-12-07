@@ -289,3 +289,9 @@ test('Greenhouse pay comes from the pay box data, with the unit from its title; 
   assert.equal(maxPay(placeholder.salary, 'USD'), 190000, 'a $1 to $2 yearly placeholder falls back to the text');
   assert.equal(maxPay(none.salary, 'USD'), 190000, 'a job with no box falls back to the text');
 });
+
+test('a word in capitals is a currency only next to an amount: "ALL US LOCATIONS" and "TOP performers" do not hold a US-dollar job', () => {
+  for (const [pay, top] of [['ALL US LOCATIONS: $150,000', 150000], ['$120k + equity, TOP performers', 120000], ['ALL US LOCATIONS: 150000-200000 USD', 200000]]) assert.equal(maxPay(pay, 'USD'), top, pay);
+  for (const pay of ['300000-400000 AED', 'AED 300,000 - 400,000', 'MXN $500,000']) assert.equal(maxPay(pay, 'USD'), null, `${pay}: another currency waits for a yes`);
+  assert.equal(payOf('The base salary range for this role is $150,000 - $200,000. TOP performers are eligible for a bonus.'), '$150,000 - $200,000', 'the period ends the amount');
+});

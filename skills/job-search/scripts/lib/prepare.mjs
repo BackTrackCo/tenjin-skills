@@ -160,22 +160,25 @@ function replaceSheet(state, j, sheet, profile) {
 
 // Before a handout: a place-bound value (country.mjs) on a sheet that may be handed out is built again from the answers and facts as they
 // are now. A sheet built before the person changed that answer, or before answers kept their country, can hold a value that no longer
-// holds: that sheet is built again and needs a new yes. A job a browser has, or one past its last submit check, is left as it is.
+// holds: that sheet is built again and needs a new yes. A job a browser has, one past its last submit check, or a filled job that waits
+// for the person's submit is left as it is. It runs after every change to answers or facts (refreshSheets, J fact set, J profile set)
+// and at the handout, the guard for sheets built before answers kept their country. Returns the keys of the sheets built again.
 export function recheckPlaceBound(state, profile, now = Date.now()) {
   const answers = loadAnswers().entries;
   const valueOf = (sheet, label) => { const f = (sheet.fields || []).find((x) => x.label === label); return f ? String(f.value) : null; };
-  let rebuilt = 0;
+  const rebuilt = [];
   for (const j of Object.values(state.jobs || {})) {
     if (!['prepared', 'apply_ready'].includes(j.status) || (j.fillReady && !j.submitNow) || inFlight(j, now) || j.mayAt || !j.sheet || !j.questions) continue;
     const bound = j.questions.filter((q) => placeOf(j, q)).map((q) => q.label);
     if (!bound.length) continue;
     const next = buildSheet({ job: j, questions: j.questions, profile, answers, drafts: j.drafts || {} });
-    if (bound.every((l) => valueOf(j.sheet, l) === valueOf(next, l))) continue;
+    // only a value the sheet holds that no longer holds; a field that was open fills by the usual rebuild
+    if (bound.every((l) => { const was = valueOf(j.sheet, l); return was === null || was === valueOf(next, l); })) continue;
     replaceSheet(state, j, next, profile);
     bump(j);
-    rebuilt++;
+    rebuilt.push(j.key);
   }
-  return { rebuilt };
+  return rebuilt;
 }
 
 // Reconcile live jobs whenever referral state changes: lift referral_pending holds that no longer apply, rebuild sheets

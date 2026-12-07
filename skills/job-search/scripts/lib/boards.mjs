@@ -86,7 +86,7 @@ const decode = (t) => decodeOnce(decodeOnce(t));
 // ISO 4217 code in capitals before or after the amount stays with it ("CAD $181,000", "MXN $500,000", "$500,000 HKD"), and so do capitals
 // right before a dollar sign ("HK$500,000"), so the pay floor does not read those dollars as US dollars. Only a sign or a common code makes
 // an amount pay.
-const NUM = '\\d[\\d,.]*(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"
+const NUM = '\\d(?:[\\d,.]*\\d)?(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"; never the period that ends a sentence
 const SIGN = '(?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800", "HK$")
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
 const ANY_CODE = `(?:${Intl.supportedValuesOf('currency').join('|')})`;

@@ -187,18 +187,21 @@ test('a ready sheet whose sponsorship answer no longer holds is built again at t
   const a = prepared(40, 'Hudson Placeholder', NEW_YORK);
   const b = prepared(41, 'Liberty Placeholder', NEW_YORK);
   assert.equal(J('facts', 'answer', asked(J('ask', 'facts'))[0].id, 'No').code, 0);
-  const handout = () => { assert.equal(J('batch', 'open').code, 0); const r = J('apply', 'next'); J('batch', 'close'); return r.json.handout; };
-  // the person changes the US answer on another job: the approved sheet still holds the old one
+  const handout = () => { assert.equal(J('batch', 'open').code, 0); const r = J('apply', 'next'); J('batch', 'close'); return r.json; };
+  // the person changes the US answer on another job: the approved sheet is built again at once, so no approval shows the old one
   assert.equal(J('approve', a.key).code, 0);
   assert.equal(J('answer', 'add', '--label', SPONSOR, '--value', 'Yes', '--key', b.key).code, 0);
-  assert.equal(handout(), null, 'the old answer is not sent');
-  assert.equal(field(a).value, 'Yes');
+  assert.equal(field(a).value, 'Yes', 'the other ready sheet holds the new answer');
   assert.equal(store.loadState().approvals[a.key], undefined, 'the new answer needs a new yes');
+  assert.equal(handout().handout, null, 'the old answer is not sent');
   // a sheet built from an answer saved with no country, as answers were saved before they kept one: asked again for its country
   assert.equal(J('approve', a.key).code, 0);
   const saved = JSON.parse(fs.readFileSync(answersFile(), 'utf8'));
   fs.writeFileSync(answersFile(), JSON.stringify({ entries: saved.entries.map(({ country, ...e }) => e) }));
-  assert.equal(handout(), null);
+  const r = handout();
+  assert.equal(r.handout, null);
+  assert.deepEqual(r.rebuilt.keys.sort(), [a.key, b.key].sort(), 'the handout says which sheets were built again (both held the answer with no country), and why');
+  assert.match(r.rebuilt.why, /need a new yes/);
   assert.equal(field(a), undefined);
 });
 

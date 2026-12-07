@@ -356,6 +356,8 @@ function refreshSheets(state, profile, keys = null, { always = false } = {}) {
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
   }
+  // an answer about the right to work, sponsorship or a place that changed reaches every ready sheet, so an approval never shows the old one
+  recheckPlaceBound(state, profile);
 }
 
 // The contacts call also asks about events, once: "Also find events by these companies?" (the second question in the same call).
@@ -570,6 +572,7 @@ const commands = {
       const bad = validateProfile(next);
       if (bad.length) return out({ error: `the profile was not saved: ${bad.join('; ')}` }, 2);
       writeJsonAtomic(profileFile(), next);
+      updateState((s) => recheckPlaceBound(s, next)); // a changed search can change the country a stored answer holds for
       return out({ saved: Object.keys(next), resumed: resumeHeld(next) });
     }
     return out({ error: 'profile get | set <json>' }, 2);
@@ -813,8 +816,10 @@ const commands = {
       // never handed out from an older read of the state.
       // The batch is read under the lock too: a batch the person closed a moment before hands out nothing.
       // A sheet whose answer about the right to work, sponsorship or another place-bound question no longer holds is built again first.
-      recheckPlaceBound(s, profile);
-      res = applyNext({ ...ctx, batchOpen: batch.isActive(Date.now(), s), state: s });
+      const open = batch.isActive(Date.now(), s);
+      const rebuilt = open ? recheckPlaceBound(s, profile) : [];
+      res = applyNext({ ...ctx, batchOpen: open, state: s });
+      if (rebuilt.length) res.rebuilt = { keys: rebuilt, why: 'an answer about the right to work, sponsorship or a place changed since these sheets were approved: they were built again and need a new yes' };
       // A stored referral hold ends once the job's current route lets it go on (fill-only, a page opened for the person).
       for (const j of Object.values(s.jobs)) {
         if (!j.parked || !(j.parked.reasons || []).includes('referral_pending') || referralHeld(j, profile, overlay)) continue;
@@ -2223,6 +2228,7 @@ const commands = {
     const bad = validateProfile(next);
     if (bad.length) return out({ error: bad.join('; ') }, 2);
     writeJsonAtomic(profileFile(), next);
+    updateState((s) => recheckPlaceBound(s, next));
     return out({ saved: name, resumed: resumeHeld(next) });
   },
   // The watch list: boards the person asked for in their own message, kept in profile.watch until they remove them.

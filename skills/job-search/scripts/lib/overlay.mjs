@@ -151,13 +151,14 @@ export function applyRulesToJob(job, overlay, now = Date.now()) {
 // one, such as the ranges of several areas ("US: $158,000 - $216,500; Europe: €90,000 - €160,000"), or in none that the code
 // reads (a bare number, or a sign it does not know, such as "₩"). A floor with no currency compares the numbers, as before.
 // A code before or after an amount names its currency: a common code in any case, or any other ISO 4217 code in capitals ("300000-400000
-// AED", as a Greenhouse pay box gives it; a word such as "OTE" is no code). A sign next to that code adds none ("CAD $181,000"). Capitals
+// AED", as a Greenhouse pay box gives it; a word such as "OTE" is no code). Capitals count as a code only right before an amount or right
+// after its number, never a word elsewhere in the line ("ALL US LOCATIONS: $150,000", "$120k, TOP performers"). A sign next to that code adds none ("CAD $181,000"). Capitals
 // right before a sign name a currency of that sign ("CA$160,000", as Ashby posts Canadian pay, "HK$", "CN¥"); "$" with no dollar
 // code reads as US dollars. Each range (the parts between ";", "|" and "/") names its own currency, so a bare "$" next to a "CA$" range
 // still reads as US dollars ("US Remote: $190K - $230K; Canada Remote: CA$160K - CA$200K").
 const CURRENCY_CODE = /\b(USD|EUR|GBP|CAD|AUD|NZD|CHF|SEK|NOK|DKK|PLN|CZK|HUF|INR|JPY|SGD|ILS|BRL|MXN)\b/gi;
 const ISO_CODES = new Set(Intl.supportedValuesOf('currency'));
-const CAPITALS = /\b[A-Z]{3}\b/g;
+const CAPITALS = /\b([A-Z]{3})\s?(?=[$€£¥₹]?\s?\d)|\d(?:[\d,.]*\d)?\s?[kKmM]?\s?([A-Z]{3})\b/g;
 const SIGN_PREFIX = /\b([A-Z]{1,3})([$£¥])/g;
 const PREFIX_CODE = { 'CA$': 'CAD', 'C$': 'CAD', 'AU$': 'AUD', 'A$': 'AUD', 'NZ$': 'NZD', 'SG$': 'SGD', 'S$': 'SGD', 'US$': 'USD', 'R$': 'BRL', 'HK$': 'HKD', 'NT$': 'TWD', 'MX$': 'MXN', 'CN¥': 'CNY' };
 const CURRENCY_SIGN = { '€': 'EUR', '£': 'GBP', '$': 'USD', '₹': 'INR', '¥': 'JPY' };
@@ -168,7 +169,7 @@ export function payCurrencies(salary) {
   return [...new Set(String(salary || '').split(/[;|/]/).flatMap((text) => {
     const codes = [
       ...[...text.matchAll(CURRENCY_CODE)].map((m) => m[1].toUpperCase()),
-      ...[...text.matchAll(CAPITALS)].map((m) => m[0]).filter((c) => ISO_CODES.has(c)),
+      ...[...text.matchAll(CAPITALS)].map((m) => m[1] || m[2]).filter((c) => ISO_CODES.has(c)),
       // A prefix that is no code the list knows stays as written ("Z$"): it is still a currency, and not the floor's.
       ...[...text.matchAll(SIGN_PREFIX)].map((m) => PREFIX_CODE[m[0]] || (ISO_CODES.has(m[1]) ? m[1] : m[0])),
     ];

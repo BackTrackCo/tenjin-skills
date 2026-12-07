@@ -63,7 +63,7 @@ test('an unseen seller: fields by their usual names wherever they sit, and a pos
 
 test('a job posting with pay and no currency reads as US dollars only in the US or in no named country', () => {
   const currencyIn = (country) => read('job_postings', { data: [{ job_title: 'Engineer', employer_name: 'Acme', job_country: country, job_min_salary: 2500000, job_max_salary: 3000000, job_salary_period: 'YEAR' }] }).postings[0].salary.currency;
-  assert.deepEqual(['IN', 'US', null].map(currencyIn), ['', 'USD', 'USD']);
+  assert.deepEqual(['IN', 'US', null, 'United States of America', 'U.S.'].map(currencyIn), ['', 'USD', 'USD', 'USD', 'USD']);
   assert.equal(read('job_postings', { data: [{ job_title: 'Engineer', employer_name: 'Acme', job_country: 'IN', job_min_salary: 2500000, job_max_salary: 3000000, job_salary_currency: 'INR' }] }).postings[0].salary.currency, 'INR', 'a named currency is kept');
 });
 

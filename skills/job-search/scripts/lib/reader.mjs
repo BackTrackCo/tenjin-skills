@@ -3,6 +3,7 @@ import path from 'node:path';
 import { SKILL_DIR } from './paths.mjs';
 import { canonInput } from './suppliers/index.mjs';
 import { nameMatches } from './company.mjs';
+import { jobCountry } from './country.mjs';
 
 // The one reader of routed answers, for every seller, and the input filler for unseen services. It takes each field the loop needs by
 // the usual names reads.json lists (a path, or the last key at any depth) where it clearly exists, and gives the rows the skill's own
@@ -172,7 +173,7 @@ const SHAPES = {
     if (r.applyLink && !links.some((l) => l.url === r.applyLink)) links.unshift({ url: r.applyLink, publisher: r.publisher });
     // Pay with no currency is read as US dollars only for a job in the US or in no named country: pay in another country is not taken
     // as dollars, so a pay floor in a currency waits for the person's yes.
-    const currency = r.currency || (!r.country || /^(?:US|USA|United States)$/i.test(String(r.country).trim()) ? 'USD' : '');
+    const currency = r.currency || (!r.country || jobCountry({ country: r.country }) === 'us' ? 'USD' : '');
     const salary = r.salaryMin !== '' || r.salaryMax !== '' ? { min: r.salaryMin === '' ? null : r.salaryMin, max: r.salaryMax === '' ? null : r.salaryMax, currency, period: r.period.toLowerCase() || 'year' } : null;
     return { title: r.title, employer: r.employer, employerWebsite: r.employerWebsite || undefined, city: r.city, region: r.region, country: r.country, remote: r.remote === true, postedAt: r.postedAt || null, employmentType: r.employmentType, salary, applyLinks: links, description: String(r.description || ''), sourceUrl: links[0] ? links[0].url : r.pageLink || 'router:no-link' };
   }) }),
