@@ -7,6 +7,7 @@ import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
 import { WRITING_HOLDS, parkReasons, parkedNow, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { liveRules, oldRulesNotice } from './overlay.mjs';
+import { ackKind } from './sheet.mjs';
 import { checkBacklog } from './searchstate.mjs';
 import { fmt, searchCostCents } from './prices.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
@@ -76,6 +77,12 @@ const loopLine = (state, profile, now) => {
   return 'Loop: not running (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a schedule).';
 };
 
+// Under a sheet that waits for a yes: its new written answers, and the attestation that the same yes ticks ("the information is true"),
+// so a yes for many sheets at once never covers one the person did not see.
+const yesLines = (j) => ((j.sheet && j.sheet.fields) || []).flatMap((f) => (f.tag === 'new_writing' ? [`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`] : f.tag === 'ack' && ackKind(f.label) === 'attest' ? [`  - attestation, "${f.label}": ${f.value === 'checked' ? 'ticked' : f.value}`] : []));
+// The freelance question waits once a post review reported an offer; the report shows it, so the push does not repeat it.
+const FREELANCE_LINE = 'One question waits for your answer: whether to look for freelance and contract work too.';
+const freelanceWaits = (state, profile) => Boolean(state.freelanceOfferAt) && (profile || {}).freelance === undefined;
 function renderShort(state, overlay, { since, now, profile, moneyText = [], askReferral = false }) {
   const jobs = Object.values(state.jobs);
   const L = [`# Job Search report, ${new Date(now).toISOString().slice(0, 10)}`, ''];
@@ -110,7 +117,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
     L.push('', `## Need your yes (${readyYes.length})`);
     for (const j of readyYes) {
       L.push(`- ${j.company}, ${j.title}${j.mark === 'possible' && j.fitLine ? ` (possible: ${j.fitLine})` : ''}${j.awaitingApproval ? `: also needs ${(j.missingFacts || []).map((f) => f.replace(/_/g, ' ')).join(', ')}` : ''}`);
-      for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+      L.push(...yesLines(j));
     }
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
@@ -128,6 +135,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
     }
   }
   if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
+  if (freelanceWaits(state, profile)) L.push('', FREELANCE_LINE);
   { const oldNotice = oldRulesNotice(overlay); if (oldNotice) L.push('', oldNotice); }
   const held = state.held.filter((h) => PERSON_HELD.includes(h.reason));
   if (held.length) { L.push('', '## Needs you'); for (const h of held) L.push(`- ${h.reason.replace(/_/g, ' ')}${h.detail ? `: ${h.detail}` : ''}`); }
@@ -245,7 +253,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     L.push('', `## Ready for your yes (${readyYes.length})`);
     for (const j of readyYes) {
       L.push(`- ${scoreOf(j)} | ${j.company}, ${j.title}${j.fitLine ? ` | ${j.fitLine}` : ''}`);
-      for (const f of (j.sheet.fields || []).filter((x) => x.tag === 'new_writing')) L.push(`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
+      L.push(...yesLines(j));
     }
   }
   const filled = jobs.filter((j) => j.fillReady && live(j));
@@ -291,6 +299,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
     }
   }
   if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
+  if (freelanceWaits(state, profile)) L.push('', FREELANCE_LINE);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob);
   if (leads.length) {
     L.push('', `## People hiring (${leads.length})`);
