@@ -251,3 +251,17 @@ test('a browser stop stays when a changed answer builds the sheet again', () => 
     assert.deepEqual(store.loadState().jobs[a.key].parked.reasons, ['login'], `${applyMode}: only the stop is left`);
   }
 });
+
+test('the report shows the attestation that a yes ticks, so a yes for many sheets at once never covers one the person did not see', () => {
+  const CERTIFY = 'I certify the information in this application is true and complete';
+  reset({ places: ['Toronto'] });
+  const j = mkJob({ key: 'https://boards.greenhouse.io/co80/jobs/80', status: 'prepared', company: 'Initrode Placeholder', title: 'Backend Engineer', ...TORONTO });
+  store.updateState((s) => { s.jobs[j.key] = j; });
+  const file = path.join(home, 'q80.json');
+  fs.writeFileSync(file, JSON.stringify([{ label: 'Email', required: true, type: 'input_text' }, sel(CERTIFY)]));
+  assert.equal(J('sheet', 'build', j.key, '--questions', file).code, 0);
+  J('sheet', 'check', j.key);
+  const line = `attestation, "${CERTIFY}": Yes`;
+  assert.ok(J('report').stdout.includes(line), 'the short report');
+  assert.ok(J('report', '--all').stdout.includes(line), 'the full report');
+});
