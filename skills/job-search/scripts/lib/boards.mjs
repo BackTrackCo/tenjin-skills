@@ -82,12 +82,15 @@ const decodeOnce = (t) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m,
 const decode = (t) => decodeOnce(decodeOnce(t));
 // The pay line of a long posting. Many boards put the pay above a long legal and benefits text, so the end alone misses it (on six
 // large Greenhouse boards, the cut lost the salary of most postings that named one). An amount carries a currency sign or code; one
-// after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. A code
-// before the amount stays with it ("CAD $181,000"), so the pay floor does not read those dollars as US dollars.
+// after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. Any
+// ISO 4217 code in capitals before or after the amount stays with it ("CAD $181,000", "MXN $500,000", "$500,000 HKD"), and so do capitals
+// right before a dollar sign ("HK$500,000"), so the pay floor does not read those dollars as US dollars. Only a sign or a common code makes
+// an amount pay.
 const NUM = '\\d[\\d,.]*(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"
-const SIGN = '(?:\\b(?:CA|AU|NZ|SG|US|C|A|S|R)(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800")
+const SIGN = '(?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800", "HK$")
 const CODE = '(?:USD|EUR|GBP|CAD|AUD|CHF)';
-const MONEY = new RegExp(`(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:${CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${CODE}\\b)?`, 'g');
+const ANY_CODE = `(?:${Intl.supportedValuesOf('currency').join('|')})`;
+const MONEY = new RegExp(`(?:\\b${ANY_CODE}\\s?)?(?:${SIGN}\\s?)?${NUM}(?:\\s?(?:-|\\u2013|\\u2014|to)\\s?(?:\\b${ANY_CODE}\\s?)?(?:${SIGN}\\s?)?${NUM})?(?:\\s?${ANY_CODE}\\b)?`, 'g');
 const CURRENCY = new RegExp(`${SIGN}|${CODE}`);
 const RANGE = /\d\s?[kK]?\s?(?:-|\u2013|\u2014|to)\s?\D{0,5}\d/; // two amounts, a k after the first too ("$180k - $220k")
 const PAY_WORD = /\b(?:salary|salaries|pay|compensation|base|wage|rate|OTE)\b/i;
