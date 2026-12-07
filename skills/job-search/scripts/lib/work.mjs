@@ -23,8 +23,10 @@ import { candidateEvents, eventsDue, pendingEventPages, unseenEvents } from './e
 import path from 'node:path';
 
 export const POST_BATCH = 100;
-// A post that names freelance or contract work ("smart contracts" is a skill, not a kind of work).
-const CONTRACT_WORK = /\bfreelanc|\bcontractors?\b|(?<!smart[- ])\bcontract\b(?![- ]?(?:law|management|negotiation))/i;
+// Until the person answers the freelance question, the post reviewer, who reads every post, reports a freelance or contract
+// offer; the question comes after that report, never from a word in a post ("no contractors" is not an offer).
+const FREELANCE_CHECK = 'The person has not said whether they want freelance or contract work. Add "freelanceOffer": true to the ingest file when a post in this batch offers freelance or contract work (a contract role, a fixed engagement, 1099 work). A post that only names such work, as in "no contractors", is not an offer.';
+const ASK_FREELANCE = { why: 'a post review found a freelance or contract offer', question: 'J ask freelance', then: 'J freelance set off|also|only, with the answer' };
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const GATES = {
@@ -416,11 +418,8 @@ function workItems(state, overlay, now, profile, opts) {
   const fresh = (state.posts || []).filter((p) => p.status === 'new');
   for (let i = 0; i < fresh.length; i += POST_BATCH) {
     const batch = fresh.slice(i, i + POST_BATCH);
-    // The freelance question comes at the first post that is freelance or contract work, not at setup (until the person has answered it).
     const item = { key: `posts:${batch[0].url}`, reason: 'post_review', title: `${batch.length} hiring posts`, company: '', posts: batch.map(postFacts), gate: GATES.post_review };
-    // The parent does not see the posts (they are in the batch file), so code finds the ones that name such work.
-    const contractWork = profile.freelance === undefined ? batch.filter((p) => CONTRACT_WORK.test(p.text || '')).length : 0;
-    if (contractWork) item.askFreelance = { when: `${contractWork} post${contractWork === 1 ? '' : 's'} in this batch name${contractWork === 1 ? 's' : ''} freelance or contract work: ask once with J ask freelance, then J freelance set off|also|only`, question: 'J ask freelance' };
+    if (profile.freelance === undefined) item.freelanceCheck = FREELANCE_CHECK;
     items.push(item);
   }
   const jobs = jobItems(state, overlay, now, profile, holdSetup);
@@ -667,14 +666,17 @@ export function workList({ now = Date.now(), commit = false, unattended = false,
   if ((loadState().contactsPlan || {}).on) updateState((s) => { weeklyContacts(s, overlay, now); });
   let res;
   const compute = (state) => {
-    const wl = buildWorkList(state, overlay, now, readJson(path.join(stateDir(), 'profile.json'), {}), { unattendedOpen: unattendedBatchOpen(), unattended, check });
+    const profile = readJson(path.join(stateDir(), 'profile.json'), {});
+    const wl = buildWorkList(state, overlay, now, profile, { unattendedOpen: unattendedBatchOpen(), unattended, check });
+    // The freelance question comes once a post review reports an offer, not at setup, and stays until the person answers it.
+    if (profile.freelance === undefined && state.freelanceOfferAt) wl.askFreelance = ASK_FREELANCE;
     const n = notifyLine(state, overlay, now, { unattended });
     wl.notify = n.line;
     wl.notifyQuiet = Boolean(n.quiet);
     if (commit) {
       state.notified = n.next;
-      for (const j of Object.values(state.jobs)) if (j.left && !stillLeft(state, j, overlay, readJson(path.join(stateDir(), 'profile.json'), {}))) j.left = null; // news came: due again
-      for (const k of Object.keys(state.leftItems || {})) if (!itemStillLeft(state, k, readJson(path.join(stateDir(), 'profile.json'), {}), now)) delete state.leftItems[k];
+      for (const j of Object.values(state.jobs)) if (j.left && !stillLeft(state, j, overlay, profile)) j.left = null; // news came: due again
+      for (const k of Object.keys(state.leftItems || {})) if (!itemStillLeft(state, k, profile, now)) delete state.leftItems[k];
       for (const k of wl.bring) state.jobs[k].broughtAt = new Date(now).toISOString(); // brought for the person's yes
       claimItems(state, wl.items, now); // handed to the model: in flight, so the watcher does not wake it for them
     }

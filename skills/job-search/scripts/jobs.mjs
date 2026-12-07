@@ -708,16 +708,16 @@ const commands = {
       const grouped = new Set(keys);
       wl.items = wl.items.filter((i) => !((i.reason === 'new_job' || i.reason === 'review_due') && grouped.has(i.key)));
     }
-    // Each post review batch (up to 100 whole posts) goes to a file with its gate, and the item names the file:
+    // Each post review batch (up to 100 whole posts) goes to a file with its gate (and the freelance check, until the person answers it), and the item names the file:
     // the output stays small enough to be read whole, and the Agent prompt of a post review subagent is one line.
     if (wl.items.some((i) => i.reason === 'post_review')) {
       if (!dir) dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-posts-'));
       let n = 0;
       wl.items = wl.items.map((it) => {
         if (it.reason !== 'post_review') return it;
-        const { posts, ...rest } = it;
+        const { posts, freelanceCheck, ...rest } = it;
         const file = path.join(dir, `post-review-${++n}.json`);
-        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, posts }));
+        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, ...(freelanceCheck ? { freelanceCheck } : {}), posts }));
         return { ...rest, file, count: posts.length };
       });
     }

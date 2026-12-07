@@ -103,6 +103,7 @@ export function validateIngest(o) {
     const missing = o.batch.filter((u) => !seen.has(u));
     if (missing.length) return `no outcome for ${missing.length} post${missing.length > 1 ? 's' : ''} (${missing[0]}${missing.length > 1 ? ', ...' : ''}); the posts stay in the queue`;
     if (o.leads !== undefined && !Array.isArray(o.leads)) return 'leads must be a list';
+    if (o.freelanceOffer !== undefined && typeof o.freelanceOffer !== 'boolean') return 'freelanceOffer must be true or false';
   }
   // each fault of the file is named in one answer
   const bad = [];
@@ -289,6 +290,7 @@ function planPosts({ obj, state, plan }) {
   const leads = new Map((obj.leads || []).map((l) => [l.url, l]));
   plan.outcomes = [];
   plan.leads = [];
+  plan.freelanceOffer = obj.freelanceOffer === true;
   const bad = [];
   for (const o of obj.outcomes) { const why = (() => {
     const first = [];
@@ -567,6 +569,7 @@ export function persistIngest(plan, now = Date.now()) {
         (state.leads ||= []).push(l);
       }
       joinLeads(state);
+      if (plan.freelanceOffer && !state.freelanceOfferAt) state.freelanceOfferAt = at; // the freelance question waits for this report
     }
     if ((plan.droppedItems || []).length) {
       state.lastIngestDrops = [...(state.lastIngestDrops || []), ...plan.droppedItems.map((d) => ({ ...d, at }))].slice(-200);
