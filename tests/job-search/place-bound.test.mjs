@@ -245,5 +245,9 @@ test('a browser stop stays when a changed answer builds the sheet again', () => 
     assert.equal(field(a), undefined, `${applyMode}: the sheet was built again`);
     const parked = store.loadState().jobs[a.key].parked;
     assert.ok(parked && parked.reasons.includes('login'), `${applyMode}: the sign-in stop stays until the person lifts it`);
+    // the person answers again: the sheet passes, the hold for the answer goes and the stop stays
+    assert.equal(J('answer', 'add', '--label', SPONSOR, '--value', 'No', '--key', a.key).code, 0);
+    assert.equal(field(a).value, 'No');
+    assert.deepEqual(store.loadState().jobs[a.key].parked.reasons, ['login'], `${applyMode}: only the stop is left`);
   }
 });

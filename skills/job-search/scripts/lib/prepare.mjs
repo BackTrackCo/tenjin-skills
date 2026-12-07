@@ -15,6 +15,12 @@ import { referralHold } from './referral.mjs';
 export const SHEET_HOLDS = ['needs_facts', 'unknown_field', 'forbidden_field', 'form_changed', 'eeo_missing', 'needs_resume_file'];
 // The holds the sheet did not cause (a login, an assessment or a bot check from `J stop`, a referral): a new sheet keeps them.
 const otherHolds = (job) => (job.parked ? job.parked.reasons.filter((x) => !SHEET_HOLDS.includes(x)) : []);
+// Lifts the holds the sheet caused; the others stay as they are.
+const liftSheetHolds = (job) => {
+  const kept = otherHolds(job);
+  if (!kept.length) unpark(job);
+  else if (kept.length < job.parked.reasons.length) park(job, kept);
+};
 export function checkJobSheet(job, live = null, profile = {}) {
   const r = checkSheet(job.sheet, live);
   if (profile.resumeThin && [...(job.sheet.fields || []), ...(job.sheet.unanswered || [])].some((f) => NEEDS_HISTORY.test(f.label))) {
@@ -27,7 +33,7 @@ export function checkJobSheet(job, live = null, profile = {}) {
     job.awaitingApproval = false;
     // A passing sheet check lifts only a hold the sheet itself caused; a stop (a bot check, a login, a suspected injection, a
     // read-back that failed) stays until the person or `J unpark` lifts it.
-    if (!job.parked || job.parked.reasons.every((x) => SHEET_HOLDS.includes(x))) unpark(job);
+    liftSheetHolds(job);
     if (job.status === 'prepared') job.status = 'apply_ready';
   } else if ((job.sheet.unmapped || []).length && job.status === 'shortlisted') {
     // Fields nobody has mapped yet: the job waits for the round's writer call, never a hold that would keep that call away.
@@ -42,9 +48,7 @@ export function checkJobSheet(job, live = null, profile = {}) {
     const attended = !profile.applyMode || ['attended', 'fill_only', 'open_only'].includes(profile.applyMode);
     if (attended && facts.length && facts.length === job.sheet.unanswered.length && !job.sheet.eeoMissing && !job.sheet.forbidden.length) {
       job.awaitingApproval = true;
-      const kept = otherHolds(job);
-      if (kept.length) park(job, kept);
-      else unpark(job);
+      liftSheetHolds(job);
       return r;
     }
     park(job, [...otherHolds(job), job.sheet.eeoMissing ? 'eeo_missing' : facts.length && facts.length === job.sheet.unanswered.length ? 'needs_facts' : job.sheet.unanswered.length || (job.sheet.unmapped || []).length ? 'unknown_field' : job.sheet.forbidden.length ? 'forbidden_field' : 'form_changed']);
