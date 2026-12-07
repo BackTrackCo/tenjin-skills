@@ -51,7 +51,8 @@ const GATES = {
 };
 const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 // The printed work list names each item's gate by its id and holds each gate's text once in `gates`: a list of 20 reviews
-// printed the same text 20 times into the main session's context.
+// printed the same text 20 times into the main session's context. `gates` comes first: a post review item carries up to 100
+// posts, and a long output shows the agent only its start, so every gate text must come before the items that name it.
 const GATE_ID = new Map(Object.entries(GATES).map(([id, text]) => [text, id]));
 export function gatesOnce(wl) {
   const gates = {};
@@ -62,7 +63,7 @@ export function gatesOnce(wl) {
     gates[id] = i.gate;
     return { ...i, gate: id };
   });
-  return { ...wl, items, gates };
+  return { gates, ...wl, items };
 }
 
 

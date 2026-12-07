@@ -48,6 +48,8 @@ test('J work prints each gate text once: items name their gate, and the text of 
   const printed = runJobs(home, ['work']).json;
   assert.equal(printed.items.filter((i) => i.reason === 'new_job').length, 3);
   assert.deepEqual(Object.keys(printed.gates).sort(), ['apply_ready', 'new_job']);
+  const raw = runJobs(home, ['work']).stdout;
+  assert.ok(raw.indexOf('"gates"') < raw.indexOf('"items"'), 'the gate texts come before the items, so a cut output still has them');
   for (const i of printed.items) {
     const own = lib.items.find((x) => x.key === i.key && x.reason === i.reason);
     assert.equal(printed.gates[i.gate], own.gate, `${i.reason}: the printed text is the item's own gate`);
