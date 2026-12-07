@@ -286,7 +286,7 @@ test('J review show takes the keys as arguments, a JSON list or a file, and leav
     const r = runJobs(h, ['review', 'show', ...args]);
     assert.equal(r.code, 0, r.stdout);
     assert.equal(r.json.jobs[0].key, a.key);
-    assert.equal('minPay' in r.json.person, false);
+    assert.equal('minPay' in JSON.parse(fs.readFileSync(r.json.file, 'utf8')).person, false);
   }
   const text = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
   assert.match(text, /`J ops <file>`|J ops/);

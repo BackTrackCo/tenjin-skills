@@ -126,13 +126,12 @@ const placeHay = (job) => `${job.rawLocation ?? `${job.city || ''} ${job.region 
 // in "Back End Engineer", and "back end" is in "Backend Engineer".
 const squash = (t) => String(t || '').toLowerCase().replace(/[\s-]+/g, '');
 const titleHas = (title, words) => { const t = squash(title); return words.some((x) => t.includes(squash(x))); };
-// A normalized board job against the box. The text filter reads the whole posting text when the read gave it (`fullText`, dropped
-// after the filter), else the text that the state keeps. Place rule: with place words, a job needs a place word or it is remote and
+// A normalized board job against the box. The text filter reads the posting text that the state keeps (the whole posting). Place rule: with place words, a job needs a place word or it is remote and
 // remote is allowed. With no place words and remote on, only remote jobs stay (and `countries` applies). With neither, any place.
 export function jobMatches(job, w, indexCountry = '') {
   if (!titleHas(job.title, w.title)) return false;
   if (w.text.length) {
-    const d = String(job.fullText ?? job.desc ?? '').toLowerCase();
+    const d = String(job.desc || '').toLowerCase();
     if (!w.text.some((t) => d.includes(t))) return false;
   }
   if (!w.place.length) return w.remote ? job.remote === true && countryOk(job, w, indexCountry) : true;
@@ -324,16 +323,14 @@ const placeOf = (j) => [j.city, j.region, j.country].filter(Boolean).join(', ');
 export const showLine = (j) => [j.title, j.company, placeOf(j) || 'no place named', j.remote ? 'remote' : 'not remote', j.salary || 'no pay shown', j.key || j.url].join(' | ');
 export const DROPPED_KEEP = 50;
 
-// Reads one board and filters it at once, so memory holds only the matching jobs and never the whole list of the board. The whole
-// posting text (`fullText`) is used by the text filter and dropped here.
+// Reads one board and filters it at once, so memory holds only the matching jobs and never the whole list of the board.
 async function readOneBoard(b, { w, eff, overlay, fetch, now, countries = new Map() }) {
-  const res = await fetchBoard({ ...b, keepFull: w.text.length > 0 }, fetch);
+  const res = await fetchBoard(b, fetch);
   if (!res.ok) return { b, ok: false, reason: res.reason, take: [], dropped: [] };
   const ic = (j) => countries.get(normalizeUrl(j.url)) || '';
   const hits = res.jobs.filter((j) => !isFakeJob(j) && jobMatches(j, w, ic(j)));
   // how many jobs the country rule left out (they would match with no countries in the box)
   const countryOut = w.countries.length ? res.jobs.filter((j) => jobMatches(j, { ...w, countries: [] }, ic(j)) && !jobMatches(j, w, ic(j))).length : 0;
-  for (const j of res.jobs) delete j.fullText;
   const recruiter = isRecruiter(b.token, b.name);
   const mine = [];
   const dropped = [];

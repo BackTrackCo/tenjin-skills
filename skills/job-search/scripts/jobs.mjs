@@ -71,9 +71,20 @@ export function readySheets(st, profile = readProfile(), overlay = loadOverlay()
 const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
 const REVIEW_MAX = 20;
-// One `review show` output stays under this many characters: a longer tool result reaches the agent cut (30,000 in Claude Code). The
-// rest of the list comes with `--from`.
-const REVIEW_PAGE_CHARS = 24000;
+// The check reads the jobs from a file, not from the command's output: 20 whole postings are more than one tool result shows (about
+// 30,000 characters in Claude Code). The file holds the person's part once, then each job with its whole text in lines of at most 160
+// characters, because a file reader can cut a long line. The output names the file and lists the jobs.
+const REVIEW_LINE = 160;
+const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). A long file comes in parts: read every part.';
+const wrapText = (t) => {
+  const out = [];
+  let line = '';
+  for (const w of String(t || '').split(/\s+/).filter(Boolean)) {
+    if (line && line.length + 1 + w.length > REVIEW_LINE) { out.push(line); line = ''; }
+    line = line ? `${line} ${w}` : w;
+  }
+  return line ? [...out, line] : out;
+};
 const RESUME_EXCERPT = 1500;
 export function reviewView(j) {
   return {
@@ -623,8 +634,6 @@ const commands = {
     const profile = readProfile();
     const unknown = keys.filter((k) => !st.jobs[k]);
     if (unknown.length) return out({ error: `unknown job: ${unknown.join(', ')}` }, 2);
-    const from = flags.from === undefined ? 0 : Number(flags.from);
-    if (!Number.isInteger(from) || from < 0 || from >= keys.length) return out({ error: `--from takes a number from 0 to ${keys.length - 1}` }, 2);
     const s = profile.search || {};
     const resume = String(profile.resumeText || '').trim();
     const head = {
@@ -632,21 +641,11 @@ const commands = {
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), ...((profile.unattended || {}).minPay != null ? { minPay: profile.unattended.minPay, ...(profile.unattended.minPayCurrency ? { minPayCurrency: profile.unattended.minPayCurrency } : {}) } : {}), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
     };
-    // The person's part comes on the first page only: the check reads the pages in one context, and on real postings a page holds
-    // about 2 jobs, so repeating it would print the note and the resume start about 10 times for one list.
-    const top = from === 0 ? head : {};
-    const jobs = [];
-    let size = JSON.stringify(top, null, 2).length;
-    for (const k of keys.slice(from)) {
-      // rev: the version of the text shown; the rank sends it back, so the review counts for the text it read
-      const v = { ...reviewView(st.jobs[k]), rev: st.jobs[k].hash || null };
-      const n = JSON.stringify(v, null, 4).length;
-      if (jobs.length && size + n > REVIEW_PAGE_CHARS) break;
-      jobs.push(v);
-      size += n;
-    }
-    const rest = from + jobs.length;
-    return out({ ...top, jobs, ...(rest < keys.length ? { more: { from: rest, left: keys.length - rest, next: `run the same J review show with --from ${rest} for the next ${keys.length - rest} jobs (the person's part is on the first page); mark every job of the list` } } : {}) });
+    // rev: the version of the text written; the rank sends it back, so the review counts for the text it read
+    const jobs = keys.map((k) => { const v = reviewView(st.jobs[k]); return { ...v, text: wrapText(v.text), rev: st.jobs[k].hash || null }; });
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-review-')), 'review.json');
+    fs.writeFileSync(file, JSON.stringify({ read: REVIEW_READ, ...head, jobs }, null, 2));
+    return out({ file, read: REVIEW_READ, jobs: jobs.map((j) => ({ key: j.key, title: j.title, company: j.company, rev: j.rev })) });
   },
   // The person's note: what they want and what they refuse, read by the check with each job. Rewritten whole, with the old version kept.
   async prefs([sub], flags) {

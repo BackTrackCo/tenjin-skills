@@ -179,7 +179,7 @@ test('F3: J review show prints the freelance setting, off by default, and the ch
   store.updateState((s) => { s.jobs[k] = mkJob({ key: k, status: 'new' }); });
   for (const [set, want] of [[undefined, 'off'], ['also', 'also'], ['only', 'only'], ['off', 'off']]) {
     J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' }, ...(set ? { freelance: set } : {}) }));
-    assert.equal(J('review', 'show', k).json.person.freelance, want, String(set));
+    assert.equal(JSON.parse(fs.readFileSync(J('review', 'show', k).json.file, 'utf8')).person.freelance, want, String(set));
   }
   const md = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
   assert.match(md, /With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`/);

@@ -502,30 +502,29 @@ test('compaction keeps the whole posting of a live job and a short text for an e
   assert.equal(s.jobs.imported.desc, text);
 });
 
-// The whole posting of 20 jobs is more than one tool result shows (30,000 characters in Claude Code): the check reads it in pages.
-test('review show gives a long list in pages under 30,000 characters, and --from reads every job once', () => {
-  const posting = `START ${'posting words '.repeat(700)}END`;
+// The whole posting of 20 jobs is more than one tool result shows (30,000 characters in Claude Code): the check reads it from a file.
+test('review show writes 20 whole postings to a file and prints only the file and the list; a deciding line in the middle of a long posting is there', () => {
+  const posting = (i) => `START ${'posting words '.repeat(2500)}Requires an active security clearance ${i}. ${'more words '.repeat(2500)}END`;
   const keys = [];
   store.updateState((s) => {
     for (let i = 0; i < 20; i++) {
-      const j = mkReadyJob(40 + i, `PageCo${i}`, { key: `page-${i}`, status: 'new', desc: posting });
+      const j = mkReadyJob(40 + i, `FileCo${i}`, { key: `file-${i}`, status: 'new', desc: posting(i) });
       s.jobs[j.key] = j;
       keys.push(j.key);
     }
   });
-  const seen = [];
-  let from = 0;
-  for (let calls = 0; calls < 20; calls++) {
-    const r = J('review', 'show', JSON.stringify(keys), ...(from ? ['--from', String(from)] : []));
-    assert.equal(r.code, 0, r.stderr);
-    assert.ok(r.stdout.length < 30000, `one output is ${r.stdout.length} characters`);
-    for (const j of r.json.jobs) { assert.equal(j.text, posting, 'each posting whole'); seen.push(j.key); }
-    assert.equal(Boolean(r.json.person), from === 0, 'the person\'s part is on the first page only');
-    if (!r.json.more) break;
-    from = r.json.more.from;
-  }
-  assert.deepEqual(seen, keys, 'every job once, in order');
-  assert.equal(J('review', 'show', JSON.stringify(keys), '--from', '20').code, 2);
+  const r = J('review', 'show', JSON.stringify(keys));
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(r.stdout.length < 30000, `the output is ${r.stdout.length} characters`);
+  assert.deepEqual(r.json.jobs.map((j) => j.key), keys, 'the output lists every job, in order');
+  assert.ok(!r.stdout.includes('posting words'), 'no posting text in the output');
+  const f = JSON.parse(fs.readFileSync(r.json.file, 'utf8'));
+  assert.ok(f.person && f.read, 'the person\'s part and the reading rule, once');
+  f.jobs.forEach((j, i) => {
+    assert.equal(j.text.join(' '), posting(i), 'each posting whole, the deciding line included');
+    assert.ok(j.text.every((line) => line.length <= 160), 'short lines, so no reader cuts one');
+    assert.equal(j.rev, r.json.jobs[i].rev);
+  });
 });
 
 test('R3 #11: compactState prunes old terminal jobs, old processed posts and caps hn.seen; pruneResults preserves referenced files', () => {

@@ -1,6 +1,6 @@
 import { graph } from './graph.mjs';
 import { recordPaidCall } from './money.mjs';
-import { TEXT_KEEP, boardTarget, cutEnds, fetchBoard } from './boards.mjs';
+import { boardTarget, fetchBoard } from './boards.mjs';
 import { employerName } from './employer.mjs';
 import { companyNames, nameMatches } from './company.mjs';
 import { applyOp, bump, normLabel } from './store.mjs';
@@ -119,7 +119,7 @@ export function validateIngest(o) {
       if (s !== null && !(s && typeof s === 'object' && ['min', 'max'].every((k) => s[k] === null || typeof s[k] === 'number') && typeof s.currency === 'string' && typeof s.period === 'string')) f.push(`${at}: salary must be null or {min, max, currency, period}`);
       if (Array.isArray(p.applyLinks) && p.applyLinks.some((l) => l && isStr(l.url) && !/^https?:\/\//i.test(l.url))) f.push(`${at}: every apply link must start with http:// or https://`);
       if (!Array.isArray(p.applyLinks) || p.applyLinks.some((l) => !l || !isStr(l.url) || typeof l.publisher !== 'string')) f.push(`${at}: applyLinks must be a list of {url, publisher}`);
-      if (typeof p.description !== 'string' || p.description.length > TEXT_KEEP) f.push(`${at}: description must be text of at most ${TEXT_KEEP.toLocaleString('en-US')} characters`);
+      if (typeof p.description !== 'string') f.push(`${at}: description must be text`);
       if (!isStr(p.sourceUrl)) f.push(`${at}: sourceUrl is required`);
       if (f.length) return f.join('; ');
     } else {
@@ -270,7 +270,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     // only when the posting belongs to the outcome of that same post: a posting never gets the text of another post
     const src = (obj.outcomes || []).some((o) => o.url === p.sourceUrl && o.outcome === 'job') ? (state.posts || []).find((x) => x.url === p.sourceUrl) : null;
     const sourceText = src ? String(src.body || src.text || '').replace(/\s+/g, ' ').trim() : '';
-    slots[i].push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, ...(isStr(p.rawLocation) ? { rawLocation: p.rawLocation } : {}), remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? cutEnds(sourceText) : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
+    slots[i].push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, ...(isStr(p.rawLocation) ? { rawLocation: p.rawLocation } : {}), remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? sourceText : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
     plan.unresolved++;
   });
   for (const j of slots.flat()) {

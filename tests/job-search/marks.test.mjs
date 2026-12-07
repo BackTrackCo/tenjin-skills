@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
@@ -83,16 +84,19 @@ test('review show prints each job\'s text, place, pay, open state and warnings, 
   prefs.setNote('Go backend only. Never fintech.');
   const r = runJobs(home, ['review', 'show', a.key, b.key, c.key]);
   assert.equal(r.code, 0, r.stdout);
-  assert.equal(r.json.note, 'Go backend only. Never fintech.');
-  assert.deepEqual([r.json.person.role, r.json.person.place, r.json.person.remote, r.json.person.minPay, r.json.person.roleWords], ['backend engineer', 'Toronto', true, 180000, ['platform engineer']]);
-  assert.ok(r.json.person.resumeStart.length <= 1500 && r.json.person.resumeStart.startsWith('Ten years of Go'));
-  assert.equal('minPayCurrency' in r.json.person, false, 'no currency on file');
+  const shown = (res) => JSON.parse(fs.readFileSync(res.json.file, 'utf8'));
+  const f = shown(r);
+  assert.deepEqual(r.json.jobs.map((j) => j.key), [a.key, b.key, c.key], 'the output lists the jobs; the file holds them');
+  assert.equal(f.note, 'Go backend only. Never fintech.');
+  assert.deepEqual([f.person.role, f.person.place, f.person.remote, f.person.minPay, f.person.roleWords], ['backend engineer', 'Toronto', true, 180000, ['platform engineer']]);
+  assert.ok(f.person.resumeStart.length <= 1500 && f.person.resumeStart.startsWith('Ten years of Go'));
+  assert.equal('minPayCurrency' in f.person, false, 'no currency on file');
   assert.notEqual(runJobs(home, ['profile', 'set', JSON.stringify({ unattended: { minPay: 180000, minPayCurrency: 'dollars' } })]).code, 0, 'a currency is a code');
   assert.equal(runJobs(home, ['profile', 'set', JSON.stringify({ unattended: { minPay: 180000, minPayCurrency: 'CAD' } })]).code, 0);
-  assert.equal(runJobs(home, ['review', 'show', a.key]).json.person.minPayCurrency, 'CAD', 'the review sees the floor\'s currency');
-  const [x, y, z] = r.json.jobs;
-  assert.deepEqual([x.title, x.company, x.place, x.remote, x.pay, x.posted, x.open, x.warnings, x.text], ['Backend Engineer', 'Acme', 'Toronto, ON, CA', false, '$190K - $240K', '2026-11-28T00:00:00Z', 'yes', ['layoffs in october'], 'START ... END of the stored text']);
-  assert.deepEqual([y.place, y.remote, y.pay, y.open, y.text], [null, true, null, 'unknown', '']);
+  assert.equal(shown(runJobs(home, ['review', 'show', a.key])).person.minPayCurrency, 'CAD', 'the review sees the floor\'s currency');
+  const [x, y, z] = f.jobs;
+  assert.deepEqual([x.title, x.company, x.place, x.remote, x.pay, x.posted, x.open, x.warnings, x.text.join(' ')], ['Backend Engineer', 'Acme', 'Toronto, ON, CA', false, '$190K - $240K', '2026-11-28T00:00:00Z', 'yes', ['layoffs in october'], 'START ... END of the stored text']);
+  assert.deepEqual([y.place, y.remote, y.pay, y.open, y.text], [null, true, null, 'unknown', []]);
   assert.equal(z.open, 'no', 'a closed job says it is closed');
   assert.deepEqual(Object.keys(x).sort(), ['company', 'key', 'open', 'pay', 'place', 'posted', 'remote', 'rev', 'status', 'text', 'title', 'url', 'warnings']);
 });

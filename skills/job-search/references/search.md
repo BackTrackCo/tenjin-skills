@@ -37,7 +37,7 @@ Slice: <one or two lines naming the words file, company names file, paid file, o
 **Check wave:** `J work --commit --check <n> --groups [dir]` writes 20-key group files (`groups`); the jobs in them are not listed again in `items`. `--groups` may be added to a `J work --commit` that you already ran without it (items stay claimed; files cover the same list). Start one Agent `model: "haiku"` per file:
 
 ```
-J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read ${CLAUDE_SKILL_DIR}/references/review.md, then run J review show --file <path>, mark each job and hand the result in with J ops.
+J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read ${CLAUDE_SKILL_DIR}/references/review.md, then run J review show --file <path>, read the whole file it names, mark each job and hand the result in with J ops.
 ```
 
 **Post review:** each `post_review` item names its batch file (`file`, with the gate and the posts) and its `count`.
