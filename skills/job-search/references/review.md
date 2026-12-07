@@ -35,7 +35,7 @@ An unattended submit goes only to a `fit` job at a score of 90 or more, so give 
 
 ## Place verdict and contact titles
 
-- **Place verdict:** every `rank` op sets `"placeFit": "yes" | "no" | "unsure"` against the item's `places`, and copies `places` verbatim into `"placeFitFor"` (unattended submits trust `yes` only while `places` match). Remote is `yes` only if workable from those places (`"Remote - US only"` is `no` for Canada). An area that the person's note accepts (for example "US remote roles are fine") counts as one of the places, so "Remote - US only" is then `yes`. Use `unsure` when missing or ambiguous; watch same-named cities across countries or states.
+- **Place verdict:** every `rank` op sets `"placeFit": "yes" | "no" | "unsure"` against `person.places` (in `J review show`), and copies that list verbatim into `"placeFitFor"` (unattended submits trust `yes` only while `places` match). Remote is `yes` only if workable from those places (`"Remote - US only"` is `no` for Canada). An area that the person's note accepts (for example "US remote roles are fine") counts as one of the places, so "Remote - US only" is then `yes`. Use `unsure` when missing or ambiguous; watch same-named cities across countries or states.
 - **Contact titles:** every `rank` op lists 1 to 4 titles of people who lead or hire for that specific team, taken from the posting (for example, `Head of Design`, `Design Manager` for a product designer; never default to engineering leaders for non-engineering roles).
 
 ## Warnings (never skip for these)

@@ -23,6 +23,8 @@ import { candidateEvents, eventsDue, pendingEventPages, unseenEvents } from './e
 import path from 'node:path';
 
 export const POST_BATCH = 100;
+// A post that names freelance or contract work ("smart contracts" is a skill, not a kind of work).
+const CONTRACT_WORK = /\bfreelanc|\bcontractors?\b|(?<!smart[- ])\bcontract\b(?![- ]?(?:law|management|negotiation))/i;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const GATES = {
@@ -39,7 +41,7 @@ const GATES = {
   search_due_freelance: 'Paid job sources are not active (Tenjin is not ready or paid sources are off), and the person wants freelance and contract work only, so no board sweep. Run the free web searches (references/search.md, "Free web searches"): `J search plan`, one ingest file, `J ingest`. Then the check: `J work --commit --check <n> --groups` with the number of jobs they added as n. The count takes the highest-ranked jobs that wait for review, old or new: jobs with a finder\'s number come before the jobs these searches added. One check subagent for each group file (references/search.md, "Check wave").',
   search_plan: 'You plan this round (references/search.md): read `J search facts`; check first the jobs that already wait with a finder\'s number of 70 or more (`J work --check <n>`). Then a search wave (Agent `model: "haiku"` subagents, one slice each, each changing state only through `J` commands; a web slice also uses the web search tool), then a check wave on the top of the list, then `J search facts` again: search again only while the need is above 0. Then run `J search round --done`.',
   post_review: 'A batch of up to 100 hiring posts (X, LinkedIn, Hacker News, or a page a paid search found), one subagent, one ingest file with batch[] (every post link) and outcomes[] (one per post: job, lead, not_hiring or no_fit; an unreadable post is not_hiring with reason unreadable). Each post carries its board links, author handle and emails, found by code. A post with a posting goes in postings[]; a lead with the handle or email of its item needs no leads[] record. A post or page where a person or an agency offers their own services, and a list page with no single offer, is no_fit. Keep one post per opening. Mark the other copies `no_fit` with reason `duplicate`. Keep separate openings with the same title. A listing with an apply link on its site is a job; a post that asks for a direct message or an email is a lead. Never make up an employer: when a listing names no client, write the name of the site and the words client not named in one fixed form, for example `Upwork, client not named`. The file is `{"need": "hn_hiring_posts", "status": "fulfilled", "query": ..., "batch": [...], "outcomes": [...], "postings": [...], "leads": []}`: `status` must be `fulfilled`. Put in `query` `{"role": "<the role of the person>", "place": "", "remote": false, "since": null}` (or leave `query` out). The hand-in of the post review takes no `--slice`. In a posting, remote is true or false (null is read as false) and salary is null or {min, max, currency, period}. A file with a post that has no outcome is refused.',
-  new_job: 'Review: `J review show <keys>` prints each job\'s text, place, pay, open state and warnings, the person\'s facts and their note. Mark each job fit, possible (one real doubt or two small ones, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against the item\'s `places`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
+  new_job: 'Review: `J review show <keys>` prints each job\'s text, place, pay, open state and warnings, the person\'s facts and their note. Mark each job fit, possible (one real doubt or two small ones, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against `person.places` in `J review show`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
   review_due: 'Review again: the posting changed, or the job was ranked before marks existed (it has a score and no mark). Same steps as new_job. A job that is already reviewed or further gets a rank op and any warn op it needs (a warning with its hold), never a transition. If it does not fit now, mark it possible and name the reason in line: the person decides.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
   prepare_due: 'The sheet needs field mapping or new writing, or its questions need the browser first (Lever, Ashby). Round writer call: `J write-prompt --round`, then `J write-result --round`. Facts only from the profile.',
@@ -51,8 +53,8 @@ const GATES = {
 };
 const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 // The printed work list names each item's gate by its id and holds each gate's text once in `gates`: a list of 20 reviews
-// printed the same text 20 times into the main session's context. `gates` comes first: a post review item carries up to 100
-// posts, and a long output shows the agent only its start, so every gate text must come before the items that name it.
+// printed the same text 20 times into the main session's context. `gates` comes first: a long output shows the agent only
+// its start, so every gate text must come before the items that name it.
 const GATE_ID = new Map(Object.entries(GATES).map(([id, text]) => [text, id]));
 export function gatesOnce(wl) {
   const gates = {};
@@ -416,7 +418,9 @@ function workItems(state, overlay, now, profile, opts) {
     const batch = fresh.slice(i, i + POST_BATCH);
     // The freelance question comes at the first post that is freelance or contract work, not at setup (until the person has answered it).
     const item = { key: `posts:${batch[0].url}`, reason: 'post_review', title: `${batch.length} hiring posts`, company: '', posts: batch.map(postFacts), gate: GATES.post_review };
-    if (profile.freelance === undefined) item.askFreelance = { when: 'a post in this batch is freelance or contract work: ask once with J ask freelance, then J freelance set off|also|only', question: 'J ask freelance' };
+    // The parent does not see the posts (they are in the batch file), so code finds the ones that name such work.
+    const contractWork = profile.freelance === undefined ? batch.filter((p) => CONTRACT_WORK.test(p.text || '')).length : 0;
+    if (contractWork) item.askFreelance = { when: `${contractWork} post${contractWork === 1 ? '' : 's'} in this batch name${contractWork === 1 ? 's' : ''} freelance or contract work: ask once with J ask freelance, then J freelance set off|also|only`, question: 'J ask freelance' };
     items.push(item);
   }
   const jobs = jobItems(state, overlay, now, profile, holdSetup);
