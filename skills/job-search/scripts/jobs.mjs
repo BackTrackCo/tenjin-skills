@@ -11,7 +11,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
-import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
+import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, recheckPlaceBound, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
 import * as rs from './lib/resume.mjs';
@@ -805,6 +805,8 @@ const commands = {
       // Planned under the same lock that records the handouts: a job skipped a moment before ("Not for me" runs during a round) is
       // never handed out from an older read of the state.
       // The batch is read under the lock too: a batch the person closed a moment before hands out nothing.
+      // A sheet whose answer about the right to work, sponsorship or another place-bound question no longer holds is built again first.
+      recheckPlaceBound(s, profile);
       res = applyNext({ ...ctx, batchOpen: batch.isActive(Date.now(), s), state: s });
       // A stored referral hold ends once the job's current route lets it go on (fill-only, a page opened for the person).
       for (const j of Object.values(s.jobs)) {

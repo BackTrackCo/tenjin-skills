@@ -1,6 +1,7 @@
 import { applyOp, bump, loadState, updateState } from './store.mjs';
-import { NEEDS_HISTORY, buildSheet, checkSheet, isFile, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
+import { NEEDS_HISTORY, buildSheet, checkSheet, isFile, mapContext, normMap, parseGreenhouseQuestions, placeOf, sourceOf } from './sheet.mjs';
 import { loadAnswers } from './answers.mjs';
+import { inFlight } from './apply.mjs';
 import { guardedFetch } from './net.mjs';
 import { park, plannedJobs, unpark } from './work.mjs';
 import { loadOverlay } from './overlay.mjs';
@@ -145,6 +146,38 @@ export function applyRoundDrafts(state, answers, profile, maps = {}, now = Date.
   return res;
 }
 
+// A sheet built again with another hash: the yes, the handout and a "submit it now" given for the old sheet no longer count, and the
+// new sheet is checked.
+function replaceSheet(state, j, sheet, profile) {
+  delete (state.approvals || {})[j.key];
+  j.submitNow = null;
+  j.approvalShown = null;
+  j.inFlight = null;
+  if (j.status === 'apply_ready') j.status = 'prepared';
+  j.sheet = { ...sheet, passed: false };
+  checkJobSheet(j, null, profile);
+}
+
+// Before a handout: a place-bound value (country.mjs) on a sheet that may be handed out is built again from the answers and facts as they
+// are now. A sheet built before the person changed that answer, or before answers kept their country, can hold a value that no longer
+// holds: that sheet is built again and needs a new yes. A job a browser has, or one past its last submit check, is left as it is.
+export function recheckPlaceBound(state, profile, now = Date.now()) {
+  const answers = loadAnswers().entries;
+  const valueOf = (sheet, label) => { const f = (sheet.fields || []).find((x) => x.label === label); return f ? String(f.value) : null; };
+  let rebuilt = 0;
+  for (const j of Object.values(state.jobs || {})) {
+    if (!['prepared', 'apply_ready'].includes(j.status) || (j.fillReady && !j.submitNow) || inFlight(j, now) || j.mayAt || !j.sheet || !j.questions) continue;
+    const bound = j.questions.filter((q) => placeOf(j, q)).map((q) => q.label);
+    if (!bound.length) continue;
+    const next = buildSheet({ job: j, questions: j.questions, profile, answers, drafts: j.drafts || {} });
+    if (bound.every((l) => valueOf(j.sheet, l) === valueOf(next, l))) continue;
+    replaceSheet(state, j, next, profile);
+    bump(j);
+    rebuilt++;
+  }
+  return { rebuilt };
+}
+
 // Reconcile live jobs whenever referral state changes: lift referral_pending holds that no longer apply, rebuild sheets
 // whose referral fields changed, and drop stale approvals/handouts when a sheet hash changes.
 export function syncReferralState(state, profile) {
@@ -169,13 +202,7 @@ export function syncReferralState(state, profile) {
       const prevHash = j.sheet.hash;
       const nextSheet = buildSheet({ job: j, questions: j.questions, profile, answers, drafts: j.drafts || {} });
       if (nextSheet.hash !== prevHash) {
-        delete (state.approvals || {})[j.key];
-        j.submitNow = null;
-        j.approvalShown = null;
-        j.inFlight = null;
-        if (j.status === 'apply_ready') j.status = 'prepared';
-        j.sheet = { ...nextSheet, passed: false };
-        checkJobSheet(j, null, profile);
+        replaceSheet(state, j, nextSheet, profile);
         rebuilt++;
         changed = true;
       }

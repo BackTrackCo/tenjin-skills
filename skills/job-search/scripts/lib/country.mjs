@@ -51,13 +51,15 @@ export function fieldCountry(job, label) {
   const named = found(label, false);
   return named.size ? one(named) : jobCountry(job);
 }
-// The countries the person searches in (profile.places, else search.place), and the one country when the places name exactly one.
-const searchCountries = (profile = {}) => new Set((Array.isArray(profile.places) && profile.places.length ? profile.places : [(profile.search || {}).place].filter(Boolean)).map(placeCountry).filter(Boolean));
+// The countries the person searches in (profile.places, else search.place), with null for a place whose country is not known (none, or
+// two), and the one country only when every place names that same one.
+const searchCountries = (profile = {}) => new Set((Array.isArray(profile.places) && profile.places.length ? profile.places : [(profile.search || {}).place].filter(Boolean)).map(placeCountry));
 export const homeCountry = (profile = {}) => one(searchCountries(profile));
 
 // A stored place-bound fact keeps the country it holds for in profile.factCountry: a code, or null for a country not known. It fills only a
 // field in that country. A fact with no country there was given while no other country was known: it fills only the one country the search
-// covers, and when the search's countries change it is pinned to the old one (null when the old search named several).
+// covers, and when the search's countries change it is pinned to the old one (null when the old search named several, or a place with no
+// known country).
 export function factHolds(profile, key, country) {
   const fc = profile.factCountry || {};
   return Boolean(country) && (Object.hasOwn(fc, key) ? fc[key] === country : country === homeCountry(profile));
