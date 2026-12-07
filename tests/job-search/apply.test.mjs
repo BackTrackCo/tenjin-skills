@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkJob, tmpHome } from './helpers/env.mjs';
+import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
-tmpHome();
+const home = tmpHome();
 const ap = await import('../../skills/job-search/scripts/lib/apply.mjs');
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
@@ -13,8 +13,8 @@ const DS_OFF = { enabled: false };
 const empty = () => ({ rules: [], lessons: [] });
 const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minPay: 100000, excludeCompanies: ['Evilcorp'], excludeLevels: ['intern', 'junior'], minScore: 70, hosts: ['greenhouse', 'lever'] };
 const profile = () => ({ eeoText: 'Decline every voluntary demographic question (test placeholder).', unattended: { ...U }, referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
-// Pay above the floor of U, so a case about something else is not held for the pay.
-const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 92, mark: 'fit', salary: '110000-130000 EUR', placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
+// Pay above the floor of U, judged by a review under that floor, so a case about something else is not held for the pay.
+const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 92, mark: 'fit', salary: '110000-130000 EUR', placeFit: 'yes', placeFitFor: ['Berlin'], payFloorFor: '100000', sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
 const stateWith = (...jobs) => { const s = store.emptyState(); for (const j of jobs) s.jobs[j.key] = j; return s; };
 const run = (state, o = {}) => ap.applyNext({ state, profile: profile(), overlay: empty(), mode: 'attended', now: NOW, batchOpen: true, ...o });
 
@@ -111,6 +111,8 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['a yes with no place list', { placeFitFor: undefined }, 'place_not_in_rules'],
     ['level', { title: 'Junior Engineer' }, 'level_excluded'],
     ['pay is the review\'s call: code never compares it with the floor', { salary: '60000-80000 EUR' }, null],
+    ['a review judged under another pay floor', { payFloorFor: '80000' }, 'pay_floor_not_reviewed'],
+    ['a review from before the pay floor was set', { payFloorFor: null }, 'pay_floor_not_reviewed'],
     ['excluded company', { company: 'Evilcorp' }, 'company_excluded'],
     ['score below the person\'s own floor', { fit: 69 }, 'score_below_rule'],
     ['no score', { fit: undefined }, 'score_below_rule'],
@@ -131,13 +133,16 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
 test('the pay floor is the review\'s call: in an auto mode a fit job at 90 or more goes, and a job the review scored under 90 waits', () => {
   const eur = { ...profile(), unattended: { ...U, minPay: 70000, minPayCurrency: 'EUR' } };
   // the review scores a job that shows no pay 75 to 89 when the person has a floor (references/review.md)
-  const noPay = ready({ fit: 85, salary: null });
-  const paid = ready({ fit: 95, salary: '\u20ac80K \u2013 \u20ac95K' });
-  const st = stateWith(noPay, paid);
+  const noPay = ready({ fit: 85, salary: null, payFloorFor: '70000 EUR' });
+  const paid = ready({ fit: 95, salary: '\u20ac80K \u2013 \u20ac95K', payFloorFor: '70000 EUR' });
+  // the same job reviewed before the floor changed to 70,000 EUR
+  const before = ready({ fit: 95, salary: '\u20ac80K \u2013 \u20ac95K', payFloorFor: '100000' });
+  const st = stateWith(noPay, paid, before);
   const auto = { ...eur, applyMode: 'auto_write' };
   st.consent.unattended = { rulesHash: ov.rulesHash(auto, empty()), optionalWriting: 'skip', limits: ap.limitsOf(empty()) };
   assert.equal(work.waitsForPerson(st, auto, { reason: 'apply_ready', key: paid.key }, empty()), false, 'a fit job at 95 goes on its own');
   assert.equal(work.waitsForPerson(st, auto, { reason: 'apply_ready', key: noPay.key }, empty()), true, 'the job with no pay waits for the person');
+  assert.equal(work.waitsForPerson(st, auto, { reason: 'apply_ready', key: before.key }, empty()), true, 'a job reviewed under another floor waits');
 });
 
 test('a pay line keeps its currency code next to the amount, so the review reads it', async () => {
@@ -300,3 +305,15 @@ test('the unattended bar is one named constant, 90, and a fit job under it waits
   assert.ok(run(att).handout, 'attended: the yes decides, not the score');
 });
 
+
+test('J ops stamps each rank with the pay floor the review judged against, from the profile, never from the model', () => {
+  const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/777', status: 'reviewed', hash: 'h777' });
+  store.updateState((s) => { s.jobs[j.key] = j; });
+  assert.equal(runJobs(home, ['profile', 'set', JSON.stringify({ unattended: { ...U, minPayCurrency: 'EUR' } })]).code, 0);
+  const r = runJobs(home, ['ops', JSON.stringify([{ op: 'rank', key: j.key, fit: 95, mark: 'fit', payFloorFor: '1 EUR' }])]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(store.loadState().jobs[j.key].payFloorFor, '100000 EUR');
+  // the person raises the floor: the job the review judged under the old one waits for their yes
+  const raised = { ...profile(), unattended: { ...U, minPay: 150000, minPayCurrency: 'EUR' } };
+  assert.equal(ap.unattendedRuleFailure({ ...ready(), payFloorFor: store.loadState().jobs[j.key].payFloorFor }, raised, empty()), 'pay_floor_not_reviewed');
+});

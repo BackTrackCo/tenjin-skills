@@ -223,8 +223,12 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
       const work = m && m.source === 'work';
       const earlier = matchAnswer(q, answers, work ? job.key : null);
       const options = (q.options || []).filter(Boolean);
-      // The referrer's name the person gave wins over an earlier answer, never a guess.
-      if (m && m.source === 'referral' && ctx.referrer && !options.length) {
+      // The referrer's name the person gave wins over an earlier answer, never a guess. A field nobody has mapped waits for the writer
+      // before any earlier answer fills it: the writer says whether it is a work question, whose answer holds for its own job only.
+      if (!m && preparing) {
+        unmapped.push(q.label);
+        continue;
+      } else if (m && m.source === 'referral' && ctx.referrer && !options.length) {
         value = ctx.referrer;
         tag = 'fact';
         src = 'referral';
@@ -236,9 +240,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
         value = earlier.answer;
         tag = 'answer';
       } else if (!m) {
-        if (preparing) unmapped.push(q.label);
-        else open = ask('no one said what fills this field');
-        if (preparing) continue;
+        open = ask('no one said what fills this field');
       } else if (work) {
         // The writer's answer for this job's place, the form's own option when it has options; null when the person's note does not
         // settle it, and then the person answers for this job.
