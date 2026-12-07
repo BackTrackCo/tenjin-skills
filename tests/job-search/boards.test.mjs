@@ -5,7 +5,6 @@ import path from 'node:path';
 import { ROOT, fakeFetch, fixture } from './helpers/env.mjs';
 import { parseCareersUrl, boardApiUrl, fetchBoard, hostedUrl, normalizeAshby, normalizeGreenhouse, normalizeLever, parseBoardUrl, payOf } from '../../skills/job-search/scripts/lib/boards.mjs';
 import { normalizeUrl } from '../../skills/job-search/scripts/lib/dedupe.mjs';
-import { maxPay } from '../../skills/job-search/scripts/lib/overlay.mjs';
 import { ALLOWED_HOSTS, guardedFetch } from '../../skills/job-search/scripts/lib/net.mjs';
 
 test('board URLs parse for each host, including gh_jid pages', () => {
@@ -205,7 +204,7 @@ test('a Lever pay that is not by the year names its period', () => {
   assert.equal(pay({ min: 98000, max: 115000, interval: 'per-year-salary', currency: 'USD' }), '98000-115000 USD', 'a pay by the year, as before');
 });
 
-test('a pay by the hour, day, week, two weeks or month keeps its period, and the pay floor never reads it as yearly', () => {
+test('a pay by the hour, day, week, two weeks or month keeps its period, so the review never reads it as yearly', () => {
   const gh = (text) => normalizeGreenhouse({ jobs: [{ id: 7, title: 'Engineer', company_name: 'Acme', location: { name: 'Toronto' }, content: `<p>${text}</p>` }] }, { token: 'acme', name: 'Acme', region: 'us' })[0].salary;
   // the pay of two audited Greenhouse postings (2026-12-05), by the hour and by the month
   const hourly = 'The base rate for this role is $85/hr. This range is posted in compliance with state and municipal law.';
@@ -216,8 +215,6 @@ test('a pay by the hour, day, week, two weeks or month keeps its period, and the
   assert.equal(gh('Monthly salary: \u20ac5,000 - \u20ac6,000.'), '\u20ac5,000 - \u20ac6,000 per month', 'a pay word right before names it');
   assert.equal(gh('Pay range: $4,000 - $5,000 every two weeks.'), '$4,000 - $5,000 per two weeks');
   assert.equal(gh('Salary: $150,000 - $180,000 USD per year.'), '$150,000 - $180,000 USD', 'a pay by the year, as before');
-  for (const pay of [gh(hourly), gh(monthly), '24-28 USD per two weeks', '150000-190000 USD/1 month']) assert.equal(maxPay(pay, 'USD'), null, pay);
-  assert.equal(maxPay('150000-190000 USD/1 year', 'USD'), 190000);
 });
 
 test('a weekly stipend keeps its period: after a list of the same pay in other currencies, or named in the phrase before the amount', () => {
@@ -228,7 +225,6 @@ test('a weekly stipend keeps its period: after a list of the same pay in other c
   const weekly = gh('Compensation: Weekly stipend of US$4,615.');
   assert.equal(weekly, 'US$4,615 per week');
   assert.equal(gh('Pay per week: $4,615.'), '$4,615 per week');
-  for (const pay of [fellows, weekly]) assert.equal(maxPay(pay, 'USD'), null, pay);
   assert.equal(gh('We meet weekly to plan the roadmap, and the salary is $150,000.'), '$150,000', 'a period word in another phrase names no period');
 });
 
@@ -281,17 +277,14 @@ test('Greenhouse pay comes from the pay box data, with the unit from its title; 
     job(4, [{ title: 'Annual Salary:', min_cents: 100, max_cents: 200, currency_type: 'USD' }]),
     job(5),
   ] }, { token: 'acme', name: 'Acme', region: 'us' });
-  assert.equal(maxPay(annual.salary, 'USD'), 405000, 'the box wins over the text');
-  assert.equal(maxPay(hourly.salary), null, 'an hourly box is not a yearly pay');
+  assert.equal(annual.salary, 'Annual Salary: 320000-405000 USD', 'the box wins over the text');
   assert.match(hourly.salary, /per hour/);
   assert.match(intern.salary, /per hour/, 'a box under 1,000 with no unit in its title is by the hour');
   assert.doesNotMatch(intern.salary, /46-46/, 'a box with one amount shows it once');
-  assert.equal(maxPay(placeholder.salary, 'USD'), 190000, 'a $1 to $2 yearly placeholder falls back to the text');
-  assert.equal(maxPay(none.salary, 'USD'), 190000, 'a job with no box falls back to the text');
+  assert.match(placeholder.salary, /\$150,000 - \$190,000/, 'a $1 to $2 yearly placeholder falls back to the text');
+  assert.match(none.salary, /\$150,000 - \$190,000/, 'a job with no box falls back to the text');
 });
 
-test('a word in capitals is a currency only next to an amount: "ALL US LOCATIONS" and "TOP performers" do not hold a US-dollar job', () => {
-  for (const [pay, top] of [['ALL US LOCATIONS: $150,000', 150000], ['$120k + equity, TOP performers', 120000], ['ALL US LOCATIONS: 150000-200000 USD', 200000]]) assert.equal(maxPay(pay, 'USD'), top, pay);
-  for (const pay of ['300000-400000 AED', 'AED 300,000 - 400,000', 'MXN $500,000']) assert.equal(maxPay(pay, 'USD'), null, `${pay}: another currency waits for a yes`);
+test('a pay line ends at its period: "TOP performers" after it is not pay', () => {
   assert.equal(payOf('The base salary range for this role is $150,000 - $200,000. TOP performers are eligible for a bonus.'), '$150,000 - $200,000', 'the period ends the amount');
 });
