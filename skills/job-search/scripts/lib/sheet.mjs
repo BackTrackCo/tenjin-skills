@@ -1,4 +1,5 @@
-import { canonical } from './overlay.mjs';
+import { canonical, loadOverlay } from './overlay.mjs';
+import { isFillOnly } from './fillonly.mjs';
 import { eeoTextOf } from './profile.mjs';
 import { sha } from './dedupe.mjs';
 import { recordOf } from './referral.mjs';
@@ -18,14 +19,20 @@ const PLACEHOLDER = /\[[^\]]*(path|insert|your|company|name|todo)[^\]]*\]|\bTODO
 export const NEEDS_HISTORY = /work history|employment history|job titles?|previous (employer|job|role)s?|most recent (role|employer)|current (title|role)/i;
 
 // A legal acknowledgment (an arbitration agreement, a privacy notice, terms) always needs the person's own yes. An attestation is only a
-// statement that the application is accurate, true or complete ("I certify the information is true and correct"): it is covered by the
-// approval in the submit modes; in the fill-only mode, which has no per-job yes, it is asked with the acknowledgments, because the person
-// may submit later, or from the phone, without rereading. Any other confirmation ("I confirm I have read the AI policy") is legal.
+// statement that the application itself is accurate, true or complete: its information, answers or statements ("I certify the
+// information is true and correct"); "complete" alone ("I confirm I can complete the internship") is not one. It is covered by the
+// approval in the submit modes; in fill-only (the mode, the job's switch or a fill_only rule), which has no per-job yes, it is asked with
+// the acknowledgments, because the person may submit later, or from the phone, without rereading. Any other confirmation ("I confirm I
+// have read the AI policy") is legal. A place-bound label (the right to work, sponsorship, a visa, citizenship, a clearance, relocation or
+// office work, country.mjs) is never an acknowledgment: it takes the fact flow, with its saved answers and country checks.
 const LEGAL = /\b(arbitration|privacy (notice|policy|statement)|terms (of (use|service)|and conditions)|data (processing|protection)|i (agree|accept|consent|acknowledge)|consent to|acknowledg)/i;
 const ATTEST = /\b(i (confirm|certify|attest|declare|affirm)|accurate and complete|true and (correct|complete)|information (provided |given )?is (true|accurate))/i;
-const ACCURATE = /\b(accurate|true|truthful|correct|complete)\b/i;
+const ACCURATE = /\b(information|application|answers?|responses?|statements?|details)\b[^.]*\b(is|are|was|were|be|been)\s+(\w+\s+)?(accurate|true|truthful|correct|complete)\b|\b(accurate|true|truthful|correct|complete) (information|answers|responses|statements|details)\b/i;
 const NOT_ACCURACY = /\b(polic(y|ies)|guidelines?|terms|notice|agreement|code of conduct)\b/i;
-export const ackKind = (label) => (LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? (ACCURATE.test(label) && !NOT_ACCURACY.test(label) ? 'attest' : 'legal') : null);
+export const ackKind = (label) => (placeBound(label) ? null : LEGAL.test(label) ? 'legal' : ATTEST.test(label) ? (ACCURATE.test(label) && !NOT_ACCURACY.test(label) ? 'attest' : 'legal') : null);
+// Fill-only as the person set it for this job (fillonly.mjs). "Submit it now" does not lift it here: the attestation was asked before
+// that fill, and a lift tied to the sheet's hash must not decide what goes on the sheet.
+const attestAsked = (job, profile, overlay) => isFillOnly({ ...job, submitNow: null }, overlay, profile);
 // The kind and the value an acknowledgment takes: a checkbox is ticked; a dropdown of one or two options (Greenhouse's "I agree", or
 // "Yes / No") takes the form's own agreeing option. Both only after the same yes. `decline` is the form's other option ("No"), if any.
 const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i consent|consent|confirmed?|i confirm|i understand)\b/i;
@@ -143,7 +150,7 @@ export const TAGS = ['fact', 'upload', 'answer', 'record', 'ack', 'new_writing']
 //   new_writing: drafted text the person has not approved for this exact question
 // A field nobody has mapped yet waits for the round's writer call while the job is being prepared (`unmapped`); after that, a required
 // one is asked of the person and an optional one stays empty.
-export function buildSheet({ job, questions, profile, answers = [], drafts = {} }) {
+export function buildSheet({ job, questions, profile, answers = [], drafts = {}, overlay = loadOverlay() }) {
   const facts = profile.facts || {};
   const fields = [];
   const unanswered = [];
@@ -171,7 +178,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {} 
       tag = 'upload';
     } else if (ackOf(q)) {
       const { kind, value: yes, decline } = ackOf(q);
-      const needsAsk = kind === 'legal' || profile.applyMode === 'fill_only';
+      const needsAsk = kind === 'legal' || attestAsked(job, profile, overlay);
       if (!needsAsk || (job.acks || {})[nl]) {
         value = yes;
         tag = 'ack';
@@ -338,7 +345,7 @@ export function checkReadBack(sheet, read, skip = []) {
 // A complete sheet before any fill: every required field on the live form must have an answer on the sheet. A required field the
 // sheet lacks is added to `unanswered` (a legal acknowledgment, and in fill-only the attestation, as `ack`; anything else as `live`);
 // an attestation in a submit mode is covered by the approval, so the sheet gets a ticked field for it. Returns the labels added.
-export function completeFromLive(job, live, profile = {}) {
+export function completeFromLive(job, live, profile = {}, overlay = loadOverlay()) {
   const sheet = job.sheet;
   const known = new Set(sheet.fields.map((f) => normLabel(f.label)));
   const asked = new Set((sheet.unanswered || []).map((u) => normLabel(u.label)));
@@ -364,7 +371,7 @@ export function completeFromLive(job, live, profile = {}) {
     if (kind && (job.acks || {})[nl]) {
       sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true });
       changed = true;
-    } else if (kind === 'attest' && profile.applyMode !== 'fill_only') {
+    } else if (kind === 'attest' && !attestAsked(job, profile, overlay)) {
       sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true });
       changed = true;
     } else {
