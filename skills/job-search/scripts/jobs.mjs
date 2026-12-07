@@ -705,6 +705,9 @@ const commands = {
         return { path: file, count: c.length };
       });
       wl.groups = groups;
+      // the grouped jobs are in the files: printing them one by one again made a large check wave too long to read whole
+      const grouped = new Set(keys);
+      wl.items = wl.items.filter((i) => !((i.reason === 'new_job' || i.reason === 'review_due') && grouped.has(i.key)));
     }
     // Each post review batch (up to 100 whole posts) goes to a file with its gate, and the item names the file:
     // the output stays small enough to be read whole, and the Agent prompt of a post review subagent is one line.

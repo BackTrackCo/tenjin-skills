@@ -446,6 +446,7 @@ test('J work --check n --groups writes the check groups as files of 20 keys, and
   const r = runJobs(h, ['work', '--check', '45', '--groups', dir], { offline: true });
   assert.equal(r.code, 0, r.stdout);
   assert.deepEqual(r.json.groups.map((g) => g.count), [20, 20, 5]);
+  assert.equal(r.json.items.filter((i) => i.reason === 'new_job').length, 0, 'the grouped jobs are in the files, not printed again');
   const first = JSON.parse(fs.readFileSync(r.json.groups[0].path, 'utf8'));
   assert.equal(first.length, 20);
   const show = runJobs(h, ['review', 'show', '--file', r.json.groups[0].path]);
