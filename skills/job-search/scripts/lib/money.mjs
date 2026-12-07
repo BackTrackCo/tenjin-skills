@@ -38,15 +38,14 @@ export const hasChoice = (state) => Boolean(moneyOf(state).answer) || Array.isAr
 export const sourcesOff = (state) => !runningFeatures(state).includes('sources');
 // Whether paid job sources can run: Tenjin is funded and ready, and the person has 'sources' running.
 export const paidSourcesReady = (state) => statusOf(state) === 'ready' && !sourcesOff(state);
-// What the parent heard for the money question, as words: an empty answer, "none" or "free" is the free path. Text that names a feature maps to it.
+// What the parent passes for the money answer: feature IDs, comma or space separated; nothing, "none" or "free" is the free path.
+// Free text is never guessed: "Just job sources, no hiring managers" names two features and declines one. Each word that is not an ID
+// comes back in `unrecognized`, and the pick refuses it.
 export function parseFeatures(words) {
-  const text = (Array.isArray(words) ? words : [words]).filter((w) => w !== undefined && w !== true).join(' ').toLowerCase();
-  const found = new Set();
-  if (/\b(sources?|search(es)?|listings?|job boards?|application pages?)\b/.test(text)) found.add('sources');
-  if (/\b(contacts?|hiring|managers?)\b/.test(text)) found.add('contacts');
-  if (/\b(writ(e|ing|er)|better)\b/.test(text)) found.add('writing');
-  const none = !text.trim() || /^\W*(none|free|no|nothing|free for now)\W*$/.test(text);
-  return { features: FEATURES.filter((f) => found.has(f)), unrecognized: !found.size && !none };
+  const text = (Array.isArray(words) ? words : [words]).filter((w) => w !== undefined && w !== true).join(' ').toLowerCase().trim();
+  if (!text || /^\W*(none|free|no|nothing|free for now)\W*$/.test(text)) return { features: [], unrecognized: [] };
+  const tokens = text.split(/[\s,]+/).filter(Boolean);
+  return { features: FEATURES.filter((f) => tokens.includes(f)), unrecognized: tokens.filter((t) => !FEATURES.includes(t)) };
 }
 export const dayOf = (now) => { const d = new Date(now); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const statusOf = (state) => (state.tenjin || {}).status || null;
@@ -296,7 +295,7 @@ export function moneyQuestion({ profile = {}, overlay = { rules: [] }, status, v
   ];
   return {
     questions: [{ header: 'Tenjin', question: `${update}${ADDITIONS} ${PICK_NONE_SENTENCE}${needsInstallNow ? installerText : ''}`, multiSelect: true, options }],
-    record: 'J money pick <features>: the picked features comma separated (sources, contacts, writing); an empty answer, "none" or "free" typed in Other is `J money pick none`',
+    record: 'J money pick <features>: the IDs of the picked features comma separated (sources, contacts, writing); an empty answer, "none" or "free" typed in Other is `J money pick none`',
   };
 }
 

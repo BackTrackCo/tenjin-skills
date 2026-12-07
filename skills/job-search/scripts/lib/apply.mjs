@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { graph } from './graph.mjs';
-import { duplicateWithin, sha } from './dedupe.mjs';
+import { duplicateWithin, reviewStale, sha } from './dedupe.mjs';
 import { isFillOnly } from './fillonly.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hostOf, isNeverAutomated } from './platforms.mjs';
@@ -12,6 +12,9 @@ import { companyExcludedBy } from './employer.mjs';
 import { activeLessons, canonical, maxPay, rulesHash, ruleValue } from './overlay.mjs';
 
 export const WRITING_SCOPE = 'application_free_text';
+// The holds on a new answer that waits for the person's yes: no current writing consent, or "only saved answers" (auto_no_new).
+// `J writing approve` saves the answer, which ends either one.
+export const WRITING_HOLDS = ['writing_needs_yes', 'new_answer_needs_yes'];
 
 const HOUR = 3600000;
 
@@ -264,6 +267,9 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
     if (a.sheetHash !== job.sheet.hash) return 'sheet_changed_needs_new_yes';
     return null;
   }
+  // A posting whose text changed after its review waits for the new review (`J work` lists it as review_due): the merge dropped its
+  // place verdict, and a place hold set now would outlive that review. It is never parked.
+  if (reviewStale(job)) return 'review_due';
   const rule = unattendedRuleFailure(job, profile, overlay, now);
   if (rule) return rule;
   // No unattended submit while the company's referral is pending.

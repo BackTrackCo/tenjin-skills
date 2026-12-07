@@ -27,6 +27,36 @@ export function importedMatch(state, job) {
   const byLink = proven(base) || (!String(job.key).includes('#') && !sharedLink(state, base));
   return (state.applications || []).find((a) => a.source === 'import' && (a.companyKey === k || (byLink && baseOf(a.key) === base))) || null;
 }
+// importedMatch for many jobs of one state that does not change in between (a work list, a board view): the same answer, with the
+// imports, the roles on each link and each link's shared test read once, so thousands of jobs cost one pass and not one each.
+export function importMatcher(state) {
+  const apps = state.applications || [];
+  const first = (m, k, i) => { if (!m.has(k)) m.set(k, i); };
+  const add = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
+  const byTitle = new Map();
+  const byBase = new Map();
+  const importsAt = new Map();
+  apps.forEach((a, i) => {
+    if (a.source !== 'import') return;
+    first(byTitle, a.companyKey, i);
+    first(byBase, baseOf(a.key), i);
+    if (a.companyKey) add(importsAt, baseOf(a.key), a.companyKey);
+  });
+  if (!byTitle.size) return () => null;
+  const jobsAt = new Map();
+  for (const j of Object.values(state.jobs || {})) add(jobsAt, baseOf(j.key), companyTitleKey(j));
+  const known = new Map();
+  const once = (m, k, f) => { if (!m.has(k)) m.set(k, f()); return m.get(k); };
+  const provenAt = new Map();
+  const isProven = (b) => once(provenAt, b, () => proven(b));
+  const isShared = (b) => once(known, b, () => !isProven(b) && ((jobsAt.get(b) || new Set()).size > 1 || (importsAt.get(b) || new Set()).size > 1));
+  return (job) => {
+    const base = baseOf(job.key);
+    const byLink = isProven(base) || (!String(job.key).includes('#') && !isShared(base));
+    const i = Math.min(byTitle.get(companyTitleKey(job)) ?? Infinity, byLink ? byBase.get(base) ?? Infinity : Infinity);
+    return i === Infinity ? null : apps[i];
+  };
+}
 // A job that matches an import is marked once, as skipped (applied before), and keeps the status it had for an undo.
 export function markAppliedBefore(job, match) {
   if (!match || ['skipped', 'closed', 'submitted', 'confirmed', 'interview', 'offer'].includes(job.status)) return false;
@@ -64,6 +94,10 @@ export function normalizeUrl(u) {
   return s;
 }
 
+// A review the merge made stale: the posting text changed after the review and the merge dropped its place verdict. It stays stale
+// until a new rank replaces the verdict, also when a later read brings back the old text (`reviewAgain`).
+export { reviewStale } from './store.mjs';
+
 export function contentHash(job) {
   return sha([job.title, job.company, job.city, job.region, job.country, job.remote, job.type, job.salary, job.desc].join('\u0001')).slice(0, 16);
 }
@@ -85,7 +119,10 @@ export function mergeJobs(state, swept, nowIso) {
       existing = state.jobs[key];
     }
     if (existing) {
-      const h = contentHash(j);
+      // Pay is best effort: a read with pay sets it, a read with none keeps the saved pay (one posting read two ways keeps its hash,
+      // its place verdict and its review). Saved pay can go stale.
+      const salary = j.salary || existing.salary || null;
+      const h = contentHash({ ...j, salary });
       const changed = h !== existing.hash;
       const kept = {};
       // A repeat that carries no employer posting does not wipe the one a careers page or a board probe confirmed.
@@ -93,12 +130,13 @@ export function mergeJobs(state, swept, nowIso) {
       // A job two searches found is one job: it keeps the search that found it first, and names the others.
       const other = j.foundBy && existing.foundBy && j.foundBy !== existing.foundBy ? [...new Set([...(existing.alsoFoundBy || []), j.foundBy])] : existing.alsoFoundBy;
       const prevSlice = existing.slice; // how the job was first stored stays
-      Object.assign(existing, { ...j, key, hash: h, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
+      Object.assign(existing, { ...j, salary, key, hash: h, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
       // how the job was first stored stays; a pasted link or the post review clears the flag (the person's job, or a post's, is read first)
       if (j.slice === false) existing.slice = false; else if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
       if (changed) {
         delete existing.placeFit;
         delete existing.placeFitFor;
+        if (existing.reviewedHash) existing.reviewAgain = true;
         bump(existing); // new data for this job: a changed posting
       }
       continue;

@@ -135,3 +135,28 @@ test('Ashby is asked for the pay, and a posting gives it as salary', () => {
   assert.equal(mk({ summaryComponents: [{ compensationType: 'Salary', minValue: 150000, maxValue: 190000, currencyCode: 'USD', interval: '1 YEAR' }] }).salary, '150000-190000 USD/1 year');
   assert.equal(mk(undefined).salary, null, 'no compensation: no pay, never a guess');
 });
+
+test('a long posting keeps its pay line when the pay sits above a long closing text', () => {
+  const filler = (w) => `<p>${`${w} `.repeat(200)}</p>`;
+  const content = `${filler('Build')}<p>The annual base salary for this role is $180,000 to $220,000 USD.</p>${filler('Benefits')}`;
+  const [paid] = normalizeGreenhouse({ jobs: [{ id: 8, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content }] }, { token: 'acme', name: 'Acme', region: 'us' });
+  assert.match(paid.desc, /\$180,000 to \$220,000/);
+  assert.ok(paid.desc.length < 2400, 'the kept text stays short');
+  // No pay in the middle: the start and the end only, as before.
+  const [plain] = normalizeGreenhouse({ jobs: [{ id: 9, title: 'Engineer', company_name: 'Acme', location: { name: 'Berlin' }, content: `${filler('Build')}<p>We raised $100M last year.</p>${filler('Benefits')}` }] }, { token: 'acme', name: 'Acme', region: 'us' });
+  assert.doesNotMatch(plain.desc, /\$100M/);
+  assert.equal(plain.desc.split(' ... ').length, 2);
+});
+
+test('the kept pay line is the salary, not an earlier amount, and survives the edge of the kept end', async () => {
+  const { cutEnds } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const pad = 'Lorem ipsum dolor sit amet. '.repeat(60);
+  const budget = cutEnds(`${pad}A training budget of $500 to $1,000 a year. ${'More text here. '.repeat(30)}Base salary: $180,000 per year. ${pad}`);
+  assert.match(budget, /\$180,000/);
+  assert.doesNotMatch(budget, /\$500/);
+  assert.match(cutEnds(`${pad}Salary: 180,000 to 220,000 USD per year. ${pad}`), /180,000 to 220,000 USD/);
+  // A range that starts in the cut middle and ends in the kept end stays whole, with one gap.
+  const edge = cutEnds(`${'x '.repeat(1000)}Base Pay Range: Toronto $93,500 to $110,000 CAD. ${'y '.repeat(480)}`);
+  assert.match(edge, /\$93,500 to \$110,000 CAD/);
+  assert.equal(edge.split(' ... ').length, 2);
+});

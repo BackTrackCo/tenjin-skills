@@ -157,6 +157,9 @@ export function updateState(fn) {
   });
 }
 
+// A job whose posting changed after its review, until a rank of the current text.
+export const reviewStale = (j) => j.reviewAgain === true || (Boolean(j.reviewedHash) && j.reviewedHash !== j.hash);
+
 export function applyOp(state, op) {
   const g = graph();
   if (!op || !g.ops.includes(op.op)) throw new Error(`unknown op: ${op && op.op}`);
@@ -178,7 +181,17 @@ export function applyOp(state, op) {
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
+      // The review covers the text it read: the `rev` that `J review show` gave with the job (applyOps drops a rank of an older
+      // text). A job due again takes a rank only with its `rev`.
+      if (op.rev !== undefined && !(typeof op.rev === 'string' && op.rev.trim())) throw new Error('rank rev must be the rev that J review show gave');
+      if (op.rev === undefined && reviewStale(job)) throw new Error(`rank of ${op.key} needs the rev that J review show gave with it: its posting changed since its last review`);
       job.reviewedHash = job.hash;
+      delete job.reviewAgain;
+      break;
+    case 'titles':
+      // The contact lookup's titles for a job's own team: nothing else changes, so a review that is due stays due.
+      if (!(Array.isArray(op.contactTitles) && op.contactTitles.length >= 1 && op.contactTitles.length <= CONTACT_TITLES_MAX && op.contactTitles.every((x) => typeof x === 'string' && x.trim() && x.trim().length <= 60))) throw new Error(`titles needs contactTitles: 1 to ${CONTACT_TITLES_MAX} titles of at most 60 characters`);
+      job.contactTitles = [...new Set(op.contactTitles.map((x) => x.trim()))];
       break;
     case 'warn':
       if (op.hold !== undefined && typeof op.hold !== 'boolean') throw new Error('warn hold must be true or false');
@@ -188,7 +201,7 @@ export function applyOp(state, op) {
       break;
     case 'transition': {
       const allowed = g.transitions[job.status] || [];
-      if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets only a rank op, never a transition (mark it possible and name the reason in line)'}`);
+      if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets a rank op and any warn op it needs, never a transition (mark it possible and name the reason in line)'}`);
       job.status = op.to;
       bump(job);
       job.statusAt = op.at || new Date().toISOString();
@@ -274,11 +287,15 @@ export function companyTitleKey(job) {
 
 export function applyOps(ops) {
   return updateState((state) => {
+    // A review of text that changed since it was read is superseded: none of that job's ops in the hand-in land (its rank, its
+    // warnings, its transition), so a newer review stays and a job due for review stays due.
+    const superseded = [...new Set((Array.isArray(ops) ? ops : []).filter((o) => o && o.op === 'rank' && typeof o.rev === 'string' && o.rev.trim() && state.jobs[o.key] && o.rev !== state.jobs[o.key].hash).map((o) => o.key))];
+    const live = superseded.length ? ops.filter((o) => !(o && superseded.includes(o.key))) : ops;
     // validate the whole batch on a copy first, so a bad op lands nothing
     const copy = JSON.parse(JSON.stringify(state));
-    for (const op of ops) applyOp(copy, op);
-    for (const op of ops) applyOp(state, op);
-    return { applied: ops.length };
+    for (const op of live) applyOp(copy, op);
+    for (const op of live) applyOp(state, op);
+    return { applied: live.length, ...(superseded.length ? { superseded, next: 'these jobs changed after the review read them: nothing of theirs was saved; J work lists any of them that still needs a review' } : {}) };
   });
 }
 
@@ -298,7 +315,8 @@ export function view(state, { keys, limit = 30 } = {}) {
   };
 }
 
-// Keep state.json bounded over long runs without touching the applications ledger, live jobs, or active offers/interviews.
+// Keep state.json bounded over long runs without dropping a ledger entry, live jobs, or active offers/interviews. A pruned job's last
+// status stays on its ledger entries, so an old application keeps its outcome after its job record is gone.
 const PRUNE_STATUSES = new Set(['skipped', 'closed', 'rejected', 'withdrawn']);
 const PRUNE_JOB_MS = 90 * 86400000;
 const PRUNE_POST_MS = 30 * 86400000;
@@ -313,6 +331,7 @@ export function compactState(state, now = Date.now()) {
     if (!j || !PRUNE_STATUSES.has(j.status)) continue;
     const ts = Date.parse(j.statusAt || j.lastSeen || j.firstSeen || '');
     if (!Number.isFinite(ts) || now - ts <= PRUNE_JOB_MS) continue;
+    for (const a of state.applications || []) if (a.key === key && a.source !== 'import') a.status = j.status;
     delete state.jobs[key];
     prunedKeys.add(key);
     jobsPruned++;

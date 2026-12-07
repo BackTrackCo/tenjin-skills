@@ -85,25 +85,30 @@ test('J ask money asks a ready Tenjin and an older state too, asks nothing once 
   assert.equal(J('ask', 'money').json.asked, false, 'the choice is made once');
 });
 
-test('the empty answer, "none" and "free" typed in Other are the free path; text that names no feature is none, said in one line', () => {
+test('the empty answer, "none" and "free" typed in Other are the free path; text that is not feature IDs is refused and records nothing', () => {
   for (const words of [[], ['none'], ['free'], ['Free for now'], ['No']]) {
     reset({ ...eligible, tenjin: { status: 'missing' } });
     const r = J('money', 'pick', ...words);
     assert.equal(r.code, 0, r.stdout);
-    assert.deepEqual([r.json.recorded, r.json.features, r.json.note], ['none', [], undefined], words.join(' '));
+    assert.deepEqual([r.json.recorded, r.json.features], ['none', []], words.join(' '));
     const m = store.loadState().money;
     assert.deepEqual([m.answer, m.features, m.noDay], ['free', [], money.dayOf(Date.now())]);
     assert.equal(store.loadState().tenjinSetup || null, null);
   }
-  reset({ ...eligible, tenjin: { status: 'missing' } });
-  const odd = J('money', 'pick', 'maybe later, ask my cat');
-  assert.equal(odd.json.recorded, 'none');
-  assert.match(odd.json.note, /named no feature, so it is recorded as none: say so in one line/);
-  // words that name a feature map to it, one word or several, in any order
+  // a declined feature is never turned on, and an unclear answer is neither a pick nor the free path: the agent asks once
+  for (const words of [['Just job sources, no hiring managers'], ['maybe later, ask my cat'], ['Better', 'writing']]) {
+    reset({ ...eligible, tenjin: { status: 'missing' } });
+    const r = J('money', 'pick', ...words);
+    assert.equal(r.code, 2, r.stdout);
+    assert.match(r.json.error, /nothing was recorded/);
+    assert.match(r.json.next, /never one they declined/);
+    const s = store.loadState();
+    assert.deepEqual([money.hasChoice(s), money.runningFeatures(s), s.tenjinSetup || null], [false, [], null], words.join(' '));
+  }
+  // IDs in any order, comma or space separated
   assert.deepEqual(money.parseFeatures(['writing,', 'sources']).features, ['sources', 'writing']);
-  assert.deepEqual(money.parseFeatures(['Hiring', 'managers']).features, ['contacts']);
   assert.deepEqual(money.parseFeatures(['sources,contacts,writing']).features, FEATURE_LIST);
-  assert.deepEqual(money.parseFeatures(['Better writing']).features, ['writing']);
+  assert.deepEqual(money.parseFeatures(['Hiring', 'managers']).unrecognized, ['hiring', 'managers']);
 });
 
 test('a pick holds the round until Tenjin is ready; each feature alone and all three record their features, amount and day', () => {

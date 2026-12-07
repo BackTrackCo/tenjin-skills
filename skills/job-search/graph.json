@@ -110,6 +110,7 @@
       "confirmed",
       "interview",
       "rejected",
+      "offer",
       "withdrawn",
       "closed"
     ],
@@ -144,6 +145,7 @@
   ],
   "ops": [
     "rank",
+    "titles",
     "warn",
     "transition",
     "contact",
