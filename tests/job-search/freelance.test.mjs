@@ -16,6 +16,7 @@ const rowsSup = await import(`${S}suppliers/rows.mjs`);
 const ingest = await import(`${S}ingest.mjs`);
 const apply = await import(`${S}apply.mjs`);
 const report = await import(`${S}report.mjs`);
+const work = await import(`${S}work.mjs`);
 
 const NOW = Date.parse('2026-11-28T12:00:00Z');
 const J = (...a) => runJobs(home, a);
@@ -210,7 +211,10 @@ test('the freelance question comes only after the post reviewer reports an offer
   assert.match(refused.held.join(' '), /freelanceOffer must be true or false/, 'a flag that is not true or false refuses the file');
   await reviewPosts([urls[0]], false);
   assert.equal(J('work', '--unattended').json.askFreelance, undefined, 'no offer reported: not asked');
+  const pushed = () => String(work.notifyLine(store.loadState(), { rules: [] }, NOW).line);
+  assert.doesNotMatch(pushed(), /freelance/, 'no offer reported: the watcher has nothing to ask');
   store.updateState((s) => { s.posts = [{ url: urls[1], status: 'new', source: 'hn', text: 'Independent consultant, six-month engagement, 1099 only' }]; });
   await reviewPosts([urls[1]], true);
   assert.equal(J('work', '--unattended').json.askFreelance.question, 'J ask freelance', 'an offer the reviewer reports asks, with no keyword in the post');
+  assert.match(pushed(), /freelance and contract work/, 'the watcher tells the person too, so an unattended round never leaves the question unseen');
 });

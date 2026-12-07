@@ -224,4 +224,30 @@ test('fill-only set for a job or its company after its sheet was built: the atte
   assert.equal(waits(a), true, 'J fillonly on: the job\'s attestation waits');
   assert.equal(J('rules', 'add', '--effect', 'fill_only', '--value', 'Globex', '--words', 'I submit Globex myself').code, 0);
   assert.equal(waits(b), true, 'a fill_only rule for the company: its attestation waits');
+  // the fill_only mode has no approval for each job: a switch to it builds every ready sheet again
+  const c = build(62, 'Hooli Placeholder');
+  assert.equal(waits(c), false);
+  assert.equal(J('profile', 'set', JSON.stringify({ applyMode: 'fill_only' })).code, 0);
+  assert.equal(waits(c), true, 'the fill_only mode: the attestation the sheet ticked waits');
+});
+
+test('a browser stop stays when a changed answer builds the sheet again', () => {
+  for (const [n, applyMode] of [[70, 'attended'], [71, 'auto_write']]) {
+    reset({ places: ['Toronto', 'New York'], applyMode });
+    const a = prepared(n, 'Stopgap Placeholder', NEW_YORK);
+    assert.equal(J('answer', 'add', '--label', SPONSOR, '--value', 'No', '--key', a.key).code, 0);
+    assert.equal(field(a).value, 'No');
+    assert.equal(J('stop', a.key, '--kind', 'login').code, 0);
+    // the answer loses its country, as answers were saved before they kept one: the next recheck builds the sheet again, with the field open
+    const saved = JSON.parse(fs.readFileSync(answersFile(), 'utf8'));
+    fs.writeFileSync(answersFile(), JSON.stringify({ entries: saved.entries.map(({ country, ...e }) => e) }));
+    assert.equal(J('profile', 'set', '{}').code, 0);
+    assert.equal(field(a), undefined, `${applyMode}: the sheet was built again`);
+    const parked = store.loadState().jobs[a.key].parked;
+    assert.ok(parked && parked.reasons.includes('login'), `${applyMode}: the sign-in stop stays until the person lifts it`);
+    // the person answers again: the sheet passes, the hold for the answer goes and the stop stays
+    assert.equal(J('answer', 'add', '--label', SPONSOR, '--value', 'No', '--key', a.key).code, 0);
+    assert.equal(field(a).value, 'No');
+    assert.deepEqual(store.loadState().jobs[a.key].parked.reasons, ['login'], `${applyMode}: only the stop is left`);
+  }
 });

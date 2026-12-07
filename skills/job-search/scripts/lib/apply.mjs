@@ -125,8 +125,8 @@ export function companyExcluded(job, profile, overlay) {
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
 // Why a pay floor has no posted yearly pay to compare with, or null: 'no_pay' (no amount posted), 'not_yearly' (by the hour, day, week
-// or month), 'several_currencies' (in more than one) or 'other_currency' (in another currency than the floor's, or in none that the code
-// reads). Such a job waits for a yes. The rule check below and the board read this one reason.
+// or month), 'several_currencies' (in more than one) or 'other_currency' (in another currency than the floor's, a sign the code does not
+// know too, or in none that the code reads). Such a job waits for a yes. The rule check below and the board read this one reason.
 // A bare "$" in a country whose own money is a dollar or a peso written "$" may be that money ("$150,000" in Toronto), so a floor in a
 // currency does not compare it: the job waits for a yes (no conversion, no guess). Elsewhere a bare "$" is US dollars, as before, and a
 // floor with no currency compares the numbers.

@@ -566,6 +566,8 @@ export function waitingSetRaw(state) {
     else if (j.status === 'apply_ready' && !state.approvals[j.key] && j.employerPosting && !j.fillOnly && !['fill_only', 'open_only'].includes(mode) && !String(mode || '').startsWith('auto') && !referralHeld(j, profile, overlay)) w[`yes:${j.key}`] = `${j.hash}|${j.company}`;
   }
   { const rw = referralWaiting(state, profile, overlay, Date.now()); if (rw.due.length) w[`referral:due:${rw.due.length}`] = sha(canonical(rw.due.map((g) => g.id))).slice(0, 10); if (referralListWaiting(profile)) w['referral:list'] = 'list'; }
+  // A post review found a freelance or contract offer and the person has not said yet: in an unattended round nobody can answer `J work`.
+  if (state.freelanceOfferAt && profile.freelance === undefined) w['ask:freelance'] = state.freelanceOfferAt;
   { const n = unseenEvents(state).length; if (n) w[`events:${n}`] = sha(canonical(unseenEvents(state).map((x) => x.event.id).sort())).slice(0, 10); }
   const mail = pendingEmails(state);
   if (mail.length) w[`email:${mail.length}`] = sha(canonical(mail.map((c) => c.id))).slice(0, 10);
@@ -614,6 +616,7 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
   }
   if (questions.length) { const n = Number(questions[0].slice(6)); parts.push(`${n} question${n > 1 ? 's wait' : ' waits'} for your answers`); }
   if (referrals.includes('referral:list')) parts.push('one question waits for your answer: which companies you can get a referral at, or none');
+  if (fresh.includes('ask:freelance')) parts.push('one question waits for your answer: whether to look for freelance and contract work too');
   { const due = referrals.find((k) => k.startsWith('referral:due:')); if (due) { const d = Number(due.slice(13)); parts.push(`${d} referral follow-up${d > 1 ? 's are' : ' is'} due`); } }
   if (newEvents.length) { const n = Number(newEvents[0].slice(7)); parts.push(`${n} new event${n > 1 ? 's' : ''} by your target companies`); }
   if (updates.length) parts.push(`${updates.length} update${updates.length > 1 ? 's' : ''} for the report`);

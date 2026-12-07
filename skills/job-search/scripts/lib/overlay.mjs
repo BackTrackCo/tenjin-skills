@@ -149,7 +149,8 @@ export function applyRulesToJob(job, overlay, now = Date.now()) {
 // The top of a posted yearly pay, to compare with the person's floor. Null when there is nothing to compare: no number, pay by the hour,
 // day, week or month, or (when the floor names a currency) pay that does not name that one currency: in another currency, in more than
 // one, such as the ranges of several areas ("US: $158,000 - $216,500; Europe: €90,000 - €160,000"), or in none that the code
-// reads (a bare number, or a sign it does not know, such as "₩"). A floor with no currency compares the numbers, as before.
+// reads (a bare number). A sign the code does not know ("₩", "₪") is a currency too, never the floor's, so a range in it next to a
+// range in the floor's currency also waits. A floor with no currency compares the numbers, as before.
 // A code before or after an amount names its currency: a common code in any case, or any other ISO 4217 code in capitals ("300000-400000
 // AED", as a Greenhouse pay box gives it; a word such as "OTE" is no code). Capitals count as a code only right before an amount or right
 // after its number, never a word elsewhere in the line ("ALL US LOCATIONS: $150,000", "$120k, TOP performers"). A sign next to that code adds none ("CAD $181,000"). Capitals
@@ -175,7 +176,8 @@ export function payCurrencies(salary) {
     ];
     const bare = text.replace(SIGN_PREFIX, '');
     const signs = Object.keys(CURRENCY_SIGN).filter((c) => bare.includes(c)).map((c) => CURRENCY_SIGN[c]).filter((c) => !(c === 'USD' ? codes.some((x) => DOLLAR_CODES.includes(x)) : codes.includes(c)));
-    return [...codes, ...signs];
+    const unknown = [...bare.matchAll(/\p{Sc}/gu)].map((m) => m[0]).filter((c) => !CURRENCY_SIGN[c]);
+    return [...codes, ...signs, ...unknown];
   }))];
 }
 export function maxPay(salary, currency = null) {

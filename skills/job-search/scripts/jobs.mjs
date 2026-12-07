@@ -360,6 +360,9 @@ function refreshSheets(state, profile, keys = null, { always = false } = {}) {
   // an answer about the right to work, sponsorship or a place that changed reaches every ready sheet, so an approval never shows the old one
   recheckPlaceBound(state, profile);
 }
+// A switch into or out of the fill_only mode changes who says yes to a form's attestation (that mode has no approval for each job), so
+// every ready sheet is built again.
+const fillOnlyFlip = (prev, next) => (prev.applyMode === 'fill_only') !== (next.applyMode === 'fill_only');
 
 // The contacts call also asks about events, once: "Also find events by these companies?" (the second question in the same call).
 function withEventsQuestion(p, profile) {
@@ -573,7 +576,8 @@ const commands = {
       const bad = validateProfile(next);
       if (bad.length) return out({ error: `the profile was not saved: ${bad.join('; ')}` }, 2);
       writeJsonAtomic(profileFile(), next);
-      updateState((s) => recheckPlaceBound(s, next)); // a changed search can change the country a stored answer holds for
+      // a changed search can change the country a stored answer holds for
+      updateState((s) => (fillOnlyFlip(prev, next) ? refreshSheets(s, next, null, { always: true }) : recheckPlaceBound(s, next)));
       return out({ saved: Object.keys(next), resumed: resumeHeld(next) });
     }
     return out({ error: 'profile get | set <json>' }, 2);
@@ -1860,6 +1864,7 @@ const commands = {
     const where = flags.where || 'employer';
     const nextProfile = { ...profile, applyMode: mode, frequency, frequencySource: 'person', apply: { where, source: 'person' }, ...(flags.freelance !== undefined ? { freelance: flags.freelance } : {}) };
     writeJsonAtomic(profileFile(), nextProfile);
+    if (fillOnlyFlip(profile, nextProfile)) updateState((s) => refreshSheets(s, nextProfile, null, { always: true }));
     const now = new Date().toISOString();
     // The referral question is a plain message that comes once, right after the first report (J report), in every apply mode. The
     // freelance question comes after a post review reports a freelance or contract offer (J work carries askFreelance). Neither is asked
@@ -2331,7 +2336,9 @@ const commands = {
       const r = await readOne(arg, { fetch, boards: boardsOf(loadState()) });
       if (!r.job) return out({ line: r.line, ...(r.closed ? { open: 'no' } : {}) });
       const stored = updateState((st) => { const id = startSearch(st, { kind: 'boards', input: { link: normalizeUrl(arg) } }); const x = storeOne(st, { ...r.job, foundBy: id }, { profile: readProfile(), overlay: loadOverlay() }); finishSearch(st, id, { found: 1, new: x.added }); return { ...x, search: id }; });
-      return out({ open: 'yes', ...stored, job: reviewView({ ...r.job, key: normalizeUrl(r.job.url), openConfirmed: true }), line: showLine({ ...r.job, key: normalizeUrl(r.job.url) }) });
+      // The posting text stays in the store, out of stdout: the check reads it whole from the file of `J review show`.
+      const { text, ...job } = reviewView({ ...r.job, key: normalizeUrl(r.job.url), openConfirmed: true });
+      return out({ open: 'yes', ...stored, job: { ...job, chars: text.length }, line: showLine({ ...r.job, key: normalizeUrl(r.job.url) }) });
     }
     return out({ error: 'boards list | add --file <file> | sweep --words <file> [--show] | read <job link>' }, 2);
   },
