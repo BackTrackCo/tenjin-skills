@@ -685,9 +685,10 @@ const commands = {
     if (flags.check !== undefined && !/^\d+$/.test(String(flags.check))) return out({ error: 'work --check <n>: a whole number of jobs for the check, from the top of the order of the finder\'s number' }, 2);
     const wl = workList({ commit: flags.commit === true, unattended: flags.unattended === true, check: flags.check === undefined ? null : Number(flags.check) });
     // An empty list is not an error: wl.empty says so (exit 0 for every list). A committed round ends by starting the watcher again.
+    let dir = null;
     if (flags.groups !== undefined) {
       // the jobs for the check as files of 20 keys each, so that the Agent prompt of a check subagent is one line
-      const dir = flags.groups === true ? fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-check-')) : String(flags.groups);
+      dir = flags.groups === true ? fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-check-')) : String(flags.groups);
       fs.mkdirSync(dir, { recursive: true });
       const keys = wl.items.filter((i) => i.reason === 'new_job' || i.reason === 'review_due').map((i) => i.key);
       // a last group of fewer than 5 jobs is shared with the group before it (two even groups, none above 20: `review show` takes 20)
@@ -704,14 +705,19 @@ const commands = {
         return { path: file, count: c.length };
       });
       wl.groups = groups;
-      // each post review batch as a file with its instructions, so that its Agent prompt is one line
-      const batches = [];
-      for (const it of wl.items.filter((i) => i.reason === 'post_review')) {
-        const file = path.join(dir, `post-review-${batches.length + 1}.json`);
-        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, posts: it.posts }));
-        batches.push({ path: file, count: (it.posts || []).length });
-      }
-      if (batches.length) wl.postReview = batches;
+    }
+    // Each post review batch (up to 100 whole posts) goes to a file with its gate, and the item names the file:
+    // the output stays small enough to be read whole, and the Agent prompt of a post review subagent is one line.
+    if (wl.items.some((i) => i.reason === 'post_review')) {
+      if (!dir) dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-posts-'));
+      let n = 0;
+      wl.items = wl.items.map((it) => {
+        if (it.reason !== 'post_review') return it;
+        const { posts, ...rest } = it;
+        const file = path.join(dir, `post-review-${++n}.json`);
+        fs.writeFileSync(file, JSON.stringify({ gate: it.gate, posts }));
+        return { ...rest, file, count: posts.length };
+      });
     }
     const printed = gatesOnce(wl);
     return out(flags.commit === true ? { ...printed, then: 'start J watch last, with run_in_background, after every item is handed out or done' } : printed);

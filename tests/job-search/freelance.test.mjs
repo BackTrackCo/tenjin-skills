@@ -198,6 +198,6 @@ test('the freelance question is carried on every post batch until answered: 100 
   const posts = J('work', '--unattended').json.items.filter((i) => i.reason === 'post_review');
   assert.equal(posts.length, 2, 'two batches');
   const last = posts[1];
-  assert.ok(last.posts.some((p) => /contract/.test(p.text || p.excerpt || JSON.stringify(p))), 'the contract post is in the later batch');
+  assert.ok(JSON.parse(fs.readFileSync(last.file, 'utf8')).posts.some((p) => /contract/.test(p.text)), 'the contract post is in the later batch');
   assert.ok(posts[0].askFreelance && last.askFreelance, 'both batches carry the conditional question');
 });

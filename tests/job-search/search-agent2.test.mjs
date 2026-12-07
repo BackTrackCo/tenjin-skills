@@ -528,20 +528,27 @@ test('the claim of the plan item that starts a round stays until the round ends:
   assert.equal(store.loadState().search.planClaimAt, new Date(after + 7200000).toISOString(), 'a claim after the round ended starts the next one');
 });
 
-test('J work --commit --groups also writes the post review batch as a file with its gate; the text names the real skill path, the disk search ban and the countries rule', () => {
+test('J work writes each post review batch to a file with its gate and prints only the file and the count (in the --groups folder when given); the text names the real skill path, the disk search ban and the countries rule', () => {
   const h = tmpHome();
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
   const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
   const st = JSON.parse(fs.readFileSync(file, 'utf8'));
   st.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'Acme is hiring', author: 'a', postedAt: null }, { url: 'hn:2', source: 'hn', status: 'new', text: 'Beta is hiring', author: 'b', postedAt: null }];
   fs.writeFileSync(file, JSON.stringify(st));
-  assert.equal(runJobs(h, ['work', '--commit'], { offline: true }).code, 0);
+  const first = runJobs(h, ['work', '--commit'], { offline: true });
+  assert.equal(first.code, 0, first.stdout);
+  const item = first.json.items.find((i) => i.reason === 'post_review');
+  assert.equal(item.posts, undefined, 'the posts are not printed');
+  assert.ok(!first.stdout.includes('Acme is hiring'), 'no post text in the output');
+  assert.equal(item.count, 2);
+  const batch = JSON.parse(fs.readFileSync(item.file, 'utf8'));
+  assert.deepEqual(batch.posts.map((p) => p.text), ['Acme is hiring', 'Beta is hiring']);
+  assert.match(batch.gate, /outcomes\[\]/);
   const r = runJobs(h, ['work', '--commit', '--groups', path.join(h, 'g')], { offline: true });
   assert.equal(r.code, 0, r.stdout);
-  assert.equal(r.json.postReview.length, 1);
-  const batch = JSON.parse(fs.readFileSync(r.json.postReview[0].path, 'utf8'));
-  assert.equal(batch.posts.length, 2);
-  assert.match(batch.gate, /outcomes\[\]/);
+  const again = r.json.items.find((i) => i.reason === 'post_review');
+  assert.equal(path.dirname(again.file), path.join(h, 'g'));
+  assert.equal(JSON.parse(fs.readFileSync(again.file, 'utf8')).posts.length, 2);
   const dir = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references');
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
   assert.match(search, /Write the real path of the skill folder in the prompt in place of `\$\{CLAUDE_SKILL_DIR\}`/);

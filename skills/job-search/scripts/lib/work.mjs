@@ -409,7 +409,7 @@ function workItems(state, overlay, now, profile, opts) {
   // The web search stays a model step with Tenjin (the router answers native): one item per round, until recorded as done.
   // A routed need that code could not run (no offer, an unknown service it could not fill or read) is one Haiku item in the round's wake.
   for (const n of state.search.needPending || []) if (!itemStillLeft(state, `need:${n.kind}`, profile, now)) items.push({ key: `need:${n.kind}`, reason: 'need_due', title: `Search: ${n.kind.replace(/_/g, ' ')}`, company: '', gate: n.routerAnswered ? GATES.need_due_answered : GATES.need_due, query: { ...n.query, kind: n.kind, text: n.text, round: n.round } });
-  // One Haiku subagent takes a batch of up to 100 hiring posts inline and writes one ingest file,
+  // One Haiku subagent takes a batch of up to 100 hiring posts (J work writes it to a file) and writes one ingest file,
   // keeping fixed subagent overhead low while still isolating one bad batch from the rest.
   const fresh = (state.posts || []).filter((p) => p.status === 'new');
   for (let i = 0; i < fresh.length; i += POST_BATCH) {
