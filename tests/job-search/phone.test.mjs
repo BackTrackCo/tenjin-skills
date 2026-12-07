@@ -32,7 +32,7 @@ const build = (job, qfile) => J('sheet', 'build', job.key, '--questions', qfile)
 const Q = (label, extra = {}) => ({ label, required: true, type: 'input_text', options: [], maxLength: null, ...extra });
 
 test('a required field with no answer is asked first and the job waits as needs_facts with no fill; unattended nobody is asked', () => {
-  reset({ places: ['Berlin'] }); // the stored right to work holds for the one country searched, the job's
+  reset({ places: ['Berlin'] });
   const job = withSheet([Q('Email'), Q('First name')]);
   build(job, file([Q('Email'), Q('First name')]));
   const live = [Q('Email'), Q('First name'), Q('Earliest start date'), Q('Work authorization', { type: 'multi_value_single_select', options: ['Yes', 'No'] })];
@@ -49,8 +49,9 @@ test('a required field with no answer is asked first and the job waits as needs_
   assert.match(u.json.next, /nobody is asked/);
   // the answer is saved, the sheet rebuilt from the live form and the check passes
   J('answer', 'add', '--label', 'Earliest start date', '--value', 'Next month');
-  J('fact', 'set', 'authorized_to_work', 'Yes');
   assert.equal(build(job, file(live)).code, 0);
+  // the right to work is answered for this job: its answer holds for this job only
+  J('answer', 'add', '--label', 'Work authorization', '--value', 'Yes', '--key', job.key);
   const ok = J('sheet', 'check', job.key, '--live', file(live));
   assert.equal(ok.code, 0, ok.stdout);
   assert.equal(store.loadState().jobs[job.key].parked, null);

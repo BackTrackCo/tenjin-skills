@@ -7,7 +7,6 @@ import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
 import { WRITING_HOLDS, parkReasons, parkedNow, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { liveRules, oldRulesNotice } from './overlay.mjs';
-import { ackKind } from './sheet.mjs';
 import { checkBacklog } from './searchstate.mjs';
 import { fmt, searchCostCents } from './prices.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
@@ -79,7 +78,7 @@ const loopLine = (state, profile, now) => {
 
 // Under a sheet that waits for a yes: its new written answers, and the attestation that the same yes ticks ("the information is true"),
 // so a yes for many sheets at once never covers one the person did not see.
-const yesLines = (j) => ((j.sheet && j.sheet.fields) || []).flatMap((f) => (f.tag === 'new_writing' ? [`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`] : f.tag === 'ack' && ackKind(f.label) === 'attest' ? [`  - attestation, "${f.label}": ${f.value === 'checked' ? 'ticked' : f.value}`] : []));
+const yesLines = (j) => ((j.sheet && j.sheet.fields) || []).flatMap((f) => (f.tag === 'new_writing' ? [`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`] : f.tag === 'ack' && f.src === 'attest' ? [`  - attestation, "${f.label}": ${f.value === 'checked' ? 'ticked' : f.value}`] : []));
 // The freelance question waits once a post review reported an offer; the report shows it, so the push does not repeat it.
 const FREELANCE_LINE = 'One question waits for your answer: whether to look for freelance and contract work too.';
 const freelanceWaits = (state, profile) => Boolean(state.freelanceOfferAt) && (profile || {}).freelance === undefined;

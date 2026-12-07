@@ -23,7 +23,7 @@ const reset = (jobs = [], profile = { places: ['New York'], facts: { first_name:
   return profile;
 };
 const plain = [{ label: 'First name', required: true, type: 'input_text' }, { label: 'Email', required: true, type: 'input_text' }, { label: 'Resume', required: true, type: 'input_file' }];
-const citizen = { label: 'Are you a US citizen?', required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] };
+const student = { label: 'Are you currently a student?', required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] };
 const planned = (n, over = {}) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'reviewed', fit: 90 - n, company: `Co${n}`, title: `Engineer ${n}`, questions: plain, v: 1, ...over });
 
 test('a job the skill plans to apply to is prepared with no question and no shortlist step; one outside the period\'s set is left alone', async () => {
@@ -63,26 +63,26 @@ test('a planned job shortlisted in this pass gets its Greenhouse questions in th
 });
 
 test('attended: a missing fact is asked inside the approval, with its fixed answers and "Skip this job"; the yes covers the completed sheet', async () => {
-  const j = planned(4, { city: 'New York', region: 'NY', questions: [...plain, citizen, { label: 'Do you hold a security clearance?', required: true, type: 'input_text' }] });
+  const j = planned(4, { city: 'New York', region: 'NY', questions: [...plain, student, { label: 'Notice period', required: true, type: 'input_text' }] });
   const profile = reset([j]);
   await prep.prepareInCode({ fetch: null, profile });
   const held = store.loadState().jobs[j.key];
   assert.equal(held.status, 'prepared');
   assert.equal(held.awaitingApproval, true);
   assert.equal(held.parked, null, 'not parked: nothing is asked before the approval');
-  assert.deepEqual(held.missingFacts.sort(), ['security_clearance', 'us_citizen']);
+  assert.deepEqual(held.missingFacts.sort(), ['notice_period', 'student_status']);
   const ask = J('ask', 'approval', '--key', j.key).json;
   assert.equal(ask.step, 'facts first', 'a fact never shares a call with the approval');
   assert.equal(ask.questions[0].header, 'Missing fact');
   assert.deepEqual(ask.questions[0].options.map((o) => o.label), ['Yes', 'No', 'Skip this job'], 'the form\'s own options, word for word');
-  assert.deepEqual(ask.plain.map((p) => p.fact), ['security_clearance'], 'a fact with no fixed answers is a plain question');
+  assert.deepEqual(ask.plain.map((p) => p.fact), ['notice_period'], 'a fact with no fixed answers is a plain question');
   assert.deepEqual(qs.validateAsk({ questions: ask.questions }), []);
   assert.ok(ask.application.some((l) => /^Email: ada@example\.test \(fact\)/.test(l)), 'the prepared application is shown');
   // no yes without the completed sheet
   assert.equal(J('approve', j.key).code, 4);
   const before = store.loadState().jobs[j.key].sheet.hash;
-  assert.equal(J('approve', j.key, '--facts', '{"us_citizen":"Yes"}').code, 4, 'still one fact short');
-  const done = J('approve', j.key, '--facts', '{"security_clearance":"None"}');
+  assert.equal(J('approve', j.key, '--facts', '{"student_status":"No"}').code, 4, 'still one fact short');
+  const done = J('approve', j.key, '--facts', '{"notice_period":"Two weeks"}');
   assert.equal(done.code, 0, done.stdout);
   assert.equal(store.loadState().approvals[j.key], undefined, 'saving facts approves nothing');
   const ask2 = J('ask', 'approval', '--key', j.key).json;
@@ -95,7 +95,7 @@ test('attended: a missing fact is asked inside the approval, with its fixed answ
   assert.equal(s.jobs[j.key].status, 'apply_ready');
   assert.notEqual(s.jobs[j.key].sheet.hash, before);
   assert.equal(s.approvals[j.key].sheetHash, s.jobs[j.key].sheet.hash, 'the yes covers the completed sheet');
-  assert.equal(J('profile', 'get').json.facts.us_citizen, 'Yes');
+  assert.equal(J('profile', 'get').json.facts.student_status, 'No');
 });
 
 test('attended: an answer to a field the writer left blank is on the next approval, which does not ask it again', async () => {
@@ -114,7 +114,7 @@ test('attended: an answer to a field the writer left blank is on the next approv
 });
 
 test('in an auto mode nobody is asked: a missing fact holds the job as needs_facts', async () => {
-  const j = planned(5, { questions: [...plain, citizen] });
+  const j = planned(5, { questions: [...plain, student] });
   const profile = reset([j], { facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', applyMode: 'auto_no_new' });
   await prep.prepareInCode({ fetch: null, profile });
   const held = store.loadState().jobs[j.key];
