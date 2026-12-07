@@ -65,7 +65,7 @@ test('in an unattended run the Tenjin hint rides on the notification line only w
   // with a long line the hint stays in the report only
   const long = store.emptyState();
   long.tenjin.status = 'missing';
-  for (let i = 0; i < 6; i++) { const k = mkJob({ status: 'apply_ready', company: `Company ${i}` }); k.parked = { key: 'k', reasons: ['needs_facts'] }; k.missingFacts = ['authorized_to_work', 'requires_sponsorship', 'salary_expectation']; long.jobs[k.key] = k; }
+  for (let i = 0; i < 6; i++) { const k = mkJob({ status: 'apply_ready', company: `Company ${i}` }); k.parked = { key: 'k', reasons: ['needs_facts'] }; k.missingFacts = ['notice_period', 'start_date', 'salary_expectation']; long.jobs[k.key] = k; }
   const l = work.notifyLine(long, empty, NOW, { unattended: true });
   assert.ok(l.line.length < 200);
   assert.doesNotMatch(l.line, /With Tenjin/);

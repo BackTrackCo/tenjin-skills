@@ -19,7 +19,7 @@ import { buildRoundRequest, mapNoneNeedsAnswer, parseRoundResult, roundLimitCent
 import { webPlan } from './lib/websearch.mjs';
 import { claimLease, leaseFresh, touchLease, watcherStatus } from './lib/lease.mjs';
 import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mjs';
-import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, referralHeld, revokeConsent } from './lib/apply.mjs';
+import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, payFloorOf, recordConsent, recordDryRun, recordWritingConsent, referralHeld, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, withWorkNote, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
@@ -596,7 +596,10 @@ const commands = {
 
 
   async ops([arg]) {
-    const ops = readJsonArg(arg);
+    const given = readJsonArg(arg);
+    // each rank carries the pay floor the review judged against, from the profile, never from the model
+    const floor = payFloorOf(readProfile());
+    const ops = Array.isArray(given) ? given.map((o) => (o && o.op === 'rank' ? { ...o, payFloorFor: floor } : o)) : given;
     if (Array.isArray(ops) && ops.some((o) => o && o.op === 'approve') && batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'ops approve is refused while an unattended batch is open' }, 4);
     const r = applyOps(ops);
     // a staged resume goes only with a transition that landed (a superseded review's transition does not); the ops are saved, so a
@@ -823,7 +826,7 @@ const commands = {
         if (rest.length) j.parked = { ...j.parked, reasons: rest };
         else unpark(j);
       }
-      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
+      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'pay_floor_not_reviewed', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
         (s.handouts ||= []).push({ key: h.key, at: new Date().toISOString(), counted: Boolean(h.submit || h.fillOnly) });
@@ -980,7 +983,7 @@ const commands = {
       if (keys.length !== 1) return out({ error: 'approve <key> --facts <json> takes one job' }, 2);
       const given = readJsonArg(String(flags.facts));
       const profile = readProfile();
-      const next = { ...profile, facts: { ...(profile.facts || {}), ...given } };
+      const next = { ...profile, facts: { ...(profile.facts || {}), ...(given && typeof given === 'object' && !Array.isArray(given) ? given : {}) } };
       const bad = validateProfile(next);
       if (bad.length) return out({ error: bad.join('; ') }, 2);
       writeJsonAtomic(profileFile(), next);

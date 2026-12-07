@@ -84,7 +84,7 @@ const decode = (t) => decodeOnce(decodeOnce(t));
 // large Greenhouse boards, the cut lost the salary of most postings that named one). An amount carries a currency sign or code; one
 // after a pay word wins, so a training budget earlier in the text does not take the place of the salary. Else the first range. Any
 // ISO 4217 code in capitals before or after the amount stays with it ("CAD $181,000", "MXN $500,000", "$500,000 HKD"), and so do capitals
-// right before a dollar sign ("HK$500,000"), so the pay floor does not read those dollars as US dollars. Only a sign or a common code makes
+// right before a dollar sign ("HK$500,000"), so the review does not read those dollars as US dollars. Only a sign or a common code makes
 // an amount pay.
 const NUM = '\\d(?:[\\d,.]*\\d)?(?:\\s?[kKmM](?![a-z]))?'; // a k or an M, not the m of "month"; never the period that ends a sentence
 const SIGN = '(?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]'; // a country prefix stays with its dollar ("CA$136,800", "HK$")
@@ -116,12 +116,12 @@ function payLine(t, from, to) {
   return { from: s, to: Math.min(s + PAY_KEEP, t.length) };
 }
 // The pay of a whole posting text by the same rule, as a short text ("$149,500 \u2014 $187,000 CAD"), or null. A Greenhouse job with no
-// pay box (or a placeholder in it) has its pay only in the text. The board, the review and the pay floor read it, so only a salary counts: amounts
+// pay box (or a placeholder in it) has its pay only in the text. The board and the review read it, so only a salary counts: amounts
 // of 1,000 or more, or an hourly amount that the text names as hourly. A sum in millions ("$40B raised", "$500 M"), a "$40" stipend
 // or a "$0" fee is not one (on 23,370 saved Greenhouse jobs, half of the amounts the finder took were such). Null beats a wrong pay.
-// A posting can give a pay for each country or level ("Canada: Base $55,000 CAD ... US: Base $50,000 USD"), and the pay floor must see
+// A posting can give a pay for each country or level ("Canada: Base $55,000 CAD ... US: Base $50,000 USD"), and the review must see
 // each currency. So the pay is every such amount of the pay line (300 characters from the first), joined by "; ", up to 120 characters.
-// A period other than the year stays with the pay (" per hour", " per month"), so the pay floor never reads it as yearly: named right
+// A period other than the year stays with the pay (" per hour", " per month"), so the review never reads it as yearly: named right
 // after the amount ("$85/hr", "$5,000\u2013$20,000/month", "an hour"), after a list of the same pay in other currencies ("4,615 USD /
 // 3,440 GBP per week"), or by a period word in the phrase right before it ("Hourly rate:", "monthly salary", "Weekly stipend of",
 // "Pay per week:").

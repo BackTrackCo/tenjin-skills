@@ -110,6 +110,11 @@ test('a saved answer is reused for the same question; an answer to a work questi
   assert.deepEqual(s.buildSheet({ job: toronto, questions: q, profile, answers: kept }).fields.map((f) => [f.value, f.tag]), [['No', 'answer']]);
   const fresh = s.buildSheet({ job: mkJobM({ key: 'fresh', fieldMap: {} }), questions: q, profile, answers: kept });
   assert.deepEqual([fresh.fields, fresh.unmapped], [[], [SPONSOR]]);
+  // an answer saved for every job (an import, or `J answer add` with no job) waits for the writer's map too: it never fills a work field
+  const imported = [{ q: 'will you now or in the future require sponsorship', answer: 'No', how: 'typed', type: 'input_text', options: null, source: null }];
+  const unmappedJob = s.buildSheet({ job: mkJobM({ key: 'fresh', fieldMap: {} }), questions: q, profile, answers: imported });
+  assert.deepEqual([unmappedJob.fields, unmappedJob.unmapped], [[], [SPONSOR]]);
+  assert.deepEqual(s.buildSheet({ job: newYork, questions: q, profile, answers: imported }).fields, [], 'mapped as work: not from storage');
   // a choice takes only one of the form's own options
   const pick = [{ label: SPONSOR, required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] }];
   assert.deepEqual(s.buildSheet({ job: newYork, questions: pick, profile, drafts: { [SPONSOR]: 'yes' } }).fields.map((f) => f.value), ['Yes']);
