@@ -121,6 +121,11 @@ test('attended: an answer to a field the writer left blank is on the next approv
   assert.ok(J('ask', 'approval', '--key', j.key).json.application.includes('Tell us: I like compilers and databases. (answer)'));
   assert.equal(J('approve', j.key).code, 0);
   assert.equal(store.loadState().approvals[j.key].sheetHash, store.loadState().jobs[j.key].sheet.hash);
+  // a correction after the form was filled in Chrome: the open tab holds the old answer, so "Submit it now" is refused and the job is
+  // filled again first
+  store.updateState((s) => { s.jobs[j.key].fillReady = { at: new Date().toISOString() }; });
+  assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'Compilers.', '--key', j.key).code, 0);
+  assert.equal(store.loadState().jobs[j.key].fillReady, null, 'the filled tab no longer matches the sheet');
 });
 
 test('in an auto mode nobody is asked: a missing fact holds the job as needs_facts', async () => {
