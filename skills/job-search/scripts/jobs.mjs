@@ -1368,12 +1368,11 @@ const commands = {
     const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: [...money.lines, ...writerLines], askReferral };
     const full = renderReport(s, loadOverlay(), base);
     const text = all ? full : renderReport(s, loadOverlay(), { ...base, short: true });
-    const notes = notesText(s); // what changed in an update, shown once after the report
+    const notes = notesText(s); // what changed in an update, shown after the report until the agent runs `J notes seen`
     const dir = ensureDir(path.join(stateDir(), 'reports'));
     fs.appendFileSync(path.join(dir, `${new Date().toISOString().slice(0, 10)}.md`), `${full}\n\n`, { mode: 0o600 });
     updateState((st) => {
       st.lastReportAt = new Date().toISOString();
-      st.notesSeen = LATEST_NOTE;
       if (askReferral) st.start = { ...(st.start || {}), referralAskedAt: st.lastReportAt };
       if (all) {
         st.updateLines = [];
@@ -2511,6 +2510,12 @@ const commands = {
     return out({ read: true, ...(r.roleHint ? { roleHint: r.roleHint } : {}), source: next.resumeSource, saved: r.resumeTextFile || r.resumePath || null, needsText: next.resumeNeedsText, next: next.resumeNeedsText ? 'read the file with your file reader, then save its text: J resume set --text' : r.roleHint ? 'the profile has job titles: take the role and role words from roleHint (the current position first), save them with J profile set (search.sources: linkedin), and confirm the role with a choice question, your guess first (J ask resume)' : next.resumeThin ? 'a LinkedIn profile has employers but no job titles: confirm the target role with a choice question, your guess first (J ask resume --json {header,question,guess,next,source:"LinkedIn"}); a form that needs more asks for a file or the text' : 'read role, role words, place and remote from the resume' });
   },
 
+  // The person was shown the update notes that `J work` printed: an auto mode may submit again. Never in a wake.
+  async notes([sub]) {
+    if (sub !== 'seen') return out({ error: 'notes seen' }, 2);
+    if (batch.isActive() && batch.batchMode() === 'unattended') return out({ refused: 'unattended_batch_open', next: 'a wake never marks the notes seen: the person reads them in their next turn' }, 2);
+    return out(updateState((s) => { s.notesSeen = LATEST_NOTE; return { seen: LATEST_NOTE }; }));
+  },
   // Items shown to the person in a reply: they leave the notify set until their version changes.
   async shown(keys, flags) {
     return out(updateState((s) => ({ shown: markShown(s, flags.all === true || !keys.length ? null : keys) })));
