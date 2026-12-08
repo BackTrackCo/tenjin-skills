@@ -388,6 +388,11 @@ test('after an update an auto mode sends nothing until the person has seen what 
   assert.equal(J('notes', 'seen').json.refused, 'unattended_batch_open', 'a wake never marks it seen');
   J('batch', 'close');
   assert.equal(store.loadState().notesSeen, 0);
+  // a report shows the list and marks nothing: the agent marks it seen after saying it
+  assert.match(J('report').stdout, /What changed in this update/);
+  J('batch', 'open', '--unattended');
+  assert.equal(J('apply', 'next', '--unattended').json.refused, 'update_notes_unseen', 'a report alone does not let it go');
+  J('batch', 'close');
   // the person opens the chat: the list comes first, and the agent marks it seen after saying it
   const back = J('work', '--commit').stdout;
   assert.match(back, /^\{\s*"notes": "What changed in this update:\\n- Visa and work-permit questions/, 'first in the output');

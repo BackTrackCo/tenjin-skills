@@ -685,7 +685,7 @@ export function workList({ now = Date.now(), commit = false, unattended = false,
   let res;
   const compute = (state) => {
     const profile = readJson(path.join(stateDir(), 'profile.json'), {});
-    // The notes of an update, for an attended turn. Only `J notes seen` (or `J report`) marks them seen: a `J work` with no flag also
+    // The notes of an update, for an attended turn. Only `J notes seen` marks them seen: a `J work` with no flag also
     // runs inside a wake (the check wave), where nobody reads them.
     const notes = !unattended && notesUnseen(state) ? notesText(state) : null;
     const wl = buildWorkList(state, overlay, now, profile, { unattendedOpen: unattendedBatchOpen(), unattended, check });

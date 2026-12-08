@@ -1,5 +1,5 @@
-// What changed in an update, for a person whose state is older than it. `J report` shows the notes they have not seen, once, and
-// `J work` in an attended turn shows them until the agent has said them and run `J notes seen`. Until then an auto mode submits
+// What changed in an update, for a person whose state is older than it. `J report` and `J work` in an attended turn show the notes
+// they have not seen until the agent has said them and run `J notes seen`. Until then an auto mode submits
 // nothing (apply.mjs, approval.mjs) and the person gets one notification. A new state starts with every note seen (store.mjs).
 // When an update changes what a person should check, or what the skill does for them, add a note with the next id.
 export const NOTES = [
