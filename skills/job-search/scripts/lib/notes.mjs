@@ -8,6 +8,9 @@ export const NOTES = [
     'Referral messages are no longer emailed for you. Copy the message and send it, or ask me to send it.',
     'Fully auto now also accepts privacy notices and terms on forms, arbitration too.',
   ] },
+  { id: 2, lines: [
+    'Emails now end with your first name, and greet a person by name only when their post or record gives it. The writer follows the humanizer guide and five more default writing rules, which you can remove (J writing rules remove --default <id>), and your own writing rules have no size limit. You can share a sample of your own writing once (J writing sample add): the writer matches its style, measured from it, and takes no fact from it.',
+  ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
 

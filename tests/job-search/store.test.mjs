@@ -95,4 +95,13 @@ test('an update note shows once, after the report, to a state from before it, an
   const first = runJobs(old, ['report']);
   assert.match(first.stdout, /What changed in this update:\n- Visa and work-permit questions/, first.stderr);
   assert.doesNotMatch(runJobs(old, ['report']).stdout, /What changed in this update/, 'once');
+  // the writing note: a person who saw note 1 sees only this one, once
+  const seen1 = mk();
+  const dir1 = path.join(seen1, '.tenjin-skills', 'job-search');
+  fs.mkdirSync(dir1, { recursive: true });
+  fs.writeFileSync(path.join(dir1, 'state.json'), JSON.stringify({ ...store.emptyState(), notesSeen: 1 }), { mode: 0o600 });
+  const second = runJobs(seen1, ['report']);
+  assert.match(second.stdout, /What changed in this update:\n- Emails now end with your first name[^\n]*J writing rules remove --default <id>[^\n]*J writing sample add/, second.stderr);
+  assert.doesNotMatch(second.stdout, /Visa and work-permit questions/);
+  assert.doesNotMatch(runJobs(seen1, ['report']).stdout, /What changed in this update/, 'once');
 });
