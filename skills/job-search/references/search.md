@@ -106,7 +106,7 @@ Use `"salary": null` when absent. Reviewed post batches (`post_review`) use:
 ```json
 {"need":"hn_hiring_posts","status":"fulfilled","query":{"role":"..","place":"..","remote":false,"since":"2026-11-16"},
  "batch":["<every post link in the batch>"],
- "outcomes":[{"url":"..","outcome":"job|lead|not_hiring|no_fit","reason":"unreadable"}],
+ "outcomes":[{"url":"..","outcome":"job|lead|not_hiring|no_fit","reason":"unreadable|other_role|duplicate","role":"<the opening's title>"}],
  "postings":[],"leads":[]}
 ```
 

@@ -94,5 +94,7 @@ test('an update note shows once, after the report, to a state from before it, an
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(store.emptyState()), { mode: 0o600 }); // written before the notes
   const first = runJobs(old, ['report']);
   assert.match(first.stdout, /What changed in this update:\n- Visa and work-permit questions/, first.stderr);
+  assert.match(first.stdout, /- Applications now go in sets of 10, best first/, 'the note of the sets');
+  assert.match(first.stdout, /only to people hiring for your kind of role/);
   assert.doesNotMatch(runJobs(old, ['report']).stdout, /What changed in this update/, 'once');
 });

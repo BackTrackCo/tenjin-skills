@@ -8,6 +8,9 @@ export const NOTES = [
     'Referral messages are no longer emailed for you. Copy the message and send it, or ask me to send it.',
     'Fully auto now also accepts privacy notices and terms on forms, arbitration too.',
   ] },
+  { id: 2, lines: [
+    'Applications now go in sets of 10, best first, so the first one goes in early; the sets pace the work and never lower the total. Emails and intros now go only to people hiring for your kind of role.',
+  ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
 
