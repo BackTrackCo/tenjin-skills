@@ -48,6 +48,19 @@ test('a contact of a skipped job, or of a job the check has not read, is no emai
   assert.deepEqual(em.candidates(store.loadState()).map((c) => c.ref).sort(), [`contact:${jobs.fit.key}:c1`, `contact:${jobs.possible.key}:c2`]);
 });
 
+test('the contacts of a stopped fit job keep their intro and their unsent email candidate', () => {
+  const stopped = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/5', status: 'stopped', mark: 'fit' });
+  const skipped = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/6', status: 'skipped', mark: 'fit' });
+  reset({ jobs: { [stopped.key]: stopped, [skipped.key]: skipped } });
+  store.updateState((s) => {
+    for (const j of [stopped, skipped]) s.contacts[j.key] = [{ name: 'Lee', title: '', sourceUrl: 'https://news.ycombinator.com/item?id=1', how: 'lee@acme.test', cares: 'x', channel: 'email', email: 'lee@acme.test', emailFromPost: true, intro: { channel: 'email', subject: 's', text: 't' } }];
+  });
+  const st = store.loadState();
+  assert.equal(store.passedCheck(st.jobs[stopped.key]), true, 'a stopped fit job passed the check, so its contacts keep their intro');
+  assert.equal(store.passedCheck(st.jobs[skipped.key]), false);
+  assert.deepEqual(em.candidates(st).map((c) => c.ref), [`contact:${stopped.key}:Lee`]);
+});
+
 test('the author of an HN post becomes a contact whose address is flagged by code, from the post text', async () => {
   reset({ posts: [{ url: 'https://news.ycombinator.com/item?id=77', author: 'poster', source: 'hn', text: 'Acme hiring, mail jobs@acme.test https://job-boards.greenhouse.io/acme/jobs/9', status: 'new' }] });
   const gh = { jobs: [{ id: 9, title: 'Software Engineer', company_name: 'Acme', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: 'x' }] };
