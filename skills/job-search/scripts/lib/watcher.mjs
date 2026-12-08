@@ -14,6 +14,7 @@ import { prepareInCode } from './prepare.mjs';
 import { resolveBoardPosts } from './ingest.mjs';
 import { logWake } from './runlog.mjs';
 import { unattendedBatchOpen } from './work.mjs';
+import { notesText, notesUnseen } from './notes.mjs';
 import { hnDue, runHn } from './hn.mjs';
 import { ycDue, runYc } from './yc.mjs';
 
@@ -23,7 +24,7 @@ export const readProfile = () => readJson(path.join(stateDir(), 'profile.json'),
 
 export function watcherCodeHash() {
   const h = crypto.createHash('sha256');
-  for (const f of ['scripts/jobs.mjs', 'scripts/lib/watcher.mjs', 'scripts/lib/sweep.mjs', 'scripts/lib/work.mjs', 'scripts/lib/routed.mjs', 'scripts/lib/prepare.mjs', 'scripts/lib/ingest.mjs']) h.update(fs.readFileSync(path.join(SKILL_DIR, f)));
+  for (const f of ['scripts/jobs.mjs', 'scripts/lib/watcher.mjs', 'scripts/lib/sweep.mjs', 'scripts/lib/work.mjs', 'scripts/lib/routed.mjs', 'scripts/lib/prepare.mjs', 'scripts/lib/ingest.mjs', 'scripts/lib/notes.mjs']) h.update(fs.readFileSync(path.join(SKILL_DIR, f)));
   return h.digest('hex');
 }
 
@@ -110,7 +111,7 @@ export async function tick(ctx) {
   // The push's own answer decides (J notify result): "not sent" stops notify-only wakes until the person's next turn; an
   // answer that cannot tell leaves them only for items that block work (a stop, a held item, a consent to give).
   const res = st.notifyResult || null;
-  const blocking = Object.keys(wsNow).some((k) => wsPrev[k] !== wsNow[k] && /^(park|held|consent|facts|referral|notes):/.test(k));
+  const blocking = Object.keys(wsNow).some((k) => wsPrev[k] !== wsNow[k] && /^(park|held|consent|facts|referral):/.test(k));
   const notifyOnly = !fresh.length && newNotify && gained && res !== 'not_sent' && (res !== 'unknown' || blocking) && (st.notifyMark || null) !== mark;
   if (hnPending || ycPending) return { lines, stop: false };
   if (fresh.length || notifyOnly) {
@@ -141,6 +142,11 @@ export async function runWatcher({ holder = Math.random().toString(36).slice(2, 
       return { exit: 0, reason: 'lease_held' };
     }
     const st = loadState(); const wl = workList({ now: clock(), commit: false }); const open = unclaimedDue(st, wl.items, clock());
+    // After an update (a running watcher stops when the code changes): the chat says what changed, once, before watching again.
+    if (notesUnseen(st)) {
+      write(`not started: Job Search was updated. Say this list in the chat as printed, run J notes seen, then start J watch again.\n${notesText(st)}`);
+      return { exit: 0, reason: 'notes_unseen' };
+    }
     if (open.length) {
       const names = {};
       for (const i of open) names[i.reason] = (names[i.reason] || 0) + 1;
