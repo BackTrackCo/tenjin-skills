@@ -29,8 +29,9 @@ test('a job that the post review makes from a post carries the post\'s own whole
   const out = await run({ need: 'web_search', status: 'fulfilled', query: { role: 'b', place: '', remote: false, since: null }, results: [{ url, title: '', snippet: long, author: 'acme' }] });
   assert.equal(out.posts, 1);
   const post = store.loadState().posts[0];
-  assert.equal(post.text.length, 1000, 'the post review reads the first 1,000 characters');
-  assert.ok(post.body.length > 3000 && post.body.length <= 6000, `the whole text stays on the post: ${post.body.length}`);
+  assert.equal(post.text.length, 1000, 'text, the first 1,000 characters, is only the key of the duplicate check');
+  assert.equal(post.body, long, 'body is the whole post');
+  assert.equal(info.postFacts(post).text, long, 'and the post review reads all of it');
   await run(file(url, [posting(url)], [{ url, outcome: 'job' }]));
   const job = Object.values(store.loadState().jobs).find((j) => j.company === 'Acme');
   assert.equal(job.desc, long.replace(/\s+/g, ' ').trim(), 'the whole post: the review reads all of it');

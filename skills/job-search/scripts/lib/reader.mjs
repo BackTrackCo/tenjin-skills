@@ -6,11 +6,9 @@ import { nameMatches } from './company.mjs';
 
 // The one reader of routed answers, for every seller, and the input filler for unseen services. It takes each field the loop needs by
 // the usual names reads.json lists (a path, or the last key at any depth) where it clearly exists, and gives the rows the skill's own
-// shape. A post whose text sits under an unfamiliar name keeps a compact raw JSON excerpt as its text, so review can still read it.
+// shape. A post whose text sits under an unfamiliar name keeps its whole raw record, as JSON, as its text, so review can still read it.
 let READS;
 export const reads = () => (READS ||= JSON.parse(fs.readFileSync(path.join(SKILL_DIR, 'reads.json'), 'utf8')));
-// The most of a post's or a page's own text that code keeps for the job record (the post review reads only the first 1,000).
-export const SOURCE_KEEP = 6000;
 export const kindOf = (kind) => reads().needs[kind] || null;
 
 const TOK = /([^.[\]]+)|\[(\d*)\]/g;
@@ -114,7 +112,7 @@ function readList(k, result) {
     for (const rec of arr) {
       if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue;
       const row = rowOf(k, rec);
-      if (k.source && !has(row, 'text') && has(row, 'url') && !['text', 'body', 'content'].some((x) => rec[x] === '')) row.text = JSON.stringify(rec).slice(0, 600);
+      if (k.source && !has(row, 'text') && has(row, 'url') && !['text', 'body', 'content'].some((x) => rec[x] === '')) row.text = JSON.stringify(rec);
       if (k.required.every((f) => has(row, f)) && (!k.oneOf || k.oneOf.some((f) => has(row, f)))) { rows.push(row); recs.push(rec); }
     }
     if (rows.length / arr.length >= (k.minShare || reads().minShare)) return { ok: true, rows, recs, listed: arr.length };
@@ -182,11 +180,11 @@ const SHAPES = {
   posts: ({ rows, recs }, k) => ({ posts: rows.map((r, i) => {
     const text = [r.text, r.repostText].filter(Boolean).join('\n');
     const links = getPath(recs[i], 'entities') !== undefined ? r.entityLinks : [...new Set([...linksIn(text), ...(/^https:\/\//.test(r.articleUrl) ? [r.articleUrl] : [])])];
-    return { url: r.url, author: r.author || slugOf(r.authorUrl), postedAt: r.postedAt || null, text: text.slice(0, SOURCE_KEEP), links, source: k.source };
+    return { url: r.url, author: r.author || slugOf(r.authorUrl), postedAt: r.postedAt || null, text, links, source: k.source };
   }) }),
   // Every result with a link is kept, with the text the search found. A job link on a board is confirmed on the board's own API, whose
   // date decides; any other result goes to the post review as a post, with its title and text.
-  web_search: ({ rows }, k, result) => ({ results: rows.filter((r) => /^https?:\/\//i.test(r.url)).map((r) => ({ url: r.url, title: r.title, ...(r.snippet ? { snippet: r.snippet.slice(0, SOURCE_KEEP) } : {}), postedAt: readPublished(r.publishedDate, r.retrievedAt || str(getPath(result, 'retrieved_at'))) })) }),
+  web_search: ({ rows }, k, result) => ({ results: rows.filter((r) => /^https?:\/\//i.test(r.url)).map((r) => ({ url: r.url, title: r.title, ...(r.snippet ? { snippet: r.snippet } : {}), postedAt: readPublished(r.publishedDate, r.retrievedAt || str(getPath(result, 'retrieved_at'))) })) }),
   event_web: ({ rows }) => ({ results: rows.filter((r) => /^https:\/\//.test(r.url)).map((r) => ({ url: r.url, title: r.title.slice(0, 200) })) }),
   // A board candidate when the board system is Greenhouse, Lever or Ashby (it still goes through the board probe and the job match for
   // `confirmed`); otherwise only the careers page, for "apply on the employer's site".
