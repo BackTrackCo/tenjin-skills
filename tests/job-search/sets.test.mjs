@@ -116,12 +116,12 @@ test('a positions rule of 5 keeps the set at 5', async () => {
   assert.equal(inSet().length, 5);
 });
 
-test('the report says a planned job that waits for a slot is in the next set', async () => {
+test('the report says a planned job that waits for a slot is waiting its turn', async () => {
   reset();
   seed(12);
   await run();
   const text = report.renderReport(store.loadState(), empty, { now: NOW, profile, short: true });
-  assert.equal((text.match(/in the next set/g) || []).length, 2);
+  assert.equal((text.match(/waiting its turn/g) || []).length, 2);
   assert.equal((text.match(/being prepared/g) || []).length, 10);
 });
 
