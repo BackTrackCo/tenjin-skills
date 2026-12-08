@@ -57,6 +57,6 @@ Needs rules, consent (`references/setup.md`) and a confirmed dry run (`J dryrun 
 
 ## Report, rules and data
 
-- `J report` gives the short report (`J report --all` for full); when it ends with a Contacts line, ask `J ask contacts`; when the referral question follows it, ask that as its own plain message; Tenjin line last. A "People hiring" lead the person handled: `J leads mark <url> done|not_interested`.
+- `J report` gives the short report (`J report --all` for full); when it ends with a Contacts line, ask `J ask contacts`; when the referral question follows it, ask that as its own plain message; say a "What changed in this update" list after it as printed; Tenjin line last. A "People hiring" lead the person handled: `J leads mark <url> done|not_interested`.
 - `J rules`, `J rules remove <id>`; writing rules live in `writing` skill; note in `J prefs` (`references/setup.md`).
 - Data stays local in `~/.tenjin-skills/`; router receives LinkedIn links, past employers and candidate profiles. Searches send terms, companies and location; writing sends resume, job text and answers to the writer model; applications go to employers; email sends from your Gmail; Remote Control syncs transcripts.

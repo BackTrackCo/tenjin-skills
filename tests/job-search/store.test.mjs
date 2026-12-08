@@ -81,3 +81,18 @@ test('a stale lock whose pid is gone is reclaimed', () => {
   store.updateState((s) => { s.chrome = 'again'; });
   assert.equal(store.loadState().chrome, 'again');
 });
+
+test('an update note shows once, after the report, to a state from before it, and never to a new state', async () => {
+  const { runJobs } = await import('./helpers/env.mjs');
+  const os = await import('node:os');
+  const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jobsearch-notes-'));
+  const fresh = mk();
+  assert.doesNotMatch(runJobs(fresh, ['report']).stdout, /What changed in this update/, 'a new person has nothing to catch up on');
+  const old = mk();
+  const dir = path.join(old, '.tenjin-skills', 'job-search');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(store.emptyState()), { mode: 0o600 }); // written before the notes
+  const first = runJobs(old, ['report']);
+  assert.match(first.stdout, /What changed in this update:\n- Visa and work-permit questions/, first.stderr);
+  assert.doesNotMatch(runJobs(old, ['report']).stdout, /What changed in this update/, 'once');
+});
