@@ -10,7 +10,7 @@ export const NOTES = [
   ] },
   { id: 2, lines: [
     'I now apply in sets of 10, best first, so the first goes in early. The sets only pace the work; the total stays the same.',
-    'I now email and ask for intros only with people hiring for your kind of role.',
+    'I now write intros and emails only to people hiring for your kind of role.',
   ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
