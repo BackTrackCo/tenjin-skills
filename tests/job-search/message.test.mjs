@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
+import { fakeFetch, mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const msg = await import('../../skills/job-search/scripts/lib/message.mjs');
 const writing = await import('../../skills/job-search/scripts/lib/writing.mjs');
+const ing = await import('../../skills/job-search/scripts/lib/ingest.mjs');
 
 const profile = { facts: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com' } };
 const email = (body, name = 'Ada') => `${body}\n\nBest,\n${name}`;
@@ -89,4 +90,54 @@ test('the writer prompts of messages carry the fixed greeting and sign-off rule'
   assert.ok(writing.buildContactMessageRequest({ jobs: [j], contacts: c, ...base }).prompt.includes(rule));
   assert.ok(writing.buildLeadIntroRequest({ leads: [lead()], ...base }).prompt.includes(rule));
   assert.ok(writing.buildRoundRequest({ leads: [lead()], ...base }).prompt.includes(rule));
+});
+
+const NOW = Date.parse('2026-12-01T10:00:00Z');
+const hnPost = (over = {}) => ({ url: 'hn:555', author: 'pm_poster', postedAt: null, text: 'Acme (Berlin) | Product Manager | email jobs@acme.test', status: 'new', source: 'hn', ...over });
+const ingestPosts = (posts, outcomes) => {
+  reset();
+  store.updateState((s) => { s.posts = posts; });
+  return ing.ingest({ obj: { need: 'hn_hiring_posts', query: { role: 'product manager', place: 'Berlin', remote: false, since: null }, status: 'fulfilled', batch: posts.map((p) => p.url), postings: [], outcomes, leads: [] }, state: store.loadState(), profile: { places: ['Berlin'], includeOld: true }, overlay: { rules: [], lessons: [] }, fetch: fakeFetch({}), now: NOW });
+};
+
+test('a lead keeps the whole post for the writer and the first 280 characters for the duplicate check', async () => {
+  const body = `Acme (Berlin) | Product Manager | email jobs@acme.test\n${'We build tools for teams. '.repeat(40)}Ask for Jane Roe.`;
+  const post = hnPost({ text: body.slice(0, 1000), body });
+  await ingestPosts([post], [{ url: post.url, outcome: 'lead', role: 'Product Manager', employer: 'Acme' }]);
+  const l = store.loadState().leads[0];
+  assert.equal(l.postText, body, 'the whole post, from body');
+  assert.equal(l.excerpt, post.text.slice(0, 280));
+  // a short post has no body: postText is its text
+  const short = hnPost({ url: 'hn:556' });
+  await ingestPosts([short], [{ url: short.url, outcome: 'lead', role: 'PM', employer: 'Acme' }]);
+  assert.equal(store.loadState().leads[0].postText, short.text);
+});
+
+test('the writer data carries the whole post and the username, an older lead still gets its excerpt, and a contact from a post is marked', async () => {
+  const body = `${'x'.repeat(5990)} Jane`;
+  const ld = { url: 'hn:557', channel: 'email', author: 'pm_poster', employer: 'Acme', role: 'PM', excerpt: 'short start', postText: body };
+  const base = { profile: { ...profile, resumeText: 'r' }, rulesText: '' };
+  const data = (req) => JSON.parse(req.prompt.split('<data>\n')[1].split('\n</data>')[0]);
+  const one = data(writing.buildLeadIntroRequest({ leads: [ld], ...base }));
+  assert.equal(one[0].post, body);
+  assert.equal(one[0].username, 'pm_poster');
+  assert.equal('author' in one[0], false);
+  assert.equal(data(writing.buildRoundRequest({ leads: [ld], ...base })).leads[0].post, body);
+  const old = { ...ld }; delete old.postText;
+  assert.equal(data(writing.buildLeadIntroRequest({ leads: [old], ...base }))[0].post, 'short start');
+  // a post author who becomes a contact is marked fromPost, and the writer sees the mark
+  const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/9', title: 'Product Manager' });
+  reset();
+  store.updateState((s) => { s.jobs[j.key] = { ...j, company: 'Acme', title: 'Product Manager' }; s.leads = [lead({ role: 'Product Manager', employer: 'Acme', intro: { channel: 'email', subject: 's', text: 'Hi', writtenAt: 'x' } })]; ing.joinLeads(s); });
+  assert.equal(store.loadState().contacts[j.key][0].fromPost, true, 'a lead that joins a job becomes a contact marked fromPost');
+  const c = [{ name: 'pm_poster', channel: 'email', fromPost: true }];
+  assert.equal(data(writing.buildIntroRequest({ job: j, contacts: c, ...base })).contacts[0].fromPost, true);
+});
+
+test('compactState drops the whole post from a lead that is no longer new', () => {
+  const s = store.emptyState();
+  s.leads = [lead({ postText: 'whole', status: 'new' }), lead({ url: 'hn:2', key: 'hn:2', postText: 'whole', status: 'done' })];
+  store.compactState(s);
+  assert.equal(s.leads[0].postText, 'whole');
+  assert.equal('postText' in s.leads[1], false);
 });
