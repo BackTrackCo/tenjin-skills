@@ -663,6 +663,17 @@ test('an incomplete or unreadable Neon part names the same part id in the Opus r
   assert.deepEqual(state.paidCalls.map(({ cents, n }) => [cents, n]), [[21.2, 1]]);
 });
 
+test('an Opus round that leaves a lead out hands back what is missing, the lead stays pending, and the prompt asks for every lead', async () => {
+  const j = await fresh('ready', ['writing']);
+  store.updateState((s) => { s.leads = [{ url: 'hn:777', key: 'hn:777', source: 'hn', channel: 'email', author: 'poster', handle: null, email: 'jobs@acme.test', emailFromPost: true, employer: 'Acme', role: 'PM', place: '', excerpt: 'Acme hires.', postText: 'Acme hires.', status: 'new', intro: null, joinedJob: null }]; });
+  const p = J('write-prompt', '--round').json;
+  assert.match(p.parts[0].prompt, /Write one text for every lead and every contact/);
+  const saved = J('write-result', '--round', '--result', result(j, 'noleads.json'), '--part-id', p.parts[0].id, '--writer', 'opus');
+  assert.equal(saved.code, 0, saved.stdout);
+  assert.ok(saved.json.missing.some((m) => /hn:777/.test(m)), JSON.stringify(saved.json));
+  assert.equal(store.loadState().leads.find((l) => l.url === 'hn:777').intro ?? null, null);
+});
+
 test('with no first name saved, the Neon parts and the gap check leave out the same messages, and a message command waits with one next', async () => {
   const j = await fresh('ready', ['writing']);
   store.updateState((s) => { s.leads = [{ url: 'hn:777', key: 'hn:777', source: 'hn', channel: 'email', author: 'poster', handle: null, email: 'jobs@acme.test', emailFromPost: true, employer: 'Acme', role: 'PM', place: '', excerpt: 'Acme hires.', postText: 'Acme hires.', status: 'new', intro: null, joinedJob: null }]; });

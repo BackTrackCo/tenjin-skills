@@ -1384,6 +1384,11 @@ const commands = {
         recordSpend(s, 'writing', cents);
         return { ...sheets, leads, intros, refused, writer, ...(flags.fallback ? { fallback: flags.fallback } : {}) };
       });
+      // A writer that left work out is told to the parent, never dropped silently: the work stays pending and the next prompt carries it again.
+      if (!saved.error && writer !== 'neon') {
+        const missing = roundGaps(state, r, flags.part === undefined ? undefined : Number(flags.part), rec);
+        if (missing.length) saved.missing = missing;
+      }
       return out(saved, saved.error ? 2 : 0);
     }
     const profile = readProfile();

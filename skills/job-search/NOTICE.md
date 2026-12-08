@@ -57,7 +57,7 @@ SOFTWARE.
 - Project: hyparquet, a Parquet file reader with no dependency. https://github.com/hyparam/hyparquet
 - Version: 1.33.2, from the npm package `hyparquet@1.33.2`. The package has no commit pin in its notes; see `scripts/lib/vendor/hyparquet/README.md` for the integrity hash of the tarball.
 - Used: the read path of the source files, as `scripts/lib/vendor/hyparquet/` (with its `LICENSE`). `scripts/lib/jobindex.mjs` loads it on demand.
-- Copyright line: none. The `LICENSE` file of this package carries the title "The MIT License (MIT)" and no copyright line.
+- Copyright line: none upstream either. The `LICENSE` file of hyparquet 1.33.2 (in the repository at the tag v1.33.2 and in the npm package) has the title "The MIT License (MIT)" and no copyright line. The `author` field of its `package.json` at 1.33.2 reads `{"name": "Hyperparam"}`; the package is published from https://github.com/hyparam/hyparquet.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
