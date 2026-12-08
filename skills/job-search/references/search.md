@@ -40,7 +40,7 @@ Slice: <one or two lines naming the words file, company names file, paid file, o
 J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read ${CLAUDE_SKILL_DIR}/references/review.md, then run J review show --file <path>, read the whole file it names, mark each job and hand the result in with J ops.
 ```
 
-**Post review:** each `post_review` item names its batch file (`file`, with the gate, the posts and, until the person answers the freelance question, `freelanceCheck`; `lines`, its line count) and its `count`.
+**Post review:** each `post_review` item names its batch file (`file`, with the gate, the person's role and note, the posts and, until the person answers the freelance question, `freelanceCheck`; `lines`, its line count) and its `count`.
 
 ```
 J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read the post review batch <path>, follow its gate, write one ingest file and run J ingest on it.
@@ -58,7 +58,7 @@ J is node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs. Read the post review batch <path
 ## Free sources run in code
 
 - **Watched boards (`profile.watch`):** read free every round. Change the list only with `J watch add` / `J watch remove`.
-- **Hacker News (`J hn --words <word...>`):** searches this month's "Ask HN: Who is hiring?" thread and reads the HN job stories (`--budget <seconds>`, 90 by default). Defaults to role words; with `--words` the run is a search of its own with a search id (the watcher's words and cursor stay) and reads the thread from its start. A two-word entry (`"contract designer"`) runs as one query. Board links in posts are read directly; the other hiring posts go to `post_review` in batches of 100.
+- **Hacker News (`J hn --words <word...>`):** searches this month's "Ask HN: Who is hiring?" thread and reads the HN job stories (`--budget <seconds>`, 90 by default). Defaults to role words; with `--words` the run is a search of its own with a search id (the watcher's words and cursor stay) and reads the thread from its start. A two-word entry (`"contract designer"`) runs as one query. Board links in posts are read directly; the other hiring posts go to `post_review` in batches of up to 100 (fewer when the posts are long).
 - **Y Combinator (`J yc`, off with `profile.yc: false`):** logged-out reads of the YC role page that `search.ycRole` names (and its exact-city page) and of company pages; never `workatastartup.com`, a sign-in or founder data. Each job resolves to an employer posting or stays "apply yourself" with its YC link.
 
 ## Company boards by words (`J boards`, agent-triggered only, never scheduled)
