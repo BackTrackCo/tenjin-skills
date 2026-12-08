@@ -304,6 +304,16 @@ test('in an auto mode a job held for a yes says "Waits for your yes" in its row,
   assert.deepEqual(await lines({ applyMode: 'attended', ...LISTED }), ['Needs your approval', 'Needs your approval', 'Needs your approval']);
 });
 
+test('after an update an auto mode shows "Read what changed" on Today until the notes are seen; other modes and a new person never do', async () => {
+  const old = { notesSeen: 0 }; // a state from before the update
+  const ids = (st, applyMode) => board.asksOf(st, { applyMode }, Date.now(), NO_RULES).map((a) => a.id);
+  for (const applyMode of ['auto_write', 'auto_no_new']) assert.ok(ids(stateOf([], old), applyMode).includes('chat:update_notes'), applyMode);
+  for (const applyMode of ['attended', 'fill_only', 'open_only']) assert.ok(!ids(stateOf([], old), applyMode).includes('chat:update_notes'), `${applyMode}: nothing waits`);
+  assert.ok(!ids(stateOf([]), 'auto_write').includes('chat:update_notes'), 'a new person has nothing to read');
+  const pg = await openPage(stateOf([], old), { applyMode: 'auto_write' });
+  assert.ok(pg.html().includes('This update changed what I do on my own.'), 'on the page');
+});
+
 test('the referral list shows on Today until it is answered: in an auto mode at once, in the other modes once the first report asked it, with no button', async () => {
   const asked = { start: { referralAskedAt: ago(0) } };
   for (const applyMode of ['attended', 'fill_only', 'open_only']) {
