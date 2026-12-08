@@ -772,7 +772,7 @@ const commands = {
         // saved answers, the resume or drafted writing). One without is asked in the session first, and the job waits as needs_facts
         // with no fill; in a turn the watcher wakes nobody is asked: the job holds with one notification. The person may be on the
         // phone and cannot fill anything in Chrome.
-        const missing = completeFromLive(job, live, profile);
+        const missing = completeFromLive(job, live, profile, loadOverlay());
         const open = new Set((job.sheet.unanswered || []).map((u) => normLabelFn(u.label)));
         const r = checkJobSheet(job, live ? live.filter((f) => !open.has(normLabelFn(f.label))) : live, profile);
         if (!r.ok && (job.sheet.unanswered || []).some((u) => u.live || u.ack)) {

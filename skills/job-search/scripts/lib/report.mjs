@@ -76,9 +76,9 @@ const loopLine = (state, profile, now) => {
   return 'Loop: not running (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a schedule).';
 };
 
-// Under a sheet that waits for a yes: its new written answers, and the attestation that the same yes ticks ("the information is true"),
-// so a yes for many sheets at once never covers one the person did not see.
-const yesLines = (j) => ((j.sheet && j.sheet.fields) || []).flatMap((f) => (f.tag === 'new_writing' ? [`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`] : f.tag === 'ack' && f.src === 'attest' ? [`  - attestation, "${f.label}": ${f.value === 'checked' ? 'ticked' : f.value}`] : []));
+// Under a sheet that waits for a yes: its new written answers, and each box the same yes ticks (an attestation, "the information is
+// true", or terms that fully auto agrees to), so a yes for many sheets at once never covers one the person did not see.
+const yesLines = (j) => ((j.sheet && j.sheet.fields) || []).flatMap((f) => (f.tag === 'new_writing' ? [`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`] : f.tag === 'ack' ? [`  - ${f.src === 'legal' ? 'terms' : 'attestation'}, "${f.label}": ${f.value === 'checked' ? 'ticked' : f.value}`] : []));
 // The freelance question waits once a post review reported an offer; the report shows it, so the push does not repeat it.
 const FREELANCE_LINE = 'One question waits for your answer: whether to look for freelance and contract work too.';
 const freelanceWaits = (state, profile) => Boolean(state.freelanceOfferAt) && (profile || {}).freelance === undefined;

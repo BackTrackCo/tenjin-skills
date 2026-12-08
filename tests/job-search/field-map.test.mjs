@@ -118,7 +118,7 @@ test('round: the writer answers a work question for the job\'s place from the pe
   const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/93', status: 'shortlisted', city: 'Toronto', region: 'ON', country: 'CA', questions: qs, fieldMap: { 'first name': { source: 'first_name' } } });
   store.updateState((s) => { Object.assign(s, store.emptyState()); s.jobs[j.key] = j; });
   noReferrals();
-  J('profile', 'set', JSON.stringify({ ...profile, applyMode: 'auto_write', facts: { ...profile.facts, work_status: 'Canadian citizen. Fine in Canada; needs sponsorship for the US.' } }));
+  J('profile', 'set', JSON.stringify({ ...profile, applyMode: 'auto_no_new', facts: { ...profile.facts, work_status: 'Canadian citizen. Fine in Canada; needs sponsorship for the US.' } }));
   await prep.prepareInCode({ fetch: null, profile });
   assert.deepEqual(store.loadState().jobs[j.key].sheet.unmapped.sort(), [SPONSOR, TERMS, TRUE].sort(), 'the boxes wait for the writer\'s word too');
   const req = J('write-prompt', '--round').json;
