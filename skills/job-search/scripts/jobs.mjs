@@ -352,11 +352,14 @@ function refreshSheets(state, profile, keys = null, { always = false } = {}) {
   const answers = loadAnswers().entries;
   for (const job of Object.values(state.jobs)) {
     if ((keys && !keys.includes(job.key)) || !['shortlisted', 'prepared', 'apply_ready'].includes(job.status) || !job.sheet || !job.questions || !(always || (job.sheet.unanswered || []).length)) continue;
+    const before = job.sheet.hash;
     const sheet = buildSheet({ job, questions: job.questions, profile, answers, drafts: job.drafts || {} });
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
-    // A yes covers the sheet the person saw: a changed sheet asks again, never parks with an old yes.
+    // A yes covers the sheet the person saw: a changed sheet asks again, never parks with an old yes. A tab filled from the old sheet
+    // holds the old values, so the job is filled again before any submit.
     if (state.approvals[job.key] && state.approvals[job.key].sheetHash !== job.sheet.hash) delete state.approvals[job.key];
+    if (job.fillReady && job.sheet.hash !== before) job.fillReady = null;
   }
 }
 // A switch into or out of the fill_only mode changes who says yes to a form's attestation (that mode has no approval for each job), so
