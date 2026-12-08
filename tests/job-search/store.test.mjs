@@ -91,7 +91,9 @@ test('an update note shows once, after the report, to a state from before it, an
   const old = mk();
   const dir = path.join(old, '.tenjin-skills', 'job-search');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(store.emptyState()), { mode: 0o600 }); // written before the notes
+  const before = store.emptyState();
+  delete before.notesSeen; // written before the notes
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(before), { mode: 0o600 });
   const first = runJobs(old, ['report']);
   assert.match(first.stdout, /What changed in this update:\n- Visa and work-permit questions/, first.stderr);
   assert.doesNotMatch(runJobs(old, ['report']).stdout, /What changed in this update/, 'once');

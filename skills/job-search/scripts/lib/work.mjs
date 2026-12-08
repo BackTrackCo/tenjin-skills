@@ -20,6 +20,7 @@ import { emailConsentCurrent, due as pendingEmails } from './email.mjs';
 import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
 import { candidateEvents, eventsDue, pendingEventPages, unseenEvents } from './events.mjs';
+import { LATEST_NOTE, NOTES_NEXT, notesText, notesUnseen } from './notes.mjs';
 import path from 'node:path';
 
 export const POST_BATCH = 100;
@@ -67,7 +68,7 @@ export function gatesOnce(wl) {
     gates[id] = i.gate;
     return { ...i, gate: id };
   });
-  return { ...(wl.askFreelance ? { askFreelance: wl.askFreelance } : {}), gates, ...wl, items }; // a question for the person comes first
+  return { ...(wl.notes ? { notes: wl.notes, notesNext: wl.notesNext } : {}), ...(wl.askFreelance ? { askFreelance: wl.askFreelance } : {}), gates, ...wl, items }; // what the person must see comes first
 }
 
 
@@ -223,6 +224,7 @@ export function waitsForPerson(state, profile, item, overlay = { rules: [] }) {
     if (job.noChromeTools) return true; // held on its own reason: nothing for the model to do until Chrome is back
     const auto = String(profile.applyMode || '').startsWith('auto');
     if (auto && !consentStatus(state, profile, overlay).ok) return true; // an auto mode with no current consent waits for the person
+    if (auto && notesUnseen(state)) return true; // after an update, until the person has seen what changed (lib/notes.mjs)
     return !((auto && !unattendedNeedsYes(job, profile)) || profile.applyMode === 'fill_only' || job.fillOnly || state.approvals[item.key]);
   }
   return false;
@@ -564,6 +566,8 @@ export function waitingSetRaw(state) {
   for (const h of state.held) if (PERSON_HELD.includes(h.reason)) w[`held:${h.reason}:${h.detail || ''}`] = h.reason;
   // An update line goes to the report and the notify set, never a wake of its own.
   for (const l of state.updateLines || []) w[`update:${sha(l).slice(0, 8)}`] = l;
+  // An auto mode waits after an update until the person has seen what changed: one notification tells them.
+  if (String(mode || '').startsWith('auto') && notesUnseen(state)) w[`notes:${LATEST_NOTE}`] = 'notes';
   // Every consent change and writing approval is visible: one notification, and a line in the next report.
   for (const c of state.consentLog || []) if (!c.acked) w[`consent:${c.at}`] = c.what;
   return w;
@@ -597,6 +601,7 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
   const consents = fresh.filter((k) => k.startsWith('consent:'));
   const updates = fresh.filter((k) => k.startsWith('update:'));
   const parts = [];
+  if (fresh.some((k) => k.startsWith('notes:'))) parts.push('auto apply waits until you read what changed in this update: open the chat');
   if (filled) parts.push(`${filled} filled, waiting for your submit (fill ready)`);
   if (yes) parts.push(`${yes} application${yes > 1 ? 's wait' : ' waits'} for your yes`);
   if (mails.length) parts.push(`${mails[0].slice(6)} intro email draft${mails[0].slice(6) === '1' ? '' : 's'} to ${emailConsentCurrent(state, readJson(path.join(stateDir(), 'profile.json'), {}), overlay) ? 'send' : 'approve'}`);
@@ -670,12 +675,16 @@ export function workList({ now = Date.now(), commit = false, unattended = false,
   let res;
   const compute = (state) => {
     const profile = readJson(path.join(stateDir(), 'profile.json'), {});
+    // The notes of an update, for an attended turn. Only `J notes seen` (or `J report`) marks them seen: a `J work` with no flag also
+    // runs inside a wake (the check wave), where nobody reads them.
+    const notes = !unattended && notesUnseen(state) ? notesText(state) : null;
     const wl = buildWorkList(state, overlay, now, profile, { unattendedOpen: unattendedBatchOpen(), unattended, check });
     // The freelance question comes once a post review reports an offer, not at setup, and stays until the person answers it.
     if (profile.freelance === undefined && state.freelanceOfferAt) wl.askFreelance = ASK_FREELANCE;
     const n = notifyLine(state, overlay, now, { unattended });
     wl.notify = n.line;
     wl.notifyQuiet = Boolean(n.quiet);
+    if (notes) { wl.notes = notes; wl.notesNext = NOTES_NEXT; }
     if (commit) {
       state.notified = n.next;
       for (const j of Object.values(state.jobs)) if (j.left && !stillLeft(state, j, overlay, profile)) j.left = null; // news came: due again

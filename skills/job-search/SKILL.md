@@ -33,7 +33,7 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs *) TaskCreate Task
 
 ## The round
 
-On wake or user request, run `J work --commit` (`--unattended` on wake), handle each item by its gate (the item's `gate` names its text in `gates`) and the file below, and start `J watch` last, after `J work --commit` claimed everything handed out. Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (the one writer call stays single). Say `hint` in one line.
+On wake or user request, run `J work --commit` (`--unattended` on wake), handle each item by its gate (the item's `gate` names its text in `gates`) and the file below, and start `J watch` last, after `J work --commit` claimed everything handed out. Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (the one writer call stays single). Say `hint` in one line. When it prints `notes` and the person is here, say that list first, as printed, then run `J notes seen`; never in a wake. Until then an auto mode submits nothing.
 
 | Reason | Beyond the gate's text | Read |
 | --- | --- | --- |
