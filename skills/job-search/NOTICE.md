@@ -31,7 +31,7 @@ SOFTWARE.
 
 - Project: career-ops, from the career-ops-hq organization. https://github.com/career-ops-hq/career-ops
 - Version: no release; the commit 04a49be0afdbb5a3225b394f99efaa0b780f7877.
-- Used: the wording of some default writing rules in `scripts/lib/writing.mjs`, no file copied. `point_first` draws on `modes/contacto.md` and `modes/cover.md`. `job_words` draws on the shared cliche list in `modes/_writing.md` and on `modes/cover.md` and `modes/email.md`. `one_ask` draws on `modes/email.md`. One sentence of `fit_not_gaps` draws on `modes/auto-pipeline.md`, and one sentence of the fixed fact rule draws on `modes/apply.md`.
+- Used: code in `scripts/lib/style.mjs`, copied from `writing-profile.mjs` at that commit (the patterns and the functions that count words, sentences, contractions and uses of "I" in a writing sample), changed as the header of that file says. The eight fields of the style summary in `scripts/lib/writing.mjs` follow the shape of the `## Writing Style` block of `modes/_writing.md`; the summary prompt and the fixed sentence are our own words. Also the wording of some default writing rules in `scripts/lib/writing.mjs`, with no other file copied. `point_first` draws on `modes/contacto.md` and `modes/cover.md`. `job_words` draws on the shared cliche list in `modes/_writing.md` and on `modes/cover.md` and `modes/email.md`. `one_ask` draws on `modes/email.md`. One sentence of `fit_not_gaps` draws on `modes/auto-pipeline.md`, and one sentence of the fixed fact rule draws on `modes/apply.md`.
 - Copyright line: Copyright (c) 2026 Santiago Fernández de Valderrama
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

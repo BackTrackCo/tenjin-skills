@@ -198,6 +198,15 @@ export function eeoPlainQuestion({ fields = [], company = '' } = {}) {
   return plain(`${company ? `The ${company} form` : 'The form'} asks these voluntary demographic questions: ${names.join('; ')}. Answer each one in your own words, or say decline.${skip} I keep your words and match them to each form's own options.`);
 }
 
+// Once, before the first writer call: the person's own writing, so the writer can match its style. Optional.
+export function writingSampleQuestion() {
+  return { questions: [q('Writing', 'Do you want your emails and answers to sound like you? Share some of your own writing (a cover letter, an email or a post you wrote). The writer matches how you write and takes nothing else from it.', [
+    { label: 'Paste some of my writing (Recommended)', description: 'Paste it in your next message. I measure its style and keep a short summary of it.' },
+    { label: 'Give a file', description: 'Drag in a file, or name a path.' },
+    { label: 'Skip', description: 'Write without a sample. You can add one later.' },
+  ])] };
+}
+
 export function optionalWritingQuestion() {
   return { questions: [q('Optional', 'For optional free-text fields (such as an optional cover letter), what should an unattended run do?', [
     { label: 'Skip them', description: 'Leave optional free-text fields empty and go on.' },

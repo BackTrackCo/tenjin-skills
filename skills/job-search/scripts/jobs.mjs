@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
-import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath } from './lib/paths.mjs';
+import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath, writingSamplesPath } from './lib/paths.mjs';
 import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, recordWriting, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
@@ -26,7 +26,7 @@ import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './l
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, DISCLOSURE_RULE, companyContextFor, parseIntroResult, parseWritingResult, promptExtraTokens, readWritingRules } from './lib/writing.mjs';
+import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, DISCLOSURE_RULE, companyContextFor, buildStyleSummaryRequest, saveStyleSummary, currentStyle, refreshStyle, readSamples, parseIntroResult, parseWritingResult, promptExtraTokens, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport, yesNeeded } from './lib/report.mjs';
 import { LATEST_NOTE, notesText } from './lib/notes.mjs';
@@ -1106,7 +1106,52 @@ const commands = {
       }
       return out({ rules: text, defaults: activeDefaults().map((r) => ({ ...r, default: true })) });
     }
-    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json] | writing rules [add --words "<rule>"] | writing on|off' }, 2);
+    if (sub === 'sample') {
+      // The person's own writing, for the style of the writer: `sample add --text|--file`, `skip`, `show`, `remove`. Kept in samples.md, never in
+      // the rules file and never in a prompt: code measures its style and one Opus call summarises it (`writing style`).
+      const file = writingSamplesPath();
+      const record = (status) => updateState((s) => { s.writingSample = { status, at: new Date().toISOString() }; });
+      const afterChange = () => {
+        const st = refreshStyle();
+        return { samples: st.traits ? st.traits.samples : 0, words: st.traits ? st.traits.words : 0, ...(st.hash ? { styleSummaryDue: st.stale, next: 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn' } : {}) };
+      };
+      if (key === 'add') {
+        let text;
+        if (flags.file && flags.file !== true) text = fs.readFileSync(String(flags.file), 'utf8');
+        else if (flags.text !== undefined) text = flags.text === true ? fs.readFileSync(0, 'utf8') : String(flags.text);
+        else return out({ error: 'writing sample add --file <file> | --text (the text on standard input, or --text "...")' }, 2);
+        text = text.trim();
+        if (!text) return out({ error: 'the sample is empty' }, 2);
+        ensureDir(path.dirname(file));
+        fs.appendFileSync(file, `${readSamples().trim() ? '\n' : ''}## ${new Date().toISOString().slice(0, 10)}\n${text}\n`, { mode: 0o600 });
+        fs.chmodSync(file, 0o600);
+        record('added');
+        return out({ added: true, ...afterChange() });
+      }
+      if (key === 'skip') { record('skipped'); return out({ skipped: true }); }
+      if (key === 'show') return out({ samples: readSamples() });
+      if (key === 'remove') {
+        if (fs.existsSync(file)) fs.writeFileSync(file, '', { mode: 0o600 });
+        record('removed');
+        return out({ removed: true, ...afterChange() });
+      }
+      return out({ error: 'writing sample add --text|--file | skip | show | remove' }, 2);
+    }
+    if (sub === 'style') {
+      if (key === 'prompt') {
+        try { return out(buildStyleSummaryRequest()); } catch (e) { return out({ error: e.message }, 2); }
+      }
+      if (key === 'save') {
+        if (!flags.file || flags.file === true) return out({ error: 'writing style save --file <the JSON of the summary>' }, 2);
+        let obj;
+        try { obj = JSON.parse(fs.readFileSync(String(flags.file), 'utf8').replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return out({ error: 'the summary is not JSON' }, 2); }
+        const r = saveStyleSummary(obj);
+        if (!r.ok) return out({ saved: false, problems: r.problems, next: 'call the summary again and tell it these reasons' }, 2);
+        return out({ saved: true, say: Object.values(r.summary).slice(0, 3).join(' ') });
+      }
+      return out({ error: 'writing style prompt | save --file <file>' }, 2);
+    }
+    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json] | writing rules [add --words "<rule>"] | writing sample add|skip|show|remove | writing style prompt|save | writing on|off' }, 2);
     const profile = readProfile();
     const job = loadState().jobs[key];
     if (!job || !job.sheet) throw new Error('build the sheet first');
@@ -1229,9 +1274,13 @@ const commands = {
   },
 
   async 'write-prompt'([key], flags) {
+    // Until the person has answered the writing sample question, every writer prompt says to ask it once (a woken turn asks nothing and
+    // writes without a sample); while the style summary is missing or older than the samples, it says to make it. Neither holds the prompt.
+    const style = refreshStyle();
+    const emit = (o, code) => out({ ...o, ...(loadState().writingSample ? {} : { askWritingSample: 'ask the writing sample question once, before this writer call: J ask writing-sample, then J writing sample add --text|--file <file> or J writing sample skip, then run this command again; a woken turn asks nothing' }), ...(style.hash && style.stale ? { styleSummaryDue: true } : {}) }, code);
     // Every writer prompt but the round's goes through the one chooser: writing off prints it as it was; with writing on, a ready Tenjin gets the
     // paid writer's call in one part, and anything else the Opus call with its fallback cause. `counts` sizes the estimate.
-    const chosen = (req, counts) => out(chooseWriter(req, counts));
+    const chosen = (req, counts) => emit(chooseWriter(req, counts));
     if (flags.round) {
       // One writer call per round: the sheets that need writing, the new leads and the contacts that can be messaged.
       const st = loadState();
@@ -1241,9 +1290,9 @@ const commands = {
       if (sheets.some((x) => x.map.length)) updateState((s) => { for (const x of sheets) if (x.map.length && s.jobs[x.job.key]) s.jobs[x.job.key].mapContext = x.mapContext; });
       const { leads, intros } = roundWork(st, profile);
       const waits = namePending(st, profile);
-      const outN = (o) => out(waits && o.writer ? { ...o, next: o.next ? `${o.next}. Also: ${NAME_NEXT}` : NAME_NEXT } : o);
+      const outN = (o) => emit(waits && o.writer ? { ...o, next: o.next ? `${o.next}. Also: ${NAME_NEXT}` : NAME_NEXT } : o);
       try {
-        if (waits && !sheets.length) return out({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
+        if (waits && !sheets.length) return emit({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
         const req = buildRoundRequest({ sheets, leads, intros, profile });
         // Writing off: today's Opus call. Writing on with Tenjin ready: the Tenjin subagent tool's `neon` door, in parts that each fit 80% of the per-call
         // limit, with the same prompt and the same JSON result; Opus is the fallback for any part that does not come back written.
@@ -1260,12 +1309,12 @@ const commands = {
       }
     }
     if (flags.leads) {
-      if (!hasFirstName(readProfile())) return out({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
+      if (!hasFirstName(readProfile())) return emit({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
       const open = (loadState().leads || []).filter((l) => l.status === 'new' && !l.intro);
       return chosen(buildLeadIntroRequest({ leads: open, profile: readProfile() }), { intros: open.length });
     }
     if (flags.intros || flags.contacts) {
-      if (!hasFirstName(readProfile())) return out({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
+      if (!hasFirstName(readProfile())) return emit({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
     }
     if (flags.intros) {
       const st = loadState();
@@ -1970,7 +2019,7 @@ const commands = {
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
-    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
+    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
     if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
