@@ -3,6 +3,7 @@ import { AUTO_MODES, applyPathOf, companyExcluded, consentStatus, dryRunDone, pe
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { inLedger } from './import.mjs';
 import { referralListAnswered } from './referral.mjs';
+import { notesUnseen } from './notes.mjs';
 import { reviewStale } from './dedupe.mjs';
 
 // What the person is told after every approval, from code and as given: what was and was not submitted. It names companies
@@ -52,6 +53,7 @@ export function maySubmit(state, profile, overlay, key, sheetHash, batchActive, 
     if (reviewStale(job)) return { ok: false, why: 'review_due' };
     if (profile.applyMode && !AUTO_MODES.includes(profile.applyMode)) return { ok: false, why: 'not_auto_mode' };
     if (!referralListAnswered(profile)) return { ok: false, why: 'referral_list_unanswered' };
+    if (notesUnseen(state)) return { ok: false, why: 'update_notes_unseen' };
     const cs = consentStatus(state, profile, overlay);
     if (!cs.ok) return { ok: false, why: cs.reason };
     if (!dryRunDone(state, profile, overlay)) return { ok: false, why: 'dry_run_not_confirmed' };
