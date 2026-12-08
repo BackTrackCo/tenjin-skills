@@ -28,7 +28,7 @@ import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapCon
 import { normLabel as normLabelFn } from './lib/store.mjs';
 import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
-import { firstApplicationHosts, renderReport } from './lib/report.mjs';
+import { firstApplicationHosts, renderReport, yesNeeded } from './lib/report.mjs';
 import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
 import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
@@ -62,10 +62,10 @@ function loopStatus(st, missing = [], now = Date.now()) {
   return { running: false, state: 'stopped', why: ws.why, detail: 'Loop is not running yet (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a recurring schedule).' };
 }
 
-// The sheets waiting for the person's yes, best fit first: the report lists them one line each. A job that waits for the person's
-// referral is not one of them.
+// The sheets waiting for the person's yes, best fit first: the report lists them one line each, by the same test (yesNeeded), so
+// "Approve all listed" covers only what the report showed. A job that waits for the person's referral is not one of them.
 export function readySheets(st, profile = readProfile(), overlay = loadOverlay()) {
-  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !st.approvals[j.key] && !referralHeld(j, profile, overlay)).sort(byMarkThenScore).map((j) => ({ key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
+  return Object.values(st.jobs).filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && yesNeeded(st, profile, j, overlay)).sort(byMarkThenScore).map((j) => ({ key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', missingFacts: j.awaitingApproval ? j.missingFacts || [] : [], newAnswers: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: f.value })) }));
 }
 const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
@@ -359,7 +359,8 @@ function refreshSheets(state, profile, keys = null, { always = false } = {}) {
     // A yes covers the sheet the person saw: a changed sheet asks again, never parks with an old yes. A tab filled from the old sheet
     // holds the old values, so the job is filled again before any submit.
     if (state.approvals[job.key] && state.approvals[job.key].sheetHash !== job.sheet.hash) delete state.approvals[job.key];
-    if (job.fillReady && job.sheet.hash !== before) job.fillReady = null;
+    // A "Submit it now" waiting for Chrome was for the old sheet too: the next handout fills the form again, never the old tab.
+    if (job.sheet.hash !== before) { job.fillReady = null; job.submitNow = null; }
   }
 }
 // A switch into or out of the fill_only mode changes who says yes to a form's attestation (that mode has no approval for each job), so
@@ -771,6 +772,8 @@ const commands = {
         // saved answers, the resume or drafted writing). One without is asked in the session first, and the job waits as needs_facts
         // with no fill; in a turn the watcher wakes nobody is asked: the job holds with one notification. The person may be on the
         // phone and cannot fill anything in Chrome.
+        const before = job.sheet.hash;
+        const had = new Set((job.sheet.fields || []).map((f) => f.label));
         const missing = completeFromLive(job, live, profile, loadOverlay());
         const open = new Set((job.sheet.unanswered || []).map((u) => normLabelFn(u.label)));
         const r = checkJobSheet(job, live ? live.filter((f) => !open.has(normLabelFn(f.label))) : live, profile);
@@ -780,6 +783,13 @@ const commands = {
           job.awaitingApproval = false;
           const asks = unattendedTurn ? null : qs.approvalQuestions(job, 'employer', { chromeOff: s.chrome === 'off' });
           return { ...r, held: 'needs_facts', ...(asks ? { ask: asks, next: 'ask these first, save the answers (J answer add, J agree), rebuild the sheet from the live form (J sheet build <key> --questions <live file>) and check it again; nothing is filled before the sheet is complete' } : { next: 'nobody is asked in this turn: the job holds with one notification' }) };
+        }
+        // A live field the sheet answers itself (an agreement fully auto accepts or the person agreed to, a saved EEO answer) joins the
+        // sheet and changes its hash. The handout moves to the checked sheet, so the browser fills those fields too and the last check
+        // reads the same hash. A yes still covers only the sheet the person saw: in an attended batch J may-submit asks for a new one.
+        if (r.ok && job.sheet.hash !== before) {
+          if (job.inFlight) job.inFlight.sheetHash = job.sheet.hash;
+          return { ...r, sheetHash: job.sheet.hash, alsoFill: job.sheet.fields.filter((f) => !had.has(f.label)).map((f) => ({ label: f.label, value: f.value })), next: 'fill alsoFill with the other fields, and give J may-submit this sheetHash' };
         }
         return r;
       });
@@ -831,7 +841,7 @@ const commands = {
         if (rest.length) j.parked = { ...j.parked, reasons: rest };
         else unpark(j);
       }
-      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'pay_floor_not_reviewed', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
+      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'pay_floor_not_reviewed', 'new_answer_needs_yes', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
         (s.handouts ||= []).push({ key: h.key, at: new Date().toISOString(), counted: Boolean(h.submit || h.fillOnly) });

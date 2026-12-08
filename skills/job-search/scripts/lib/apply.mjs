@@ -126,7 +126,9 @@ export const UNATTENDED_FIT_BAR = 90;
 // A job the unattended gate will never take (not a fit job, or a score under the bar): in an auto mode it waits for the person's yes,
 // and that yes sends it through the attended path. The pay floor is the review's to judge: a fit job at 90 or more shows pay that is
 // not below the floor, in any currency, and a job that shows no pay scores under 90 (references/review.md).
-export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR || payFloorUnreviewed(job, profile);
+// In auto_no_new a drafted answer waits for the person too, so the report lists it, with the draft, under the jobs that need a yes.
+export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR || payFloorUnreviewed(job, profile)
+  || (profile.applyMode === 'auto_no_new' && ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'new_writing'));
 // The pay floor a review judged against, as `J ops` stamps it on each rank: a job reviewed under another floor, or none, waits for a yes.
 export const payFloorOf = (profile = {}) => { const u = profile.unattended || {}; return u.minPay != null ? `${u.minPay} ${u.minPayCurrency || ''}`.trim() : null; };
 export const payFloorUnreviewed = (job, profile = {}) => Boolean(payFloorOf(profile)) && job.payFloorFor !== payFloorOf(profile);

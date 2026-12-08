@@ -553,7 +553,7 @@ export function waitingSetRaw(state) {
     if (graph().terminal.includes(j.status)) continue;
     if (j.fillReady) w[`fill:${j.key}`] = `${j.fillReady.at}|${j.company}`;
     else if (j.parked && !(j.parked.reasons.length === 1 && j.parked.reasons[0] === 'needs_facts' && inFactGroup.has(j.key))) w[`park:${j.key}`] = `${j.parked.key}|${j.parked.reasons.join(',')}|${j.company}`;
-    else if (j.status === 'apply_ready' && !state.approvals[j.key] && j.employerPosting && !j.fillOnly && !['fill_only', 'open_only'].includes(mode) && !String(mode || '').startsWith('auto') && !referralHeld(j, profile, overlay)) w[`yes:${j.key}`] = `${j.hash}|${j.company}`;
+    else if (j.status === 'apply_ready' && !state.approvals[j.key] && j.employerPosting && !j.fillOnly && !['fill_only', 'open_only'].includes(mode) && !String(mode || '').startsWith('auto') && !referralHeld(j, profile, overlay)) w[`yes:${j.key}`] = `${j.hash}|${j.sheet && j.sheet.hash}|${j.company}`; // a corrected sheet needs a new yes: a new push
   }
   { const rw = referralWaiting(state, profile, overlay, Date.now()); if (rw.due.length) w[`referral:due:${rw.due.length}`] = sha(canonical(rw.due.map((g) => g.id))).slice(0, 10); if (referralListWaiting(profile)) w['referral:list'] = 'list'; }
   // A post review found a freelance or contract offer and the person has not said yet: in an unattended round nobody can answer `J work`.
