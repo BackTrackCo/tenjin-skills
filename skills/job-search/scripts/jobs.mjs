@@ -26,7 +26,7 @@ import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './l
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
+import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, DISCLOSURE_RULE, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport, yesNeeded } from './lib/report.mjs';
 import { LATEST_NOTE, notesText } from './lib/notes.mjs';
@@ -2201,7 +2201,7 @@ const commands = {
       if (!rec.referrer) return out({ error: 'a draft needs the referrer\'s name first: J referral name <company> <name>' }, 2);
       const job = bestJobAt(loadState(), profile, key);
       const role = job ? `the ${job.title} role at ${company}. Name the role title and give this link: ${job.employerPosting.url}` : `a role at ${company}`;
-      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most ${MESSAGE_MAX} characters) from the person to ${rec.referrer}, asking whether they would refer them for ${role}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.${[defaultRulesBlock(), readWritingRules() && `The person's own writing rules, follow them:\n${readWritingRules()}`].filter(Boolean).map((b) => `\n\n${b}`).join('')}`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
+      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most ${MESSAGE_MAX} characters) from the person to ${rec.referrer}, asking whether they would refer them for ${role}. Use only facts from the resume and the profile; ${DISCLOSURE_RULE} no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.${[defaultRulesBlock(), readWritingRules() && `The person's own writing rules, follow them:\n${readWritingRules()}`].filter(Boolean).map((b) => `\n\n${b}`).join('')}`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
     }
     // draft-save
     const wf = writerFlags(flags);

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { FACT_KEYS, checkDraft, placeText } from './sheet.mjs';
 import { writingRulesPath } from './paths.mjs';
 import { employerName } from './employer.mjs';
@@ -13,10 +14,26 @@ export const WRITER_TEXT_KEEP = 2500;
 export const WRITER_MODEL = 'opus';
 export const MAX_RULES_CHARS = 6000;
 
-// The one default writing rule. It is kept apart from the person's own rules file: it does not count against the character limit, it is not
-// in the writing consent hash (it only restricts), the person sees it listed as a default and can remove it, and a removal stays removed
-// (the ids of removed defaults are kept in a small file next to the rules).
-export const DEFAULT_RULES = [{ id: 'no_em_dashes', text: 'Do not use em dashes.' }];
+// The default writing rules. They are kept apart from the person's own rules file: they are not in the writing consent hash (they only
+// restrict), the person sees each listed as a default and can remove any, and a removal stays removed (the ids of removed defaults are kept
+// in a small file next to the rules). Six rules: `no_em_dashes`; `humanizer`, the vendored humanizer guide, never edited, which is the only
+// default read from a file and the only one that adds a framing paragraph; and four short rules of ours, `fit_not_gaps`, `point_first`,
+// `job_words` and `one_ask`. The wording of `fit_not_gaps` (its last sentence), `point_first`, `job_words` and `one_ask` draws on
+// career-ops, an MIT project: the source and its licence are in NOTICE.md next to SKILL.md.
+const HUMANIZER_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'vendor', 'humanizer', 'humanizer.md');
+let humanizerGuide = null;
+const guideText = () => (humanizerGuide ??= fs.readFileSync(HUMANIZER_FILE, 'utf8'));
+// The framing of the guide: it picks the guide's embedded mode and says how the fact rule and the other defaults rank over it.
+export const HUMANIZER_FRAMING = 'The writing guide below is the humanizer skill, version 4.0.0. Use it for every text in this reply, in its embedded mode: put only the final text in your reply, in the form this prompt asks for. You write new text, so do steps 2 to 4 of "How to work" for each text before it goes in your reply: draft it, check the draft against the patterns, and write the final version. Put no draft, no list of tells and no notes in the reply. The pasted-text mode and the file mode do not apply. The fact rule of this prompt decides which facts you may use: where the guide says to add a detail or to ask for one, use only the resume and the profile facts, or leave the detail out. Where the guide and a default rule below differ, the default rule wins. The person\'s own rules win over both.';
+export const DEFAULT_RULES = [
+  { id: 'no_em_dashes', text: 'Do not use em dashes.' },
+  { id: 'humanizer', text: 'The humanizer guide against AI writing patterns, version 4.0.0, vendored.', file: 'scripts/lib/vendor/humanizer/humanizer.md' },
+  // the four rules below: wording from career-ops (MIT), see NOTICE.md
+  { id: 'fit_not_gaps', text: 'Say why the person fits. Do not bring up a skill, a tool or years of experience they lack. Answer a direct question about one truthfully, in one sentence. Show what the person did ("I built X that does Y"), not a claim about them ("I am great at X").' },
+  { id: 'point_first', text: 'Open with the person\'s strongest match for the role, not an introduction. No opener such as "I am writing to", "I am pleased to", "I hope this finds you well" or "I came across your post".' },
+  { id: 'job_words', text: 'Do not use: passionate about, excited, results-oriented, proven track record, leveraged, spearheaded, facilitated, synergy, seamless, cutting-edge, innovative, fast-paced, demonstrated ability to, best practices, perfect fit, unique opportunity.' },
+  { id: 'one_ask', text: 'End a message with one specific ask: a short call, the right contact, or where to send the resume.' },
+];
 export const removedDefaultsPath = () => path.join(path.dirname(writingRulesPath()), 'defaults-removed.json');
 const removedDefaults = () => { try { return JSON.parse(fs.readFileSync(removedDefaultsPath(), 'utf8')); } catch { return []; } };
 export const activeDefaults = () => DEFAULT_RULES.filter((r) => !removedDefaults().includes(r.id));
@@ -26,10 +43,17 @@ export function removeDefault(id) {
   fs.writeFileSync(removedDefaultsPath(), JSON.stringify([...new Set([...removedDefaults(), id])]), { mode: 0o600 });
   return true;
 }
-// The block every writer prompt carries before the person's own rules; null when the person removed every default.
+// The block every writer prompt carries before the person's own rules; null when the person removed every default. The one function that
+// builds it: the Opus writer and the paid writer get the same block. The humanizer default writes its framing and the guide together, or
+// neither; the short rules follow, in their order.
 export function defaultRulesBlock() {
   const d = activeDefaults();
-  return d.length ? `Default writing rule (the person can remove it):\n${d.map((r) => `- ${r.text}`).join('\n')}` : null;
+  const short = d.filter((r) => !r.file);
+  const parts = [
+    d.some((r) => r.id === 'humanizer') ? `${HUMANIZER_FRAMING}\n<writing_guide>\n${guideText()}\n</writing_guide>` : null,
+    short.length ? `Default writing rules (the person can remove them):\n${short.map((r) => `- ${r.text}`).join('\n')}` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join('\n\n') : null;
 }
 
 export function readWritingRules(file = writingRulesPath()) {
@@ -41,7 +65,9 @@ export function readWritingRules(file = writingRulesPath()) {
   }
 }
 
-const FACTS_GATE = 'Use only facts that appear in the resume text or the profile facts below. Never invent an employer, date, number, skill or detail. If a question needs a fact that is not there, return null for that field.';
+// Not a removable default: it protects the person's privacy. Its wording draws on career-ops (see NOTICE.md).
+export const DISCLOSURE_RULE = 'Answer a logistics question (work rights, visa, start date, pay) truthfully when the field asks it, but do not bring up visa status, pay, health or other sensitive or HR-only facts in an answer or a message that does not ask for them.';
+const FACTS_GATE = `Use only facts that appear in the resume text or the profile facts below. Never invent an employer, date, number, skill or detail. If a question needs a fact that is not there, return null for that field. ${DISCLOSURE_RULE}`;
 // The greeting and sign-off rule of every message prompt. It is not a removable default: `checkMessage` (message.mjs) checks it in code.
 export const MESSAGE_RULE = 'Greet a person by first name only when that name is in their record below: the post text, or a contact\'s name from a people search or a team page. A username or a handle is not a name, and a contact marked fromPost has only a username. Otherwise open with "Hi," or "Hi <company> team,". End every email with the person\'s first name from the profile facts.';
 const TAILOR_GATE = 'Tailor each answer specifically to this company and role, connecting real details from the resume and profile to concrete details in the posting and company context. Avoid generic filler that could fit any company.';
