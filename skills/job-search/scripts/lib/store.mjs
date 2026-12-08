@@ -181,8 +181,6 @@ export function applyOp(state, op) {
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
-      // the pay floor the review judged against, stamped by `J ops` from the profile (apply.mjs payFloorOf)
-      job.payFloorFor = typeof op.payFloorFor === 'string' ? op.payFloorFor : null;
       // The review covers the text it read: the `rev` that `J review show` gave with the job (applyOps drops a rank of an older
       // text). A job due again takes a rank only with its `rev`.
       if (op.rev !== undefined && !(typeof op.rev === 'string' && op.rev.trim())) throw new Error('rank rev must be the rev that J review show gave');

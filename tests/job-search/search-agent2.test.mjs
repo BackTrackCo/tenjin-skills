@@ -272,7 +272,7 @@ test('a job from a post keeps the search id of its post', async () => {
   assert.equal(j.foundBy, 's7');
 });
 
-test('J review show takes the keys as arguments, a JSON list or a file, and leaves minPay out when there is none', () => {
+test('J review show takes the keys as arguments, a JSON list or a file', () => {
   const h = tmpHome();
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
   const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
@@ -286,7 +286,6 @@ test('J review show takes the keys as arguments, a JSON list or a file, and leav
     const r = runJobs(h, ['review', 'show', ...args]);
     assert.equal(r.code, 0, r.stdout);
     assert.equal(r.json.jobs[0].key, a.key);
-    assert.equal('minPay' in JSON.parse(fs.readFileSync(r.json.file, 'utf8')).person, false);
   }
   const text = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
   assert.match(text, /`J ops <file>`|J ops/);
