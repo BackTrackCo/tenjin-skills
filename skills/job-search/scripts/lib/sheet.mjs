@@ -36,7 +36,8 @@ const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i
 export function ackOf(q) {
   if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { value: 'checked', decline: null };
   const opts = (q.options || []).filter(Boolean);
-  const yes = /select/i.test(q.type) && opts.length <= 2 ? opts.find((o) => AGREE.test(o.trim())) : null;
+  // A list with one option ("I will read the arbitration agreement below.") has only the agreeing answer.
+  const yes = /select/i.test(q.type) && opts.length <= 2 ? (opts.length === 1 ? opts[0] : opts.find((o) => AGREE.test(o.trim()))) : null;
   return yes ? { value: yes, decline: opts.find((o) => o !== yes) || null } : null;
 }
 

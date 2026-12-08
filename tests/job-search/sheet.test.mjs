@@ -150,6 +150,19 @@ test('the writer says what kind each box is: an attestation is covered by the ap
   assert.deepEqual(s.completeFromLive(live, [twilio], auto), [TWILIO_AI]);
 });
 
+// Anthropic's arbitration list and Airbnb's privacy notices (live forms, 2026-12-08): one option, so choosing it is the only answer. On
+// 271 live Greenhouse forms, 36 of 97 agreement fields were such lists.
+const ARBITRATION = 'Please read the arbitration agreement below';
+test('a one-option agreement list is asked as a legal term and takes its option after the person\'s own yes', async () => {
+  const { normLabel } = await import('../../skills/job-search/scripts/lib/store.mjs');
+  const q = { label: ARBITRATION, required: true, type: 'multi_value_single_select', options: ['I will read the arbitration agreement below.'] };
+  const fieldMap = await kinds({ [ARBITRATION]: 'legal' });
+  const before = s.buildSheet({ job: mkJobM({ status: 'prepared', fieldMap }), questions: [q], profile });
+  assert.deepEqual(before.unanswered.map((u) => [u.label, u.ack]), [[ARBITRATION, 'legal']]);
+  const after = s.buildSheet({ job: mkJobM({ status: 'prepared', fieldMap, acks: { [normLabel(ARBITRATION)]: true } }), questions: [q], profile });
+  assert.deepEqual(after.fields.map((f) => [f.label, f.value, f.tag]), [[ARBITRATION, 'I will read the arbitration agreement below.', 'ack']]);
+});
+
 // A required Yes/No that names an eligibility, or says "complete" about something other than the application, is no attestation: the
 // approval never answers it.
 const CERTIFY = 'I certify the information in this application is true and complete';
