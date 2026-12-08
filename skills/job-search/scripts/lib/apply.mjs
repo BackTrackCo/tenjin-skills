@@ -9,7 +9,6 @@ import { resumeSourceFor, stagedPathFor } from './uploads.mjs';
 import { inLedger } from './import.mjs';
 import { NEEDS_HISTORY } from './sheet.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
-import { notesUnseen } from './notes.mjs';
 import { companyExcludedBy } from './employer.mjs';
 import { activeLessons, canonical, rulesHash, ruleValue } from './overlay.mjs';
 
@@ -178,8 +177,6 @@ export function applyNext(ctx) {
     if (profile.applyMode && !AUTO_MODES.includes(profile.applyMode)) return out({ refused: 'not_auto_mode' });
     // An auto mode waits, with no time limit, for the person's answer to the one referral question at the start (a list or none).
     if (!referralListAnswered(profile)) return out({ refused: 'referral_list_unanswered' });
-    // After an update, nothing goes out on its own until the person has seen what changed (lib/notes.mjs).
-    if (notesUnseen(state)) return out({ refused: 'update_notes_unseen' });
     const cs = consentStatus(state, profile, overlay);
     if (!cs.ok) return out({ refused: cs.reason });
     dry = !dryRunDone(state, profile, overlay);
