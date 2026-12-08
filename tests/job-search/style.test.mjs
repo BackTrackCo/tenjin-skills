@@ -129,7 +129,7 @@ test('every writer prompt carries the traits and the summary, never a sentence o
     assert.match(p, /<writing_style>\nThe person's own writing style follows[^\n]*\nFrom 1 sample, \d+ words/);
     assert.ok(!p.includes('- Tone:'), 'a missing summary leaves the summary lines out and the traits stay');
   }
-  assert.equal(J('write-prompt', '--leads', 'x').json.styleSummaryDue, true);
+  { const due = J('write-prompt', '--leads', 'x').json; assert.equal(due.styleSummaryDue, true); assert.match(due.styleNext, /J writing style prompt/); assert.match(due.styleNext, /J writing style save/); }
   save(SUMMARY);
   for (const p of prompts()) {
     assert.ok(p.includes(`- Tone: ${SUMMARY.tone}`) && p.includes(`- Avoid: ${SUMMARY.avoid}`));

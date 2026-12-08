@@ -204,6 +204,7 @@ function roundWork(st, profile) {
   return { sheets, leads, intros };
 }
 const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
+const STYLE_NEXT = 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn';
 const NAME_NEXT = 'ask the person their first name in one plain question (an older setup did not save it), save it with J fact set first_name <name>, then run this command again; messages wait for it, sheets do not';
 // The messages wait when the first name is missing and there are some that would be written.
 const namePending = (st, profile) => !hasFirstName(profile) && ((st.leads || []).some((l) => l.status === 'new' && !l.intro) || Object.values(st.jobs).some((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)));
@@ -1113,7 +1114,7 @@ const commands = {
       const record = (status) => updateState((s) => { s.writingSample = { status, at: new Date().toISOString() }; });
       const afterChange = () => {
         const st = refreshStyle();
-        return { samples: st.traits ? st.traits.samples : 0, words: st.traits ? st.traits.words : 0, ...(st.hash ? { styleSummaryDue: st.stale, next: 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn' } : {}) };
+        return { samples: st.traits ? st.traits.samples : 0, words: st.traits ? st.traits.words : 0, ...(st.hash ? { styleSummaryDue: st.stale, next: STYLE_NEXT } : {}) };
       };
       if (key === 'add') {
         let text;
@@ -1277,7 +1278,7 @@ const commands = {
     // Until the person has answered the writing sample question, every writer prompt says to ask it once (a woken turn asks nothing and
     // writes without a sample); while the style summary is missing or older than the samples, it says to make it. Neither holds the prompt.
     const style = refreshStyle();
-    const emit = (o, code) => out({ ...o, ...(loadState().writingSample ? {} : { askWritingSample: 'ask the writing sample question once, before this writer call: J ask writing-sample, then J writing sample add --text|--file <file> or J writing sample skip, then run this command again; a woken turn asks nothing' }), ...(style.hash && style.stale ? { styleSummaryDue: true } : {}) }, code);
+    const emit = (o, code) => out({ ...o, ...(loadState().writingSample ? {} : { askWritingSample: 'ask the writing sample question once, before this writer call: J ask writing-sample, then J writing sample add --text|--file <file> or J writing sample skip, then run this command again; a woken turn asks nothing' }), ...(style.hash && style.stale ? { styleSummaryDue: true, styleNext: STYLE_NEXT } : {}) }, code);
     // Every writer prompt but the round's goes through the one chooser: writing off prints it as it was; with writing on, a ready Tenjin gets the
     // paid writer's call in one part, and anything else the Opus call with its fallback cause. `counts` sizes the estimate.
     const chosen = (req, counts) => emit(chooseWriter(req, counts));
@@ -2024,7 +2025,7 @@ const commands = {
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
     const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
-    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
+    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | writing-sample | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
     if (p.plain) return out(p);
