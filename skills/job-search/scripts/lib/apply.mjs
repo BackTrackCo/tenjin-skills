@@ -125,9 +125,7 @@ export function companyExcluded(job, profile, overlay) {
 export const UNATTENDED_FIT_BAR = 90;
 // A job the unattended gate will never take (not a fit job, or a score under the bar): in an auto mode it waits for the person's yes,
 // and that yes sends it through the attended path. Pay is the review's to judge, from the posting and the person's note.
-// In auto_no_new a drafted answer waits for the person too, so the report lists it, with the draft, under the jobs that need a yes.
-export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR
-  || (profile.applyMode === 'auto_no_new' && ((job.sheet && job.sheet.fields) || []).some((f) => f.tag === 'new_writing'));
+export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR;
 const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
 export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {

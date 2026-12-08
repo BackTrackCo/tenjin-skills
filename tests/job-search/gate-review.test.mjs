@@ -66,11 +66,13 @@ test('1: fully auto submits a form whose live check adds an agreement: the hando
   J('dryrun', 'confirm');
   J('batch', 'open', '--unattended');
   assert.equal(J('apply', 'next', '--unattended').json.handout.submit, true);
+  store.updateState((s) => { s.approvals[a.key] = { sheetHash: 'h3' }; }); // a yes for the sheet before the live check
   const PRIVACY = 'I have read and agree to the Privacy Notice';
   const live = [{ label: 'Email', required: true, type: 'input_text' }, { label: PRIVACY, required: true, type: 'multi_value_single_select', options: ['I agree'] }];
   const c = J('sheet', 'check', a.key, '--live', JSON.stringify(live));
   assert.equal(c.code, 0, c.stdout);
   assert.deepEqual(c.json.alsoFill, [{ label: PRIVACY, value: 'I agree' }]);
+  assert.equal(store.loadState().approvals[a.key], undefined, 'a yes covers only the sheet the person saw');
   assert.equal(J('may-submit', a.key, 'h3').json.why, 'sheet_changed', 'the hash from before the check no longer counts');
   const ok = J('may-submit', a.key, c.json.sheetHash);
   assert.equal(ok.code, 0, ok.stdout);
