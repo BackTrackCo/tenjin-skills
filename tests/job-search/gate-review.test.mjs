@@ -378,7 +378,7 @@ test('after an update an auto mode sends nothing until the person has seen what 
   // a wake: the job waits for the person and the notification says why; the list stays for the person
   const wake = J('work', '--commit', '--unattended').json;
   assert.equal(wake.items.find((i) => i.key === a.key).waitsForPerson, true, 'no wake spins on a job that cannot go');
-  assert.match(wake.notify, /auto apply waits until you read what changed in this update/);
+  assert.match(wake.notify, /auto apply paused after this update: open the chat to resume/);
   assert.equal(wake.notes, undefined);
   // the same wake runs J work with no flag (the check wave): it shows the list, and nothing is marked seen
   const groups = fs.mkdtempSync(path.join(home, 'groups-'));
@@ -396,7 +396,7 @@ test('after an update an auto mode sends nothing until the person has seen what 
   J('batch', 'close');
   // the person opens the chat: the list comes first, and the agent marks it seen after saying it
   const back = J('work', '--commit').stdout;
-  assert.match(back, /^\{\s*"notes": "What changed in this update:\\n- Visa and work-permit questions/, 'first in the output');
+  assert.match(back, /^\{\s*"notes": "What changed in this update:\\n- I now answer visa and work-permit questions/, 'first in the output');
   assert.equal(J('notes', 'seen').code, 0);
   assert.equal(J('work', '--commit').json.notes, undefined, 'once');
   J('batch', 'open', '--unattended');

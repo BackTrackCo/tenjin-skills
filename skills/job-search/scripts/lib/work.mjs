@@ -602,7 +602,7 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
   const consents = fresh.filter((k) => k.startsWith('consent:'));
   const updates = fresh.filter((k) => k.startsWith('update:'));
   const parts = [];
-  if (fresh.some((k) => k.startsWith('notes:'))) parts.push('auto apply waits until you read what changed in this update: open the chat');
+  if (fresh.some((k) => k.startsWith('notes:'))) parts.push('auto apply paused after this update: open the chat to resume');
   if (filled) parts.push(`${filled} filled, waiting for your submit (fill ready)`);
   if (yes) parts.push(`${yes} application${yes > 1 ? 's wait' : ' waits'} for your yes`);
   if (mails.length) parts.push(`${mails[0].slice(6)} intro email draft${mails[0].slice(6) === '1' ? '' : 's'} to ${emailConsentCurrent(state, readJson(path.join(stateDir(), 'profile.json'), {}), overlay) ? 'send' : 'approve'}`);
