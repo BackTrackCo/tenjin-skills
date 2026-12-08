@@ -205,3 +205,23 @@ test('J hn --words needs at least one word, and gives a plain error when it has 
   assert.match(none.json.error, /hn --words <word\.\.\.>/);
   assert.equal(runJobs(home, ['hn', '--words', ' , ,']).code, 2, 'only separators: no word');
 });
+
+test('the post review batch file carries the note and the role of the person, the same role as the job check file', () => {
+  const home = tmpHome();
+  runJobs(home, ['profile', 'set', JSON.stringify({ search: { role: 'product manager', roleWords: ['product owner'], variants: ['head of product'] } })]);
+  const noteFile = path.join(home, 'note.txt');
+  fs.writeFileSync(noteFile, 'Product roles only, no people management.');
+  assert.equal(runJobs(home, ['prefs', 'set', '--file', noteFile]).code, 0);
+  const posts = [1, 2].map((n) => ({ url: `hn:${n}`, author: `u${n}`, text: `Acme hires a product manager, mail jobs${n}@acme.test`, status: 'new', source: 'hn' }));
+  store.updateState((s) => { Object.assign(s, store.emptyState()); s.posts = posts; s.jobs.k1 = { key: 'k1', url: 'https://boards.greenhouse.io/acme/jobs/1', title: 'Product Manager', company: 'Acme', status: 'new', text: 'x' }; });
+  const wl = runJobs(home, ['work']).json;
+  const item = wl.items.find((i) => i.reason === 'post_review');
+  const batch = JSON.parse(fs.readFileSync(item.file, 'utf8'));
+  assert.equal(batch.note, 'Product roles only, no people management.');
+  assert.deepEqual(batch.person, { role: 'product manager', roleWords: ['product owner', 'head of product'] });
+  assert.match(batch.gate, /other_role/);
+  const show = runJobs(home, ['review', 'show', 'k1']);
+  const check = JSON.parse(fs.readFileSync(show.json.file, 'utf8'));
+  assert.equal(check.person.role, batch.person.role);
+  assert.deepEqual(check.person.roleWords, batch.person.roleWords);
+});

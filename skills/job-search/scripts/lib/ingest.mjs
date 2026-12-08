@@ -319,6 +319,8 @@ function planPosts({ obj, state, plan }) {
         if (!l.email && handle && !text.includes(handle)) return `lead ${o.url}: the handle is not word for word in the post`;
         channel = l.email ? 'email' : 'other';
       } else return `lead ${o.url}: an HN comment needs an email or a handle that appears in it`;
+      // the review must name the opening it found: only then can it have judged it against the role of the person
+      if (!String(o.role || l.role || '').trim()) return `lead ${o.url}: name the opening for the person in role`;
       plan.leads.push({ url: o.url, key: leadKey(o.url), source: isX ? 'x' : 'hn', channel, author: post.author || '', handle: isX ? String(post.author).replace(/^@/, '') : handle, email: l.email || null, emailFromPost: Boolean(l.email) && emailsIn(text).includes(l.email), employer: o.employer || l.employer || '', role: o.role || l.role || '', place: o.place || l.place || '', excerpt: text.slice(0, 280), status: 'new', foundAt: new Date().toISOString(), intro: null, joinedJob: null });
     }
     plan.outcomes.push({ url: o.url, outcome: o.outcome, reason: o.reason || null });
