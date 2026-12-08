@@ -539,7 +539,8 @@ export function markShown(state, keys = null) {
   const raw = waitingSetRaw(state);
   const next = {};
   for (const [k, v] of Object.entries(state.shown || {})) if (raw[k] === v) next[k] = v; // a changed or gone item is not shown any more
-  for (const [k, v] of Object.entries(raw)) if (!keys || keys.some((x) => k === x || k.endsWith(`:${x}`))) next[k] = v;
+  // The update notes are never marked here: a report or reply that carried them may not reach the person, and only `J notes seen` ends them.
+  for (const [k, v] of Object.entries(raw)) if (!k.startsWith('notes:') && (!keys || keys.some((x) => k === x || k.endsWith(`:${x}`)))) next[k] = v;
   state.shown = next;
   return Object.keys(next).length;
 }

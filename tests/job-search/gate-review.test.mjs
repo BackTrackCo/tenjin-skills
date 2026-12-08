@@ -374,6 +374,7 @@ test('after an update an auto mode sends nothing until the person has seen what 
   assert.equal(J('may-submit', a.key, hashOf(a.key)).json.why, 'update_notes_unseen');
   J('batch', 'close');
   store.updateState((s) => { delete s.jobs[a.key].inFlight; });
+  J('report'); // a report the person may never see: the push still goes out
   // a wake: the job waits for the person and the notification says why; the list stays for the person
   const wake = J('work', '--commit', '--unattended').json;
   assert.equal(wake.items.find((i) => i.key === a.key).waitsForPerson, true, 'no wake spins on a job that cannot go');
