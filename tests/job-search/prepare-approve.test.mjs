@@ -98,7 +98,7 @@ test('attended: a missing fact is asked inside the approval, with its fixed answ
   assert.equal(J('profile', 'get').json.facts.student_status, 'No');
 });
 
-test('attended: an answer to a field the writer left blank is on the next approval, which does not ask it again', async () => {
+test('attended: an answer to a field the writer left blank is on the next approval, which does not ask it again; a correction is on it too', async () => {
   const tell = { label: 'Tell us', required: true, type: 'textarea' };
   const j = planned(7, { city: 'New York', region: 'NY', questions: [...plain, tell], drafts: { 'Tell us': null }, mappedAt: new Date().toISOString() });
   const profile = reset([j]);
@@ -110,6 +110,9 @@ test('attended: an answer to a field the writer left blank is on the next approv
   const ask2 = J('ask', 'approval', '--key', j.key).json;
   assert.equal(ask2.questions[0].header, 'Apply', 'the answer is on the sheet: the approval is next');
   assert.ok(ask2.application.includes('Tell us: I like building compilers. (answer)'));
+  // the person corrects it on the complete sheet: the sheet is built again, so the yes goes to the new answer
+  assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'I like databases.', '--key', j.key).code, 0);
+  assert.ok(J('ask', 'approval', '--key', j.key).json.application.includes('Tell us: I like databases. (answer)'), 'the correction is on the sheet');
   assert.equal(J('approve', j.key).code, 0);
 });
 
