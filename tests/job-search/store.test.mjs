@@ -82,7 +82,7 @@ test('a stale lock whose pid is gone is reclaimed', () => {
   assert.equal(store.loadState().chrome, 'again');
 });
 
-test('an update note shows once, after the report, to a state from before it, and never to a new state', async () => {
+test('an update note shows after the report to a state from before it until J notes seen, and never to a new state', async () => {
   const { runJobs } = await import('./helpers/env.mjs');
   const os = await import('node:os');
   const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jobsearch-notes-'));
@@ -91,11 +91,15 @@ test('an update note shows once, after the report, to a state from before it, an
   const old = mk();
   const dir = path.join(old, '.tenjin-skills', 'job-search');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(store.emptyState()), { mode: 0o600 }); // written before the notes
+  const before = store.emptyState();
+  delete before.notesSeen; // written before the notes
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(before), { mode: 0o600 });
   const first = runJobs(old, ['report']);
   assert.match(first.stdout, /What changed in this update:\n- Visa and work-permit questions/, first.stderr);
-  assert.doesNotMatch(runJobs(old, ['report']).stdout, /What changed in this update/, 'once');
-  // the writing note: a person who saw note 1 sees only this one, once
+  assert.match(runJobs(old, ['report']).stdout, /What changed in this update/, 'a report alone does not mark it seen');
+  assert.equal(runJobs(old, ['notes', 'seen']).code, 0);
+  assert.doesNotMatch(runJobs(old, ['report']).stdout, /What changed in this update/, 'seen');
+  // the writing note: a person who saw note 1 sees only this one, until J notes seen
   const seen1 = mk();
   const dir1 = path.join(seen1, '.tenjin-skills', 'job-search');
   fs.mkdirSync(dir1, { recursive: true });
@@ -103,5 +107,6 @@ test('an update note shows once, after the report, to a state from before it, an
   const second = runJobs(seen1, ['report']);
   assert.match(second.stdout, /What changed in this update:\n- Emails now end with your first name[^\n]*J writing rules remove --default <id>[^\n]*J writing sample add/, second.stderr);
   assert.doesNotMatch(second.stdout, /Visa and work-permit questions/);
-  assert.doesNotMatch(runJobs(seen1, ['report']).stdout, /What changed in this update/, 'once');
+  assert.equal(runJobs(seen1, ['notes', 'seen']).code, 0);
+  assert.doesNotMatch(runJobs(seen1, ['report']).stdout, /What changed in this update/, 'seen');
 });

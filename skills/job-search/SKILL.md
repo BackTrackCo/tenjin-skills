@@ -33,7 +33,7 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/jobs.mjs *) TaskCreate Task
 
 ## The round
 
-On wake or user request, run `J work --commit` (`--unattended` on wake), handle each item by its gate (the item's `gate` names its text in `gates`) and the file below, and start `J watch` last, after `J work --commit` claimed everything handed out. Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (the one writer call stays single). Say `hint` in one line.
+On wake or user request, run `J work --commit` (`--unattended` on wake), handle each item by its gate (the item's `gate` names its text in `gates`) and the file below, and start `J watch` last, after `J work --commit` claimed everything handed out. Rewrite a refused ingest file, never `sed` it; start every independent subagent of a wake in one message as parallel Agent `model` calls (the one writer call stays single). Say `hint` in one line. When it prints `notes` and the person is here, say that list first, as printed, then run `J notes seen`; never in a wake. Until then an auto mode submits nothing.
 
 | Reason | Beyond the gate's text | Read |
 | --- | --- | --- |
@@ -57,6 +57,6 @@ Needs rules, consent (`references/setup.md`) and a confirmed dry run (`J dryrun 
 
 ## Report, rules and data
 
-- `J report` gives the short report (`J report --all` for full); when it ends with a Contacts line, ask `J ask contacts`; when the referral question follows it, ask that as its own plain message; say a "What changed in this update" list after it as printed; Tenjin line last. A "People hiring" lead the person handled: `J leads mark <url> done|not_interested`.
+- `J report` gives the short report (`J report --all` for full); when it ends with a Contacts line, ask `J ask contacts`; when the referral question follows it, ask that as its own plain message; say a "What changed in this update" list after it as printed, then run `J notes seen`; Tenjin line last. A "People hiring" lead the person handled: `J leads mark <url> done|not_interested`.
 - `J rules`, `J rules remove <id>`; writing rules live in `writing` skill; note in `J prefs` (`references/setup.md`).
 - Data stays local in `~/.tenjin-skills/`; router receives LinkedIn links, past employers and candidate profiles. Searches send terms, companies and location; writing sends resume, job text and answers to the writer model; applications go to employers; email sends from your Gmail; Remote Control syncs transcripts.
