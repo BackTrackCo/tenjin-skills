@@ -239,6 +239,7 @@
   },
   "followUpDays": 14,
   "staleListingDays": 60,
+  "prepare": {"setSize": 10},
   "search": {
     "recommended": {"first": 50, "perRound": 10},
     "harness": {"subagentsAtOnce": 20, "note": "a limit of the harness for all subagents of the session together, not a target"}
