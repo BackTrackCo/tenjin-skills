@@ -1,10 +1,10 @@
 import { applyOp, bump, loadState, updateState } from './store.mjs';
-import { NEEDS_HISTORY, buildSheet, checkSheet, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
+import { NEEDS_HISTORY, buildSheet, checkSheet, isFile, isWork, mapContext, normMap, parseGreenhouseQuestions, sourceOf } from './sheet.mjs';
 import { loadAnswers } from './answers.mjs';
 import { guardedFetch } from './net.mjs';
 import { park, plannedJobs, unpark } from './work.mjs';
 import { loadOverlay } from './overlay.mjs';
-import { parseWritingResult } from './writing.mjs';
+import { mapNoneNeedsAnswer, parseWritingResult } from './writing.mjs';
 import { referralHold } from './referral.mjs';
 
 // The sheet check, shared by `J sheet check` and the prepare step: a passing sheet moves a prepared job to apply_ready; a
@@ -12,11 +12,19 @@ import { referralHold } from './referral.mjs';
 // A LinkedIn profile is thin: employers with dates and no job titles. A form that needs a file, or work history with titles,
 // holds only that job and asks once for a resume file or the text.
 export const SHEET_HOLDS = ['needs_facts', 'unknown_field', 'forbidden_field', 'form_changed', 'eeo_missing', 'needs_resume_file'];
+// The holds the sheet did not cause (a login, an assessment or a bot check from `J stop`, a referral): a new sheet keeps them.
+const otherHolds = (job) => (job.parked ? job.parked.reasons.filter((x) => !SHEET_HOLDS.includes(x)) : []);
+// Lifts the holds the sheet caused; the others stay as they are.
+const liftSheetHolds = (job) => {
+  const kept = otherHolds(job);
+  if (!kept.length) unpark(job);
+  else if (kept.length < job.parked.reasons.length) park(job, kept);
+};
 export function checkJobSheet(job, live = null, profile = {}) {
   const r = checkSheet(job.sheet, live);
   if (profile.resumeThin && [...(job.sheet.fields || []), ...(job.sheet.unanswered || [])].some((f) => NEEDS_HISTORY.test(f.label))) {
     job.sheet.passed = false;
-    park(job, ['needs_resume_file']);
+    park(job, [...otherHolds(job), 'needs_resume_file']);
     return { ok: false, problems: ['the form needs work history with job titles and the resume is a LinkedIn profile: a file or the text is needed'] };
   }
   job.sheet.passed = r.ok;
@@ -24,7 +32,7 @@ export function checkJobSheet(job, live = null, profile = {}) {
     job.awaitingApproval = false;
     // A passing sheet check lifts only a hold the sheet itself caused; a stop (a bot check, a login, a suspected injection, a
     // read-back that failed) stays until the person or `J unpark` lifts it.
-    if (!job.parked || job.parked.reasons.every((x) => SHEET_HOLDS.includes(x))) unpark(job);
+    liftSheetHolds(job);
     if (job.status === 'prepared') job.status = 'apply_ready';
   } else if ((job.sheet.unmapped || []).length && job.status === 'shortlisted') {
     // Fields nobody has mapped yet: the job waits for the round's writer call, never a hold that would keep that call away.
@@ -39,16 +47,16 @@ export function checkJobSheet(job, live = null, profile = {}) {
     const attended = !profile.applyMode || ['attended', 'fill_only', 'open_only'].includes(profile.applyMode);
     if (attended && facts.length && facts.length === job.sheet.unanswered.length && !job.sheet.eeoMissing && !job.sheet.forbidden.length) {
       job.awaitingApproval = true;
-      unpark(job);
+      liftSheetHolds(job);
       return r;
     }
-    park(job, [job.sheet.eeoMissing ? 'eeo_missing' : facts.length && facts.length === job.sheet.unanswered.length ? 'needs_facts' : job.sheet.unanswered.length || (job.sheet.unmapped || []).length ? 'unknown_field' : job.sheet.forbidden.length ? 'forbidden_field' : 'form_changed']);
+    park(job, [...otherHolds(job), job.sheet.eeoMissing ? 'eeo_missing' : facts.length && facts.length === job.sheet.unanswered.length ? 'needs_facts' : job.sheet.unanswered.length || (job.sheet.unmapped || []).length ? 'unknown_field' : job.sheet.forbidden.length ? 'forbidden_field' : 'form_changed']);
   }
   return r;
 }
 
 // Required free-text questions that no fact, earlier answer or draft covers: the only writing a writer is for. A fact the
-// profile lacks, a choice or a file is a question to the person; a draft that failed its checks stops the job.
+// profile lacks, a choice, a file or a field the writer could not answer is a question to the person.
 export const writableFields = (sheet) => (sheet.unanswered || []).filter((u) => !u.factKey && !u.ack && !u.live && !u.ask && !u.file && !/^draft failed/.test(u.why));
 // The round's writer call has work on a sheet when a field needs writing or nobody has said yet what fills it.
 export const needsWriter = (sheet) => writableFields(sheet).length > 0 || (sheet.unmapped || []).length > 0;
@@ -63,10 +71,15 @@ const questionsUrl = (job) => {
 // model. A sheet that needs writing waits for the round's one writer call.
 export async function prepareInCode({ fetch, profile }) {
   const fetched = {};
-  for (const j of Object.values(loadState().jobs)) {
-    if (j.status !== 'shortlisted' || j.questions || j.questionsTried || !fetch) continue;
+  const attempted = new Set();
+  // The jobs this pass prepares: the shortlisted ones and the planned ones it shortlists below.
+  const cur = loadState();
+  const planned = new Set(plannedJobs(cur, profile, loadOverlay()).filter((j) => j.status === 'reviewed' && !j.parked).map((j) => j.key));
+  for (const j of Object.values(cur.jobs)) {
+    if (!(j.status === 'shortlisted' || planned.has(j.key)) || j.questions || j.questionsTried || !fetch) continue;
     const url = questionsUrl(j);
     if (!url) continue;
+    attempted.add(j.key);
     try {
       const res = await guardedFetch(url, {}, fetch);
       if (res.ok) fetched[j.key] = parseGreenhouseQuestions(await res.json());
@@ -81,7 +94,7 @@ export async function prepareInCode({ fetch, profile }) {
       if (j.status !== 'shortlisted') continue;
       if (!j.questions && fetched[j.key]) j.questions = fetched[j.key];
       if (!j.questions) {
-        if (fetch && questionsUrl(j) && !j.questionsTried) j.questionsTried = true; // a failed fetch: the model step takes it
+        if (attempted.has(j.key)) j.questionsTried = true; // a failed fetch: the model step takes it
         out.waiting.push(j.key);
         continue;
       }
@@ -102,11 +115,15 @@ export async function prepareInCode({ fetch, profile }) {
   });
 }
 
+// The writer's checked drafts, and null for each field it left null or wrote a draft for that failed its checks: the sheet asks the person
+// for a null one (a zip code, where they will work, pay in another currency), so one such field never stops the job.
+export const keptDrafts = (drafts, r) => ({ ...(drafts || {}), ...Object.fromEntries(Object.keys(r.problems).filter((l) => l !== '_').map((l) => [l, null])), ...r.drafts });
+
 // The round's writer result for the sheets: each job's field mapping is checked and kept (with the context its choices rest on), its
-// drafts are checked, the sheet is rebuilt and checked, and a passing sheet moves on. A failed answer stops that job and goes in the
-// report; a field the writer still did not map is asked of the person.
+// drafts are checked, the sheet is rebuilt and checked, and a passing sheet moves on. A field the writer could not answer, or did not
+// map, is asked of the person.
 export function applyRoundDrafts(state, answers, profile, maps = {}, now = Date.now()) {
-  const res = { written: 0, stopped: 0, mapped: 0 };
+  const res = { written: 0, mapped: 0 };
   const known = loadAnswers().entries;
   for (const key of new Set([...Object.keys(answers || {}), ...Object.keys(maps || {})])) {
     const j = state.jobs[key];
@@ -119,16 +136,15 @@ export function applyRoundDrafts(state, answers, profile, maps = {}, now = Date.
       res.mapped++;
     }
     const mapped = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts || {} });
-    const want = new Set(writableFields(mapped).map((u) => u.label));
+    // The required free text, an optional free-text field mapped to none, and a work field (the right to work, a visa, relocation), which
+    // the writer answers in the same call for this job's place: a checked draft for any of them is kept, so an optional field gets filled
+    // too.
+    const filled = new Set(mapped.fields.map((f) => f.label));
+    const optional = j.questions.filter((q) => !q.required && !filled.has(q.label) && !isFile(q) && (sourceOf(j, q) || {}).source === 'none' && mapNoneNeedsAnswer(q));
+    const work = j.questions.filter((q) => isWork(j, q));
+    const want = new Set([...writableFields(mapped), ...optional, ...work].map((u) => u.label));
     const r = parseWritingResult(JSON.stringify((answers || {})[key] || {}), j.questions.filter((q) => want.has(q.label)), profile);
-    j.drafts = { ...(j.drafts || {}), ...r.drafts };
-    if (!r.ok) {
-      j.status = 'stopped';
-      j.needsWriting = false;
-      state.held.push({ reason: 'stopped', detail: `${j.company}: writing failed` });
-      res.stopped++;
-      continue;
-    }
+    j.drafts = keptDrafts(j.drafts, r);
     j.needsWriting = false;
     const sheet = buildSheet({ job: j, questions: j.questions, profile, answers: known, drafts: j.drafts });
     j.sheet = { ...sheet, passed: false };

@@ -74,8 +74,11 @@ test('a schema failure holds the source, with the reason, and invents nothing', 
   assert.equal(r.added, 0);
   assert.match(r.held[0], /routed:job_postings: posting 0: title and employer are required/);
   const long = doc();
-  long.postings[0].description = 'x'.repeat(2001);
-  assert.match((await run(long)).held[0], /at most 2,000 characters/);
+  const longText = `${'x '.repeat(15000)}Requires an active security clearance. ${'y '.repeat(15000)}`;
+  for (const p of long.postings) p.description = longText;
+  const kept = await run(long);
+  assert.ok(!(kept.held || []).some((h) => /description/.test(h)), 'a long description is no reason to hold');
+  assert.ok(Object.values(store.loadState().jobs).some((j) => j.desc === longText), 'a job with no board posting keeps it whole');
   const noLinks = doc();
   noLinks.postings[0].applyLinks = [{ url: 'u' }];
   assert.match((await run(noLinks)).held[0], /apply link/);
@@ -118,6 +121,18 @@ test('a board that cannot be read holds that board, not the whole source', async
   reset();
   const r = await run(doc(), { fetch: fakeFetch({ 'https://boards-api.greenhouse.io/': 429 }) });
   assert.match(r.held[0], /board greenhouse:figma unavailable \(rate limited \(429\)\)/);
+});
+
+test('a web search link to a demo board stores no job, and the demo board does not join the board list', async () => {
+  reset();
+  const fake = fixture('fake-boards.json');
+  const fetch = fakeFetch({ 'https://api.lever.co/v0/postings/leverdemo-8': fake['lever:leverdemo-8'], 'https://boards-api.greenhouse.io/v1/boards/olympicagency': fake['greenhouse:olympicagency'], 'https://boards-api.greenhouse.io/v1/boards/figma': board });
+  const results = ['https://jobs.lever.co/leverdemo-8/d1df8559-76bb-4c89-ae0b-c9ab0f2a6846', 'https://job-boards.greenhouse.io/olympicagency/jobs/4754922004', `https://boards.greenhouse.io/figma/jobs/${liveId}`].map((url) => ({ url }));
+  const r = await run({ need: 'web_search', status: 'fulfilled', query: { role: 'software engineer', place: '', remote: false, since: null }, results }, { fetch });
+  assert.equal(r.added, 1, 'only the real Figma job');
+  assert.deepEqual(Object.keys(store.loadState().jobs), [`https://boards.greenhouse.io/figma/jobs/${liveId}`]);
+  assert.equal(r.refused.length, 2);
+  assert.deepEqual(store.loadState().search.boards.map((b) => b.token), ['figma']);
 });
 
 test('an X post found by a web search is stored for review, once, and becomes a post_review item', async () => {

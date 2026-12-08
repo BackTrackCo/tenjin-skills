@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { graph } from './graph.mjs';
 import { duplicateWithin, reviewStale, sha } from './dedupe.mjs';
 import { isFillOnly } from './fillonly.mjs';
+import { openUrlOf } from './open.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { hostOf, isNeverAutomated } from './platforms.mjs';
 import { resumeSourceFor, stagedPathFor } from './uploads.mjs';
@@ -9,7 +10,7 @@ import { inLedger } from './import.mjs';
 import { NEEDS_HISTORY } from './sheet.mjs';
 import { referralHold, referralListAnswered } from './referral.mjs';
 import { companyExcludedBy } from './employer.mjs';
-import { activeLessons, canonical, maxPay, rulesHash, ruleValue } from './overlay.mjs';
+import { activeLessons, canonical, rulesHash, ruleValue } from './overlay.mjs';
 
 export const WRITING_SCOPE = 'application_free_text';
 // The holds on a new answer that waits for the person's yes: no current writing consent, or "only saved answers" (auto_no_new).
@@ -123,8 +124,8 @@ export function companyExcluded(job, profile, overlay) {
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
 // A job the unattended gate will never take (not a fit job, or a score under the bar): in an auto mode it waits for the person's yes,
-// and that yes sends it through the attended path.
-export const unattendedNeedsYes = (job) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR;
+// and that yes sends it through the attended path. Pay is the review's to judge, from the posting and the person's note.
+export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR;
 const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
 export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
@@ -136,11 +137,6 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   // (a "Remote - US only" job is not a yes for a person in Canada). No verdict, "no", "unsure" or another place list goes to attended.
   if (job.placeFit !== 'yes' || !samePlaces(job.placeFitFor, u.places)) return 'place_not_in_rules';
   if ((u.excludeLevels || []).some((l) => title.includes(String(l).toLowerCase()))) return 'level_excluded';
-  const floor = u.minPay;
-  if (typeof floor === 'number') {
-    const top = maxPay(job.salary);
-    if (top !== null && top < floor) return 'below_pay_floor';
-  }
   const excluded = [...(u.excludeCompanies || []), ...(overlay.rules || []).filter((r) => r.effect === 'exclude_company').map((r) => r.value)];
   if (excluded.some((c) => c && companyExcludedBy(job.company, c))) return 'company_excluded';
   if (typeof job.fit !== 'number' || job.fit < u.minScore) return 'score_below_rule';
@@ -238,6 +234,18 @@ export function applyPathOf(job, profile = {}) {
   return 'employer';
 }
 
+// A job that waits for the person's referral, in every apply mode: one the skill would send, on the employer's form, at a listed company
+// whose referral is pending. It joins no approval and no round until the referral is in or the person applies without it. A job the person
+// submits or opens themselves (a filled form, fill-only, a page the skill opens for them, a job site) shows the note and never waits.
+// "Submit it now" on a filled form makes the skill send it, so the hold applies again: stored on the job, or (`submitNow`) when it is
+// offered or recorded, before the yes lifts fill-only.
+export const referralHeld = (job, profile = {}, overlay = { rules: [] }, { submitNow = false } = {}) => profile.applyMode !== 'open_only' && applyPathOf(job, profile) === 'employer' && (submitNow || ((!job.fillReady || job.submitNow) && !isFillOnly(job, overlay, profile))) && !openUrlOf(job, profile) && referralHold(profile, job) !== null;
+// A stored stop, read where it is used: a referral hold that an earlier round stored counts only while the job's current route still holds
+// it, so a switch to fill-only or to an opened page lets the job go on (`J apply next` then clears it). parkReasons gives the reasons
+// that still count; the work list, the board and the report read them.
+export const parkReasons = (job, profile = {}, overlay = { rules: [] }) => ((job.parked && job.parked.reasons) || []).filter((r) => r !== 'referral_pending' || referralHeld(job, profile, overlay));
+export const parkedNow = (job, profile = {}, overlay = { rules: [] }) => parkReasons(job, profile, overlay).length > 0;
+
 export function jobFailure({ job, state, profile, overlay, mode, now, writingOk = false }) {
   if (profile.applyMode === 'open_only') return 'open_only_mode'; // the page is opened for the person, never filled or submitted
   const path = applyPathOf(job, profile);
@@ -249,7 +257,7 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (job.openConfirmed !== true) return 'not_confirmed_open';
   if (isNeverAutomated(ep.url)) return 'platform_url';
   if (!/^https:\/\//.test(String(ep.url || ''))) return 'host_not_allowed';
-  if (job.parked) return 'parked';
+  if (parkedNow(job, profile, overlay)) return 'parked';
   if (job.noChromeTools) return 'no_chrome_tools';
   if (!job.verifiedAt || now - Date.parse(job.verifiedAt) > graph().unattendedWindow.verifiedHours * HOUR) return 'not_verified_recently';
   if (!job.sheet || !job.sheet.passed) return 'sheet_not_checked';
@@ -260,6 +268,7 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (duplicateWithin(state, job, now, graph().unattendedWindow.duplicateDays)) return 'applied_to_company_title_within_90_days';
   if (inLedger(state, job)) return 'already_applied';
   if (companyExcluded(job, profile, overlay)) return 'company_excluded';
+  if (referralHeld(job, profile, overlay)) return 'referral_pending';
   if (mode === 'attended') {
     if (isFillOnly(job, overlay, profile)) return null; // nothing is submitted, so no yes is needed
     const a = state.approvals[job.key];
@@ -272,9 +281,6 @@ export function jobFailure({ job, state, profile, overlay, mode, now, writingOk 
   if (reviewStale(job)) return 'review_due';
   const rule = unattendedRuleFailure(job, profile, overlay, now);
   if (rule) return rule;
-  // No unattended submit while the company's referral is pending.
-  const held = referralHold(profile, job);
-  if (held) return held;
   // New writing needs its own consent. Optional writing follows the recorded skip or wait.
   if (profile.applyMode === 'auto_no_new' && (job.sheet.fields || []).some((f) => f.tag === 'new_writing')) return 'new_answer_needs_yes';
   if (!writingOk) {

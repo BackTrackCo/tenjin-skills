@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkJob, tmpHome } from './helpers/env.mjs';
+import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
-tmpHome();
+const home = tmpHome();
 const ap = await import('../../skills/job-search/scripts/lib/apply.mjs');
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
@@ -11,9 +11,9 @@ const NOW = Date.parse('2026-11-23T12:00:00Z');
 const GUARD = { ok: true };
 const DS_OFF = { enabled: false };
 const empty = () => ({ rules: [], lessons: [] });
-const U = { roles: ['engineer'], places: ['Berlin'], remote: false, minPay: 100000, excludeCompanies: ['Evilcorp'], excludeLevels: ['intern', 'junior'], minScore: 70, hosts: ['greenhouse', 'lever'] };
+const U = { roles: ['engineer'], places: ['Berlin'], remote: false, excludeCompanies: ['Evilcorp'], excludeLevels: ['intern', 'junior'], minScore: 70, hosts: ['greenhouse', 'lever'] };
 const profile = () => ({ eeoText: 'Decline every voluntary demographic question (test placeholder).', unattended: { ...U }, referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
-const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 92, mark: 'fit', placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
+const ready = (over = {}) => mkJob({ status: 'apply_ready', fit: 92, mark: 'fit', salary: '110000-130000 EUR', placeFit: 'yes', placeFitFor: ['Berlin'], sheet: { hash: 'sh1', passed: true, eeoMissing: false, fields: [] }, verifiedAt: new Date(NOW - 3600000).toISOString(), ...over });
 const stateWith = (...jobs) => { const s = store.emptyState(); for (const j of jobs) s.jobs[j.key] = j; return s; };
 const run = (state, o = {}) => ap.applyNext({ state, profile: profile(), overlay: empty(), mode: 'attended', now: NOW, batchOpen: true, ...o });
 
@@ -109,8 +109,7 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['a yes judged against other places', { placeFitFor: ['San Francisco'] }, 'place_not_in_rules'],
     ['a yes with no place list', { placeFitFor: undefined }, 'place_not_in_rules'],
     ['level', { title: 'Junior Engineer' }, 'level_excluded'],
-    ['pay floor, pay shown', { salary: '60000-80000 EUR' }, 'below_pay_floor'],
-    ['pay floor, no pay shown', { salary: null }, null],
+    ['pay is the review\'s call: code never compares it', { salary: '60000-80000 EUR' }, null],
     ['excluded company', { company: 'Evilcorp' }, 'company_excluded'],
     ['score below the person\'s own floor', { fit: 69 }, 'score_below_rule'],
     ['no score', { fit: undefined }, 'score_below_rule'],
@@ -126,6 +125,34 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     const j = ready(over);
     assert.equal(ap.unattendedRuleFailure(j, profile(), empty()), expected, name);
   }
+});
+
+test('a pay line keeps its currency code next to the amount, so the review reads it', async () => {
+  const { payOf } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  // Affirm's Canadian posting (audited 2026-12-05): the code comes before the sign
+  assert.equal(payOf('In addition, the employees may be eligible for equity rewards. CAN base pay range per year: CAD $181,000 - $241,000 Location - Remote Canada'), 'CAD $181,000 - $241,000');
+  assert.deepEqual(['The base salary range is MXN $500,000 - $600,000.', 'The base salary range is HK$500,000 - HK$600,000.'].map(payOf), ['MXN $500,000 - $600,000', 'HK$500,000 - HK$600,000']);
+  // Greenhouse takes any ISO code in its pay box, and the stored pay keeps it
+  const { normalizeGreenhouse } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  const box = normalizeGreenhouse({ jobs: [{ id: 1, title: 'Engineer', content: '<p>Build things.</p>', location: { name: 'Berlin' }, pay_input_ranges: [{ title: 'Annual Salary:', min_cents: 30000000, max_cents: 40000000, currency_type: 'AED' }] }] }, { token: 'acme', name: 'Acme' })[0].salary;
+  assert.match(box, /AED/);
+});
+
+test('a posting keeps all of its pay ranges, each with its own currency, for the review', async () => {
+  const { payOf, normalizeAshby } = await import('../../skills/job-search/scripts/lib/boards.mjs');
+  // Ashby's Senior Product Manager (saved 2026-12-05): the US tier's bare "$" is not Canadian because the other tier says "CA$"
+  const tier = (title, tierSummary) => ({ title, tierSummary });
+  const compensation = { scrapeableCompensationSalarySummary: '$190K - $230K', compensationTierSummary: '$190K – $230K • Offers Equity • Multiple Ranges', compensationTiers: [tier('US Remote', '$190K – $230K • Offers Equity'), tier('Canada Remote', 'CA$160K – CA$200K • Offers Equity')] };
+  const [ashby] = normalizeAshby({ jobs: [{ id: '9599c771-a837-462f-8e03-39d18be54a51', title: 'Senior Product Manager', location: 'Remote - US', isListed: true, descriptionPlain: 'x', compensation }] }, { token: 'Ashby', name: 'Ashby' });
+  assert.match(ashby.salary, /US Remote: \$190K.*Canada Remote: CA\$160K/);
+  // Granum's Sales Development Representative (Greenhouse, saved 2026-12-05): a pay for Canada, then one for the US
+  const granum = payOf('Compensation: Canada-based candidates: Base $55,000 CAD + $20,000 CAD on target commission (commissions are uncapped) US-based candidates: Base $50,000 USD + $30,000 USD on target commission (commissions are uncapped) #LI-Remote');
+  assert.match(granum, /\$55,000 CAD.*\$50,000 USD/);
+  // Brex's GTM Systems Lead (Greenhouse, saved 2026-12-05): the "CA" of "CA$" stays with the amount
+  const brex = payOf('Compensation The expected salary range for this role is CA$136,800 - CA$171,000. However, the starting base pay will depend on a number of factors including the candidate’s location, skills, experience, market demands, and internal pay parity.');
+  assert.equal(brex, 'CA$136,800 - CA$171,000');
+  // the other ranges are kept only from the pay line: a life insurance sum far below in the benefits is not pay
+  assert.equal(payOf(`The estimated total compensation for this role is $115,500. ${'Benefits text. '.repeat(30)}Life insurance of 2x your salary (up to $525k).`), '$115,500');
 });
 
 test('unattended place verdicts: a remote job needs a yes, and a verdict judged against other places counts for nothing', () => {
@@ -183,6 +210,22 @@ test('unattended: the dry run never hands out a submit, and submit needs the con
   const live = run(s, { mode: 'unattended' });
   assert.equal(live.handout.dryRun, false);
   assert.equal(live.handout.submit, true);
+});
+
+test('unattended: the last submit check says no when a board refresh after the handout cleared the place verdict', async () => {
+  const approval = await import('../../skills/job-search/scripts/lib/approval.mjs');
+  const j = ready();
+  const s = consented();
+  s.jobs[j.key] = j;
+  const h = run(s, { mode: 'unattended' }).handout;
+  assert.equal(h.submit, true);
+  j.inFlight = { at: new Date(NOW).toISOString(), host: h.host, mode: 'unattended', submit: true, sheetHash: h.sheetHash };
+  const may = () => approval.maySubmit(s, profile(), empty(), j.key, h.sheetHash, true, { now: NOW, mode: 'unattended' });
+  assert.deepEqual(may(), { ok: true });
+  // the refresh found a changed posting (dedupe.mjs deletes the verdict), so the job waits for a new review or the person's yes
+  delete j.placeFit;
+  delete j.placeFitFor;
+  assert.deepEqual(may(), { ok: false, why: 'place_not_in_rules' });
 });
 
 test('unattended: a job outside the rules goes to the attended queue with its reason', () => {
@@ -243,3 +286,4 @@ test('the unattended bar is one named constant, 90, and a fit job under it waits
   att.approvals[Object.keys(att.jobs)[0]] = { sheetHash: 'sh1', at: new Date(NOW).toISOString() };
   assert.ok(run(att).handout, 'attended: the yes decides, not the score');
 });
+

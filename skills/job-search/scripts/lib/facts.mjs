@@ -1,13 +1,16 @@
 import { normalizeQuestion } from './answers.mjs';
 import { hasParts, matchParts, partsPhrase } from './parts.mjs';
+import { isWork } from './sheet.mjs';
 
 // The missing facts of every job prepared in a moment, merged into questions code builds: the same profile fact, or the same
-// normalized label, is one question that names every job asking it. The model never writes a fact question list by hand.
+// normalized label, is one question that names every job asking it. A work question (the right to work, a visa, relocation) is never
+// merged: its answer depends on the job's place, so each job asks its own. The model never writes a fact question list by hand.
 const LIVE = ['shortlisted', 'prepared', 'apply_ready'];
 const MAX_PER_CALL = 4;
 const NAMES_SHOWN = 3;
 
-// The groups: [{id, label, factKey, jobs: [{key, company, title, label, type, options, required}]}], from the sheets as they are.
+// The groups: [{id, label, factKey, work, jobs: [{key, company, title, at, label, type, options, required}]}], from the sheets as they
+// are.
 export function collectFacts(state) {
   const groups = new Map();
   for (const job of Object.values(state.jobs)) {
@@ -18,10 +21,12 @@ export function collectFacts(state) {
       const options = (form.options || u.options || []).filter(Boolean);
       // A question with the form's own fixed options is a fact to ask, known or not; free writing is the writer's job.
       if (!u.factKey && !u.live && !u.ask && !options.length) continue;
-      const id = u.factKey ? `fact:${u.factKey}` : `q:${normalizeQuestion(u.label)}`;
-      const g = groups.get(id) || { id, label: u.label, factKey: u.factKey || null, jobs: [] };
+      const work = isWork(job, { ...form, label: u.label });
+      const id = `${u.factKey ? `fact:${u.factKey}` : `q:${normalizeQuestion(u.label)}`}${work ? `@${job.key}` : ''}`;
+      const g = groups.get(id) || { id, label: u.label, factKey: u.factKey || null, ...(work ? { work } : {}), jobs: [] };
       const parts = Array.isArray(form.parts) && form.parts.length ? form.parts : Array.isArray(u.parts) && u.parts.length ? u.parts : null;
-      g.jobs.push({ key: job.key, company: job.company, title: job.title, label: u.label, type: form.type || u.type || 'input_text', options, required: form.required !== false, ...(parts ? { parts } : {}) });
+      const at = [job.city, job.region].filter(Boolean).join(', ') || job.country || (job.remote ? 'Remote' : '');
+      g.jobs.push({ key: job.key, company: job.company, title: job.title, at, label: u.label, type: form.type || u.type || 'input_text', options, required: form.required !== false, ...(parts ? { parts } : {}) });
       groups.set(id, g);
     }
   }
@@ -62,9 +67,10 @@ export function toolOptions(opts) {
   return decline ? [...first, decline] : first;
 }
 
+// Each job by company, title and place, so the person knows which job an answer is for.
 const namesOf = (jobs) => {
-  const names = [...new Set(jobs.map((j) => `${j.company}`))];
-  return names.length <= NAMES_SHOWN ? names.join(', ') : `${names.slice(0, NAMES_SHOWN).join(', ')} and ${names.length - NAMES_SHOWN} more`;
+  const names = [...new Set(jobs.map((j) => [j.company, j.title, j.at].filter(Boolean).join(', ')))];
+  return names.length <= NAMES_SHOWN ? names.join('; ') : `${names.slice(0, NAMES_SHOWN).join('; ')} and ${names.length - NAMES_SHOWN} more`;
 };
 const clip = (s, n) => (String(s).length > n ? `${String(s).slice(0, n - 3)}...` : String(s));
 
@@ -85,7 +91,8 @@ export function buildFactQuestions(groups) {
     } else if (opts.length >= 2) {
       const shownOpts = toolOptions(opts);
       const skip = shownOpts.length <= 3 ? [{ label: 'Skip these jobs', description: `Do not apply to ${g.jobs.length > 1 ? 'these jobs' : 'this job'}.` }] : [];
-      choice.push({ id: g.id, label: g.label, jobs: g.jobs.map((j) => j.key), question: { header: 'Missing fact', question: clip(`${g.label} ${forWho}`, 280), multiSelect: false, options: [...shownOpts.map((o) => ({ label: clip(o, 60), description: `Answer "${clip(o, 60)}" for ${g.jobs.length} job${g.jobs.length > 1 ? 's' : ''} and reuse it for the same question.` })), ...skip] } });
+      const reuse = g.work ? null : 'the same question';
+      choice.push({ id: g.id, label: g.label, jobs: g.jobs.map((j) => j.key), question: { header: 'Missing fact', question: clip(`${g.label} ${forWho}`, 280), multiSelect: false, options: [...shownOpts.map((o) => ({ label: clip(o, 60), description: `Answer "${clip(o, 60)}" for ${g.jobs.length} job${g.jobs.length > 1 ? 's' : ''}${reuse ? ` and reuse it for ${reuse}` : ''}.` })), ...skip] } });
     } else {
       plain.push({ id: g.id, label: g.label, jobs: g.jobs.map((j) => j.key), text: `${g.label} (${forWho})${opts.length ? ` Options: ${opts.join('; ')}.` : ''}` });
     }
@@ -98,7 +105,7 @@ export function buildFactQuestions(groups) {
   return {
     calls,
     plain: plain.length ? { message: `I need a few answers for the forms:\n${plain.map((p, i) => `${i + 1}. ${p.text}`).join('\n')}\nAnswer each in your own words, or say skip.`, ids: plain.map((p) => p.id) } : null,
-    plan: Object.fromEntries(split.map((g) => [g.id, { label: g.label, factKey: g.factKey, jobs: g.jobs }])),
+    plan: Object.fromEntries(split.map((g) => [g.id, { label: g.label, factKey: g.factKey, ...(g.work ? { work: true } : {}), jobs: g.jobs }])),
     count: split.length,
   };
 }
@@ -106,8 +113,9 @@ export function buildFactQuestions(groups) {
 // How many questions wait, for the push: no mutation, the sheets as they are.
 export const waitingFactCount = (state) => collectFacts(state).flatMap(splitByOptions).length;
 
-// Records one answer for the merged question: the profile fact (when it is one) and each job's own question as an earlier answer, then
-// the sheets are rebuilt. A form whose own options do not hold the answer is named: its browser step maps it, it is never guessed.
+// Records one answer for the merged question: the profile fact (when it is one) and each job's own question as an earlier answer (for
+// that job only, for a work question), then the sheets are rebuilt. A form whose own options do not hold the answer is named: its
+// browser step maps it, it is never guessed.
 export function applyFactAnswer(state, profile, plan, id, value, addAnswer) {
   const g = plan[id];
   if (!g) throw new Error(`no such question: ${id}; run J ask facts again`);
@@ -119,12 +127,12 @@ export function applyFactAnswer(state, profile, plan, id, value, addAnswer) {
       // match sends the job to its form's own mapping, never a guess.
       const pv = matchParts(j.parts, value);
       if (!pv) { needsMapping.push(j.key); continue; }
-      addAnswer({ question: j.label, answer: pv.map((p) => p.value).join(' '), how: 'typed', source: j.key, type: j.type, options: null, parts: pv });
+      addAnswer({ question: j.label, answer: pv.map((p) => p.value).join(' '), how: 'typed', source: j.key, type: j.type, options: null, parts: pv, perJob: Boolean(g.work) });
       continue;
     }
     const mine = j.options.length ? j.options.find((o) => o === value) || j.options.find((o) => norm(o) === norm(value)) : value;
     if (!mine) { needsMapping.push(j.key); continue; }
-    addAnswer({ question: j.label, answer: mine, how: 'typed', source: j.key, type: j.type, options: j.options.length ? j.options : null });
+    addAnswer({ question: j.label, answer: mine, how: 'typed', source: j.key, type: j.type, options: j.options.length ? j.options : null, perJob: Boolean(g.work) });
   }
   return { jobs: g.jobs.map((j) => j.key), needsMapping, factKey: g.factKey };
 }

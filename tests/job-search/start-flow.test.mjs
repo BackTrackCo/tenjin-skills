@@ -97,22 +97,21 @@ test('a missing form fact holds only its job as needs_facts, names what is missi
   const other = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/61', status: 'prepared' });
   reset();
   store.updateState((s) => { s.jobs[j.key] = j; s.jobs[other.key] = other; });
-  runJobs(home, ['profile', 'set', JSON.stringify({ facts: { first_name: 'Ada' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', applyMode: 'auto_no_new' })]); // an auto mode holds the job; attended asks in the approval
+  runJobs(home, ['profile', 'set', JSON.stringify({ places: ['New York'], facts: { first_name: 'Ada' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', applyMode: 'auto_no_new' })]); // an auto mode holds the job; attended asks in the approval
   const qf = path.join(home, 'qf.json');
   fs.writeFileSync(qf, JSON.stringify([{ label: 'First Name', required: true, type: 'input_text' }, { label: 'Phone', required: true, type: 'input_text' }, { label: 'Are you legally authorized to work in the US?', required: true, type: 'input_text' }]));
   runJobs(home, ['sheet', 'build', j.key, '--questions', qf]);
   assert.equal(runJobs(home, ['sheet', 'check', j.key]).code, 4);
   const held = store.loadState().jobs[j.key];
   assert.deepEqual(held.parked.reasons, ['needs_facts']);
-  assert.deepEqual(held.missingFacts.sort(), ['authorized_to_work', 'phone']);
+  assert.deepEqual(held.missingFacts.sort(), ['Are you legally authorized to work in the US?', 'phone'], 'the right to work is the writer\'s or the person\'s answer for this job, never a stored fact');
   assert.equal(store.loadState().jobs[other.key].parked, null, 'only its own job holds');
   const w = runJobs(home, ['work', '--commit']);
   assert.match(w.json.notify, /2 questions wait for your answers/, 'one push says how many questions wait');
   assert.equal(runJobs(home, ['work', '--commit']).json.notify, null, 'one notification');
   // the answer comes, and the job goes back in the queue by itself
   assert.equal(runJobs(home, ['fact', 'set', 'phone', '+49 151 0000000']).json.resumed, 0, 'one fact is not enough');
-  const done = runJobs(home, ['fact', 'set', 'authorized_to_work', 'Yes']);
-  assert.equal(done.json.resumed, 1);
+  assert.equal(runJobs(home, ['answer', 'add', '--label', 'Are you legally authorized to work in the US?', '--value', 'Yes', '--key', j.key]).code, 0);
   assert.equal(store.loadState().jobs[j.key].parked, null);
   runJobs(home, ['sheet', 'build', j.key, '--questions', qf]);
   assert.equal(runJobs(home, ['sheet', 'check', j.key]).code, 0);

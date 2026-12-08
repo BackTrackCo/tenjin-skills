@@ -13,6 +13,7 @@ const { readJobIndex, INDEX_COLUMNS, hasZstd } = await import('../../skills/job-
 const boardsLib = await import('../../skills/job-search/scripts/lib/boards.mjs');
 const { normalizeUrl } = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
 const { stateDir } = await import('../../skills/job-search/scripts/lib/paths.mjs');
+const { screenJob } = await import('../../skills/job-search/scripts/lib/verify.mjs');
 
 const IDX = path.join(FIX, 'boards-index');
 const NOW = Date.parse('2026-12-01T10:00:00Z');
@@ -296,6 +297,34 @@ test('remote knows the country, the text filter reads the posting, and perCompan
   assert.deepEqual(per.counts.map((c) => c.kept).sort(), [1, 1]);
 });
 
+test('a demo board and a demo job are never read into the state: a listed board, a leverdemo token and a DEMO JOB title', async () => {
+  reset();
+  const fake = JSON.parse(fs.readFileSync(path.join(FIX, 'fake-boards.json'), 'utf8'));
+  const st = store.emptyState();
+  const b = (ats, token) => ({ name: token, ats, token, region: 'us', from: 'found', lastRead: null });
+  st.search.boards = [b('lever', 'leverdemo-8'), b('lever', 'leverdemo'), b('greenhouse', 'olympicagency'), b('greenhouse', 'acme')];
+  // the real demo job of Greenhouse's demo board, served on a board that is on no list: its title alone keeps it out
+  const acme = { jobs: [...fake['greenhouse:olympicagency'].jobs, ...gh([104, 'Backend Engineer', 'Berlin, Germany']).jobs] };
+  const f = world({ files: false, lists: false, boards: { [`${LV}leverdemo-8`]: fake['lever:leverdemo-8'], [`${LV}leverdemo`]: fake['lever:leverdemo'], [`${GH}olympicagency`]: fake['greenhouse:olympicagency'], [`${GH}acme`]: acme } });
+  const p = await bs.runBoxSweep({ state: st, profile: {}, overlay: empty, words: { title: ['engineer', 'director'] }, fetch: f, now: NOW, zstd: true });
+  assert.deepEqual(p.jobs.map((j) => j.title), ['Backend Engineer']);
+  assert.equal(p.boardsAsked, 1, 'a demo board is not read');
+  assert.ok(!f.calls.some((c) => /leverdemo|olympicagency/.test(c.url)));
+});
+
+test('a board of paid studies is not read, and a job of a recruiting agency carries the recruiter warning', async () => {
+  reset();
+  const fake = JSON.parse(fs.readFileSync(path.join(FIX, 'fake-boards.json'), 'utf8'));
+  const st = store.emptyState();
+  st.search.boards = [{ name: 'Prolific', ats: 'greenhouse', token: 'prolificacademicltd', region: 'us', from: 'found', lastRead: null }, { name: 'hirehire', ats: 'ashby', token: 'hirehire', region: 'us', from: 'found', lastRead: null }];
+  const f = world({ files: false, lists: false, boards: { [`${GH}prolificacademicltd`]: fake['greenhouse:prolificacademicltd'], [`${AS}hirehire`]: fake['ashby:hirehire'] } });
+  const p = await bs.runBoxSweep({ state: st, profile: {}, overlay: empty, words: { title: ['accountant', 'designer'] }, fetch: f, now: NOW, zstd: true });
+  assert.deepEqual(p.jobs.map((j) => j.title), ['Senior Staff Product Designer - AI | Deel'], 'no paid study');
+  assert.ok(!f.calls.some((c) => /prolificacademicltd/.test(c.url)));
+  assert.match(p.jobs[0].warnings.join(' '), /recruiter board/);
+  assert.equal(p.counts[0].recruiter, true);
+});
+
 test('a recruiter board is marked in the job warnings, and the names are data in one place', async () => {
   reset();
   const st = store.emptyState();
@@ -306,7 +335,7 @@ test('a recruiter board is marked in the job warnings, and the names are data in
   assert.match(p.jobs[0].warnings.join(' '), /recruiter board/);
   assert.equal(bs.isRecruiter('clera', ''), true);
   assert.equal(bs.isRecruiter('acme', 'Acme'), false);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(FIX, '..', '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).recruiterBoards, ['clera', 'jobgether']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(FIX, '..', '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).recruiterBoards, ['clera', 'jobgether', 'hirehire']);
 });
 
 test('the short show line has pay, place and work mode', () => {
@@ -455,6 +484,8 @@ test('J boards add keeps the EU region of a Lever board, J boards read takes an 
   assert.equal(rd.json.open, 'yes');
   assert.equal(rd.json.added, 1);
   assert.equal(rd.json.job.title, 'Product Designer');
+  assert.equal(rd.json.job.text, undefined, 'the posting text stays out of stdout, so a long posting never hides the result');
+  assert.ok(rd.json.job.chars > 0, 'stdout gives the length of the stored text');
 });
 
 test('a found EU Lever board keeps its region', () => {
@@ -485,9 +516,9 @@ test('the country filter compares a code whole and a name as whole words', () =>
   for (const c of ['IN', 'ES', 'US']) assert.equal(bs.jobMatches(job(c), gb), false, c);
 });
 
-test('the text filter reads the whole posting, and the stored text stays the kept 2,000 characters with no full text in the state', async () => {
+test('the text filter reads the whole posting, and the state keeps the whole posting with no second copy', async () => {
   reset();
-  const long = `${'start words '.repeat(300)} we use figmaword every day ${'end words '.repeat(300)}`;
+  const long = `${'start words '.repeat(1000)} we use figmaword every day ${'end words '.repeat(1100)}`;
   const st = store.emptyState();
   st.search.boards = [{ name: 'Long Co', ats: 'greenhouse', token: 'longco', region: 'us', from: 'model', lastRead: null }];
   const board = { jobs: [{ id: 9, title: 'Product Designer', location: { name: 'Berlin' }, content: long, first_published: '2026-11-20T00:00:00Z', company_name: 'Long Co' }] };
@@ -496,9 +527,7 @@ test('the text filter reads the whole posting, and the stored text stays the kep
   reset();
   const p = await run(['figmaword']);
   assert.equal(p.jobs.length, 1);
-  assert.ok(p.jobs[0].desc.length <= 2010 && !p.jobs[0].desc.includes('figmaword'), 'the stored text is the start and the end only');
-  assert.equal('fullText' in p.jobs[0], false);
-  assert.ok(!JSON.stringify(store.loadState().jobs).includes('figmaword'));
+  assert.ok(p.jobs[0].desc.includes('figmaword') && p.jobs[0].desc.length > 22000, 'the stored text is the whole posting');
 });
 
 test('with no place words, remote keeps only remote jobs and countries applies to them; with neither, any place stays', async () => {
@@ -705,9 +734,21 @@ test('a remote job with no country field is judged by its place text: the person
   assert.equal(bs.rowMatches(row('Remote', 'US'), box), false);
 });
 
-test('a two-letter country code in the place text: "A, CC" is a state or a region, every other position is a match; USA and CAN are forms of US and CA', () => {
+test('a title word matches with hyphens and spaces left out on both sides, in the live read and in the index rows', () => {
+  // real titles of the affirm, anthropic and capco boards (2026-12-05)
+  const titles = ['Senior Software Engineer, Back-end (Fraud)', 'Front End Engineer, Marketing', 'Senior Software Engineer, Full-stack', 'Staff Software Engineer, Full Stack (App Experience)', 'Front-end Developer'];
+  const hits = (words) => titles.filter((title) => bs.jobMatches({ title, remote: false }, bs.parseWords({ title: words })));
+  assert.deepEqual(hits(['backend']), ['Senior Software Engineer, Back-end (Fraud)']);
+  assert.deepEqual(hits(['frontend']), ['Front End Engineer, Marketing', 'Front-end Developer']);
+  assert.deepEqual(hits(['full stack']), ['Senior Software Engineer, Full-stack', 'Staff Software Engineer, Full Stack (App Experience)']);
+  const row = (title) => ({ title, company: 'C', location: 'Berlin', country: '', remote: false, stale: false });
+  assert.equal(bs.rowMatches(row('Senior Software Engineer, Back-end (Fraud)'), bs.parseWords({ title: ['backend'] })), true, 'the board is selected too');
+  assert.equal(bs.rowMatches(row('Front-end Developer'), bs.parseWords({ title: ['backend'] })), false);
+});
+
+test('a two-letter country code in the place text: "A, CC" and the B of "A, B, CC" are a state or a region, every other position is a match; USA and CAN are forms of US and CA', () => {
   // a job in the shape that the board readers produce: city and region cut from the text, the whole text as rawLocation
-  const at = (countries, place, country = '') => { const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: `${place} (Remote)` === 'x' ? '' : place } }] }, { token: 'x', region: 'us', name: 'Co', keepLocation: true }); return bs.jobMatches({ ...j, remote: true, country }, bs.parseWords({ title: ['engineer'], remote: true, countries })); };
+  const at = (countries, place, country = '') => { const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: `${place} (Remote)` === 'x' ? '' : place } }] }, { token: 'x', region: 'us', name: 'Co' }); return bs.jobMatches({ ...j, remote: true, country }, bs.parseWords({ title: ['engineer'], remote: true, countries })); };
   const stored = (countries, city, region) => bs.jobMatches({ title: 'Engineer', city, region, country: '', remote: true }, bs.parseWords({ title: ['engineer'], remote: true, countries })); // an old stored job: no whole text
   const ca = ['CA', 'Canada'];
   assert.equal(at(ca, 'San Francisco, CA'), false, 'a state');
@@ -715,6 +756,9 @@ test('a two-letter country code in the place text: "A, CC" is a state or a regio
   assert.equal(at(ca, 'Remote, CA'), true);
   assert.equal(at(ca, 'CA - Remote'), true);
   assert.equal(at(ca, 'Toronto, ON, CA'), true, 'three parts');
+  assert.equal(at(ca, 'San Francisco, CA, US'), false, 'three parts: the state before the country code is not Canada');
+  assert.equal(at(['US', 'United States'], 'San Francisco, CA, US'), true);
+  assert.equal(at(ca, 'US, CA, MX'), true, 'a list of country codes');
   assert.equal(at(ca, 'Toronto, ON, Canada'), true);
   assert.equal(at(ca, 'Remote - USA | CAN'), true, 'CAN is a form of CA');
   const de = ['DE', 'Germany'];
@@ -727,6 +771,51 @@ test('a two-letter country code in the place text: "A, CC" is a state or a regio
   assert.equal(at(['GB', 'United Kingdom'], 'London | UK (Remote)'), true, 'UK is a form of GB');
   // a code in the country field is compared whole, as before
   assert.equal(bs.jobMatches({ title: 'Engineer', city: 'San Francisco', region: 'CA', country: 'CA', remote: true }, bs.parseWords({ title: ['engineer'], remote: true, countries: ca })), true);
+});
+
+test('a place with brackets keeps its whole text; "City, Region" still splits and a list still takes its first place; a job stored with only its city passes the same country rule', () => {
+  const read = (loc) => boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: loc } }] }, { token: 'x', region: 'us', name: 'Co' })[0];
+  const old = (loc) => { const { rawLocation, ...j } = read(loc); return j; }; // a job stored before the whole text was kept
+  const cut = (loc) => { const j = read(loc); return [j.city, j.region]; };
+  assert.deepEqual(cut('Remote (United States | Canada)'), ['Remote (United States | Canada)', '']);
+  assert.deepEqual(cut('Canada - Remote (ON, AB, BC, or NS Only)'), ['Canada - Remote (ON, AB, BC, or NS Only)', '']);
+  assert.deepEqual(cut('San Francisco, CA'), ['San Francisco', 'CA']);
+  assert.deepEqual(cut('New York, NY \u2022 Remote'), ['New York', 'NY']);
+  assert.deepEqual(cut('London | UK (Remote)'), ['London', ''], 'a bar outside the brackets still ends the first place');
+  const box = (countries) => bs.parseWords({ title: ['engineer'], remote: true, countries });
+  const cases = [['Remote (United States | Canada)', ['CA', 'Canada'], true], ['Remote (United States | Canada)', ['US', 'United States'], true], ['Remote (United States | Canada)', ['GB', 'United Kingdom'], false],
+    ['Canada - Remote (ON, AB, BC, or NS Only)', ['CA', 'Canada'], true], ['Canada - Remote (ON, AB, BC, or NS Only)', ['US', 'United States'], false]];
+  for (const [loc, countries, want] of cases) {
+    assert.equal(bs.jobMatches(old(loc), box(countries)), want, `stored: ${loc} for ${countries[1]}`);
+    assert.equal(bs.jobMatches(read(loc), box(countries)), want, `read: ${loc} for ${countries[1]}`);
+  }
+  assert.equal(bs.jobMatches(old('Remote (United States | Canada)'), bs.parseWords({ title: ['engineer'], place: ['canada'] })), true, 'a place word finds the stored text');
+});
+
+test('every board job keeps every place its board lists, the review reads them all, and a hybrid Ashby job is not remote', () => {
+  const box = (countries) => bs.parseWords({ title: ['engineer'], remote: true, countries });
+  // a list of places: the review and the country rule see "Remote, US", not only the first place
+  const [gh] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', location: { name: 'San Francisco, CA, US; Remote, US' } }] }, { token: 'x', region: 'us', name: 'Co' });
+  assert.deepEqual([gh.city, gh.region, gh.rawLocation], ['San Francisco', 'CA', 'San Francisco, CA, US; Remote, US']);
+  // Greenhouse offices: "Remote" with the office "United States" keeps the country
+  const [air] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 2, title: 'Engineer', location: { name: 'Remote' }, offices: [{ id: 9, name: 'United States' }] }] }, { token: 'x', region: 'us', name: 'Co' });
+  assert.equal(bs.jobMatches(air, box(['US', 'United States'])), true);
+  assert.equal(bs.jobMatches(air, box(['GB', 'United Kingdom'])), false, 'a US office is not a UK job');
+  const [sf] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 3, title: 'Engineer', location: { name: 'Remote - San Francisco, CA' }, offices: [{ id: 8, name: 'San Francisco' }] }] }, { token: 'x', region: 'us', name: 'Co' });
+  assert.equal(bs.jobMatches(sf, box(['CA', 'Canada'])), false, 'CA after a city is a state, also with an office added to the list');
+  // Ashby: secondaryLocations are places too, and workplaceType decides over isRemote
+  const ashby = (j) => boardsLib.normalizeBoard('ashby', { jobs: [{ id: 'a', title: 'Engineer', isListed: true, descriptionPlain: 'x', ...j }] }, { token: 'ramp', name: 'Ramp' })[0];
+  const nyc = ashby({ location: 'New York, NY', isRemote: true, workplaceType: 'Hybrid', secondaryLocations: [{ location: 'San Francisco, CA' }] });
+  assert.equal(nyc.remote, false, 'a hybrid job in New York');
+  assert.match(nyc.rawLocation, /San Francisco, CA/);
+  assert.equal(ashby({ location: 'Berlin', isRemote: true, workplaceType: 'OnSite' }).remote, false);
+  assert.equal(ashby({ location: 'Europe', isRemote: true }).remote, true);
+  assert.equal(ashby({ location: 'Europe', workplaceType: 'Remote' }).remote, true);
+  // the review input and the place warning: every place the board lists
+  const [office] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 4, title: 'Engineer', location: { name: '' }, offices: [{ id: 7, name: 'Berlin' }] }] }, { token: 'x', region: 'us', name: 'Co' });
+  assert.deepEqual(screenJob(office, { places: ['Berlin'] }, empty, NOW, { source: 'watched' }).warnings, [], 'an office is a place');
+  assert.match(jobsCli.reviewView(gh).place, /Remote, US/);
+  assert.match(jobsCli.reviewView(air).place, /United States/);
 });
 
 test('J boards sweep prints leftOutByCountry: the jobs that the country rule left out of the box', async () => {
@@ -744,16 +833,16 @@ test('J boards sweep prints leftOutByCountry: the jobs that the country rule lef
 });
 
 test('P2: the live check reads the whole place text of the board, and the country of every index row of a selected board', () => {
-  const live = (countries, loc, country = '') => { const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: loc } }] }, { token: 'x', region: 'us', name: 'Co', keepLocation: true }); return bs.jobMatches({ ...j, remote: true, country }, bs.parseWords({ title: ['engineer'], remote: true, countries })); };
+  const live = (countries, loc, country = '') => { const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'Engineer', company_name: 'Co', location: { name: loc } }] }, { token: 'x', region: 'us', name: 'Co' }); return bs.jobMatches({ ...j, remote: true, country }, bs.parseWords({ title: ['engineer'], remote: true, countries })); };
   const ca = ['CA', 'Canada', 'North America'];
   assert.equal(live(ca, 'Remote | USA'), false, 'the part after | is read');
   assert.equal(live(ca, 'Remote; United States'), false);
   assert.equal(live(ca, 'Remote • US'), false);
   assert.equal(live(ca, 'Remote, Ontario, Canada'), true, 'three comma parts');
   assert.equal(live(ca, 'Remote | Canada'), true);
-  // the stored fields do not change: the whole text is not kept on the job
+  // the job keeps the whole text; the dedupe place is still the first city and region
   const [j] = boardsLib.normalizeBoard('greenhouse', { jobs: [{ id: 1, title: 'E', location: { name: 'Remote, Ontario, Canada' } }] }, { token: 'x', region: 'us', name: 'Co' });
-  assert.equal(j.rawLocation, undefined);
+  assert.equal(j.rawLocation, 'Remote, Ontario, Canada');
   assert.equal(j.place, 'Remote|Ontario');
   // the index country of every row of a selected board, by link, not only of the rows that matched
   const rows = { greenhouse: [

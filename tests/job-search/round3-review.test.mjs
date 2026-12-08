@@ -150,6 +150,7 @@ test('R3 #2: referral without, remove and name rebuild sheets and drop stale app
   const a = mkReadyJob(3, 'Acme Placeholder', { status: 'prepared', questions: qs, via: 'routed', fieldMap });
   reset([a], { eeoText: EEO, applyMode: 'attended', facts: { first_name: 'Ada' } });
   J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
+  J('referral', 'in', 'Acme Placeholder'); // a pending referral holds the job from any yes
   const qFile = path.join(home, 'q-r3-2.json');
   fs.writeFileSync(qFile, JSON.stringify(qs));
   assert.equal(J('sheet', 'build', a.key, '--questions', qFile).code, 0);
@@ -336,40 +337,29 @@ test('R3 #6: busy router.lock records held router_busy without stamping lastSear
   }
 });
 
-// ---- Finding 7: changing referrer clears stale email & draft -----------------------------------------------------
-test('R3 #7: changing referrer via referral name or referral list set clears queued email, draft and pending email batch', () => {
+// ---- Finding 7: changing referrer clears the stale draft -----------------------------------------------------------
+test('R3 #7: changing referrer via referral name or referral list set clears the saved draft', () => {
   reset([mkReadyJob(7, 'Acme Placeholder')]);
   J('referral', 'list', 'set', '--words', 'Acme Placeholder (Alice)', '--json', '[{"company": "Acme Placeholder", "referrer": "Alice"}]');
   const draftFile = path.join(home, 'alice-draft.txt');
   fs.writeFileSync(draftFile, 'Hi Alice, could you refer me for the engineering role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'alice@example.test').code, 0);
-  const b1 = J('email', 'batch');
-  assert.deepEqual(b1.json.drafts.map((d) => d.to), ['alice@example.test']);
 
   // Change referrer Alice -> Bob.
   const rn = J('referral', 'name', 'acme placeholder', 'Bob');
   assert.equal(rn.code, 0, rn.stdout);
-  assert.equal(rn.json.clearedEmail, true);
+  assert.equal(rn.json.clearedDraft, true);
   let p = profileFile();
   assert.equal(p.referrals['acme placeholder'].referrer, 'Bob');
-  assert.equal(p.referrals['acme placeholder'].referrerEmail, undefined);
   assert.equal(p.referrals['acme placeholder'].draft, undefined);
-  assert.deepEqual(store.loadState().referralEmails, []);
-  assert.deepEqual(J('email', 'batch').json.drafts, []);
-  assert.equal(J('email', 'next').json.handout, null);
 
-  // Set draft & email for Bob, then change Bob -> Carol via `referral list set`.
+  // Save a draft for Bob, then change Bob -> Carol via `referral list set`.
   fs.writeFileSync(draftFile, 'Hi Bob, could you refer me for the engineering role at Acme Placeholder? Thanks.');
   assert.equal(J('referral', 'draft-save', 'acme placeholder', '--text', draftFile).code, 0);
-  assert.equal(J('referral', 'email', 'acme placeholder', 'bob@example.test').code, 0);
-  assert.equal(J('email', 'batch').json.drafts.length, 1);
   assert.equal(J('referral', 'list', 'set', '--words', 'Acme Placeholder (Carol)', '--json', '[{"company": "Acme Placeholder", "referrer": "Carol"}]').code, 0);
   p = profileFile();
   assert.equal(p.referrals['acme placeholder'].referrer, 'Carol');
-  assert.equal(p.referrals['acme placeholder'].referrerEmail, undefined);
   assert.equal(p.referrals['acme placeholder'].draft, undefined);
-  assert.deepEqual(J('email', 'batch').json.drafts, []);
 });
 
 // ---- Finding 8: routeWarmPaths caches past-employer company_lookup across targets & runs -------------------------
@@ -487,6 +477,57 @@ test('R3 #10: write-prompt passes company context without raw event quotes', () 
 });
 
 // ---- Finding 11: state compaction & results pruning --------------------------------------------------------------
+test('compaction keeps the whole posting of a live job and a short text for an ended one, with its hash, so a new read is no change', async () => {
+  const dedupe = await import('../../skills/job-search/scripts/lib/dedupe.mjs');
+  const s = store.emptyState();
+  const text = `START ${'posting words '.repeat(1000)}END`;
+  const recent = new Date(NOW - 5 * 86400000).toISOString();
+  s.jobs.ended = mkReadyJob(30, 'EndCo', { key: 'ended', status: 'skipped', statusAt: recent, desc: text });
+  s.jobs.live = mkReadyJob(31, 'LiveCo', { key: 'live', status: 'reviewed', statusAt: recent, desc: text });
+  for (const j of Object.values(s.jobs)) j.hash = dedupe.contentHash(j);
+  const hash = s.jobs.ended.hash;
+  store.compactState(s, NOW);
+  assert.equal(s.jobs.live.desc, text);
+  assert.ok(s.jobs.ended.desc.length <= 2000 && s.jobs.ended.desc.startsWith('START') && s.jobs.ended.desc.endsWith('END'));
+  const once = s.jobs.ended.desc;
+  store.compactState(s, NOW);
+  assert.equal(s.jobs.ended.desc, once, 'a second compaction leaves the short text alone');
+  assert.equal(s.jobs.ended.hash, hash);
+  const v = s.jobs.ended.v;
+  dedupe.mergeJobs(s, [{ ...s.jobs.ended, desc: text, url: 'ended' }], new Date(NOW).toISOString());
+  assert.equal(s.jobs.ended.v, v, 'the same posting read again is not a change');
+  // A job an import skipped can be live again after an undo: it keeps its whole posting.
+  s.jobs.imported = mkReadyJob(32, 'ImportCo', { key: 'imported', status: 'skipped', statusAt: recent, desc: text, appliedImport: { importId: 'i1', prevStatus: 'new' } });
+  store.compactState(s, NOW);
+  assert.equal(s.jobs.imported.desc, text);
+});
+
+// The whole posting of 20 jobs is more than one tool result shows (30,000 characters in Claude Code): the check reads it from a file.
+test('review show writes 20 whole postings to a file and prints only the file and the list; a deciding line in the middle of a long posting is there', () => {
+  const posting = (i) => `START ${'posting words '.repeat(2500)}Requires an active security clearance ${i}. ${'more words '.repeat(2500)}END`;
+  const keys = [];
+  store.updateState((s) => {
+    for (let i = 0; i < 20; i++) {
+      const j = mkReadyJob(40 + i, `FileCo${i}`, { key: `file-${i}`, status: 'new', desc: posting(i) });
+      s.jobs[j.key] = j;
+      keys.push(j.key);
+    }
+  });
+  const r = J('review', 'show', JSON.stringify(keys));
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(r.stdout.length < 30000, `the output is ${r.stdout.length} characters`);
+  assert.deepEqual(r.json.jobs.map((j) => j.key), keys, 'the output lists every job, in order');
+  assert.ok(!r.stdout.includes('posting words'), 'no posting text in the output');
+  const f = JSON.parse(fs.readFileSync(r.json.file, 'utf8'));
+  assert.equal(r.json.lines, fs.readFileSync(r.json.file, 'utf8').split('\n').length, 'the output gives the file\'s line count, the end of the last part');
+  assert.ok(f.person && f.read, 'the person\'s part and the reading rule, once');
+  f.jobs.forEach((j, i) => {
+    assert.equal(j.text.join(' '), posting(i), 'each posting whole, the deciding line included');
+    assert.ok(j.text.every((line) => line.length <= 160), 'short lines, so no reader cuts one');
+    assert.equal(j.rev, r.json.jobs[i].rev);
+  });
+});
+
 test('R3 #11: compactState prunes old terminal jobs, old processed posts and caps hn.seen; pruneResults preserves referenced files', () => {
   const s = store.emptyState();
   const old100 = new Date(NOW - 100 * 86400000).toISOString();

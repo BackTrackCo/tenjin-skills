@@ -146,14 +146,6 @@ export function applyRulesToJob(job, overlay, now = Date.now()) {
   return { drops, warnings };
 }
 
-export function maxPay(salary) {
-  if (!salary) return null;
-  const nums = String(salary).match(/\d[\d,]*(?:\.\d+)?k?/gi);
-  if (!nums) return null;
-  const vals = nums.map((n) => (/k$/i.test(n) ? parseFloat(n) * 1000 : parseFloat(n.replace(/,/g, ''))));
-  return Math.max(...vals);
-}
-
 export function effectiveProfile(profile, overlay) {
   const p = { ...profile, places: [...(profile.places || [])] };
   for (const r of overlay.rules || []) {

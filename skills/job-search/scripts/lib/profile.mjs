@@ -68,7 +68,7 @@ export function validateProfile(p) {
     if (!u || typeof u !== 'object') bad.push('unattended must be an object');
     else {
       for (const k of ['roles', 'places', 'excludeCompanies', 'excludeLevels', 'hosts']) if (u[k] !== undefined) need(strList(u[k]), `unattended.${k} must be a list of strings`);
-      for (const k of ['minPay', 'minScore']) if (u[k] !== undefined) need(num(u[k]), `unattended.${k} must be a number`);
+      if (u.minScore !== undefined) need(num(u.minScore), 'unattended.minScore must be a number');
       if (u.remote !== undefined) need(typeof u.remote === 'boolean', 'unattended.remote must be true or false');
     }
   }

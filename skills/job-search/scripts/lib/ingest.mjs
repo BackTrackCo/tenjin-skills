@@ -1,6 +1,6 @@
 import { graph } from './graph.mjs';
 import { recordPaidCall } from './money.mjs';
-import { boardTarget, cutEnds, fetchBoard } from './boards.mjs';
+import { boardTarget, fetchBoard } from './boards.mjs';
 import { employerName } from './employer.mjs';
 import { companyNames, nameMatches } from './company.mjs';
 import { applyOp, bump, normLabel } from './store.mjs';
@@ -8,7 +8,7 @@ import { careersFromLinks, classifyLinks, probeBoards, resolveFromCareersPage } 
 import { HN_SITE, isNeverAutomated, isYc, linkedinOf, siteLinksOf } from './platforms.mjs';
 import { parseBoardUrl } from './boards.mjs';
 import { mergeJobs, normalizeUrl, sha } from './dedupe.mjs';
-import { noteFoundBoards, pool } from './boardsearch.mjs';
+import { isFakeJob, noteFoundBoards, pool } from './boardsearch.mjs';
 import { effectiveProfile } from './overlay.mjs';
 import { catchUpDays } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
@@ -103,6 +103,7 @@ export function validateIngest(o) {
     const missing = o.batch.filter((u) => !seen.has(u));
     if (missing.length) return `no outcome for ${missing.length} post${missing.length > 1 ? 's' : ''} (${missing[0]}${missing.length > 1 ? ', ...' : ''}); the posts stay in the queue`;
     if (o.leads !== undefined && !Array.isArray(o.leads)) return 'leads must be a list';
+    if (o.freelanceOffer !== undefined && typeof o.freelanceOffer !== 'boolean') return 'freelanceOffer must be true or false';
   }
   // each fault of the file is named in one answer
   const bad = [];
@@ -119,7 +120,7 @@ export function validateIngest(o) {
       if (s !== null && !(s && typeof s === 'object' && ['min', 'max'].every((k) => s[k] === null || typeof s[k] === 'number') && typeof s.currency === 'string' && typeof s.period === 'string')) f.push(`${at}: salary must be null or {min, max, currency, period}`);
       if (Array.isArray(p.applyLinks) && p.applyLinks.some((l) => l && isStr(l.url) && !/^https?:\/\//i.test(l.url))) f.push(`${at}: every apply link must start with http:// or https://`);
       if (!Array.isArray(p.applyLinks) || p.applyLinks.some((l) => !l || !isStr(l.url) || typeof l.publisher !== 'string')) f.push(`${at}: applyLinks must be a list of {url, publisher}`);
-      if (typeof p.description !== 'string' || p.description.length > 2000) f.push(`${at}: description must be text of at most 2,000 characters`);
+      if (typeof p.description !== 'string') f.push(`${at}: description must be text`);
       if (!isStr(p.sourceUrl)) f.push(`${at}: sourceUrl is required`);
       if (f.length) return f.join('; ');
     } else {
@@ -211,7 +212,7 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
   // The postings are read at the same time, 10 at a time, as the box sweep reads boards (each posting's board probes stay in order).
   const slots = postings.map(() => []);
   await pool(postings.map((p, i) => [p, i]), 10, async ([p, i]) => {
-    const asJob = { title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: p.description };
+    const asJob = { title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, ...(isStr(p.rawLocation) ? { rawLocation: p.rawLocation } : {}), remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: p.description };
     const screen = screenJob(asJob, eff, overlay, now);
     // A routed posting older than the window stays only when its board confirms that it is open.
     // A Hacker News post is dated from its own comment, so its age says nothing about the job: the board decides whether it is open.
@@ -270,10 +271,14 @@ export async function planIngest({ obj: given, state, profile, overlay, fetch, n
     // only when the posting belongs to the outcome of that same post: a posting never gets the text of another post
     const src = (obj.outcomes || []).some((o) => o.url === p.sourceUrl && o.outcome === 'job') ? (state.posts || []).find((x) => x.url === p.sourceUrl) : null;
     const sourceText = src ? String(src.body || src.text || '').replace(/\s+/g, ' ').trim() : '';
-    slots[i].push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? cutEnds(sourceText) : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
+    slots[i].push({ url: key, ats: null, board: null, title: p.title, company: p.employer, city: p.city, region: p.region, country: p.country, ...(isStr(p.rawLocation) ? { rawLocation: p.rawLocation } : {}), remote: p.remote, posted: p.postedAt, type: p.employmentType, salary: salaryText(p.salary), desc: sourceText.length > String(p.description || '').length ? sourceText : p.description, applyLinks: p.applyLinks.map((l) => l.url), siteLinks: siteLinksOf(p.applyLinks), place: `${p.city}|${p.region}`, warnings: [...screen.warnings, unconfirmedWarn], via, employerPosting: null, unresolved, fromPost: p.sourceUrl, otherSystem: cl.other, workAtStartupUrl: unresolved === 'yc_platform_only' ? yc : null, platformLinks: cl.platform, employerWebsite: p.employerWebsite || null, ...(p.employerWebsite ? { employerWebsiteSource: 'posting' } : {}), sourceUrl: p.sourceUrl, openConfirmed: false });
     plan.unresolved++;
   });
-  for (const sl of slots) plan.jobs.push(...sl);
+  for (const j of slots.flat()) {
+    // a job of a demo board is no job: it is never stored, and its board never joins the list
+    if (isFakeJob(j)) plan.refused.push({ title: j.title || '', company: j.company || '', url: j.url || '', why: 'a demo board or a demo job, not a real job' });
+    else plan.jobs.push(j);
+  }
   return plan;
 }
 
@@ -285,6 +290,7 @@ function planPosts({ obj, state, plan }) {
   const leads = new Map((obj.leads || []).map((l) => [l.url, l]));
   plan.outcomes = [];
   plan.leads = [];
+  plan.freelanceOffer = obj.freelanceOffer === true;
   const bad = [];
   for (const o of obj.outcomes) { const why = (() => {
     const first = [];
@@ -563,6 +569,7 @@ export function persistIngest(plan, now = Date.now()) {
         (state.leads ||= []).push(l);
       }
       joinLeads(state);
+      if (plan.freelanceOffer && !state.freelanceOfferAt) state.freelanceOfferAt = at; // the freelance question waits for this report
     }
     if ((plan.droppedItems || []).length) {
       state.lastIngestDrops = [...(state.lastIngestDrops || []), ...plan.droppedItems.map((d) => ({ ...d, at }))].slice(-200);

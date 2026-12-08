@@ -29,7 +29,9 @@ export const UNATTENDED_DENIED = [
 // "Not for me" (`approve <key> --withdraw --skip`) only takes a job out: it records no yes, and its own state lock refuses a job past its
 // last submit check (`mayAt`). An unattended round lets it through, so the person can stop a queued job before Chrome gets it.
 const takesJobOut = (cmd, flags) => cmd === 'approve' && flags.withdraw === true && typeof flags.skip === 'string';
-export const isBatchDenied = (cmd, sub, mode = null, flags = {}) => BATCH_DENIED.some(([c, s]) => c === cmd && (s === null || s === sub)) || (mode === 'unattended' && !takesJobOut(cmd, flags) && UNATTENDED_DENIED.some(([c, s]) => c === cmd && (s === null || s === sub)));
+// "Copy message" and "Not yet" on a referral only set the follow-up clock, and `referral message` only reads: none releases a job.
+const referralClock = (cmd, sub) => cmd === 'referral' && ['asked', 'notyet', 'message'].includes(sub);
+export const isBatchDenied = (cmd, sub, mode = null, flags = {}) => BATCH_DENIED.some(([c, s]) => c === cmd && (s === null || s === sub)) || (mode === 'unattended' && !takesJobOut(cmd, flags) && !referralClock(cmd, sub) && UNATTENDED_DENIED.some(([c, s]) => c === cmd && (s === null || s === sub)));
 
 export const batchOf = (state = loadState()) => state.batch || null;
 export const batchExists = (state) => Boolean(batchOf(state));

@@ -138,6 +138,9 @@ test('B2: an item shown in the report leaves the notify set until its version ch
   assert.equal(work.notifyLine(s, empty, NOW).line, null, 'shown, so no push');
   store.updateState((st) => { st.jobs[a.key].hash = 'changed'; });
   assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /1 application/, 'a new version of the item pushes again');
+  runJobs(home, ['report']);
+  store.updateState((st) => { st.jobs[a.key].sheet.hash = 'corrected'; });
+  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /1 application/, 'a corrected sheet asks for its new yes again');
   store.updateState((st) => { const b = waiting(32); st.jobs[b.key] = b; });
   assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /2 application/);
   runJobs(home, ['shown', `yes:${a.key}`]);

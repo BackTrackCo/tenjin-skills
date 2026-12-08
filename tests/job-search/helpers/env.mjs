@@ -44,14 +44,15 @@ export function fakeFetch(map) {
 }
 
 // What the round's writer call would map the test forms' labels to (a fact key, the resume, the referrer, where they heard of the job,
-// or none). A test job carries it unless it sets its own fieldMap; the map is keyed by the normalized label, as the skill keeps it.
+// a work question, the kind of an agreement box, or none). A test job carries it unless it sets its own fieldMap; the map is keyed by the normalized label, as the skill keeps it.
 export const TEST_SOURCES = {
   'First Name': 'first_name', 'First name': 'first_name', 'Last Name': 'last_name', Email: 'email', Phone: 'phone', 'Phone?': 'phone',
   'Resume/CV': 'resume', Resume: 'resume', 'Location (City)': 'location', LinkedIn: 'linkedin', GitHub: 'github', 'Cover letter': 'none',
-  'Are you legally authorized to work in the US?': 'authorized_to_work', 'Work authorization': 'authorized_to_work',
-  'Visa?': 'requires_sponsorship', 'Will you now or in the future require sponsorship?': 'requires_sponsorship',
+  'Are you legally authorized to work in the US?': 'work', 'Work authorization': 'work',
+  'Visa?': 'work', 'Will you now or in the future require sponsorship?': 'work', 'Are you currently a student?': 'student_status',
+  'I agree to the arbitration agreement': 'legal', 'I confirm the information is accurate and complete': 'attest', 'I certify the information in this application is true and complete': 'attest',
   'When can you start?': 'start_date', 'When can you start a new role?': 'start_date', 'Preferred start date': 'start_date', 'Available from': 'start_date',
-  'Do you hold a security clearance?': 'security_clearance', 'Are you a US citizen?': 'us_citizen', 'Expected salary in euros': 'salary_expectation',
+  'Do you hold a security clearance?': 'work', 'Are you a US citizen?': 'work', 'Expected salary in euros': 'salary_expectation',
   'Referred by': 'referral', 'How did you hear about this role?': 'heard_about', 'How did you hear about this job?': 'heard_about',
   'Why us?': 'none', 'Why do you want to work here?': 'none', 'Tell us': 'none', 'Anything else?': 'none', 'Pick one': 'none', 'Status?': 'none',
   'Current company': 'current_company', 'Current employer': 'current_company', School: 'school', 'Earliest start date': 'start_date', 'Notice period': 'notice_period',

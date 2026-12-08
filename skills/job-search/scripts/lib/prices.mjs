@@ -148,7 +148,6 @@ const weeklyIntros = (overlay, jobsPerRound, rounds, days) => {
   return Number.isFinite(perWeek) && perWeek > 0 ? (perWeek * writer().introsPerContactJob.value * days) / 7 / rounds : 0;
 };
 const writingRound = (jobs, extraIntros = 0) => writerJobCents({ applications: jobs * writer().newWritingShare.value, intros: writer().introsPerRound.value + extraIntros });
-const referralMonth = () => writer().referralsPerMonth.value * writerJobCents({ intros: 1 });
 export function featureMonths(profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const m = model();
   const rounds = Math.max(1, Math.round((m.daysInMonth * 24 * 3600000) / intervalMsOf(frequencyOf(profile))));
@@ -156,7 +155,7 @@ export function featureMonths(profile = {}, overlay = { rules: [] }, now = Date.
   const contacts = monthlyEstimate(profile, withContacts(overlay), now).parts.contacts;
   const { next } = planModel(profile, overlay, now);
   const intros = weeklyIntros(overlay, next.jobs, rounds, m.daysInMonth);
-  return { sources: tenth(base.cents - base.parts.contacts), contacts, writing: tenth(rounds * writingRound(next.jobs, intros) + referralMonth()) };
+  return { sources: tenth(base.cents - base.parts.contacts), contacts, writing: tenth(rounds * writingRound(next.jobs, intros)) };
 }
 export function featureDays(profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const day = busiestDay(profile, overlay, now);

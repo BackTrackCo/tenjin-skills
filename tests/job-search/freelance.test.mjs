@@ -16,6 +16,7 @@ const rowsSup = await import(`${S}suppliers/rows.mjs`);
 const ingest = await import(`${S}ingest.mjs`);
 const apply = await import(`${S}apply.mjs`);
 const report = await import(`${S}report.mjs`);
+const work = await import(`${S}work.mjs`);
 
 const NOW = Date.parse('2026-11-28T12:00:00Z');
 const J = (...a) => runJobs(home, a);
@@ -26,7 +27,10 @@ const reset = () => {
   store.updateState((s) => { Object.assign(s, store.emptyState()); });
 };
 
-test('optional freelance track: J ask freelance, J freelance set, and J start record prompt once when unset', () => {
+// The post reviewer hands in a reviewed batch: every post no_fit, with or without a freelance offer.
+const reviewPosts = (urls, freelanceOffer) => ingest.ingest({ obj: { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'e', place: '', remote: false, since: null }, postings: [], batch: urls, outcomes: urls.map((url) => ({ url, outcome: 'no_fit' })), ...(freelanceOffer === undefined ? {} : { freelanceOffer }) }, state: store.loadState(), profile: {}, overlay: { rules: [] }, fetch: fakeFetch({}), now: NOW });
+
+test('optional freelance track: J ask freelance, J freelance set, and J start record prompt once when unset', async () => {
   reset();
   const ask = J('ask', 'freelance');
   assert.equal(ask.code, 0);
@@ -42,12 +46,16 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
   const rec = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
   assert.equal(rec.code, 0);
   assert.equal(rec.json.askFreelance, undefined, 'not asked at setup');
-  // it comes at the first post: the post_review item carries it until the person answers
-  store.updateState((s) => { s.posts = [{ url: 'https://news.ycombinator.com/item?id=1', status: 'new', source: 'hn', text: 'Hiring a contract backend engineer' }]; });
+  // it comes after a post review reports an offer, and stays until the person answers
+  const post = { url: 'https://news.ycombinator.com/item?id=1', status: 'new', source: 'hn', text: 'Hiring a contract backend engineer' };
+  store.updateState((s) => { s.posts = [post]; });
   const w = J('work', '--unattended').json;
-  const postItem = w.items.find((i) => i.reason === 'post_review');
-  assert.ok(postItem && postItem.askFreelance, 'the first post item carries the freelance question');
-  assert.match(postItem.askFreelance.when, /J ask freelance/);
+  assert.equal(w.askFreelance, undefined, 'not asked before the review');
+  assert.match(JSON.parse(fs.readFileSync(w.items.find((i) => i.reason === 'post_review').file, 'utf8')).freelanceCheck, /"freelanceOffer": true/, 'the post reviewer is asked to report an offer');
+  await reviewPosts([post.url], true);
+  const asks = J('work', '--unattended').json;
+  assert.equal(asks.askFreelance.question, 'J ask freelance', 'asked after the review reports an offer');
+  assert.equal(Object.keys(asks)[0], 'askFreelance', 'the question comes first, before a long list');
 
   assert.equal(J('freelance', 'set', 'bogus').code, 2);
   assert.equal(J('profile', 'set', JSON.stringify({ freelance: 'bogus' })).code, 2);
@@ -60,7 +68,10 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
   // Once set (or passed via --freelance), start record does not ask again
   const rec2 = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
   assert.equal(rec2.json.askFreelance, undefined);
-  assert.equal(J('work', '--unattended').json.items.find((i) => i.reason === 'post_review').askFreelance, undefined, 'answered: not carried again');
+  store.updateState((s) => { s.posts = [{ ...post, url: 'https://news.ycombinator.com/item?id=3' }]; });
+  const w2 = J('work', '--unattended').json;
+  assert.equal(w2.askFreelance, undefined, 'answered: not carried again');
+  assert.equal(JSON.parse(fs.readFileSync(w2.items.find((i) => i.reason === 'post_review').file, 'utf8')).freelanceCheck, undefined, 'answered: the reviewer is not asked');
   assert.equal(rec2.json.recorded.freelance, 'also');
 
   const recOnly = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer', '--freelance', 'only');
@@ -179,7 +190,7 @@ test('F3: J review show prints the freelance setting, off by default, and the ch
   store.updateState((s) => { s.jobs[k] = mkJob({ key: k, status: 'new' }); });
   for (const [set, want] of [[undefined, 'off'], ['also', 'also'], ['only', 'only'], ['off', 'off']]) {
     J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' }, ...(set ? { freelance: set } : {}) }));
-    assert.equal(J('review', 'show', k).json.person.freelance, want, String(set));
+    assert.equal(JSON.parse(fs.readFileSync(J('review', 'show', k).json.file, 'utf8')).person.freelance, want, String(set));
   }
   const md = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
   assert.match(md, /With `only`, a job that states permanent full-time work and no contract option is `no` with the reason `work: permanent`/);
@@ -187,17 +198,24 @@ test('F3: J review show prints the freelance setting, off by default, and the ch
   assert.match(md, /With `off`, the contract warning below stays as it is/);
 });
 
-test('the freelance question is carried on every post batch until answered: 100 permanent posts, then 1 contract post', () => {
+test('the freelance question comes only after the post reviewer reports an offer: "no contractors" alone does not ask', async () => {
   fs.rmSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'profile.json'), { force: true }); // not answered yet
   J('profile', 'set', JSON.stringify({ search: { role: 'software engineer', place: 'New York', remote: true } }));
+  const urls = ['https://news.ycombinator.com/item?id=3000', 'https://news.ycombinator.com/item?id=3001'];
   store.updateState((s) => {
-    s.posts = [];
-    for (let i = 0; i < 100; i++) s.posts.push({ url: `https://news.ycombinator.com/item?id=${1000 + i}`, status: 'new', source: 'hn', text: `Hiring a permanent backend engineer ${i}` });
-    s.posts.push({ url: 'https://news.ycombinator.com/item?id=2000', status: 'new', source: 'hn', text: 'Hiring a contract backend engineer' });
+    delete s.freelanceOfferAt;
+    s.posts = [{ url: urls[0], status: 'new', source: 'hn', text: 'Hiring a backend engineer. Permanent only, no contractors.' }];
   });
-  const posts = J('work', '--unattended').json.items.filter((i) => i.reason === 'post_review');
-  assert.equal(posts.length, 2, 'two batches');
-  const last = posts[1];
-  assert.ok(last.posts.some((p) => /contract/.test(p.text || p.excerpt || JSON.stringify(p))), 'the contract post is in the later batch');
-  assert.ok(posts[0].askFreelance && last.askFreelance, 'both batches carry the conditional question');
+  assert.equal(J('work', '--unattended').json.askFreelance, undefined, 'a word in a post does not ask');
+  const refused = await reviewPosts([urls[0]], 'yes');
+  assert.match(refused.held.join(' '), /freelanceOffer must be true or false/, 'a flag that is not true or false refuses the file');
+  await reviewPosts([urls[0]], false);
+  assert.equal(J('work', '--unattended').json.askFreelance, undefined, 'no offer reported: not asked');
+  const pushed = () => String(work.notifyLine(store.loadState(), { rules: [] }, NOW).line);
+  assert.doesNotMatch(pushed(), /freelance/, 'no offer reported: the watcher has nothing to ask');
+  store.updateState((s) => { s.posts = [{ url: urls[1], status: 'new', source: 'hn', text: 'Independent consultant, six-month engagement, 1099 only' }]; });
+  await reviewPosts([urls[1]], true);
+  assert.equal(J('work', '--unattended').json.askFreelance.question, 'J ask freelance', 'an offer the reviewer reports asks, with no keyword in the post');
+  assert.match(pushed(), /freelance and contract work/, 'the watcher tells the person too, so an unattended round never leaves the question unseen');
+  assert.match(J('report').stdout, /One question waits for your answer: whether to look for freelance and contract work too/, 'the report shows it, as it marks it shown');
 });

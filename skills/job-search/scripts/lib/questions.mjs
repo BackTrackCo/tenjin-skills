@@ -1,6 +1,7 @@
 // The questions, as data for Claude Code's question tool (AskUserQuestion). In an attended turn, every question that has
 // choices goes through it, never as a list in prose: 1 to 4 questions per call, 2 to 4 options each, a short label and a
-// one-line description, the default first and labelled "(Recommended)" (or "(from your resume)" for a resume guess).
+// one-line description, the default first and labelled "(Recommended)" (or "(from your resume)" for a resume guess). A question
+// whose answer only the person knows has no default and no marker (NO_MARKER).
 // The tool adds its own free-text answer; no question or option text names it. A choice is only for a question whose options
 // usually hold the answer: a typed answer (a place, a phone, pay, an address, a name) is a plain question, `{plain}`, with the
 // guess in its text. Never in an unattended turn: nobody can answer there.
@@ -8,6 +9,7 @@ import { graph } from './graph.mjs';
 import { dollars, fmt, monthlyEstimate, planOverlay } from './prices.mjs';
 import { intervalWords } from './schedule.mjs';
 import { REFERRAL_QUESTION } from './referral.mjs';
+import { ackOf, isWork } from './sheet.mjs';
 const q = (header, question, options, multiSelect = false) => ({ header, question, multiSelect, options });
 
 // Options that need Claude in Chrome get a note when it is off in this session (`J chrome set off`), and the question says so
@@ -20,7 +22,7 @@ export function chromeQ(header, question, options, { chromeOff = false, needs = 
   return q(header, noted ? `${question} ${CHROME_SENTENCE}` : question, options.map((o) => (chromeOff && needing(o.label, needs) ? { ...o, description: `${o.description} ${CHROME_NOTE}` } : o)), multiSelect);
 }
 const plain = (text) => ({ plain: text });
-// The referral question at the start: a plain message in every apply mode, never part of the question call, with no options.
+// The referral question right after the first report: a plain message in every apply mode, never part of the question call, with no options.
 export const referralQuestion = () => plain(REFERRAL_QUESTION);
 
 // The start, after the resume: one call, four questions. Remote Control is a reminder line, not a question.
@@ -138,7 +140,7 @@ export function planPartQuestion(part, opts = {}) {
 export function autoModeQuestion({ chromeOff = false } = {}) {
   return { questions: [chromeQ('Auto mode', 'How should new answers be handled in auto apply?', [
     { label: 'Auto apply, approve new answers', description: 'Uses your resume and answers you gave or approved before. When a form has a new question, the answer is drafted and that job waits for your yes.' },
-    { label: 'Fully auto apply', description: 'Also submits the answers drafted for new questions, without showing them to you first.' },
+    { label: 'Fully auto apply', description: 'Also submits the answers drafted for new questions, and agrees to privacy notices and terms (arbitration too), without showing them to you first.' },
   ], { chromeOff, needs: ['Auto apply', 'Fully auto'] })] };
 }
 
@@ -170,10 +172,10 @@ export function contactsCountQuestion() {
 }
 
 // A follow-up that is due: what happened with an application. Asked in an attended turn, never a wake. After "They replied",
-// one optional plain question asks what they said (`followUpDetail`).
+// one optional plain question asks what they said (`followUpDetail`). Only the person knows the answer, so no option is marked.
 export function followUpQuestion({ company, title }) {
   return { questions: [q('Follow-up', `Did you hear back about ${title} at ${company}?`, [
-    { label: 'No reply yet (Recommended)', description: 'Keep waiting; I will ask again in 14 days.' },
+    { label: 'No reply yet', description: 'Keep waiting; I will ask again in 14 days.' },
     { label: 'They replied', description: 'Record a reply; I then ask what they said.' },
     { label: 'Interview', description: 'Record an interview.' },
     { label: 'Rejected', description: 'Record a rejection and stop following up.' },
@@ -203,9 +205,11 @@ export function optionalWritingQuestion() {
 // A missing fact with fixed answers (for example work authorization): a choice only with the form's own options, word for
 // word, when they fit (at most 3, plus "Skip this job"); otherwise a plain question that lists them. One without fixed answers
 // (a phone number, pay) is always a plain question.
-export function factQuestion({ label, options = [] }) {
+// A work question (`perJob`: the right to work, a visa, relocation) is answered for this job only, never reused.
+export function factQuestion({ label, options = [], perJob = false }) {
   const opts = options.filter(Boolean);
-  if (opts.length >= 2 && opts.length <= 3) return { questions: [q('Missing fact', `A form asks: ${label}`, [...opts.map((o) => ({ label: o, description: `Answer "${o}" for "${label}", and reuse it for the same question.` })), { label: 'Skip this job', description: 'Do not apply to this job.' }])] };
+  const reuse = perJob ? '' : ', and reuse it for the same question';
+  if (opts.length >= 2 && opts.length <= 3) return { questions: [q('Missing fact', `A form asks: ${label}`, [...opts.map((o) => ({ label: o, description: `Answer "${o}" for "${label}"${reuse}.` })), { label: 'Skip this job', description: 'Do not apply to this job.' }])] };
   return plain(`A form asks: ${label}${opts.length ? ` Its options are: ${opts.join('; ')}.` : ''} What should I answer? Or say skip to leave the job.`);
 }
 
@@ -217,11 +221,14 @@ export function roleQuestion({ guess = '' } = {}) {
   return plain(guess ? `From your resume I would search for ${guess}. Which role should I search for?` : 'Which role should I search for?');
 }
 
-// A form's own legal acknowledgement (a privacy notice, terms to accept): its own question, with the form's text and link,
-// because accepting terms needs the person's own yes. Never part of an approval.
-export function acknowledgeQuestion({ company, text, link = null }) {
-  return { questions: [q('Terms', `The ${company} form asks you to accept: ${String(text).slice(0, 300)}${link ? ` (${link})` : ''}`, [
+// A form's own legal acknowledgement (a privacy notice, terms to accept): its own question, with the form's whole text and link,
+// because accepting terms needs the person's own yes. Never part of an approval. It can also be declined with the form's own decline
+// option (`decline`, such as "No"), required or not; an optional one with no such option can be left blank.
+// A list's agreeing option is named word for word: a yes picks exactly that answer on the form.
+export function acknowledgeQuestion({ company, text, link = null, optional = false, decline = null, agree = null }) {
+  return { questions: [q('Terms', `The ${company} form asks you to accept: ${String(text).trim()}${link ? ` (${link})` : ''}${agree && agree !== 'checked' ? `. Your yes picks the form's answer "${agree}".` : ''}`, [
     { label: 'Yes, I accept', description: 'Records your own yes to that text for this form; I never accept terms for you.' },
+    ...(decline ? [{ label: `Answer "${decline}"`, description: 'Gives the form\'s own answer that declines, and goes on with this job.' }] : optional ? [{ label: 'Leave it blank', description: 'The field is optional: it stays empty, and this job goes on.' }] : []),
     { label: 'Skip this job', description: 'Do not apply to this job.' },
   ])] };
 }
@@ -290,7 +297,6 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
     : chromeQ('Apply', `Apply to ${job.title} at ${job.company} with the application shown above?`, [
       { label: 'Yes, apply (Recommended)', description: 'Records your yes for this exact application, then fills it and submits it in one pass.' },
       fill,
-      ...(referral && referral.status === 'pending' ? [{ label: 'Wait for the referral', description: `Your referral at ${job.company} is pending${referral.referrer ? ` (${referral.referrer})` : ''}: nothing is applied now, and I ask again when it is due.` }] : []),
       { label: 'Not this one', description: 'Skip this job.' },
     ], { chromeOff, needs })];
   // A fact the form needs: its own options word for word (at most 3, plus Skip) in a choice, else a plain question listing them.
@@ -298,15 +304,16 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
   const facts = [];
   const plainFacts = [];
   for (const u of (sheet.unanswered || []).filter((x) => x.factKey || x.ack || x.live || x.ask)) {
-    const form = (job.questions || []).find((x) => x.label === u.label) || {};
+    // A consent found only on the live form is not in job.questions: its own entry carries the live type and options.
+    const form = (job.questions || []).find((x) => x.label === u.label) || (u.live && u.ack ? { label: u.label, type: u.type, options: u.options, required: true } : {});
     const options = (form.options || u.options || []).filter(Boolean);
     // A legal acknowledgment (and the fill-only attestation) is its own yes, asked here with the job's other questions, before the fill.
-    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label }) : factQuestion({ label: u.label, options });
+    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label, optional: form.required === false, decline: (ackOf(form) || {}).decline, agree: (ackOf(form) || {}).value }) : factQuestion({ label: u.label, options, perJob: isWork(job, { ...form, label: u.label }) });
     if (fq.questions) facts.push({ ...fq.questions[0], fact: u.factKey || null, ack: u.ack ? u.label : undefined });
     else plainFacts.push({ label: u.label, fact: u.factKey || null, plain: fq.plain });
   }
   if (facts.length || plainFacts.length) {
-    return { application, step: 'facts first', questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J agree <key> <label> records a yes to an acknowledgment)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
+    return { application, step: 'facts first', questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J answer add --label <label> --value <answer> --key <job> saves the answer to a question with no fact name; J agree <key> <label> records a yes to an acknowledgment, and J agree <key> <label> --decline its decline or blank choice)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
   }
   return { application, questions: asks, plain: [], next: 'show the application, then ask this one call; record with J approve <key> [--fill-only|--via employer|site]; say the state line it prints as given' };
 }
@@ -355,7 +362,8 @@ export function approvePickQuestions(sheets, { chromeOff = false } = {}) {
 // The question tool shows its own free-text option; no question or option text may name it ("type under Other"). A form's own
 // option that happens to start with "Other" (for example "Other job boards") is fine.
 const NAMES_OTHER = /\b(under|through|via|in|use|choose|pick|select|type|write|enter)\s+(?:\w+\s+){0,3}["']?Other["']?\b|\bOther:|\bor\s+["']?Other["']?\s*[.?]|\bOther\s+(?:option|field)\b/i;
-const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral']);
+// A question whose answer only the person knows (a fact, the terms, a referral, a follow-up) marks no option as the default.
+const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral', 'Follow-up']);
 export function validateAsk(p) {
   const bad = [];
   if (!p || !Array.isArray(p.questions) || p.questions.length < 1 || p.questions.length > 4) return ['1 to 4 questions per call'];

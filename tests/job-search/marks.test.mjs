@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
@@ -14,13 +15,13 @@ const reset = (...jobs) => store.updateState((s) => { Object.assign(s, store.emp
 const ops = (list) => runJobs(home, ['ops', JSON.stringify(list)]);
 const job = (n, over = {}) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, company: `Co${n}`, title: `Engineer ${n}`, status: 'new', hash: `h${n}`, ...over });
 
-test('rank takes a mark and a score: fit, or possible with its one doubt named', () => {
+test('rank takes a mark and a score: fit, or possible with its doubts named', () => {
   reset(job(1), job(2));
   const [a, b] = Object.keys(store.loadState().jobs);
   assert.equal(ops([{ op: 'rank', key: a, fit: 80, line: 'ok' }]).code, 2, 'a rank with no mark is refused');
   assert.match(ops([{ op: 'rank', key: a, fit: 80, mark: 'maybe', line: 'ok' }]).json.error, /mark "fit" or "possible"/);
   assert.match(ops([{ op: 'rank', key: a, fit: 80, mark: 'no', line: 'ok' }]).json.error, /transition to skipped/, 'a no is a transition to skipped, not a rank');
-  assert.match(ops([{ op: 'rank', key: a, fit: 70, mark: 'possible', line: '  ' }]).json.error, /one doubt/);
+  assert.match(ops([{ op: 'rank', key: a, fit: 70, mark: 'possible', line: '  ' }]).json.error, /names its doubts/);
   assert.equal(ops([{ op: 'rank', key: a, fit: 91, mark: 'fit', line: 'Go backend, Toronto, pay shown' }, { op: 'transition', key: a, to: 'reviewed' }, { op: 'rank', key: b, fit: 66, mark: 'possible', line: 'pay range crosses the floor' }, { op: 'transition', key: b, to: 'reviewed' }]).code, 0);
   const s = store.loadState();
   assert.deepEqual([s.jobs[a].mark, s.jobs[a].fit, s.jobs[a].status], ['fit', 91, 'reviewed']);
@@ -79,16 +80,19 @@ test('review show prints each job\'s text, place, pay, open state and warnings, 
   const b = job(41, { city: '', region: '', country: '', remote: true, salary: null, openConfirmed: false, desc: '' });
   const c = job(42, { status: 'closed', openConfirmed: true });
   reset(a, b, c);
-  runJobs(home, ['profile', 'set', JSON.stringify({ places: ['Toronto'], search: { role: 'backend engineer', place: 'Toronto', remote: true, variants: ['platform engineer'] }, resumeText: 'Ten years of Go and Kubernetes. '.repeat(100), unattended: { minPay: 180000 } })]);
+  runJobs(home, ['profile', 'set', JSON.stringify({ places: ['Toronto'], search: { role: 'backend engineer', place: 'Toronto', remote: true, variants: ['platform engineer'] }, resumeText: 'Ten years of Go and Kubernetes. '.repeat(100) })]);
   prefs.setNote('Go backend only. Never fintech.');
   const r = runJobs(home, ['review', 'show', a.key, b.key, c.key]);
   assert.equal(r.code, 0, r.stdout);
-  assert.equal(r.json.note, 'Go backend only. Never fintech.');
-  assert.deepEqual([r.json.person.role, r.json.person.place, r.json.person.remote, r.json.person.minPay, r.json.person.roleWords], ['backend engineer', 'Toronto', true, 180000, ['platform engineer']]);
-  assert.ok(r.json.person.resumeStart.length <= 1500 && r.json.person.resumeStart.startsWith('Ten years of Go'));
-  const [x, y, z] = r.json.jobs;
-  assert.deepEqual([x.title, x.company, x.place, x.remote, x.pay, x.posted, x.open, x.warnings, x.text], ['Backend Engineer', 'Acme', 'Toronto, ON, CA', false, '$190K - $240K', '2026-11-28T00:00:00Z', 'yes', ['layoffs in october'], 'START ... END of the stored text']);
-  assert.deepEqual([y.place, y.remote, y.pay, y.open, y.text], [null, true, null, 'unknown', '']);
+  const shown = (res) => JSON.parse(fs.readFileSync(res.json.file, 'utf8'));
+  const f = shown(r);
+  assert.deepEqual(r.json.jobs.map((j) => j.key), [a.key, b.key, c.key], 'the output lists the jobs; the file holds them');
+  assert.equal(f.note, 'Go backend only. Never fintech.');
+  assert.deepEqual([f.person.role, f.person.place, f.person.remote, f.person.roleWords], ['backend engineer', 'Toronto', true, ['platform engineer']]);
+  assert.ok(f.person.resumeStart.length <= 1500 && f.person.resumeStart.startsWith('Ten years of Go'));
+  const [x, y, z] = f.jobs;
+  assert.deepEqual([x.title, x.company, x.place, x.remote, x.pay, x.posted, x.open, x.warnings, x.text.join(' ')], ['Backend Engineer', 'Acme', 'Toronto, ON, CA', false, '$190K - $240K', '2026-11-28T00:00:00Z', 'yes', ['layoffs in october'], 'START ... END of the stored text']);
+  assert.deepEqual([y.place, y.remote, y.pay, y.open, y.text], [null, true, null, 'unknown', []]);
   assert.equal(z.open, 'no', 'a closed job says it is closed');
   assert.deepEqual(Object.keys(x).sort(), ['company', 'key', 'open', 'pay', 'place', 'posted', 'remote', 'rev', 'status', 'text', 'title', 'url', 'warnings']);
 });
@@ -113,7 +117,7 @@ test('the new_job item points to review show and the check text names the three 
 });
 
 // ---- an auto mode asks for the yes of a job that the unattended gate will not take --------------------------------------
-test('in an auto mode a possible job, and a fit job under the bar, need the person\'s yes: the report asks, the gate does not park, the attended path applies it', async () => {
+test('in an auto mode a possible job, and a fit job under the bar need the person\'s yes: the report asks, the gate does not park, the attended path applies it', async () => {
   const apply = await import('../../skills/job-search/scripts/lib/apply.mjs');
   const batch = await import('../../skills/job-search/scripts/lib/batch.mjs');
   const ov = await import('../../skills/job-search/scripts/lib/overlay.mjs');
@@ -141,7 +145,7 @@ test('in an auto mode a possible job, and a fit job under the bar, need the pers
   const reasons = Object.fromEntries(un.json.queue.map((q) => [q.key.split('/').pop(), q.reason]));
   assert.deepEqual([reasons['70'], reasons['71']], ['possible_job', 'score_below_unattended_bar']);
   assert.deepEqual(un.json.handouts.map((h) => h.key.split('/').pop()), ['72']);
-  assert.deepEqual([store.loadState().jobs[poss.key].parked, store.loadState().jobs[low.key].parked], [null, null], 'not parked');
+  assert.deepEqual([poss, low].map((j) => store.loadState().jobs[j.key].parked), [null, null], 'not parked');
   batch.closeBatch();
   // after the person's yes the same jobs go through the attended path
   store.updateState((s) => { delete s.jobs[good.key]; for (const j of [poss, low]) s.approvals[j.key] = { sheetHash: s.jobs[j.key].sheet.hash, at: new Date().toISOString() }; });

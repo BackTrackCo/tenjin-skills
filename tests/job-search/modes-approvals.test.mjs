@@ -49,9 +49,9 @@ test('a place or a role is a plain question with the guess in its text; a fact u
   assert.match(qs.factQuestion({ label: 'Phone?' }).plain, /What should I answer/);
 });
 
-test('the follow-up has no "through Other" option and asks what they said in a plain question', () => {
+test('the follow-up has no "through Other" option, recommends no outcome, and asks what they said in a plain question', () => {
   const f = qs.followUpQuestion({ company: 'Acme', title: 'Engineer' });
-  assert.deepEqual(f.questions[0].options.map((o) => o.label), ['No reply yet (Recommended)', 'They replied', 'Interview', 'Rejected']);
+  assert.deepEqual(f.questions[0].options.map((o) => o.label), ['No reply yet', 'They replied', 'Interview', 'Rejected'], 'only the person knows what happened');
   assert.deepEqual(qs.validateAsk(f), []);
   assert.match(qs.followUpDetail({ company: 'Acme' }).plain, /What did Acme say/);
 });
@@ -107,6 +107,17 @@ test('"Fill it, I submit" is in every approval and records fill-only for that jo
   store.updateState((st) => { st.jobs[c.key] = c; st.jobs[d.key] = d; });
   assert.equal(J('approve', '--all', '--fill-only').json.fillOnly, true);
   assert.equal(store.loadState().jobs[c.key].fillOnly, true);
+});
+
+test('"Approve all listed" covers only the sheets the report lists: in auto_no_new a fit job with a draft waits for its own yes', () => {
+  const sent = ready(11, { mark: 'fit', fit: 95 });
+  const drafted = ready(12, { mark: 'fit', fit: 95, sheet: { hash: 'h12', passed: true, eeoMissing: false, fields: [{ label: 'Why us?', value: 'I like compilers.', tag: 'new_writing', required: true }] } });
+  const possible = ready(13, { mark: 'possible', fit: 70 });
+  reset([sent, drafted, possible], { applyMode: 'auto_no_new', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
+  assert.match(J('report').stdout, /Need your yes \(1\)/);
+  assert.match(J('ask', 'approve').json.questions[0].question, /^1 application sheets/);
+  assert.equal(J('approve', '--all').code, 0);
+  assert.deepEqual(Object.keys(store.loadState().approvals), [possible.key], 'the jobs the report did not list get no yes: the fit job goes on its own, the draft waits for J writing approve');
 });
 
 test('the fill-only mode: every job is handed out as fill-only with no per-job yes, and never submits', () => {

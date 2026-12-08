@@ -98,8 +98,10 @@ export function normalizeUrl(u) {
 // until a new rank replaces the verdict, also when a later read brings back the old text (`reviewAgain`).
 export { reviewStale } from './store.mjs';
 
+// The whole place text (`rawLocation`) counts too: a board that drops a second place changes the job, so its old place verdict goes.
+// A job with no place text keeps the hash it had before the place text counted.
 export function contentHash(job) {
-  return sha([job.title, job.company, job.city, job.region, job.country, job.remote, job.type, job.salary, job.desc].join('\u0001')).slice(0, 16);
+  return sha([job.title, job.company, job.city, job.region, job.country, job.remote, job.type, job.salary, job.desc, ...(job.rawLocation ? [job.rawLocation] : [])].join('\u0001')).slice(0, 16);
 }
 
 // What a resolved job keeps when the same link comes back from a search that did not resolve it.
@@ -119,18 +121,21 @@ export function mergeJobs(state, swept, nowIso) {
       existing = state.jobs[key];
     }
     if (existing) {
-      // Pay is best effort: a read with pay sets it, a read with none keeps the saved pay (one posting read two ways keeps its hash,
-      // its place verdict and its review). Saved pay can go stale.
+      // A read with no place text keeps the stored one. Pay is best effort: a read with pay sets it, a read with none keeps the saved
+      // pay (one posting read two ways keeps its hash, its place verdict and its review). Saved pay can go stale. A hash stored before
+      // the place text counted still matches while the place text is the same (or was not kept then), so an unchanged job keeps its
+      // hash and its review after the upgrade.
+      const loc = j.rawLocation !== undefined ? j.rawLocation : existing.rawLocation;
       const salary = j.salary || existing.salary || null;
-      const h = contentHash({ ...j, salary });
-      const changed = h !== existing.hash;
+      const h = contentHash({ ...j, salary, rawLocation: loc });
+      const changed = h !== existing.hash && !(contentHash({ ...j, salary, rawLocation: '' }) === existing.hash && (existing.rawLocation === undefined || existing.rawLocation === loc));
       const kept = {};
       // A repeat that carries no employer posting does not wipe the one a careers page or a board probe confirmed.
       if (!j.employerPosting && existing.employerPosting) for (const f of RESOLVED) if (existing[f] !== undefined) kept[f] = existing[f];
       // A job two searches found is one job: it keeps the search that found it first, and names the others.
       const other = j.foundBy && existing.foundBy && j.foundBy !== existing.foundBy ? [...new Set([...(existing.alsoFoundBy || []), j.foundBy])] : existing.alsoFoundBy;
       const prevSlice = existing.slice; // how the job was first stored stays
-      Object.assign(existing, { ...j, salary, key, hash: h, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
+      Object.assign(existing, { ...j, salary, key, hash: changed ? h : existing.hash, lastSeen: nowIso, foundBy: existing.foundBy || j.foundBy, ...(other ? { alsoFoundBy: other } : {}), status: existing.status, firstSeen: existing.firstSeen, parked: existing.parked, fit: existing.fit, mark: existing.mark, contactTitles: existing.contactTitles, fitLine: existing.fitLine, warnings: existing.warnings, reviewedHash: existing.reviewedHash, drafts: existing.drafts, verifiedAt: nowIso, statusAt: existing.statusAt, ...kept });
       // how the job was first stored stays; a pasted link or the post review clears the flag (the person's job, or a post's, is read first)
       if (j.slice === false) existing.slice = false; else if (prevSlice === undefined) delete existing.slice; else existing.slice = prevSlice;
       if (changed) {

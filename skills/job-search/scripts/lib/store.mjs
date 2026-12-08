@@ -3,13 +3,14 @@ import path from 'node:path';
 import { graph } from './graph.mjs';
 import { isYc } from './platforms.mjs';
 import { ensureDir, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
+import { LATEST_NOTE } from './notes.mjs';
 
 export const SCHEMA_VERSION = 1;
 // A job's version changes only on real news about it: new data, a re-verify result, a status change. The watcher and the
 // "leave it" record compare versions, never clocks.
 export const bump = (job) => { job.v = (job.v || 0) + 1; };
 const CHANNELS = ['x', 'linkedin', 'email', 'other'];
-// The check marks a job it keeps `fit` (the person would apply) or `possible` (one real doubt is left, named in the line). A job it
+// The check marks a job it keeps `fit` (the person would apply) or `possible` (one real doubt or two small ones are left, named in the line). A job it
 // does not keep goes to `skipped` with a reason. The score orders jobs inside a mark: every list shows fit jobs, then possible ones.
 export const MARKS = ['fit', 'possible'];
 const markOrder = (j) => (j.mark === 'possible' ? 1 : 0);
@@ -19,6 +20,7 @@ const CONTACT_TITLES_MAX = 4;
 export function emptyState() {
   return {
     schemaVersion: SCHEMA_VERSION,
+    notesSeen: LATEST_NOTE, // a new person has no update notes to catch up on
     jobs: {},
     sources: {},
     sweep: { lastAt: null },
@@ -144,7 +146,7 @@ export function loadState() {
   const s = readJson(stateFile(), null);
   if (!s) return emptyState();
   if (s.schemaVersion > SCHEMA_VERSION) throw new Error(`state.json is schema ${s.schemaVersion}, newer than this code (${SCHEMA_VERSION})`);
-  return { ...emptyState(), ...s };
+  return { ...emptyState(), ...s, notesSeen: s.notesSeen || 0 }; // a state saved before the notes has seen none
 }
 
 // Every read-modify-write goes through here.
@@ -169,7 +171,7 @@ export function applyOp(state, op) {
     case 'rank':
       if (typeof op.fit !== 'number' || op.fit < 0 || op.fit > 100) throw new Error('rank needs fit 0..100');
       if (!MARKS.includes(op.mark)) throw new Error('rank needs mark "fit" or "possible" (a job that does not fit is a transition to skipped with a reason)');
-      if (op.mark === 'possible' && !String(op.line || '').trim()) throw new Error('a possible job names its one doubt in line');
+      if (op.mark === 'possible' && !String(op.line || '').trim()) throw new Error('a possible job names its doubts in line');
       // The titles of the people on this job's own team, for the contact search: the check judges them from the posting.
       if (op.contactTitles !== undefined && !(Array.isArray(op.contactTitles) && op.contactTitles.length >= 1 && op.contactTitles.length <= CONTACT_TITLES_MAX && op.contactTitles.every((x) => typeof x === 'string' && x.trim() && x.trim().length <= 60))) throw new Error(`rank contactTitles is 1 to ${CONTACT_TITLES_MAX} job titles of up to 60 characters`);
       job.fit = op.fit;
@@ -319,6 +321,11 @@ export function view(state, { keys, limit = 30 } = {}) {
 // status stays on its ledger entries, so an old application keeps its outcome after its job record is gone.
 const PRUNE_STATUSES = new Set(['skipped', 'closed', 'rejected', 'withdrawn']);
 const PRUNE_JOB_MS = 90 * 86400000;
+// An ended job keeps the start and the end of its posting, 2,000 characters, until it is pruned: only a live job needs the whole text.
+// Its hash stays, so a read of the same posting later is not a change.
+const ENDED_TEXT_KEEP = 2000;
+// Each side, so that the two sides and the " ... " between them fit the cap and a later compaction leaves the text alone.
+const ENDED_SIDE = Math.floor((ENDED_TEXT_KEEP - 5) / 2);
 const PRUNE_POST_MS = 30 * 86400000;
 const MAX_HN_SEEN = 2000;
 const MAX_LOG_ENTRIES = 500;
@@ -329,6 +336,7 @@ export function compactState(state, now = Date.now()) {
   const prunedKeys = new Set();
   for (const [key, j] of Object.entries(state.jobs || {})) {
     if (!j || !PRUNE_STATUSES.has(j.status)) continue;
+    if (!j.appliedImport && typeof j.desc === 'string' && j.desc.length > ENDED_TEXT_KEEP) j.desc = `${j.desc.slice(0, ENDED_SIDE).trimEnd()} ... ${j.desc.slice(-ENDED_SIDE).trimStart()}`;
     const ts = Date.parse(j.statusAt || j.lastSeen || j.firstSeen || '');
     if (!Number.isFinite(ts) || now - ts <= PRUNE_JOB_MS) continue;
     for (const a of state.applications || []) if (a.key === key && a.source !== 'import') a.status = j.status;

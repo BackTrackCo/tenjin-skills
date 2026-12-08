@@ -102,16 +102,40 @@ test('prepare: a sheet with unmapped fields waits for the round\'s writer, which
   const out = J('write-result', '--round', '--result', result);
   assert.equal(out.code, 0, out.stdout);
   const after = store.loadState().jobs[j.key];
-  assert.equal(after.status, 'stopped', 'a required field the writer cannot answer stops the job, never filled with the person\'s own email');
+  assert.notEqual(after.status, 'stopped');
+  assert.equal(after.sheet.fields.find((f) => f.label === 'Referrer\'s email'), undefined, 'never filled with the person\'s own email');
+  assert.deepEqual(after.sheet.unanswered.map((u) => [u.label, u.ask]), [['Referrer\'s email', true]], 'a required field the writer cannot answer is asked of the person');
   assert.ok(after.mappedAt);
   assert.deepEqual(after.fieldMap['how did you find us'], { source: 'heard_about', option: 'Job board', by: { heard: 'Greenhouse job board', referrer: null } });
   assert.equal(after.fieldMap['referrer s email'].source, 'none');
 });
 
+test('round: the writer answers a work question for the job\'s place from the person\'s note, and says what kind each box is', async () => {
+  const SPONSOR = 'Do you NOT require visa sponsorship to work here?';
+  const TRUE = 'I certify the information in this application is true and complete';
+  const TERMS = 'I confirm I have read the candidate privacy notice';
+  const qs = [text('First name'), { label: SPONSOR, required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] }, { label: TRUE, required: true, type: 'checkbox' }, { label: TERMS, required: true, type: 'checkbox' }];
+  const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/93', status: 'shortlisted', city: 'Toronto', region: 'ON', country: 'CA', questions: qs, fieldMap: { 'first name': { source: 'first_name' } } });
+  store.updateState((s) => { Object.assign(s, store.emptyState()); s.jobs[j.key] = j; });
+  noReferrals();
+  J('profile', 'set', JSON.stringify({ ...profile, applyMode: 'auto_no_new', facts: { ...profile.facts, work_status: 'Canadian citizen. Fine in Canada; needs sponsorship for the US.' } }));
+  await prep.prepareInCode({ fetch: null, profile });
+  assert.deepEqual(store.loadState().jobs[j.key].sheet.unmapped.sort(), [SPONSOR, TERMS, TRUE].sort(), 'the boxes wait for the writer\'s word too');
+  const req = J('write-prompt', '--round').json;
+  assert.match(req.prompt, /"place":"Toronto, ON, CA"/, 'the writer sees the job\'s place');
+  assert.match(req.prompt, /Canadian citizen\. Fine in Canada/, 'and the person\'s own note');
+  const result = path.join(home, 'round-work.json');
+  fs.writeFileSync(result, JSON.stringify({ map: { [j.key]: { [SPONSOR]: 'work', [TRUE]: 'attest', [TERMS]: 'legal' } }, answers: { [j.key]: { [SPONSOR]: 'Yes' } } }));
+  assert.equal(J('write-result', '--round', '--result', result).code, 0);
+  const after = store.loadState().jobs[j.key].sheet;
+  assert.deepEqual(after.fields.filter((f) => f.label !== 'First name').map((f) => [f.label, f.value, f.tag]), [[SPONSOR, 'Yes', 'new_writing'], [TRUE, 'checked', 'ack']], 'the writer\'s answer for this place, and the attestation the approval covers');
+  assert.deepEqual(after.unanswered.map((u) => [u.label, u.ack]), [[TERMS, 'legal']], 'legal terms wait for the person\'s own yes');
+});
+
 test('the round request names every source the writer may use, and the result parser keeps the map', () => {
   const j = mkJob({ status: 'shortlisted' });
   const req = writing.buildRoundRequest({ sheets: [{ job: j, fields: [], map: [text('Pronouns', { required: false })], mapContext: { heard: 'LinkedIn', referrer: null } }], profile, rulesText: '' });
-  for (const k of [...sheet.FACT_KEYS, 'resume', 'referral', 'heard_about', 'sensitive', 'none']) assert.ok(req.prompt.includes(k), k);
+  for (const k of sheet.SOURCES) assert.ok(req.prompt.includes(k), k);
   assert.deepEqual(writing.parseRoundResult(JSON.stringify({ map: { a: { B: 'email' } } })).map, { a: { B: 'email' } });
   assert.deepEqual(writing.parseRoundResult(JSON.stringify({ answers: {} })).map, {});
 });

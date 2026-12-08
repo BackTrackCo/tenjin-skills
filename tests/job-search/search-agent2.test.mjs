@@ -272,7 +272,7 @@ test('a job from a post keeps the search id of its post', async () => {
   assert.equal(j.foundBy, 's7');
 });
 
-test('J review show takes the keys as arguments, a JSON list or a file, and leaves minPay out when there is none', () => {
+test('J review show takes the keys as arguments, a JSON list or a file', () => {
   const h = tmpHome();
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
   const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
@@ -286,7 +286,6 @@ test('J review show takes the keys as arguments, a JSON list or a file, and leav
     const r = runJobs(h, ['review', 'show', ...args]);
     assert.equal(r.code, 0, r.stdout);
     assert.equal(r.json.jobs[0].key, a.key);
-    assert.equal('minPay' in r.json.person, false);
   }
   const text = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', 'review.md'), 'utf8');
   assert.match(text, /`J ops <file>`|J ops/);
@@ -446,6 +445,7 @@ test('J work --check n --groups writes the check groups as files of 20 keys, and
   const r = runJobs(h, ['work', '--check', '45', '--groups', dir], { offline: true });
   assert.equal(r.code, 0, r.stdout);
   assert.deepEqual(r.json.groups.map((g) => g.count), [20, 20, 5]);
+  assert.equal(r.json.items.filter((i) => i.reason === 'new_job').length, 0, 'the grouped jobs are in the files, not printed again');
   const first = JSON.parse(fs.readFileSync(r.json.groups[0].path, 'utf8'));
   assert.equal(first.length, 20);
   const show = runJobs(h, ['review', 'show', '--file', r.json.groups[0].path]);
@@ -528,20 +528,31 @@ test('the claim of the plan item that starts a round stays until the round ends:
   assert.equal(store.loadState().search.planClaimAt, new Date(after + 7200000).toISOString(), 'a claim after the round ended starts the next one');
 });
 
-test('J work --commit --groups also writes the post review batch as a file with its gate; the text names the real skill path, the disk search ban and the countries rule', () => {
+test('J work writes each post review batch to a file with its gate and prints only the file and the count (in the --groups folder when given); the text names the real skill path, the disk search ban and the countries rule', () => {
   const h = tmpHome();
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
   const file = path.join(h, '.tenjin-skills', 'job-search', 'state.json');
   const st = JSON.parse(fs.readFileSync(file, 'utf8'));
-  st.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'Acme is hiring', author: 'a', postedAt: null }, { url: 'hn:2', source: 'hn', status: 'new', text: 'Beta is hiring', author: 'b', postedAt: null }];
+  const long = `Beta is hiring ${'backend engineers in Toronto '.repeat(150)}end`.trim(); // one post of about 4,000 characters
+  st.posts = [{ url: 'hn:1', source: 'hn', status: 'new', text: 'Acme is hiring', author: 'a', postedAt: null }, { url: 'hn:2', source: 'hn', status: 'new', text: long, author: 'b', postedAt: null }];
   fs.writeFileSync(file, JSON.stringify(st));
-  assert.equal(runJobs(h, ['work', '--commit'], { offline: true }).code, 0);
+  const first = runJobs(h, ['work', '--commit'], { offline: true });
+  assert.equal(first.code, 0, first.stdout);
+  const item = first.json.items.find((i) => i.reason === 'post_review');
+  assert.equal(item.posts, undefined, 'the posts are not printed');
+  assert.ok(!first.stdout.includes('Acme is hiring'), 'no post text in the output');
+  assert.equal(item.count, 2);
+  const body = fs.readFileSync(item.file, 'utf8');
+  const batch = JSON.parse(body);
+  assert.deepEqual(batch.posts.map((p) => p.text.join(' ')), ['Acme is hiring', long], 'each post whole, in lines');
+  assert.ok(body.split('\n').every((l) => l.length <= 200 || /^\s*"(read|gate|freelanceCheck)":/.test(l)), 'post text in short lines: a large batch can be read in parts by lines');
+  assert.equal(item.lines, body.split('\n').length, 'J work gives the line count');
+  assert.match(batch.gate, /outcomes\[\]/);
   const r = runJobs(h, ['work', '--commit', '--groups', path.join(h, 'g')], { offline: true });
   assert.equal(r.code, 0, r.stdout);
-  assert.equal(r.json.postReview.length, 1);
-  const batch = JSON.parse(fs.readFileSync(r.json.postReview[0].path, 'utf8'));
-  assert.equal(batch.posts.length, 2);
-  assert.match(batch.gate, /outcomes\[\]/);
+  const again = r.json.items.find((i) => i.reason === 'post_review');
+  assert.equal(path.dirname(again.file), path.join(h, 'g'));
+  assert.equal(JSON.parse(fs.readFileSync(again.file, 'utf8')).posts.length, 2);
   const dir = path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references');
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
   assert.match(search, /Write the real path of the skill folder in the prompt in place of `\$\{CLAUDE_SKILL_DIR\}`/);
@@ -613,7 +624,7 @@ test('the post review gate defines the employer, the lead rule and the query; re
   assert.match(review, /`<Site>, client not named`[^\n]*warning `unnamed company`/);
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
   assert.match(search, /`--check <n>` is the count of numbered and unmarked slice jobs/);
-  assert.match(search, /one check wave reads each job that the round found/);
+  assert.match(search, /one check wave with the number of jobs the round found as n/);
   assert.match(search, /one or two searches per round are enough[^\n]*low yield for backend roles/);
   assert.match(search, /fewer new jobs than half of the wave before, and `counts.awaitingCheck` at 70 or more did not grow/);
 });
