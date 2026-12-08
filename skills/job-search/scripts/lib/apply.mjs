@@ -124,12 +124,8 @@ export function companyExcluded(job, profile, overlay) {
 // The lowest score of a fit job that an unattended submit takes with no yes from the person. One place, one number.
 export const UNATTENDED_FIT_BAR = 90;
 // A job the unattended gate will never take (not a fit job, or a score under the bar): in an auto mode it waits for the person's yes,
-// and that yes sends it through the attended path. The pay floor is the review's to judge: a fit job at 90 or more shows pay that is
-// not below the floor, in any currency, and a job that shows no pay scores under 90 (references/review.md).
-export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR || payFloorUnreviewed(job, profile);
-// The pay floor a review judged against, as `J ops` stamps it on each rank: a job reviewed under another floor, or none, waits for a yes.
-export const payFloorOf = (profile = {}) => { const u = profile.unattended || {}; return u.minPay != null ? `${u.minPay} ${u.minPayCurrency || ''}`.trim() : null; };
-export const payFloorUnreviewed = (job, profile = {}) => Boolean(payFloorOf(profile)) && job.payFloorFor !== payFloorOf(profile);
+// and that yes sends it through the attended path. Pay is the review's to judge, from the posting and the person's note.
+export const unattendedNeedsYes = (job, profile = {}) => job.mark !== 'fit' || typeof job.fit !== 'number' || job.fit < UNATTENDED_FIT_BAR;
 const placeKeyOf = (list) => (Array.isArray(list) ? JSON.stringify(list.map((x) => String(x)).sort()) : null);
 export const samePlaces = (a, b) => placeKeyOf(a) !== null && placeKeyOf(a) === placeKeyOf(b);
 export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
@@ -149,8 +145,6 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   if (job.mark === 'possible') return 'possible_job';
   if (job.mark !== 'fit') return 'no_fit_mark';
   if (job.fit < UNATTENDED_FIT_BAR) return 'score_below_unattended_bar';
-  // A pay floor set or changed after the review was not judged: the job waits for the person's yes, or the next review.
-  if (payFloorUnreviewed(job, profile)) return 'pay_floor_not_reviewed';
   // A warning the review marked hold (a layoff, a stealth company, a recruiter post: its judgment), or a suspected injection the browser
   // reported, keeps the job for the person.
   if ((job.holdWarnings || []).length || (job.warnings || []).includes('injection_suspected')) return 'warning_blocks_unattended';

@@ -53,11 +53,11 @@ Shown: `J shown <key>`. If `notify` is set, send PushNotification as given, then
 
 ## Unattended applying (opt-in)
 
-Needs rules, consent (`references/setup.md`) and a confirmed dry run (`J dryrun confirm`). Only matching `fit` jobs scored 90+ go unattended, never `possible`; the review judges pay against the floor, so a job with no shown pay scores under 90 and waits for a yes. Without writing consent, drafted answers wait as `writing_needs_yes`, and under `auto_no_new` new answers wait as `new_answer_needs_yes` (both: `J writing approve <key>`). `J consent revoke unattended|writing|email`.
+Needs rules, consent (`references/setup.md`) and a confirmed dry run (`J dryrun confirm`). Only matching `fit` jobs scored 90+ go unattended, never `possible`; the review judges pay from the posting and the note. Without writing consent, drafted answers wait as `writing_needs_yes`, and under `auto_no_new` new answers wait as `new_answer_needs_yes` (both: `J writing approve <key>`). `J consent revoke unattended|writing|email`.
 
 ## Report, rules and data
 
-- `J report` gives the short report (`J report --all` for full); when it includes a `Contacts:` line, ask `J ask contacts`; when the referral question follows it, ask that as its own plain message; Tenjin line last. A "People hiring" lead the person handled: `J leads mark <url> done|not_interested`.
+- `J report` gives the short report (`J report --all` for full); when it includes a `Contacts:` line, ask `J ask contacts`; when the referral question follows it, ask that as its own plain message; say a "What changed in this update" list after it as printed; Tenjin line last. A "People hiring" lead the person handled: `J leads mark <url> done|not_interested`.
 - Board: give the report's `Your board:` link with the report; open nothing for it. When the person asks to see it, open `J board` (`run_in_background`) in the Browser pane, else `--open`; give its `url` (`references/track.md`).
 - `J rules`, `J rules remove <id>`; writing rules live in `writing` skill; note in `J prefs` (`references/setup.md`).
 - Data stays local in `~/.tenjin-skills/`; router receives LinkedIn links, past employers and candidate profiles. Searches send terms, companies and location; writing sends resume, job text and answers to the writer model; applications go to employers; email sends from your Gmail; Remote Control syncs transcripts.

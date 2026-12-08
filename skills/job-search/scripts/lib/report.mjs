@@ -63,7 +63,7 @@ const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 // modes none is, and in "Just open the pages" nothing is submitted.
 const live = (j) => !graph().terminal.includes(j.status);
 // A job that waits for the person's referral needs no yes yet (referralHeld): it is listed as waiting for the referral.
-const yesNeeded = (state, profile, j, overlay) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile || {})) && !referralHeld(j, profile || {}, overlay);
+export const yesNeeded = (state, profile, j, overlay) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile || {})) && !referralHeld(j, profile || {}, overlay);
 // A filled form waits for the person's submit. "Submit it now" is the skill's submit, so a pending referral takes that offer away.
 const filledLine = (j, profile, overlay) => `- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me${referralHeld(j, profile, overlay, { submitNow: true }) ? '.' : ', or say "Submit it now" and I submit it.'}${referralNote(profile, j) ? ` (${referralNote(profile, j)})` : ''}`;
 const mailLine = (state, profile, overlay, n) => (emailConsentCurrent(state, profile || {}, overlay)

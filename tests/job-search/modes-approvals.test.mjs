@@ -109,6 +109,17 @@ test('"Fill it, I submit" is in every approval and records fill-only for that jo
   assert.equal(store.loadState().jobs[c.key].fillOnly, true);
 });
 
+test('"Approve all listed" covers only the sheets the report lists: in auto_no_new a fit job with a draft waits for its own yes', () => {
+  const sent = ready(11, { mark: 'fit', fit: 95 });
+  const drafted = ready(12, { mark: 'fit', fit: 95, sheet: { hash: 'h12', passed: true, eeoMissing: false, fields: [{ label: 'Why us?', value: 'I like compilers.', tag: 'new_writing', required: true }] } });
+  const possible = ready(13, { mark: 'possible', fit: 70 });
+  reset([sent, drafted, possible], { applyMode: 'auto_no_new', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
+  assert.match(J('report').stdout, /Need your yes \(1\)/);
+  assert.match(J('ask', 'approve').json.questions[0].question, /^1 application sheets/);
+  assert.equal(J('approve', '--all').code, 0);
+  assert.deepEqual(Object.keys(store.loadState().approvals), [possible.key], 'the jobs the report did not list get no yes: the fit job goes on its own, the draft waits for J writing approve');
+});
+
 test('the fill-only mode: every job is handed out as fill-only with no per-job yes, and never submits', () => {
   const j = ready(5);
   const s = store.emptyState();

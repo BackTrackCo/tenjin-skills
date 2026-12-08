@@ -224,8 +224,9 @@ export function roleQuestion({ guess = '' } = {}) {
 // A form's own legal acknowledgement (a privacy notice, terms to accept): its own question, with the form's whole text and link,
 // because accepting terms needs the person's own yes. Never part of an approval. It can also be declined with the form's own decline
 // option (`decline`, such as "No"), required or not; an optional one with no such option can be left blank.
-export function acknowledgeQuestion({ company, text, link = null, optional = false, decline = null }) {
-  return { questions: [q('Terms', `The ${company} form asks you to accept: ${String(text).trim()}${link ? ` (${link})` : ''}`, [
+// A list's agreeing option is named word for word: a yes picks exactly that answer on the form.
+export function acknowledgeQuestion({ company, text, link = null, optional = false, decline = null, agree = null }) {
+  return { questions: [q('Terms', `The ${company} form asks you to accept: ${String(text).trim()}${link ? ` (${link})` : ''}${agree && agree !== 'checked' ? `. Your yes picks the form's answer "${agree}".` : ''}`, [
     { label: 'Yes, I accept', description: 'Records your own yes to that text for this form; I never accept terms for you.' },
     ...(decline ? [{ label: `Answer "${decline}"`, description: 'Gives the form\'s own answer that declines, and goes on with this job.' }] : optional ? [{ label: 'Leave it blank', description: 'The field is optional: it stays empty, and this job goes on.' }] : []),
     { label: 'Skip this job', description: 'Do not apply to this job.' },
@@ -307,7 +308,7 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
     const form = (job.questions || []).find((x) => x.label === u.label) || (u.live && u.ack ? { label: u.label, type: u.type, options: u.options, required: true } : {});
     const options = (form.options || u.options || []).filter(Boolean);
     // A legal acknowledgment (and the fill-only attestation) is its own yes, asked here with the job's other questions, before the fill.
-    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label, optional: form.required === false, decline: (ackOf(form) || {}).decline }) : factQuestion({ label: u.label, options, perJob: isWork(job, { ...form, label: u.label }) });
+    const fq = u.ack ? acknowledgeQuestion({ company: job.company, text: u.label, optional: form.required === false, decline: (ackOf(form) || {}).decline, agree: (ackOf(form) || {}).value }) : factQuestion({ label: u.label, options, perJob: isWork(job, { ...form, label: u.label }) });
     if (fq.questions) facts.push({ ...fq.questions[0], fact: u.factKey || null, ack: u.ack ? u.label : undefined });
     else plainFacts.push({ label: u.label, fact: u.factKey || null, plain: fq.plain });
   }

@@ -126,6 +126,16 @@ test('attended: an answer to a field the writer left blank is on the next approv
   store.updateState((s) => { s.jobs[j.key].fillReady = { at: new Date().toISOString() }; });
   assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'Compilers.', '--key', j.key).code, 0);
   assert.equal(store.loadState().jobs[j.key].fillReady, null, 'the filled tab no longer matches the sheet');
+  // "Submit it now" asked while Chrome was off, then a correction: the next handout after a new yes fills the form again
+  store.updateState((s) => { s.jobs[j.key].fillReady = { at: new Date().toISOString() }; s.approvals[j.key] = { sheetHash: s.jobs[j.key].sheet.hash }; s.jobs[j.key].submitNow = { sheetHash: s.jobs[j.key].sheet.hash }; });
+  assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'Databases.', '--key', j.key).code, 0);
+  assert.equal(store.loadState().jobs[j.key].submitNow, null, 'the old submit request is gone');
+  J('ask', 'approval', '--key', j.key);
+  assert.equal(J('approve', j.key).code, 0);
+  J('batch', 'open');
+  const h = J('apply', 'next').json.handout;
+  assert.equal(h && h.key, j.key, JSON.stringify(h));
+  assert.equal(h.fromFilled, undefined, 'filled again, not sent from the old tab');
 });
 
 test('in an auto mode nobody is asked: a missing fact holds the job as needs_facts', async () => {

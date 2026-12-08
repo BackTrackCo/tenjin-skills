@@ -3,6 +3,7 @@ import path from 'node:path';
 import { graph } from './graph.mjs';
 import { isYc } from './platforms.mjs';
 import { ensureDir, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
+import { LATEST_NOTE } from './notes.mjs';
 
 export const SCHEMA_VERSION = 1;
 // A job's version changes only on real news about it: new data, a re-verify result, a status change. The watcher and the
@@ -143,7 +144,7 @@ export function stateFile() {
 
 export function loadState() {
   const s = readJson(stateFile(), null);
-  if (!s) return emptyState();
+  if (!s) return { ...emptyState(), notesSeen: LATEST_NOTE }; // a new state: no update notes to show
   if (s.schemaVersion > SCHEMA_VERSION) throw new Error(`state.json is schema ${s.schemaVersion}, newer than this code (${SCHEMA_VERSION})`);
   return { ...emptyState(), ...s };
 }
@@ -182,8 +183,6 @@ export function applyOp(state, op) {
       if (op.placeFitFor !== undefined && !(Array.isArray(op.placeFitFor) && op.placeFitFor.every((x) => typeof x === 'string'))) throw new Error('rank placeFitFor must be the list of places the verdict was judged against');
       job.placeFit = op.placeFit || null;
       job.placeFitFor = op.placeFitFor || null;
-      // the pay floor the review judged against, stamped by `J ops` from the profile (apply.mjs payFloorOf)
-      job.payFloorFor = typeof op.payFloorFor === 'string' ? op.payFloorFor : null;
       // The review covers the text it read: the `rev` that `J review show` gave with the job (applyOps drops a rank of an older
       // text). A job due again takes a rank only with its `rev`.
       if (op.rev !== undefined && !(typeof op.rev === 'string' && op.rev.trim())) throw new Error('rank rev must be the rev that J review show gave');
