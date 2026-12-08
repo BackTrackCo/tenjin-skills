@@ -10,7 +10,7 @@ export const NOTES = [
   ] },
   { id: 2, lines: [
     'I now greet a person by name only when their post or record gives it, and I sign every email with your first name.',
-    'My writing follows a guide to sounding less like AI, and you can ask me to turn off any of its rules or add your own, with no size limit.',
+    'My writing now follows six default rules, one of them a guide to sounding less like AI. You can ask me to turn off any of them, and your own rules have no size limit.',
     'Give me a sample of your own writing and I’ll match its style. I use only how it sounds, never its facts.',
   ] },
 ];

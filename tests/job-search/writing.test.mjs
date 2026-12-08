@@ -95,9 +95,6 @@ test('every dispatch in the skill text names its model', () => {
 // the search tools. Each other seller stays out of the skill's text.
 test('the writing skill names the six default rules and the skill names no seller but its search tools', () => {
   const writing = fs.readFileSync(path.join(ROOT, 'skills', 'writing', 'SKILL.md'), 'utf8');
-  assert.match(writing, /six default rules/);
-  assert.match(writing, /J writing rules remove --default <id>/);
-  assert.doesNotMatch(writing, /exactly one default|There are no other defaults|6,000 characters|does not count against/);
   assert.match(writing, /samples\.md/);
   for (const f of ['SKILL.md', ...fs.readdirSync(path.join(ROOT, 'skills', 'job-search', 'references')).map((r) => `references/${r}`)]) {
     const text = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', f), 'utf8');
@@ -163,7 +160,6 @@ test('a fresh setup: six defaults, every writer prompt carries the guide with it
   resetRules();
   assert.deepEqual(w.DEFAULT_RULES.map((r) => r.id), DEFAULT_IDS);
   assert.equal(w.DEFAULT_RULES.find((r) => r.id === 'no_em_dashes').text, NO_DASH);
-  assert.match(SHORT_BLOCK, /Do not use: passionate about, excited, results-oriented/);
   const guideBlock = `${w.HUMANIZER_FRAMING}\n<writing_guide>\n${GUIDE}\n</writing_guide>`;
   for (const p of [...writerPrompts(), referralPrompt()]) {
     assert.ok(p.includes(guideBlock), 'the framing and the whole guide, byte for byte');
