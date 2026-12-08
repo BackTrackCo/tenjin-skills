@@ -42,6 +42,8 @@ export function readWritingRules(file = writingRulesPath()) {
 }
 
 const FACTS_GATE = 'Use only facts that appear in the resume text or the profile facts below. Never invent an employer, date, number, skill or detail. If a question needs a fact that is not there, return null for that field.';
+// The greeting and sign-off rule of every message prompt. It is not a removable default: `checkMessage` (message.mjs) checks it in code.
+export const MESSAGE_RULE = 'Greet a person by first name only when that name is in their record below: the post text, or a contact\'s name from a people search or a team page. A username or a handle is not a name, and a contact marked fromPost has only a username. Otherwise open with "Hi," or "Hi <company> team,". End every email with the person\'s first name from the profile facts.';
 const TAILOR_GATE = 'Tailor each answer specifically to this company and role, connecting real details from the resume and profile to concrete details in the posting and company context. Avoid generic filler that could fit any company.';
 
 // Grounded company context already stored in state for a job (contacts, confirmed events, website, fit note, warm hints).
@@ -83,6 +85,7 @@ export function buildContactMessageRequest({ jobs, profile, contacts, rulesText 
   if (rulesText.length > MAX_RULES_CHARS) throw new Error(`the writing rules file is over ${MAX_RULES_CHARS} characters; drop a rule first`);
   const parts = [
     `Draft one short message from the person to each contact below. The person edits and sends them. ${FACTS_GATE}`,
+    MESSAGE_RULE,
     defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
@@ -127,6 +130,7 @@ export function buildIntroRequest({ job, profile, contacts, rulesText = readWrit
   const parts = [
     `Write one short example intro for each contact below, from the person to the contact. The person edits and sends it; you send nothing. ${FACTS_GATE}`,
     'Use the one thing each contact cares about, from its source. An X or LinkedIn intro is under 300 characters. An email has a subject line and about 120 words at most. No links, no email address or phone number that is not in the profile, no placeholder text.',
+    MESSAGE_RULE,
     defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
@@ -153,6 +157,7 @@ export function buildLeadIntroRequest({ leads, profile, rulesText = readWritingR
   const parts = [
     `Write one short example message for each person below, who posted that they are hiring. The person edits and sends it; you send nothing. ${FACTS_GATE}`,
     'An X DM is under 300 characters. An email has a subject line and about 120 words at most. No links, no email address or phone number that is not in the profile, no placeholder text.',
+    MESSAGE_RULE,
     defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     `Resume text:\n${resumeText || profile.resumeText || ''}`,
@@ -186,6 +191,7 @@ export function buildRoundRequest({ sheets = [], leads = [], intros = [], profil
   const parts = [
     `One round of writing for the person, in one reply. ${FACTS_GATE}`,
     'answers: the free-text answers for each application, within each limit; tailor each answer specifically to its company and role using concrete details from its posting and companyContext (avoid generic filler); null for a field you cannot answer from the facts. leads and intros: a short example message from the person to each person named, never sent. An X or LinkedIn message is under 300 characters. An email has a subject line and about 120 words at most. No links, no email address or phone number that is not in the profile, no placeholder text.',
+    MESSAGE_RULE,
     defaultRulesBlock(),
     rulesText ? `The person's own writing rules, follow them:\n${rulesText}` : null,
     mapping ? MAP_RULE : null,

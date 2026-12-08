@@ -661,3 +661,23 @@ test('an incomplete or unreadable Neon part names the same part id in the Opus r
   assert.deepEqual(state.writing.rounds.map(({ writer, fallback, cents }) => [writer, fallback, cents]), [['opus', 'parse', 21.2]]);
   assert.deepEqual(state.paidCalls.map(({ cents, n }) => [cents, n]), [[21.2, 1]]);
 });
+
+test('with no first name saved, the Neon parts and the gap check leave out the same messages, and a message command waits with one next', async () => {
+  const j = await fresh('ready', ['writing']);
+  store.updateState((s) => { s.leads = [{ url: 'hn:777', key: 'hn:777', source: 'hn', channel: 'email', author: 'poster', handle: null, email: 'jobs@acme.test', emailFromPost: true, employer: 'Acme', role: 'PM', place: '', excerpt: 'Acme hires.', postText: 'Acme hires.', status: 'new', intro: null, joinedJob: null }]; });
+  const withName = J('write-prompt', '--round').json;
+  assert.equal(withName.parts[0].counts.leads, 1);
+  J('profile', 'set', JSON.stringify({ ...profile, facts: { email: 'ada@example.test' } }));
+  const noName = J('write-prompt', '--round').json;
+  assert.deepEqual([noName.parts[0].counts.sheets, noName.parts[0].counts.leads], [1, 0]);
+  assert.match(noName.next, /first name/);
+  assert.match(noName.next, /J fact set first_name/);
+  // the gap check reads the same work: a result with answers only is complete
+  const saved = J('write-result', '--round', '--result', result(j, 'noname.json'), '--part-id', noName.parts[0].id, '--writer', 'neon');
+  assert.equal(saved.code, 0, saved.stdout);
+  for (const flag of ['--leads', '--intros']) {
+    const r = J('write-prompt', flag, flag === '--intros' ? j.key : 'x').json;
+    assert.equal(r.nothing, true);
+    assert.match(r.next, /J fact set first_name/);
+  }
+});

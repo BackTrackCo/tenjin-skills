@@ -34,6 +34,7 @@ import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
 import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
 import { dollars, writerJobCents } from './lib/prices.mjs';
+import { checkMessage, recordOf } from './lib/message.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, inLedger, listImports, undoImport } from './lib/import.mjs';
 import { FALLBACK_REASONS, FEATURES, NOT_READY, costChange, partMonths, runningMonth, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, hasChoice, paidSourcesReady, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
@@ -196,10 +197,16 @@ function roundWork(st, profile) {
     const unmapped = new Set(j.sheet.unmapped || []);
     return { job: j, fields: j.questions.filter((q) => want.has(q.label)), map: j.questions.filter((q) => unmapped.has(q.label)), mapContext: mapContext(j, profile), context: companyContextFor(st, j) };
   }).filter((x) => x.fields.length || x.map.length);
-  const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro);
-  const intros = Object.values(st.jobs).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length);
+  // Every message ends with the person's first name, so no message is written before it is known.
+  const named = hasFirstName(profile);
+  const leads = named ? (st.leads || []).filter((l) => l.status === 'new' && !l.intro) : [];
+  const intros = named ? Object.values(st.jobs).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length) : [];
   return { sheets, leads, intros };
 }
+const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
+const NAME_NEXT = 'ask the person their first name in one plain question (an older setup did not save it), save it with J fact set first_name <name>, then run this command again; messages wait for it, sheets do not';
+// The messages wait when the first name is missing and there are some that would be written.
+const namePending = (st, profile) => !hasFirstName(profile) && ((st.leads || []).some((l) => l.status === 'new' && !l.intro) || Object.values(st.jobs).some((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)));
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
 // part, a one-part round is checked whole, and a larger round only for the jobs, leads and contacts that the result names. An explicit null for a
 // required field is the writer saying it cannot answer (kept as before); a missing key, or an empty string, is a gap. Optional fields are skipped.
@@ -1234,25 +1241,32 @@ const commands = {
       // The context a mapped choice rests on is kept as it was shown, so the result is checked against what the writer saw.
       if (sheets.some((x) => x.map.length)) updateState((s) => { for (const x of sheets) if (x.map.length && s.jobs[x.job.key]) s.jobs[x.job.key].mapContext = x.mapContext; });
       const { leads, intros } = roundWork(st, profile);
+      const waits = namePending(st, profile);
+      const outN = (o) => out(waits && o.writer ? { ...o, next: o.next ? `${o.next}. Also: ${NAME_NEXT}` : NAME_NEXT } : o);
       try {
+        if (waits && !sheets.length) return out({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
         const req = buildRoundRequest({ sheets, leads, intros, profile });
         // Writing off: today's Opus call. Writing on with Tenjin ready: the Tenjin subagent tool's `neon` door, in parts that each fit 80% of the per-call
         // limit, with the same prompt and the same JSON result; Opus is the fallback for any part that does not come back written.
-        if (!featuresOf(st).includes('writing')) return out({ writer: 'opus', ...req });
-        if ((st.tenjin || {}).status !== 'ready') return out({ writer: 'opus', fallback: 'not_ready', ...req, next: 'make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback not_ready' });
+        if (!featuresOf(st).includes('writing')) return outN({ writer: 'opus', ...req });
+        if ((st.tenjin || {}).status !== 'ready') return outN({ writer: 'opus', fallback: 'not_ready', ...req, next: 'make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback not_ready' });
         const limit = liveRoundLimit();
         const split = splitRound({ sheets, leads, intros }, limit);
-        if (split.some((w) => w.estimateCents > limit)) return out({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
+        if (split.some((w) => w.estimateCents > limit)) return outN({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
         const ids = issueParts(split);
         const parts = split.map((w, i) => { const r = buildRoundRequest({ sheets: w.sheets, leads: w.leads, intros: w.intros, profile }); return { part: i + 1, id: ids[i], of: split.length, description: split.length > 1 ? `${r.description} (part ${i + 1} of ${split.length})` : r.description, prompt: r.prompt, counts: r.counts, estimateCents: w.estimateCents }; });
-        return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part-id <id of that part> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --part-id <id of that part> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
+        return outN({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part-id <id of that part> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --part-id <id of that part> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
       } catch (e) {
-        return out({ nothing: true, note: e.message });
+        return outN({ nothing: true, note: e.message });
       }
     }
     if (flags.leads) {
+      if (!hasFirstName(readProfile())) return out({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
       const open = (loadState().leads || []).filter((l) => l.status === 'new' && !l.intro);
       return chosen(buildLeadIntroRequest({ leads: open, profile: readProfile() }), { intros: open.length });
+    }
+    if (flags.intros || flags.contacts) {
+      if (!hasFirstName(readProfile())) return out({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
     }
     if (flags.intros) {
       const st = loadState();
@@ -1309,7 +1323,7 @@ const commands = {
         for (const [jk, byName] of Object.entries(r.intros)) {
           for (const [name, v] of Object.entries(byName)) {
             try {
-              applyOp(s, { op: 'intro', key: jk, name, subject: v.subject, text: v.text });
+              applyOp(s, { op: 'intro', key: jk, name, subject: v.subject, text: v.text, facts: profile.facts });
               intros++;
             } catch {
               refused++;
@@ -2347,7 +2361,7 @@ const commands = {
     let r;
     try { r = parseIntroResult(fs.readFileSync(flags.result, 'utf8')); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
     if (wf.writer === 'neon' && !Object.keys(r).length) return out(unreadWriterResult(wf), 4);
-    const ops = Object.entries(r).map(([name, v]) => ({ op: 'intro', key, name, subject: v.subject, text: v.text }));
+    const ops = Object.entries(r).map(([name, v]) => ({ op: 'intro', key, name, subject: v.subject, text: v.text, facts: readProfile().facts }));
     updateState((s) => { logRun(s, 'writer', ops.length); noteWriter(s, wf, { intros: ops.length }); });
     return out(applyOps(ops));
   },
@@ -2535,6 +2549,7 @@ const commands = {
 const ingestClaims = (obj) => (key, reason) => (key === obj.jobKey && ((obj.need === 'careers_page' && reason === 'employer_page') || (obj.need === 'people_search' && reason === 'contacts_requested') || (obj.need === 'company_lookup' && reason === 'employer_page'))) || (Array.isArray(obj.batch) && key.startsWith('posts:')) || key === `need:${obj.need}` || (obj.need === 'web_search' && (key === 'web' || key === 'search'));
 
 function saveLeadIntros(s, r, { strict = true } = {}) {
+  const profile = readProfile();
   let n = 0;
   s.__refusedLeadIntros = 0;
   for (const l of s.leads || []) {
@@ -2546,7 +2561,15 @@ function saveLeadIntros(s, r, { strict = true } = {}) {
       s.__refusedLeadIntros++; // in a round, one bad intro is counted and the rest still land
       continue;
     }
+    // the draft check: the greeting names only a person the post names, and an email ends with the person's first name
+    const bad = checkMessage(text, { channel: l.channel, profile, record: recordOf({ text: l.postText || l.excerpt, handles: [l.author, l.handle] }) });
+    if (bad.length) {
+      if (strict) throw new Error(`the intro for ${l.url} is refused: ${bad.join('; ')}`);
+      s.__refusedLeadIntros++;
+      continue;
+    }
     l.intro = { channel: l.channel, subject: l.channel === 'email' ? v.subject : null, text, writtenAt: new Date().toISOString() };
+    delete l.postText; // the writer has read it; only a lead that waits for its intro carries the whole post
     n++;
   }
   joinLeads(s);

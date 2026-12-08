@@ -331,3 +331,10 @@ test('a legacy positions rule with perDay shows its number in the plan, not "und
   assert.match(lines, /50 jobs now, then up to 7 in each round/);
   assert.doesNotMatch(lines, /undefined/);
 });
+
+test('the plan block shows the name that setup saved from the resume, and no name line before it', () => {
+  const withName = { ...profile, facts: { first_name: 'Ada', last_name: 'Lovelace' } };
+  assert.match(q.planQuestion({ profile: withName }).questions[0].question, /Name: Ada Lovelace/);
+  assert.equal(q.planFacts(withName)[0], 'Name: Ada Lovelace');
+  assert.doesNotMatch(q.planQuestion({ profile }).questions[0].question, /Name:/);
+});

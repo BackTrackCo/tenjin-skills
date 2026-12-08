@@ -97,11 +97,14 @@ const positionsWords = (rule) => {
   return `up to ${v} in each round`;
 };
 const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;
+// The person's name as setup saved it from the resume (the first_name and last_name facts); empty until then.
+const nameOf = (profile = {}) => [(profile.facts || {}).first_name, (profile.facts || {}).last_name].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
 export function planFacts(profile = {}, overlay = { rules: [] }) {
   const s = profile.search || {};
   const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
   const rec = graph().search.recommended;
   return [
+    ...(nameOf(profile) ? [`Name: ${nameOf(profile)}`] : []),
     `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
     'Applying: I ask you before each submit',
     `Searching: ${intervalWords(PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
