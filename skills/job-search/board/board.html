@@ -544,7 +544,6 @@ function chatLabel(it) {
     case 'writing_failed': return {who:co, short:'Writing stopped', text:`Answer writing stopped for ${co}.`, sub:'Ask Claude Code about it in chat.'};
     case 'writing_needs_yes': return {who:co, short:'A new answer to read', text:`I wrote a new answer for ${co}’s form.`, sub:`It waits for your yes before it goes out. ${ask}`};
     case 'referral_list': return {who:'Referrals', short:'A question in chat', text:'Which companies can you get a referral at?', sub:`${V.mode === 'auto' ? 'Sending on my own waits for your answer. ' : ''}Tell Claude Code in chat, even if it’s none.`};
-    case 'update_notes': return {who:'Auto apply', short:'Paused', text:'Open Claude Code to resume.', sub:'Tell it “continue my job search” to see what changed.'};
     case 'email_due': return {who:'Intro emails', short:'Waiting for your yes', text: it.count === 1 ? 'An intro email waits for your yes.' : `${num(it.count)} intro emails wait for your yes.`, sub:`Nothing is sent without it. ${ask}`};
   }
   return {who:'Your rules', short:'Waiting for your yes', text: it.step === 'rules_changed' ? 'Your rules changed, so I don’t send on my own yet.' : 'Sending on my own waits for your yes.', sub:ask};

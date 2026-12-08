@@ -2541,10 +2541,9 @@ const commands = {
     updateState((s) => { s.poke = at; });
     return out({ poked: at });
   },
-  // The person was shown the update notes that `J work` printed: an auto mode may submit again. Never in a wake.
+  // The agent said the update notes in the chat: they are not shown again, and `J watch` starts.
   async notes([sub]) {
     if (sub !== 'seen') return out({ error: 'notes seen' }, 2);
-    if (batch.isActive() && batch.batchMode() === 'unattended') return out({ refused: 'unattended_batch_open', next: 'a wake never marks the notes seen: the person reads them in their next turn' }, 2);
     return out(updateState((s) => { s.notesSeen = LATEST_NOTE; return { seen: LATEST_NOTE }; }));
   },
   // Items shown to the person in a reply: they leave the notify set until their version changes.

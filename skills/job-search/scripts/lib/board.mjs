@@ -18,7 +18,6 @@ import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.
 import { isFillOnly } from './fillonly.mjs';
 import { messageOf, referralEntry, referralListAnswered, referralListWaiting, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
-import { notesUnseen } from './notes.mjs';
 import { liveRules, loadOverlay } from './overlay.mjs';
 import { frequencyOf, intervalWords } from './schedule.mjs';
 import { loadPrefs } from './prefs.mjs';
@@ -168,8 +167,6 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
     // The referral list, while unanswered: in an auto mode at once, since every unattended submit waits for it; in the other modes only
     // once the chat asked it, right after the first report (start.referralAskedAt), so a first run shows its steps first.
     if (referralListWaiting(profile) || (!referralListAnswered(profile) && Boolean(state.start && state.start.referralAskedAt))) chat({ id: 'chat:referral_list', step: 'referral_list' }); }
-  // After an update, an auto mode sends nothing until the person has read what changed (lib/notes.mjs); the chat shows the list.
-  if (String(profile.applyMode || '').startsWith('auto') && notesUnseen(state)) chat({ id: 'chat:update_notes', step: 'update_notes' });
   { const mail = pendingEmails(state, now);
     if (mail.length && !itemStillLeft(state, 'email', profile, now) && waitsForPerson(state, profile, { reason: 'email_due' }, overlay)) chat({ id: 'chat:email', step: 'email_due', count: mail.length }); }
   if (approve.length) items.push({ id: 'approve', kind: 'approve', jobs: approve });
