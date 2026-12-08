@@ -114,6 +114,13 @@ test('attended: an answer to a field the writer left blank is on the next approv
   assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'I like databases.', '--key', j.key).code, 0);
   assert.ok(J('ask', 'approval', '--key', j.key).json.application.includes('Tell us: I like databases. (answer)'), 'the correction is on the sheet');
   assert.equal(J('approve', j.key).code, 0);
+  // a correction after the yes: the yes was for the old sheet, so it is asked again, and a new yes covers the new sheet
+  assert.equal(J('answer', 'add', '--label', 'Tell us', '--value', 'I like compilers and databases.', '--key', j.key).code, 0);
+  assert.equal(store.loadState().approvals[j.key], undefined, 'the old yes no longer counts');
+  assert.equal(J('approve', j.key).code, 4, 'a yes to the old prompt is refused');
+  assert.ok(J('ask', 'approval', '--key', j.key).json.application.includes('Tell us: I like compilers and databases. (answer)'));
+  assert.equal(J('approve', j.key).code, 0);
+  assert.equal(store.loadState().approvals[j.key].sheetHash, store.loadState().jobs[j.key].sheet.hash);
 });
 
 test('in an auto mode nobody is asked: a missing fact holds the job as needs_facts', async () => {

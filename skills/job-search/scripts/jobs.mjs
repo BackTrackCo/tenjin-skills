@@ -355,6 +355,8 @@ function refreshSheets(state, profile, keys = null, { always = false } = {}) {
     const sheet = buildSheet({ job, questions: job.questions, profile, answers, drafts: job.drafts || {} });
     job.sheet = { ...sheet, passed: false };
     checkJobSheet(job, null, profile);
+    // A yes covers the sheet the person saw: a changed sheet asks again, never parks with an old yes.
+    if (state.approvals[job.key] && state.approvals[job.key].sheetHash !== job.sheet.hash) delete state.approvals[job.key];
   }
 }
 // A switch into or out of the fill_only mode changes who says yes to a form's attestation (that mode has no approval for each job), so
