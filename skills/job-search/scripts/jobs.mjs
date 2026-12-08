@@ -739,7 +739,7 @@ const commands = {
         const { posts, freelanceCheck, ...rest } = it;
         const file = path.join(dir, `post-review-${++n}.json`);
         // in lines, each post's text too, so that a large batch can be read in parts (the Read tool splits a file by lines)
-        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, note: loadPrefs().note, person: roleOf(readProfile()), ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
+        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, person: roleOf(readProfile()), ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
         fs.writeFileSync(file, body);
         return { ...rest, file, lines: body.split('\n').length, count: posts.length };
       });

@@ -217,9 +217,11 @@ test('the post review batch file carries the note and the role of the person, th
   const wl = runJobs(home, ['work']).json;
   const item = wl.items.find((i) => i.reason === 'post_review');
   const batch = JSON.parse(fs.readFileSync(item.file, 'utf8'));
-  assert.equal(batch.note, 'Product roles only, no people management.');
+  assert.equal(batch.note, undefined, 'the post review judges the role only: the note stays out of its file');
   assert.deepEqual(batch.person, { role: 'product manager', roleWords: ['product owner', 'head of product'] });
   assert.match(batch.gate, /other_role/);
+  assert.match(batch.gate, /place, remote terms, tech stack, level and pay never make a post `no_fit`/);
+  assert.match(batch.gate, /not a list page: keep it, and write one posting for each opening that fits the role/);
   const show = runJobs(home, ['review', 'show', 'k1']);
   const check = JSON.parse(fs.readFileSync(show.json.file, 'utf8'));
   assert.equal(check.person.role, batch.person.role);
