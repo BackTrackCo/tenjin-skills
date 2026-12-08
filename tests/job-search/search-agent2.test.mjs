@@ -619,7 +619,8 @@ test('the post review gate defines the employer, the lead rule and the query; re
   assert.match(gate, /Never make up an employer/);
   assert.match(gate, /`Upwork, client not named`/);
   assert.match(gate, /a post that asks for a direct message or an email is a lead/);
-  assert.match(gate, /"role": "<the role of the person>"/);
+  assert.match(gate, /Copy `person\.role` into `query\.role`: `\{"role": "<person\.role>"/);
+  assert.match(gate, /no_fit` with reason `other_role`/);
   const review = fs.readFileSync(path.join(dir, 'review.md'), 'utf8');
   assert.match(review, /`<Site>, client not named`[^\n]*warning `unnamed company`/);
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');
