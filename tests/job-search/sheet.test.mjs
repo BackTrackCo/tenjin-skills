@@ -133,13 +133,13 @@ const TWILIO_AI = 'By checking this box, I confirm I have read, reviewed and und
 const NEXTDOOR = 'I certify that all information provided in this application is true and accurate.';
 const DATADOG = 'I certify that the information provided in this application is true and correct to the best of my knowledge. I understand that any false statements or omissions may result in disqualification from employment consideration or, if employed, in termination.';
 const kinds = async (map) => { const { normLabel } = await import('../../skills/job-search/scripts/lib/store.mjs'); return { ...fieldMapOf(), ...Object.fromEntries(Object.entries(map).map(([l, v]) => [normLabel(l), { source: v }])) }; };
-test('the writer says what kind each box is: an attestation is covered by the approval, legal terms and a box it did not name wait for the person', async () => {
+test('the writer says what kind each box is: an attestation is covered by the approval, legal terms and a box it did not name wait for the person, except in fully auto', async () => {
   const twilio = { label: TWILIO_AI, required: true, type: 'multi_value_multi_select', options: ['Acknowledge'] };
   const yesNo = (label) => ({ label, required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] });
-  const auto = { ...profile, applyMode: 'auto_write' };
+  const auto = { ...profile, applyMode: 'auto_no_new' };
   const job = mkJobM({ status: 'prepared', fieldMap: await kinds({ [TWILIO_AI]: 'legal', [NEXTDOOR]: 'attest' }) });
   const sheet = s.buildSheet({ job, questions: [twilio, yesNo(NEXTDOOR), yesNo(DATADOG)], profile: auto });
-  assert.equal(sheet.fields.some((f) => f.label === TWILIO_AI), false, 'auto mode never ticks the policy confirmation');
+  assert.equal(sheet.fields.some((f) => f.label === TWILIO_AI), false, 'auto apply with approved new answers never ticks the policy confirmation');
   assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ack]), [[TWILIO_AI, 'legal'], [DATADOG, 'legal']], 'a box the writer did not call an attestation is legal');
   assert.deepEqual(sheet.fields.map((f) => [f.label, f.value, f.src]), [[NEXTDOOR, 'Yes', 'attest']], 'the accuracy statement is covered by the approval');
   // while the job is prepared, a box that reads as an agreement waits for the writer's word, never filled from storage before it
@@ -148,6 +148,12 @@ test('the writer says what kind each box is: an attestation is covered by the ap
   // the live form adds the same field: it is asked, never ticked
   const live = mkJobM({ status: 'prepared', sheet: s.buildSheet({ job: mkJobM(), questions: [], profile: auto }) });
   assert.deepEqual(s.completeFromLive(live, [twilio], auto), [TWILIO_AI]);
+  // fully auto agrees to legal terms for the person, on the prepared form and on the live form
+  const full = { ...profile, applyMode: 'auto_write' };
+  const agreed = s.buildSheet({ job, questions: [twilio, yesNo(NEXTDOOR), yesNo(DATADOG)], profile: full });
+  assert.deepEqual([agreed.unanswered, agreed.fields.map((f) => [f.label, f.value, f.src])], [[], [[TWILIO_AI, 'Acknowledge', 'legal'], [NEXTDOOR, 'Yes', 'attest'], [DATADOG, 'Yes', 'legal']]]);
+  const liveFull = mkJobM({ status: 'prepared', sheet: s.buildSheet({ job: mkJobM(), questions: [], profile: full }) });
+  assert.deepEqual([s.completeFromLive(liveFull, [twilio], full), liveFull.sheet.fields.map((f) => [f.label, f.src])], [[], [[TWILIO_AI, 'legal']]]);
 });
 
 // Anthropic's arbitration list and Airbnb's privacy notices (live forms, 2026-12-08): one option, so choosing it is the only answer. On
@@ -170,7 +176,7 @@ const yesNoQ = (label) => ({ label, required: true, type: 'multi_value_single_se
 test('a box the writer calls a work question is answered for the job, never ticked by the approval', async () => {
   const SPONSOR = 'I confirm I can complete the internship without employer sponsorship';
   const WEEKS = 'I confirm I can complete the full 12-week internship';
-  const auto = { ...profile, applyMode: 'auto_write' };
+  const auto = { ...profile, applyMode: 'auto_no_new' };
   const job = mkJobM({ status: 'prepared', fieldMap: await kinds({ [SPONSOR]: 'work', [WEEKS]: 'legal', [CERTIFY]: 'attest' }) });
   const sheet = s.buildSheet({ job, questions: [yesNoQ(SPONSOR), yesNoQ(WEEKS), yesNoQ(CERTIFY)], profile: auto });
   assert.deepEqual(sheet.fields.map((f) => [f.label, f.value]), [[CERTIFY, 'Yes']]);
@@ -180,7 +186,7 @@ test('a box the writer calls a work question is answered for the job, never tick
 });
 
 test('fill-only for this job or for its company makes the attestation wait for the person\'s own yes', async () => {
-  const { addRule, removeRule } = await import('../../skills/job-search/scripts/lib/overlay.mjs');
+  const { addRule, removeRule, loadOverlay } = await import('../../skills/job-search/scripts/lib/overlay.mjs');
   const auto = { ...profile, applyMode: 'auto_write' };
   const rule = addRule({ effect: 'fill_only', value: 'Globex', words: 'I submit Globex myself' });
   try {
@@ -189,7 +195,7 @@ test('fill-only for this job or for its company makes the attestation wait for t
       const sheet = s.buildSheet({ job, questions: [yesNoQ(CERTIFY)], profile: auto });
       assert.deepEqual(sheet.unanswered.map((u) => [u.label, u.ack]), [[CERTIFY, 'attest']]);
       const live = { ...job, sheet: s.buildSheet({ job, questions: [], profile: auto }) };
-      assert.deepEqual(s.completeFromLive(live, [yesNoQ(CERTIFY)], auto), [CERTIFY], 'the live form\'s attestation waits too');
+      assert.deepEqual(s.completeFromLive(live, [yesNoQ(CERTIFY)], auto, loadOverlay()), [CERTIFY], 'the live form\'s attestation waits too, also in fully auto');
     }
   } finally {
     removeRule(rule.id);

@@ -33,6 +33,8 @@ const attestAsked = (job, profile, overlay) => isFillOnly({ ...job, submitNow: n
 // takes the form's own agreeing option. Both only after the same yes. `decline` is the form's other option ("No"), if any. Null for any
 // other field, which the person answers.
 const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i consent|consent|confirmed?|i confirm|i understand)\b/i;
+// Fully auto apply agrees to privacy notices and terms for the person; the mode's own description says so.
+export const autoAgrees = (profile = {}) => profile.applyMode === 'auto_write';
 export function ackOf(q) {
   if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { value: 'checked', decline: null };
   const opts = (q.options || []).filter(Boolean);
@@ -182,7 +184,8 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
       const kind = ackKindOf(m, q);
       const { value: yes, decline } = ackOf(q);
       src = kind;
-      const needsAsk = kind === 'legal' || attestAsked(job, profile, overlay);
+      // Fully auto (auto_write) agrees to legal terms too, under the person's choice of that mode; every other mode asks them.
+      const needsAsk = (kind === 'legal' && !autoAgrees(profile)) || attestAsked(job, profile, overlay);
       if (!needsAsk || (job.acks || {})[nl]) {
         value = yes;
         tag = 'ack';
@@ -354,7 +357,7 @@ export function checkReadBack(sheet, read, skip = []) {
 // A complete sheet before any fill: every required field on the live form must have an answer on the sheet. A required field the
 // sheet lacks is added to `unanswered`: a box that reads as an agreement as a legal `ack` (the writer never saw it, so it never says it is
 // only an attestation), anything else as `live`. Returns the labels added.
-export function completeFromLive(job, live, profile = {}) {
+export function completeFromLive(job, live, profile = {}, overlay = { rules: [] }) {
   const sheet = job.sheet;
   const known = new Set(sheet.fields.map((f) => normLabel(f.label)));
   const asked = new Set((sheet.unanswered || []).map((u) => normLabel(u.label)));
@@ -377,7 +380,7 @@ export function completeFromLive(job, live, profile = {}) {
     }
     const ack = AGREEMENT.test(f.label) ? ackOf(f) : null;
     const kind = ack ? 'legal' : null;
-    if (kind && (job.acks || {})[nl]) {
+    if (kind && ((job.acks || {})[nl] || (autoAgrees(profile) && !attestAsked(job, profile, overlay)))) {
       sheet.fields.push({ label: f.label, value: ack.value, tag: 'ack', required: true, src: kind });
       changed = true;
     } else {

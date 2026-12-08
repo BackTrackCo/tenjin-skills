@@ -140,7 +140,7 @@ export function planPartQuestion(part, opts = {}) {
 export function autoModeQuestion({ chromeOff = false } = {}) {
   return { questions: [chromeQ('Auto mode', 'How should new answers be handled in auto apply?', [
     { label: 'Auto apply, approve new answers', description: 'Uses your resume and answers you gave or approved before. When a form has a new question, the answer is drafted and that job waits for your yes.' },
-    { label: 'Fully auto apply', description: 'Also submits the answers drafted for new questions, without showing them to you first.' },
+    { label: 'Fully auto apply', description: 'Also submits the answers drafted for new questions, and agrees to privacy notices and terms (arbitration too), without showing them to you first.' },
   ], { chromeOff, needs: ['Auto apply', 'Fully auto'] })] };
 }
 
