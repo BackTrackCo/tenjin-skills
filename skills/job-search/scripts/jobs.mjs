@@ -26,7 +26,7 @@ import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './l
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, DISCLOSURE_RULE, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
+import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, DISCLOSURE_RULE, companyContextFor, parseIntroResult, parseWritingResult, promptExtraTokens, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport, yesNeeded } from './lib/report.mjs';
 import { LATEST_NOTE, notesText } from './lib/notes.mjs';
@@ -177,7 +177,7 @@ function chooseWriter(req, counts = {}, partial = false) {
   if (!featuresOf(st).includes('writing')) return partial ? {} : req;
   const body = partial ? {} : req;
   if ((st.tenjin || {}).status !== 'ready') return { writer: 'opus', fallback: 'not_ready', ...body, next: 'make the Opus call as printed, then record it with --writer opus --fallback not_ready on the result command' };
-  const estimateCents = writerJobCents(counts);
+  const estimateCents = writerJobCents({ ...counts, extraInTokens: promptExtraTokens() });
   if (estimateCents > liveRoundLimit()) return { writer: 'opus', fallback: 'needs_approval', ...body, next: 'this one call is over the paid writer\'s per-call share: make the Opus call as printed, then record it with --writer opus --fallback needs_approval' };
   return { writer: 'neon', parts: [{ part: 1, of: 1, description: req.description, ...(partial ? {} : { prompt: req.prompt }), estimateCents }], opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool with {neon: {prompt, description}} and no other field (the prompt printed here, or for a referral request the prompt in this output); write its result to a file and record it with --writer neon --spent <atomic USDC from the call> on the result command; if the call is refused, needs approval, stops, or its answer does not read, make the Opus call and record it with --writer opus --fallback <cause> (--spent for money that was spent)' };
 }
@@ -1094,7 +1094,6 @@ const commands = {
         const line = `- ${words}`;
         if (text.split('\n').includes(line)) return out({ added: false, rules: text });
         const next = text ? `${text}\n${line}` : line;
-        if (next.length > MAX_RULES_CHARS) return out({ error: `the writing rules are over ${MAX_RULES_CHARS} characters; drop a rule first` }, 2);
         ensureDir(path.dirname(file));
         fs.writeFileSync(file, `${next}\n`, { mode: 0o600 });
         return out({ added: true, rules: next });

@@ -88,8 +88,9 @@ test('a round that is too large splits by job into parts that each fit the limit
   // a normal round at the default plan is one part of about 24 cents
   const one = writing.splitRound({ sheets: sheets.slice(0, 3), leads: [], intros: [{ job: mkJob(), contacts: [{ name: 'A' }] }] });
   assert.equal(one.length, 1);
-  assert.equal(one[0].estimateCents, prices.writerJobCents({ applications: 3, intros: 1 }));
-  assert.ok(Math.abs(one[0].estimateCents - 24.4) < 0.05, 'the measured live round: 24.4 cents');
+  assert.equal(one[0].estimateCents, prices.writerJobCents({ applications: 3, intros: 1, extraInTokens: writing.promptExtraTokens() }));
+  assert.ok(Math.abs(prices.writerJobCents({ applications: 3, intros: 1 }) - 24.4) < 0.05, 'the measured live round: 24.4 cents, with no writing rules');
+  assert.ok(one[0].estimateCents > 26.5 && one[0].estimateCents < 27.5, `with the humanizer guide in the prompt: ${one[0].estimateCents}`);
 });
 
 test('graph.json carries the paid writer\'s price rule, its tokens and what is assumed', () => {
@@ -227,7 +228,7 @@ test('writing on and Tenjin ready: every writer path prints the paid writer\'s c
     const r = J(...args).json;
     assert.equal(r.writer, 'neon', name);
     assert.equal(r.parts.length, 1, name);
-    assert.equal(r.parts[0].estimateCents, prices.writerJobCents(counts), name);
+    assert.equal(r.parts[0].estimateCents, prices.writerJobCents({ ...counts, extraInTokens: writing.promptExtraTokens() }), name);
     assert.ok(r.parts[0].estimateCents <= writing.roundLimitCents(), name);
     assert.equal(r.opus.model, 'opus', name);
     assert.match(r.next, /\{neon: \{prompt, description\}\} and no other field/, name);

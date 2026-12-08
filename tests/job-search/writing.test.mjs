@@ -47,12 +47,21 @@ test('the writing prompt carries the person\'s rules; an empty rules file adds n
   assert.match(none.prompt, /Default writing rules \(the person can remove them\):\n- Do not use em dashes\./, 'the short defaults are there');
 });
 
-test('the writing rules come from the person\'s file; a missing file is empty; over 6,000 characters is refused', () => {
+test('the writing rules come from the person\'s file; a missing file is empty; there is no size limit', () => {
   assert.equal(w.readWritingRules(), '');
   fs.mkdirSync(path.dirname(paths.writingRulesPath()), { recursive: true });
   fs.writeFileSync(paths.writingRulesPath(), '- short sentences\n');
   assert.match(w.buildWritingRequest({ job, profile, questions: qs }).prompt, /short sentences/);
-  assert.throws(() => w.buildWritingRequest({ job, profile, questions: qs, rulesText: 'x'.repeat(6001) }), /over 6000/);
+  // a 50,000-character rules file reaches every prompt whole
+  const big = `- ${'plain words. '.repeat(3850)}`;
+  assert.ok(big.length > 50000);
+  for (const r of [w.buildWritingRequest({ job, profile, questions: qs, rulesText: big }), w.buildRoundRequest({ sheets: [], leads: [LEAD1], intros: [], profile, rulesText: big }), w.buildLeadIntroRequest({ leads: [LEAD1], profile, rulesText: big }), w.buildIntroRequest({ job, profile, contacts: [{ name: 'A', channel: 'x' }], rulesText: big }), w.buildContactMessageRequest({ jobs: [job], profile, contacts: [{ name: 'A' }], rulesText: big })]) assert.ok(r.prompt.includes(big));
+  fs.rmSync(paths.writingRulesPath(), { force: true });
+  // J writing rules add accepts a rule past 6,000 characters
+  const longRule = 'x'.repeat(6001);
+  assert.equal(runJobs(homeDir, ['writing', 'rules', 'add', '--words', longRule]).json.added, true);
+  assert.equal(runJobs(homeDir, ['writing', 'rules', 'add', '--words', longRule + 'y']).json.added, true);
+  fs.rmSync(paths.writingRulesPath(), { force: true });
 });
 
 test('contact messages use the same pin and carry contacts as data', () => {
@@ -194,16 +203,15 @@ test('the referral request prompt carries the default rule too', () => {
   assert.match(d.prompt, new RegExp(`Default writing rules[\\s\\S]*${NO_DASH}`));
 });
 
-test('the person\'s own rules work beside the default, and the default does not count against their limit', () => {
+test('the person\'s own rules work beside the default, and a file of any size reaches the prompt', () => {
   resetRules();
   assert.equal(runJobs(homeDir, ['writing', 'rules', 'add', '--words', 'short sentences']).json.added, true);
   const p = w.buildWritingRequest({ job, profile, questions: qs }).prompt;
   assert.match(p, new RegExp(`Default writing rules[^\\n]*\\n- ${NO_DASH}`));
   assert.match(p, /own writing rules[\s\S]*short sentences/);
-  // the person's file may reach the limit with the default on top
-  const full = 'x'.repeat(w.MAX_RULES_CHARS);
-  assert.doesNotThrow(() => w.buildWritingRequest({ job, profile, questions: qs, rulesText: full }));
-  assert.throws(() => w.buildWritingRequest({ job, profile, questions: qs, rulesText: `${full}x` }), /over 6000/);
+  // the person's file has no limit, with the defaults on top
+  const full = 'x'.repeat(60000);
+  assert.ok(w.buildWritingRequest({ job, profile, questions: qs, rulesText: full }).prompt.includes(full));
 });
 
 test('removing humanizer takes the framing and the guide out of every prompt and changes no other default; a removal holds after a reload', () => {
@@ -229,5 +237,24 @@ test('removing humanizer takes the framing and the guide out of every prompt and
   assert.equal(runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'job_words']).code, 0);
   assert.equal(w.defaultRulesBlock().includes('Do not use: passionate'), false);
   assert.equal(runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'something_else']).code, 2, 'only a known default can be removed');
+  resetRules();
+});
+
+test('the paid writer\'s estimate counts the rules text and the active defaults, and drops when humanizer is removed', () => {
+  resetRules();
+  const prices = w.promptExtraTokens('');
+  const defaultsChars = w.defaultRulesBlock().length;
+  assert.equal(prices, Math.ceil(defaultsChars / 4));
+  assert.ok(prices > 8000, `the guide is about 8,400 tokens: ${prices}`);
+  const extra = w.promptExtraTokens('x'.repeat(40000));
+  assert.equal(extra - prices, 10000, 'the rules text counts, characters divided by 4');
+  const work = { sheets: [], leads: [LEAD1], intros: [] };
+  const withGuide = w.splitRound(work, 1e9, prices)[0].estimateCents;
+  const bigger = w.splitRound(work, 1e9, extra)[0].estimateCents;
+  assert.ok(bigger > withGuide);
+  runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'humanizer']);
+  const without = w.promptExtraTokens('');
+  assert.ok(without < prices / 10);
+  assert.ok(w.splitRound(work, 1e9, without)[0].estimateCents < withGuide);
   resetRules();
 });

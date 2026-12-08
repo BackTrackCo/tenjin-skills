@@ -12,7 +12,6 @@ import { cutEnds } from './boards.mjs';
 export const WRITER_TEXT_KEEP = 2500;
 
 export const WRITER_MODEL = 'opus';
-export const MAX_RULES_CHARS = 6000;
 
 // The default writing rules. They are kept apart from the person's own rules file: they are not in the writing consent hash (they only
 // restrict), the person sees each listed as a default and can remove any, and a removal stays removed (the ids of removed defaults are kept
@@ -91,7 +90,6 @@ export function companyContextFor(state, job) {
 
 // One plain Agent call per application, always on `opus`. Everything it needs is inline.
 export function buildWritingRequest({ job, profile, questions, rulesText = readWritingRules(), resumeText = '', companyContext = null }) {
-  if (rulesText.length > MAX_RULES_CHARS) throw new Error(`the writing rules file is over ${MAX_RULES_CHARS} characters; drop a rule first`);
   const fields = questions.map((q) => ({ field: q.label, limit: q.maxLength || null }));
   const parts = [
     `Write the free-text answers for one job application. ${FACTS_GATE} ${TAILOR_GATE}`,
@@ -108,7 +106,6 @@ export function buildWritingRequest({ job, profile, questions, rulesText = readW
 }
 
 export function buildContactMessageRequest({ jobs, profile, contacts, rulesText = readWritingRules(), resumeText = '' }) {
-  if (rulesText.length > MAX_RULES_CHARS) throw new Error(`the writing rules file is over ${MAX_RULES_CHARS} characters; drop a rule first`);
   const parts = [
     `Draft one short message from the person to each contact below. The person edits and sends them. ${FACTS_GATE}`,
     MESSAGE_RULE,
@@ -150,7 +147,6 @@ export function parseWritingResult(text, questions, profile) {
 
 // One writer call per job writes the intros for all of that job's contacts that have a channel. Never sent.
 export function buildIntroRequest({ job, profile, contacts, rulesText = readWritingRules(), resumeText = '' }) {
-  if (rulesText.length > MAX_RULES_CHARS) throw new Error(`the writing rules file is over ${MAX_RULES_CHARS} characters; drop a rule first`);
   const who = contacts.filter((c) => c.channel).map(contactData);
   if (!who.length) throw new Error('no contact with a channel, so no intro');
   const parts = [
@@ -181,7 +177,6 @@ const contactData = (c) => ({ name: c.name, title: c.title, channel: c.channel, 
 // One writer call per round writes the intros for the round's new leads. An X lead gets a DM under 300 characters; an
 // HN lead with an email gets a subject line and about 120 words. Never sent.
 export function buildLeadIntroRequest({ leads, profile, rulesText = readWritingRules(), resumeText = '' }) {
-  if (rulesText.length > MAX_RULES_CHARS) throw new Error(`the writing rules file is over ${MAX_RULES_CHARS} characters; drop a rule first`);
   const fresh = leads.filter((l) => !l.intro);
   if (!fresh.length) throw new Error('no new leads without an intro');
   const parts = [
@@ -210,7 +205,6 @@ export const mapNoneNeedsAnswer = (q) => !(q.options && q.options.length);
 // One writer call per round: the field mapping and the answers for every sheet that needs them, the intros for the round's new leads
 // and the intros for contacts that can be messaged. Everything it needs is inline. Never sent.
 export function buildRoundRequest({ sheets = [], leads = [], intros = [], profile, rulesText = readWritingRules(), resumeText = '' }) {
-  if (rulesText.length > MAX_RULES_CHARS) throw new Error(`the writing rules file is over ${MAX_RULES_CHARS} characters; drop a rule first`);
   if (!sheets.length && !leads.length && !intros.length) throw new Error('nothing to write this round');
   const mapping = sheets.some((x) => (x.map || []).length);
   const data = {
@@ -244,8 +238,11 @@ export function parseRoundResult(text) {
 // the same JSON result as the Opus call, so only the model changes. One call carries the work whose estimate fits 80% of the per-call limit; a
 // larger round splits by job into parts, one call each. The estimate is the price rule in graph.json.
 // 80% of the per-call limit: the person's live limit when it is known (`liveUsd`, a number), else the default the installer sets.
+// The prompt text the measured price rule does not hold: the person's own rules and the active defaults, the humanizer guide included, in
+// input tokens (characters divided by 4). It is an estimate term and no limit: the whole rules file always reaches the writer.
+export const promptExtraTokens = (rulesText = readWritingRules()) => Math.ceil((String(rulesText).length + (defaultRulesBlock() || '').length) / 4);
 export const roundLimitCents = (liveUsd) => { const w = graph().prices.writing; const usd = Number.isFinite(liveUsd) ? liveUsd : w.perCallLimitUsd; return usd * 100 * w.perCallLimitShare; };
-export function splitRound({ sheets = [], leads = [], intros = [] }, limitCents = roundLimitCents()) {
+export function splitRound({ sheets = [], leads = [], intros = [] }, limitCents = roundLimitCents(), extraInTokens = promptExtraTokens()) {
   const units = [
     ...sheets.map((x) => ({ kind: 'sheets', x, apps: 1, msgs: 0 })),
     ...leads.map((x) => ({ kind: 'leads', x, apps: 0, msgs: 1 })),
@@ -254,12 +251,12 @@ export function splitRound({ sheets = [], leads = [], intros = [] }, limitCents 
   const parts = [];
   let cur = null;
   for (const u of units) {
-    if (cur && writerJobCents({ applications: cur.apps + u.apps, intros: cur.msgs + u.msgs }) > limitCents) { parts.push(cur); cur = null; }
+    if (cur && writerJobCents({ applications: cur.apps + u.apps, intros: cur.msgs + u.msgs, extraInTokens }) > limitCents) { parts.push(cur); cur = null; }
     cur ||= { sheets: [], leads: [], intros: [], apps: 0, msgs: 0 };
     cur[u.kind].push(u.x);
     cur.apps += u.apps;
     cur.msgs += u.msgs;
   }
   if (cur) parts.push(cur);
-  return parts.map(({ apps, msgs, ...work }) => ({ ...work, estimateCents: writerJobCents({ applications: apps, intros: msgs }) }));
+  return parts.map(({ apps, msgs, ...work }) => ({ ...work, estimateCents: writerJobCents({ applications: apps, intros: msgs, extraInTokens }) }));
 }
