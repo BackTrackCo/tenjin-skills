@@ -538,7 +538,8 @@ export function markShown(state, keys = null) {
   const raw = waitingSetRaw(state);
   const next = {};
   for (const [k, v] of Object.entries(state.shown || {})) if (raw[k] === v) next[k] = v; // a changed or gone item is not shown any more
-  for (const [k, v] of Object.entries(raw)) if (!keys || keys.some((x) => k === x || k.endsWith(`:${x}`))) next[k] = v;
+  // The update notes are never marked here: a report or reply that carried them may not reach the person, and only `J notes seen` ends them.
+  for (const [k, v] of Object.entries(raw)) if (!k.startsWith('notes:') && (!keys || keys.some((x) => k === x || k.endsWith(`:${x}`)))) next[k] = v;
   state.shown = next;
   return Object.keys(next).length;
 }
@@ -600,7 +601,7 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
   const consents = fresh.filter((k) => k.startsWith('consent:'));
   const updates = fresh.filter((k) => k.startsWith('update:'));
   const parts = [];
-  if (fresh.some((k) => k.startsWith('notes:'))) parts.push('auto apply waits until you read what changed in this update: open the chat');
+  if (fresh.some((k) => k.startsWith('notes:'))) parts.push('auto apply paused after this update: open the chat to resume');
   if (filled) parts.push(`${filled} filled, waiting for your submit (fill ready)`);
   if (yes) parts.push(`${yes} application${yes > 1 ? 's wait' : ' waits'} for your yes`);
   if (mails.length) parts.push(`${mails[0].slice(6)} intro email draft${mails[0].slice(6) === '1' ? '' : 's'} to ${emailConsentCurrent(state, readJson(path.join(stateDir(), 'profile.json'), {}), overlay) ? 'send' : 'approve'}`);

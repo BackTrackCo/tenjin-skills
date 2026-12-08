@@ -95,9 +95,9 @@ test('an update note shows after the report to a state from before it until J no
   delete before.notesSeen; // written before the notes
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(before), { mode: 0o600 });
   const first = runJobs(old, ['report']);
-  assert.match(first.stdout, /What changed in this update:\n- Visa and work-permit questions/, first.stderr);
-  assert.match(first.stdout, /- Applications now go in sets of 10, best first/, 'the note of the sets');
-  assert.match(first.stdout, /only to people hiring for your kind of role/);
+  assert.match(first.stdout, /What changed in this update:\n- I now answer visa and work-permit questions/, first.stderr);
+  assert.match(first.stdout, /- I now apply in sets of 10, best first/, 'the note of the sets');
+  assert.match(first.stdout, /only people hiring for your kind of role/);
   assert.match(runJobs(old, ['report']).stdout, /What changed in this update/, 'a report alone does not mark it seen');
   assert.equal(runJobs(old, ['notes', 'seen']).code, 0);
   assert.doesNotMatch(runJobs(old, ['report']).stdout, /What changed in this update/, 'seen');
