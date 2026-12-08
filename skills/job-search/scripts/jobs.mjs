@@ -1108,8 +1108,9 @@ const commands = {
     const work = Boolean(job) && isWork(job, { ...q, label: flags.label });
     const entry = addAnswer({ question: flags.label, answer: flags.value, how: 'typed', source: flags.key || null, type: q.type || 'input_text', options: q.options && q.options.length ? q.options : null, perJob: work });
     if (work) writeJsonAtomic(profileFile(), withWorkNote(readProfile(), job, flags.label, flags.value));
-    // The job's sheet is built and checked again with the answer, so the next approval shows it and does not ask again.
-    if (job) updateState((s) => refreshSheets(s, readProfile(), [flags.key]));
+    // The job's sheet is built and checked again with the answer, a complete sheet too (a correction), so the next approval shows it
+    // and a yes given to the old sheet no longer counts.
+    if (job) updateState((s) => refreshSheets(s, readProfile(), [flags.key], { always: true }));
     return out(entry);
   },
   async dryrun([sub, key, json]) {
