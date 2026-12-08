@@ -105,8 +105,8 @@ test('an update note shows after the report to a state from before it until J no
   fs.mkdirSync(dir1, { recursive: true });
   fs.writeFileSync(path.join(dir1, 'state.json'), JSON.stringify({ ...store.emptyState(), notesSeen: 1 }), { mode: 0o600 });
   const second = runJobs(seen1, ['report']);
-  assert.match(second.stdout, /What changed in this update:\n- Emails now end with your first name[^\n]*J writing rules remove --default <id>[^\n]*J writing sample add/, second.stderr);
-  assert.doesNotMatch(second.stdout, /Visa and work-permit questions/);
+  assert.match(second.stdout, /What changed in this update:\n- I now greet a person by name only when their post or record gives it, and I sign every email with your first name\.\n- My writing follows a guide[^\n]*\n- Give me a sample of your own writing/, second.stderr);
+  assert.doesNotMatch(second.stdout, /I now answer visa and work-permit questions/);
   assert.equal(runJobs(seen1, ['notes', 'seen']).code, 0);
   assert.doesNotMatch(runJobs(seen1, ['report']).stdout, /What changed in this update/, 'seen');
 });

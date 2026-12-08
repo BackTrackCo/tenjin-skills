@@ -11,7 +11,9 @@ export const NOTES = [
     'If Auto apply was paused for this update, it resumes now.',
   ] },
   { id: 2, lines: [
-    'Emails now end with your first name, and greet a person by name only when their post or record gives it. The writer follows the humanizer guide and five more default writing rules, which you can remove (J writing rules remove --default <id>), and your own writing rules have no size limit. You can share a sample of your own writing once (J writing sample add): the writer matches its style, measured from it, and takes no fact from it.',
+    'I now greet a person by name only when their post or record gives it, and I sign every email with your first name.',
+    'My writing follows a guide to sounding less like AI, and you can ask me to turn off any of its rules or add your own, with no size limit.',
+    'Give me a sample of your own writing and I’ll match its style. I use only how it sounds, never its facts.',
   ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
