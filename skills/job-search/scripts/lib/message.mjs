@@ -10,13 +10,13 @@ export function checkDraft(text, { limit = null, profile = {} } = {}) {
   if (/https?:\/\/|www\./i.test(t)) problems.push('contains a link');
   const f = profile.facts || {};
   for (const m of t.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []) if (m.toLowerCase() !== String(f.email || '').toLowerCase()) problems.push('email not in the profile');
-  for (const m of t.match(/\+?\d[\d\s().-]{7,}\d/g) || []) if (m.replace(/\D/g, '') !== String(f.phone || '').replace(/\D/g, '')) problems.push('phone not in the profile');
+  for (const m of t.match(/\+?\d[\d\s().-]{7,}\d/g) || []) if (m.replace(/\D/g, '').length >= 9 && m.replace(/\D/g, '') !== String(f.phone || '').replace(/\D/g, '')) problems.push('phone not in the profile');
   if (PLACEHOLDER.test(t)) problems.push('placeholder text');
   return problems;
 }
 
 const GREETING = /^\s*(?:hi|hello|hey|dear|greetings)\b[ \t]*([^,\n!]*)/i;
-const GENERIC = new Set(['there', 'all', 'everyone', 'folks', 'team', 'and', '&', 'the', 'hiring', 'recruiting', 'people']);
+const GENERIC = new Set(['there', 'all', 'everyone', 'folks', 'team', 'and', '&', 'the', 'hiring', 'recruiting', 'people', 'manager']);
 const words = (s) => String(s || '').toLowerCase().match(/[\p{L}][\p{L}'-]*/gu) || [];
 
 // The names a greeting may use: `text` is the post the person wrote (the whole post of a lead), `name` a contact's own name from a people
@@ -34,9 +34,11 @@ export function checkMessage(text, { channel = null, profile = {}, record = reco
     if (/[@_\d]/.test(raw)) problems.push('the greeting uses a handle, not a name');
     else {
       const known = new Set([...words(record.name), ...words(record.text)]);
+      // a greeting that ends in "team" ("Hi Acme team", "Hi Maria and the Acme team") names a person only before its "and"
       const teamGreeting = /\bteam\s*$/i.test(raw);
-      if (!teamGreeting) {
-        for (const w of words(raw)) {
+      const named = teamGreeting ? (/\band\b/i.test(raw) ? raw.split(/\band\b/i)[0] : '') : raw;
+      if (named) {
+        for (const w of words(named)) {
           if (GENERIC.has(w)) continue;
           if (record.handles.includes(w) && !words(record.text).includes(w)) problems.push('the greeting uses a handle, not a name');
           else if (!known.has(w)) problems.push(`the greeting name "${w}" is not in the record of that person`);
@@ -47,7 +49,7 @@ export function checkMessage(text, { channel = null, profile = {}, record = reco
   const first = String((profile.facts || {}).first_name || '').trim();
   if (channel === 'email' && first) {
     const last = t.trim().split('\n').map((l) => l.trim()).filter(Boolean).pop() || '';
-    if (!words(last).includes(first.toLowerCase())) problems.push(`an email ends with the first name of the person ("${first}")`);
+    if (!` ${words(last).join(' ')} `.includes(` ${words(first).join(' ')} `)) problems.push(`an email ends with the first name of the person ("${first}")`);
   }
   return [...new Set(problems)];
 }

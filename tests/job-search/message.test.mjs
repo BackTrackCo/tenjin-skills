@@ -141,3 +141,24 @@ test('compactState drops the whole post from a lead that is no longer new', () =
   assert.equal(s.leads[0].postText, 'whole');
   assert.equal('postText' in s.leads[1], false);
 });
+
+test('a two-word first name signs the email as it is, and a missing name is still refused', () => {
+  const profile = (first) => ({ facts: { first_name: first } });
+  const body = 'Hi Theo,\n\nI rebuilt the flow.\n\n';
+  for (const first of ['Mary Jane', 'Juan Carlos']) {
+    assert.deepEqual(msg.checkMessage(`${body}${first}`, { channel: 'email', profile: profile(first), record: msg.recordOf({ name: 'Theo Marsh' }) }), [], first);
+    assert.ok(msg.checkMessage(`${body}${first.split(' ')[0]}`, { channel: 'email', profile: profile(first), record: msg.recordOf({ name: 'Theo Marsh' }) }).length, `${first}: one word of two is not the name`);
+  }
+  assert.ok(msg.checkMessage(`${body}Thanks`, { channel: 'email', profile: profile('Mary Jane'), record: msg.recordOf({ name: 'Theo Marsh' }) }).length);
+});
+
+test('greeting checks: Dear Hiring Manager passes, a year range is no phone number, and a team greeting checks the names before and', () => {
+  const profile = { facts: { first_name: 'Ada' } };
+  const check = (text, record) => msg.checkMessage(text, { channel: 'email', profile, record: record || msg.recordOf({ name: 'Theo Marsh' }) });
+  assert.deepEqual(check('Dear Hiring Manager,\n\nI rebuilt the flow.\n\nAda'), []);
+  assert.deepEqual(check('Hi Theo,\n\nAt Acme (2018-2022) I rebuilt the flow.\n\nAda'), []);
+  assert.ok(check('Hi Theo,\n\nCall me on 415 555 0100.\n\nAda').some((p) => /phone/.test(p)), 'nine or more digits is a phone number');
+  assert.deepEqual(check('Hi Maria and the Acme team,\n\nI rebuilt the flow.\n\nAda', msg.recordOf({ text: 'Maria runs product at Acme' })), []);
+  assert.ok(check('Hi Maria and the Acme team,\n\nI rebuilt the flow.\n\nAda').some((p) => /"maria"/.test(p)), 'a name before and must be in the record');
+  assert.deepEqual(check('Hi Acme team,\n\nI rebuilt the flow.\n\nAda'), []);
+});
