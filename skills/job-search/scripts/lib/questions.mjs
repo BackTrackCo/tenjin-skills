@@ -362,7 +362,7 @@ export function approvePickQuestions(sheets, { chromeOff = false } = {}) {
 // The question tool shows its own free-text option; no question or option text may name it ("type under Other"). A form's own
 // option that happens to start with "Other" (for example "Other job boards") is fine.
 const NAMES_OTHER = /\b(under|through|via|in|use|choose|pick|select|type|write|enter)\s+(?:\w+\s+){0,3}["']?Other["']?\b|\bOther:|\bor\s+["']?Other["']?\s*[.?]|\bOther\s+(?:option|field)\b/i;
-// A question whose answer only the person knows (a fact, the terms, a referral, a follow-up) marks no option as the default.
+// A question whose answer only the person knows (a fact, the terms, a referral, a follow-up), and Positions, whose first option is the default, mark no option.
 const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral', 'Follow-up', 'Positions']);
 export function validateAsk(p) {
   const bad = [];
