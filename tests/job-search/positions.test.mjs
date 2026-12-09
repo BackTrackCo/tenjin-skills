@@ -27,10 +27,10 @@ test('the start: the resume is a plain question, then one call with four questio
   assert.match(p.reminder, /\/rc/);
   assert.doesNotMatch(JSON.stringify(p), /remote-control|Remote Control/);
   assert.deepEqual(q.validateAsk(p), []);
-  for (const x of p.questions) assert.match(x.options[0].label, x.header === 'Positions' ? /\(Default\)$/ : /\(Recommended\)$/);
+  for (const x of p.questions) assert.match(x.options[0].label, x.header === 'Positions' ? /^20 now, 5 each round$/ : /\(Recommended\)$/);
   assert.doesNotMatch(JSON.stringify(p), /\bOther\b/, 'no question text names the free-text option');
   assert.deepEqual(p.questions[1].options.map((o) => o.label), ['Every day (Recommended)', 'Every few hours', 'Twice a day', 'Once a week']);
-  assert.deepEqual(p.questions[2].options.map((o) => o.label), ['20 now, 5 each round (Default)', '40 now, 10 each round', '80 now, 20 each round', 'As many as possible']);
+  assert.deepEqual(p.questions[2].options.map((o) => o.label), ['20 now, 5 each round', '40 now, 10 each round', '80 now, 20 each round', 'As many as possible']);
   assert.deepEqual(p.questions[0].options.map((o) => o.label), ['Ask me each time (Recommended)', 'Auto apply', 'Fill only, I submit', 'Just open the pages']);
   assert.deepEqual(p.questions[3].options.map((o) => o.label), ['Employer\'s site (Recommended)', 'A job site, I apply', 'Ask me each job']);
   assert.match(q.autoModeQuestion().questions[0].options[0].description, /the answer is drafted and that job waits for your yes/);

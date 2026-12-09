@@ -1,7 +1,7 @@
 // The questions, as data for Claude Code's question tool (AskUserQuestion). In an attended turn, every question that has
 // choices goes through it, never as a list in prose: 1 to 4 questions per call, 2 to 4 options each, a short label and a
-// one-line description, the default first and labelled "(Recommended)" ("(Default)" for the number of positions, or "(from your resume)" for a resume guess). A question
-// whose answer only the person knows has no default and no marker (NO_MARKER).
+// one-line description, the default first and labelled "(Recommended)" (or "(from your resume)" for a resume guess). A question
+// whose answer only the person knows has no default and no marker (NO_MARKER); the number of positions has no marker either, and its first option is the default.
 // The tool adds its own free-text answer; no question or option text names it. A choice is only for a question whose options
 // usually hold the answer: a typed answer (a place, a phone, pay, an address, a name) is a plain question, `{plain}`, with the
 // guess in its text. Never in an unattended turn: nobody can answer there.
@@ -67,7 +67,7 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
         { label: 'Once a week', description: 'One search a week, a round for a week of postings. Without Tenjin, about a seventh of the Haiku usage of a daily search.' },
       ]),
       q('Positions', 'How many new jobs should I make ready in each round?', [
-        { label: '20 now, 5 each round (Default)', description: 'Up to twenty jobs from the last two weeks on the first round, then up to five new jobs in each round after.' },
+        { label: '20 now, 5 each round', description: 'Up to twenty jobs from the last two weeks on the first round, then up to five new jobs in each round after.' },
         { label: '40 now, 10 each round', description: 'Up to forty jobs from the last two weeks on the first round, then up to ten new jobs in each round after.' },
         { label: '80 now, 20 each round', description: 'A big push: up to eighty jobs from the last two weeks on the first round, then up to twenty new jobs in each round after.' },
         { label: 'As many as possible', description: 'Every job that fits, in every round, with no number set. Tenjin\'s daily limit stays as the guard.' },
@@ -363,7 +363,7 @@ export function approvePickQuestions(sheets, { chromeOff = false } = {}) {
 // option that happens to start with "Other" (for example "Other job boards") is fine.
 const NAMES_OTHER = /\b(under|through|via|in|use|choose|pick|select|type|write|enter)\s+(?:\w+\s+){0,3}["']?Other["']?\b|\bOther:|\bor\s+["']?Other["']?\s*[.?]|\bOther\s+(?:option|field)\b/i;
 // A question whose answer only the person knows (a fact, the terms, a referral, a follow-up) marks no option as the default.
-const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral', 'Follow-up']);
+const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral', 'Follow-up', 'Positions']);
 export function validateAsk(p) {
   const bad = [];
   if (!p || !Array.isArray(p.questions) || p.questions.length < 1 || p.questions.length > 4) return ['1 to 4 questions per call'];
@@ -379,7 +379,7 @@ export function validateAsk(p) {
         if (!o.label || !o.description || o.description.includes('\n')) bad.push(`${at}: each option needs a label and a one-line description`);
         if (NAMES_OTHER.test(`${o.label} ${o.description}`)) bad.push(`${at}: an option names the free-text option`);
       }
-      if (!x.multiSelect && !NO_MARKER.has(x.header) && !/\((Recommended|Default|from your resume|from your LinkedIn)\)$/.test(x.options[0].label) && !/^(Skip them|Yes|Install|Employer's site \(I apply\))/.test(x.options[0].label)) bad.push(`${at}: the first option is the default and carries its marker`);
+      if (!x.multiSelect && !NO_MARKER.has(x.header) && !/\((Recommended|from your resume|from your LinkedIn)\)$/.test(x.options[0].label) && !/^(Skip them|Yes|Install|Employer's site \(I apply\))/.test(x.options[0].label)) bad.push(`${at}: the first option is the default and carries its marker`);
     }
   }
   return bad;
