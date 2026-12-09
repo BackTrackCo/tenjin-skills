@@ -93,7 +93,7 @@ test('every dispatch in the skill text names its model', () => {
 
 // The search rows name their tools (JSearch, Exa, X and LinkedIn posts): the ruling that a skill names no seller is set aside for
 // the search tools. Each other seller stays out of the skill's text.
-test('the writing skill names the six default rules and the skill names no seller but its search tools', () => {
+test('the writing skill names samples.md, and the skill names no seller but its search tools', () => {
   const writing = fs.readFileSync(path.join(ROOT, 'skills', 'writing', 'SKILL.md'), 'utf8');
   assert.match(writing, /samples\.md/);
   for (const f of ['SKILL.md', ...fs.readdirSync(path.join(ROOT, 'skills', 'job-search', 'references')).map((r) => `references/${r}`)]) {

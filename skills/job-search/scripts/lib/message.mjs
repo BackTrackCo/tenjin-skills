@@ -34,9 +34,9 @@ export function checkMessage(text, { channel = null, profile = {}, record = reco
     if (/[@_\d]/.test(raw)) problems.push('the greeting uses a handle, not a name');
     else {
       const known = new Set([...words(record.name), ...words(record.text)]);
-      // a greeting that ends in "team" ("Hi Acme team", "Hi Maria and the Acme team") names a person only before its "and"
+      // a greeting that ends in "team" ("Hi Acme team", "Hi Maria and the Acme team") names a person only before its "and" or "&"
       const teamGreeting = /\bteam\s*$/i.test(raw);
-      const named = teamGreeting ? (/\band\b/i.test(raw) ? raw.split(/\band\b/i)[0] : '') : raw;
+      const named = teamGreeting ? (/\band\b|&/i.test(raw) ? raw.split(/\band\b|&/i)[0] : '') : raw;
       if (named) {
         for (const w of words(named)) {
           if (GENERIC.has(w)) continue;

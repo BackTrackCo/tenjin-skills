@@ -160,5 +160,7 @@ test('greeting checks: Dear Hiring Manager passes, a year range is no phone numb
   assert.ok(check('Hi Theo,\n\nCall me on 415 555 0100.\n\nAda').some((p) => /phone/.test(p)), 'nine or more digits is a phone number');
   assert.deepEqual(check('Hi Maria and the Acme team,\n\nI rebuilt the flow.\n\nAda', msg.recordOf({ text: 'Maria runs product at Acme' })), []);
   assert.ok(check('Hi Maria and the Acme team,\n\nI rebuilt the flow.\n\nAda').some((p) => /"maria"/.test(p)), 'a name before and must be in the record');
+  assert.ok(check('Hi Maria & the Acme team,\n\nI rebuilt the flow.\n\nAda').some((p) => /"maria"/.test(p)), 'a name before & must be in the record');
+  assert.deepEqual(check('Hi Maria & the Acme team,\n\nI rebuilt the flow.\n\nAda', msg.recordOf({ text: 'Maria runs product at Acme' })), []);
   assert.deepEqual(check('Hi Acme team,\n\nI rebuilt the flow.\n\nAda'), []);
 });
