@@ -140,6 +140,14 @@ export function onEmployerSite(url, website) {
   const b = websiteLabel(website);
   return Boolean(a && b && a === b);
 }
+// With a stored website, that website decides. With none, the page counts as the employer's own when its host label is
+// one of the employer-name candidates (the same name rule the board path uses), so "acme.com" fits "Acme Inc" but
+// "acmestaffing.com" and "acme-recruiting.com" do not.
+export function ownCareersPage(url, employer, website) {
+  if (website) return onEmployerSite(url, website);
+  const label = websiteLabel(url);
+  return Boolean(label && employer && candidates(employer).includes(label));
+}
 const systemName = (url) => {
   const o = otherSystem(url);
   return o ? o.system.toLowerCase() : 'employer_site';
@@ -149,7 +157,7 @@ const systemName = (url) => {
 // page is the open check, and the browser's first pass reads the live form. A listing on a deny-listed host is the
 // "apply yourself" case.
 export function matchListing(posting, page, website, now = Date.now()) {
-  if (!onEmployerSite(page.careersUrl, website)) return { reason: 'no_careers_page' };
+  if (!ownCareersPage(page.careersUrl, posting.employer, website)) return { reason: 'no_careers_page' };
   const hits = page.listings.filter((l) => l && typeof l.url === 'string' && /^https:\/\//.test(l.url) && jobMatches(posting, { ...l, posted: l.postedAt || l.posted }, now));
   const urls = [...new Set(hits.map((l) => l.url))];
   if (urls.length > 1) return { reason: 'multiple_matches' };
@@ -166,7 +174,7 @@ export async function resolveFromCareersPage(posting, page, { fetch, now = Date.
   if (page.kind === 'listing') return matchListing(posting, page, website, now);
   const boards = [];
   let foreign = 0;
-  const fromEmployerPage = Boolean(page.careersUrl && website && onEmployerSite(page.careersUrl, website));
+  const fromEmployerPage = Boolean(page.careersUrl && ownCareersPage(page.careersUrl, posting.employer, website));
   for (const b of page.boards) {
     const r = await fetchBoard({ ...b, name: '' }, fetch);
     if (!r.ok) continue;

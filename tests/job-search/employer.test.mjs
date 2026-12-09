@@ -265,3 +265,20 @@ test('fill-only through the CLI: the rule, the handout and fill done', () => {
   assert.equal(store.loadState().jobs[j.key].status, 'submitted');
   assert.equal(runJobs(home, ['rules', 'add', '--effect', 'fill_only', '--value', 'true', '--words', 'never submit for me']).json.value, true);
 });
+
+test('a careers page with no stored website counts when its host is named like the employer; a stored website still decides', async () => {
+  const p = { title: 'Software Engineer', employer: 'Acme, Inc.', city: 'Berlin', remote: false, postedAt: '2026-11-16T00:00:00Z' };
+  const listing = [{ title: 'Software Engineer', city: 'Berlin', remote: false, url: 'https://careers.acme.com/jobs/7' }];
+  const page = (careersUrl) => ({ kind: 'listing', careersUrl, listings: listing });
+  const ok = emp.matchListing(p, page('https://careers.acme.com/'), null, NOW);
+  assert.equal(ok.match.employerPosting.confidence, 'confirmed');
+  assert.equal(emp.matchListing(p, page('https://www.acme-jobs.com/'), null, NOW).reason, 'no_careers_page', 'a similar but different name');
+  assert.equal(emp.matchListing(p, page('https://acmestaffing.com/careers'), null, NOW).reason, 'no_careers_page');
+  assert.equal(emp.matchListing(p, page('https://careers.acme.com/'), 'other.com', NOW).reason, 'no_careers_page', 'a stored website that differs refuses');
+  assert.ok(emp.matchListing(p, page('https://careers.acme.com/'), 'acme.com', NOW).match, 'a stored website that agrees still matches');
+  const linked = emp.careersFromLinks({ careersUrl: 'https://careers.acme.com/', boardLinks: ['https://job-boards.greenhouse.io/zz9/jobs/1'] });
+  const gh = fakeFetch({ [`${GH}/zz9/`]: ghBoard('Unrelated', [{ id: 7, title: 'Software Engineer' }]) });
+  assert.equal((await emp.resolveFromCareersPage(p, linked, { fetch: gh, now: NOW, website: null })).match.employerPosting.confidence, 'confirmed', 'a board linked from a name-matched page');
+  const off = emp.careersFromLinks({ careersUrl: 'https://acmestaffing.com/', boardLinks: ['https://job-boards.greenhouse.io/zz9/jobs/1'] });
+  assert.equal((await emp.resolveFromCareersPage(p, off, { fetch: gh, now: NOW, website: null })).reason, 'unconfirmed_board');
+});
