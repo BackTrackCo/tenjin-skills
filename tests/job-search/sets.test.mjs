@@ -134,3 +134,27 @@ test('a job held for a referral frees its slot', async () => {
   await run(held);
   assert.ok(nums(inSet()).includes(11), 'the held job freed its slot');
 });
+
+test('a fit job that enters the set gets its layoff search before it is prepared, and a found layoff holds it', async () => {
+  reset();
+  seed(2);
+  await run();
+  const st = store.loadState();
+  const [a, b] = ['1', '2'].map((n) => st.jobs[`https://boards.greenhouse.io/acme/jobs/${n}`]);
+  assert.equal(a.status, 'shortlisted');
+  assert.equal(a.layoffDue, true, 'it entered the set: its search is due');
+  assert.equal(workList({ now: NOW }).items.filter((i) => i.reason === 'layoff_due').length, 2);
+  assert.equal(workList({ now: NOW }).items.some((i) => i.reason === 'prepare_due'), false);
+  store.updateState((s) => {
+    store.applyOp(s, { op: 'layoff', key: a.key });
+    store.applyOp(s, { op: 'layoff', key: b.key, warning: 'layoffs announced in November' });
+  });
+  const done = store.loadState();
+  assert.equal(done.jobs[a.key].layoffDue, undefined);
+  assert.deepEqual(done.jobs[a.key].holdWarnings || [], [], 'nothing found: no hold');
+  assert.deepEqual(done.jobs[b.key].holdWarnings, ['layoffs announced in November'], 'a layoff holds the job');
+  assert.equal(workList({ now: NOW }).items.some((i) => i.reason === 'layoff_due'), false);
+  await run();
+  assert.equal(store.loadState().jobs[a.key].layoffDue, undefined, 'a checked job is not asked again');
+  assert.throws(() => store.applyOp(store.loadState(), { op: 'layoff', key: a.key, warning: '  ' }), /layoff warning/);
+});

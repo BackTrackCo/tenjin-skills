@@ -39,6 +39,7 @@ On wake or user request, run `J work --commit` (`--unattended` on wake), handle 
 | --- | --- | --- |
 | `search_due`, `need_due`, `post_review`, `employer_page` | Subagents: Agent `model: "haiku"`. Each uses only `J` commands to change state; a `web` slice also uses the web search tool. | `references/search.md` |
 | `new_job`, `review_due` | Agent `model: "haiku"`. | `references/review.md` |
+| `layoff_due` | Agent `model: "haiku"`: one free `WebSearch` for each job, then one `layoff` op for it. | `references/review.md` |
 | `prepare_due` | `J write-prompt --round` prints `writer`: `neon|opus`, for the current set of at most 10 jobs. | `references/prepare.md` |
 | `apply_ready`, `fill_ready` | Browser subagents, one job per host at a time (`J apply next --all`). | `references/apply.md` |
 | `open_ready`, `site_ready`, `site_applied` | The person applies: no browser subagent. `site_ready`: `J site show <key>`; `site_applied`: `J ask applied --key <key>`. | `references/apply.md` |

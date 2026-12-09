@@ -47,6 +47,7 @@ const GATES = {
   new_job: 'Review: `J review show <keys>` writes each job\'s text, place, pay, open state and warnings, the person\'s facts and their note to a file, and prints its path: read the whole file. Mark each job fit, possible (one real doubt or two small ones, named) or no (skipped, with a reason), score it 0 to 100, set placeFit to "yes", "no" or "unsure" against `person.places` in `J review show`, and copy that list as placeFitFor. Give contactTitles for the job\'s own team (references/review.md).',
   review_due: 'Review again: the posting changed, or the job was ranked before marks existed (it has a score and no mark). Same steps as new_job. A job that is already reviewed or further gets a rank op and any warn op it needs (a warning with its hold), never a transition. If it does not fit now, mark it possible and name the reason in line: the person decides.',
   contacts_requested: 'Free ways only (the router\'s people search is `J contacts route`, in code). Find a contact with a source link, or `J leave contacts:<key> --reason none_found`.',
+  layoff_due: 'Layoff search for a job that entered the set of 10: one free `WebSearch` call (never a Tenjin tool) for a layoff or hiring freeze at the company in the last 3 months. Hand in one `layoff` op: with `warning` (a short text) when you find one, without it when you find none.',
   prepare_due: 'The sheet needs field mapping or new writing, or its questions need the browser first (Lever, Ashby). Round writer call: `J write-prompt --round`, then `J write-result --round`. Facts only from the profile.',
   site_ready: 'The person applies on a job site: in an attended turn `J site show <key>` opens the job\'s page there in their Chrome (`J open`), with no question, and prints the link, the prepared answers and the job\'s other job-site links; show them in the reply. In a turn the watcher woke it opens nothing and holds the job as `open_ready`. Never read, fetch, fill or click anything on the site.',
   open_ready: 'Open the page for the person: `J open <key...>` (attended turns only) opens each job\'s page in their own browser; then show each job\'s sheet as text so they can copy the answers. Nothing is filled or submitted; the outcome is their word (`J submitted <key>`).',
@@ -369,6 +370,7 @@ function jobItems(state, overlay, now, profile, holdSetup) {
       else if (j.siteShownAt && j.siteAskedV !== itemVersion(j)) { add(j, 'site_applied'); continue; }
       else if (j.siteShownAt) continue;
     }
+    if (j.layoffDue && ['shortlisted', 'prepared', 'apply_ready'].includes(j.status)) { add(j, 'layoff_due'); continue; }
     if (j.status === 'new') {
       if (!(j.reviewedHash && j.reviewedHash === j.hash)) { add(j, j.reviewedHash ? 'review_due' : 'new_job'); items[items.length - 1].places = verdictPlaces(profile); }
     }
