@@ -16,6 +16,13 @@ const CHANNELS = ['x', 'linkedin', 'email', 'other'];
 export const MARKS = ['fit', 'possible'];
 const markOrder = (j) => (j.mark === 'possible' ? 1 : 0);
 export const byMarkThenScore = (a, b) => markOrder(a) - markOrder(b) || (b.fit ?? -1) - (a.fit ?? -1);
+// A job that passed the check: it was reviewed (or went on) and the check kept it as fit or possible. Intros and emails go only to
+// the contacts of such a job; the contacts of a new job wait for its check.
+// Left out: new (not checked), skipped and closed (dropped or gone), rejected and withdrawn (over). `stopped` is in: the browser stopped a job that
+// passed the check, and the person applies by hand. confirmed, interview and offer follow `submitted`. The slot holds (parked, referral hold, opened,
+// filled, waiting for a yes) are not statuses: those jobs stay shortlisted, prepared or apply_ready.
+const CHECKED_STATUSES = ['reviewed', 'shortlisted', 'prepared', 'apply_ready', 'submitted', 'confirmed', 'interview', 'offer', 'stopped'];
+export const passedCheck = (j) => Boolean(j) && CHECKED_STATUSES.includes(j.status) && MARKS.includes(j.mark);
 const CONTACT_TITLES_MAX = 4;
 
 export function emptyState() {
@@ -202,12 +209,22 @@ export function applyOp(state, op) {
       // hold: the review judged this warning one the person sees before any unattended submit
       if (op.hold === true) job.holdWarnings = [...new Set([...(job.holdWarnings || []), String(op.warning).slice(0, 120)])];
       break;
+    case 'layoff': {
+      // The layoff search of a job in a set of 10 is done. A found layoff or freeze is a warning with hold, so the job never goes unattended.
+      if (op.warning !== undefined && !String(op.warning).trim()) throw new Error('layoff warning must be text, or left out when nothing was found');
+      if (op.warning) applyOp(state, { op: 'warn', key: op.key, warning: op.warning, hold: true });
+      delete job.layoffDue;
+      job.layoffCheckedAt = new Date().toISOString();
+      break;
+    }
     case 'transition': {
       const allowed = g.transitions[job.status] || [];
       if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets a rank op and any warn op it needs, never a transition (mark it possible and name the reason in line)'}`);
       job.status = op.to;
       bump(job);
       job.statusAt = op.at || new Date().toISOString();
+      // A fit job that enters a set of 10 gets its layoff search before it is prepared (a `layoff` op ends it).
+      if (op.to === 'shortlisted' && job.mark === 'fit' && !job.layoffCheckedAt) job.layoffDue = true;
       if (op.to === 'submitted') { job.fillReady = null; job.submitNow = null; job.inFlight = null; }
       if (op.to === 'skipped') job.skipReason = String(op.reason || 'no reason given').slice(0, 160);
       if (op.to === 'submitted') {

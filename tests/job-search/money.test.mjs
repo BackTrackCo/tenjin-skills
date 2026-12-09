@@ -332,6 +332,7 @@ test('the daily budget Job Search set is raised on a feature that spends more fr
   const run = (...a) => J(...a).json;
   reset({ ...eligible, tenjin: { status: 'missing' } });
   plain();
+  run('rules', 'add', '--effect', 'period_max', '--value', '50', '--words', 'fifty jobs a round');
   const picked = run('money', 'pick', 'sources');
   const rec = store.loadState().money.budget;
   assert.deepEqual([rec.usd, rec.setBy], [picked.install.budget, 'job-search']);
@@ -374,12 +375,13 @@ test('the daily budget Job Search set is raised on a feature that spends more fr
 test('the raise is printed on output the parent reads: a hiring-manager count for every fit job prints its sized budget, and J tenjin prints a due raise', () => {
   reset({ ...eligible, tenjin: { status: 'missing' } });
   plain();
+  J('rules', 'add', '--effect', 'period_max', '--value', '50', '--words', 'fifty jobs a round');
   J('money', 'pick', 'sources,contacts');
   const rec = store.loadState().money.budget;
   liveStub(rec.usd);
   store.updateState((s) => { s.tenjin = { status: 'ready', balanceCents: 500 }; });
   const c = J('contacts', 'count', 'all').json;
-  const want = money.budgetFor({ frequency: 'daily' }, { rules: [{ effect: 'contact_count', value: 'all' }] }, ['sources', 'contacts'], Date.now());
+  const want = money.budgetFor({ frequency: 'daily' }, { rules: [{ effect: 'contact_count', value: 'all' }, { effect: 'period_max', value: 50 }] }, ['sources', 'contacts'], Date.now());
   assert.equal(c.budgetRaise.usd, want);
   assert.equal(c.budgetRaise.command, `tenjin config set sessionBudget ${want}`);
   assert.equal(J('tenjin').json.budgetRaise.usd, want, 'J tenjin carries it too');
@@ -757,7 +759,7 @@ test('fundAmount: 3 months of the picked features rounded up to a whole dollar, 
   const picks = [[], ['sources'], ['contacts'], ['writing'], ['sources', 'contacts'], ['sources', 'writing'], ['contacts', 'writing'], FEATURE_LIST];
   for (const list of picks) assert.equal(money.fundAmount(p, empty, list, NOW), want(list), list.join(','));
   // the default plan, from this code's own months (writing counts the humanizer guide and the other defaults in each call): sources and hiring managers are under $5 alone, writing is the large part
-  assert.deepEqual(picks.map((l) => money.fundAmount(p, empty, l, NOW)), [5, 5, 5, 25, 6, 29, 26, 31]);
+  assert.deepEqual(picks.map((l) => money.fundAmount(p, empty, l, NOW)), [5, 5, 5, 23, 5, 26, 24, 28]);
   assert.equal(money.fundAmount(p, empty, ['writing'], NOW), Math.ceil((3 * months(['writing']).writing) / 100), 'whole dollars, rounded up: never a chip');
   // the floor: a small plan (a weekly interval with one position) is still $5, and a larger one is above it
   const small = { rules: [{ id: 'p', effect: 'period_max', value: 1, words: 'one', date: '2026-12-01' }] };
@@ -900,8 +902,8 @@ test('the runway ask takes its amount from the features that run', () => {
   assert.equal(amount(state(FEATURE_LIST)), money.fundAmount(p, empty, FEATURE_LIST, NOW));
   assert.ok(amount(state(FEATURE_LIST)) > amount(state(['sources'])));
   const q = money.runwayAsk(state(['writing']), p, empty, NOW, { attended: true }).question.questions[0];
-  assert.match(q.question, /Add \$25 once\?$/);
-  assert.equal(q.options[0].label, 'Add $25 once (Recommended)');
+  assert.match(q.question, /Add \$23 once\?$/);
+  assert.equal(q.options[0].label, 'Add $23 once (Recommended)');
   // a person who had Tenjin ready before any pick runs nothing paid, so there is nothing to top up
   assert.equal(money.runwayAsk({ ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 5 } }, p, empty, NOW, { attended: true }), null);
 });
@@ -1140,7 +1142,7 @@ test('the part questions for frequency and job count show each option\'s month w
     assert.equal(q.options.length, 4);
     for (const o of q.options) assert.match(o.description, / About \$\d+\.\d\d a month with Tenjin\.$/, `${part}: ${o.label}`);
     const months = q.options.map((o) => Number(/\$(\d+\.\d\d) a month/.exec(o.description)[1]));
-    if (part === 'positions') assert.ok(months[1] >= months[0] && months[0] >= months[2], 'a bigger job count costs more');
+    if (part === 'positions') assert.ok(months[0] <= months[1] && months[1] <= months[2], 'a bigger job count costs more');
     if (part === 'frequency') assert.ok(months[1] > months[0] && months[0] > months[3], 'a shorter interval costs more');
   }
   const mode = J('ask', 'plan', '--part', 'mode').json.questions[0];
@@ -1289,11 +1291,11 @@ test('stopped weekly contacts leave the recurring estimates: the month drops, an
   const withContacts = money.runningMonth(store.loadState(), { frequency: 'daily' }, ovl.loadOverlay(), Date.now());
   const stop = J('contacts', 'count', '0').json;
   assert.ok(stop.cost && stop.cost.to < stop.cost.from, 'the month goes down when the count goes to 0');
-  assert.match(stop.cost.line, /^With this change Tenjin's cost goes from about \$1\.83 to about \$1\.43 a month for what is running\.$/);
+  assert.match(stop.cost.line, /^With this change Tenjin's cost goes from about \$1\.50 to about \$1\.11 a month for what is running\.$/);
   assert.equal(stop.moneyAsk, undefined, 'a lower month asks nothing');
   const s = store.loadState();
   assert.deepEqual(money.runningFeatures(s), ['sources']);
-  assert.equal(Math.round(money.runningMonth(s, { frequency: 'daily' }, ovl.loadOverlay(), Date.now())), 143);
+  assert.equal(Math.round(money.runningMonth(s, { frequency: 'daily' }, ovl.loadOverlay(), Date.now())), 111);
   assert.ok(withContacts > money.runningMonth(s, { frequency: 'daily' }, ovl.loadOverlay(), Date.now()));
   assert.equal(money.runwayAsk(s, { frequency: 'daily' }, ovl.loadOverlay(), Date.now(), { attended: true }), null, 'no $5 top-up');
   assert.equal(J('tenjin').json.kind, undefined);

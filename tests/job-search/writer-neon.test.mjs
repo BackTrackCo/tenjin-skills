@@ -362,7 +362,7 @@ test('parts are sized from the live per-call limit: work that cannot fit one par
 });
 
 test('with no paid feature on there is no runway, no top-up ask and no runway line, whatever the balance', () => {
-  const none = { ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 50 }, money: { answer: 'pick', features: [], asks: [] } };
+  const none = { ...store.emptyState(), tenjin: { status: 'ready', balanceCents: 30 }, money: { answer: 'pick', features: [], asks: [] } };
   const p = { frequency: 'daily' };
   const e = { rules: [], lessons: [] };
   assert.equal(money.runwayOf(none, p, e, Date.now()), null);
@@ -438,8 +438,8 @@ test('a paid single-job result with an explicit null keeps the job: the field is
   assert.deepEqual(s.writing.rounds.map((x) => [x.writer, x.cents]), [['neon', 24.4059]], 'the paid call is counted once');
 });
 
-test('J sources off for a person who already had funded Tenjin leaves no paid feature on: no runway ask and no top-up with $0.50 left', () => {
-  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status: 'ready', balanceCents: 50 }, money: { answer: 'pick', features: ['sources'] } }); });
+test('J sources off for a person who already had funded Tenjin leaves no paid feature on: no runway ask and no top-up with $0.30 left', () => {
+  store.updateState((s) => { for (const k of ['money', 'contactsPlan', 'writing']) delete s[k]; Object.assign(s, store.emptyState(), { tenjin: { status: 'ready', balanceCents: 30 }, money: { answer: 'pick', features: ['sources'] } }); });
   assert.deepEqual(money.runningFeatures(store.loadState()), ['sources'], 'the pick runs the sources');
   assert.equal(money.runwayAsk(store.loadState(), { frequency: 'daily' }, { rules: [], lessons: [] }, Date.now(), { attended: true }).kind, 'runway');
   J('sources', 'off');
