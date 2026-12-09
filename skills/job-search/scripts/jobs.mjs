@@ -23,6 +23,9 @@ import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordC
 import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, withWorkNote, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
 import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
+// The one command that turns Tenjin's own offers off after a fresh install by this skill. The request tool keeps working, so the skill's own
+// calls do too. `router.enabled false` would stop the request tool as well: never used here. The parent runs it; no script does.
+const OFFERS_OFF_COMMAND = 'tenjin config set router.offers false';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
@@ -469,11 +472,16 @@ const commands = {
       return out({ ...res, ...(answer === 'yes' && !laterKind ? { feature } : {}), ...((loadState().tenjin || {}).status === 'ready' ? budgetNote() : {}) });
     }
     const r = hintState();
+    // A Tenjin this skill just installed (it was recorded missing, and the installer ran in an attended turn) gets its own offers switched off once,
+    // when the installed CLI has the setting. A Tenjin that was already there, or an outdated one that was refreshed, keeps the person's settings.
+    const attendedNow = flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended');
+    const prior = loadState().tenjin || {};
+    const offersSwitch = attendedNow && prior.status === 'missing' && (r.status === 'ready' || r.status === 'unfunded') && r.offers === true && !prior.offersSwitchAt;
     updateState((s) => {
       s.held = s.held.filter((h) => h.reason !== 'tenjin_missing' && !(h.reason === 'tenjin_setup' && r.status === 'ready'));
       if (r.status === 'ready') s.tenjinSetup = null;
       if (r.status === 'missing') s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
-      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null };
+      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null, ...(attendedNow && prior.status === 'missing' && r.status !== 'missing' && r.status !== 'outdated' ? { installedBySkill: (s.tenjin || {}).installedBySkill || new Date().toISOString() } : {}), ...(offersSwitch ? { offersSwitchAt: new Date().toISOString() } : {}) };
       // a runway ask is made once while the balance is low; it is allowed again after the runway recovers
       if (s.money && s.money.runwayLow && r.status === 'ready') { const rw = runwayOf(s, readProfile(), loadOverlay(), Date.now()); if (rw && rw.days >= 14) s.money = { ...s.money, runwayLow: false }; }
     });
@@ -488,6 +496,7 @@ const commands = {
       next: r.status === 'ready'
         ? readyNext
         : 'Tenjin is not ready. The free path runs. Follow printed asks: the setup choice is J ask money, later money asks are recorded with J tenjin ask-done yes|no|never, and a LinkedIn resume install offer is handled in references/setup.md.',
+      ...(offersSwitch ? { offersOff: { command: OFFERS_OFF_COMMAND, next: 'run the command with your own Bash call in this attended turn, once, then say one line to the person: "Tenjin offers nothing on its own now. The skill still uses it for its own searches. To get Tenjin\'s offers in your other work, ask your agent to turn Tenjin offers on." Give no terminal command to the person. Never run it in a woken turn.' } } : {}),
       ...(r.status === 'ready' ? budgetNote() : {}),
       ...(r.status === 'ready' ? (laterAskPayload(flags.unattended !== true) || {}) : {}),
     });

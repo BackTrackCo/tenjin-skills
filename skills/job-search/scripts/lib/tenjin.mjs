@@ -51,7 +51,10 @@ export function checkTenjin({ run = defaultRun, bin = findTenjin() } = {}) {
   // `install --help` answers without `--fund` is outdated, so the installer brings the release that has it. A help that does not answer is no evidence.
   const help = run(bin, ['install', '--help']);
   if (help.code === 0 && String(help.stdout || '').trim() && !/--fund\b/.test(String(help.stdout))) return { status: 'outdated', version, tested: TESTED_VERSION, bin, detail: 'tenjin install has no --fund' };
-  return { status: 'present', version, tested: TESTED_VERSION, bin };
+  // The same help also says whether this CLI has the offers switch (`--no-offers`). Only a help that answers and lists it
+  // counts: a help that does not answer is no evidence, so the switch is never assumed.
+  const offers = help.code === 0 && /--no-offers\b/.test(String(help.stdout || ''));
+  return { status: 'present', version, tested: TESTED_VERSION, bin, offers };
 }
 
 // ---- the hint state: missing, outdated, unfunded or ready ----------------------
@@ -97,5 +100,5 @@ export function hintState({ run = defaultRun, bin = findTenjin() } = {}) {
   if (t.status === 'outdated') return { status: 'outdated', version: t.version, tested: TESTED_VERSION };
   const b = readBalance({ run, bin: t.bin });
   // An unreadable balance is not "unfunded": the router answers for itself, so it counts as ready.
-  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null };
+  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null, offers: t.offers === true };
 }
