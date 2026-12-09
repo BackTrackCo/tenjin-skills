@@ -38,6 +38,29 @@ test('only an address the poster published, found word for word by code, can be 
   assert.deepEqual(refs, ['lead:hn:1'], 'a team-page address, a forged flag and a lead without the flag stay drafts');
 });
 
+test('a contact of a skipped job, or of a job the check has not read, is no email candidate', () => {
+  const mk = (n, over) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, ...over });
+  const jobs = { fit: mk(1, { status: 'reviewed', mark: 'fit' }), possible: mk(2, { status: 'apply_ready', mark: 'possible' }), skipped: mk(3, { status: 'skipped', mark: 'fit' }), fresh: mk(4, { status: 'new', mark: undefined }), unmarked: mk(5, { status: 'reviewed', mark: undefined }) };
+  reset({ jobs: Object.fromEntries(Object.values(jobs).map((j) => [j.key, j])) });
+  store.updateState((s) => {
+    for (const j of Object.values(jobs)) s.contacts[j.key] = [{ name: `c${j.key.slice(-1)}`, title: '', sourceUrl: 'https://news.ycombinator.com/item?id=1', how: `c${j.key.slice(-1)}@acme.test`, cares: 'x', channel: 'email', email: `c${j.key.slice(-1)}@acme.test`, emailFromPost: true, intro: { channel: 'email', subject: 's', text: 't' } }];
+  });
+  assert.deepEqual(em.candidates(store.loadState()).map((c) => c.ref).sort(), [`contact:${jobs.fit.key}:c1`, `contact:${jobs.possible.key}:c2`]);
+});
+
+test('the contacts of a stopped fit job keep their intro and their unsent email candidate', () => {
+  const stopped = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/5', status: 'stopped', mark: 'fit' });
+  const skipped = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/6', status: 'skipped', mark: 'fit' });
+  reset({ jobs: { [stopped.key]: stopped, [skipped.key]: skipped } });
+  store.updateState((s) => {
+    for (const j of [stopped, skipped]) s.contacts[j.key] = [{ name: 'Lee', title: '', sourceUrl: 'https://news.ycombinator.com/item?id=1', how: 'lee@acme.test', cares: 'x', channel: 'email', email: 'lee@acme.test', emailFromPost: true, intro: { channel: 'email', subject: 's', text: 't' } }];
+  });
+  const st = store.loadState();
+  assert.equal(store.passedCheck(st.jobs[stopped.key]), true, 'a stopped fit job passed the check, so its contacts keep their intro');
+  assert.equal(store.passedCheck(st.jobs[skipped.key]), false);
+  assert.deepEqual(em.candidates(st).map((c) => c.ref), [`contact:${stopped.key}:Lee`]);
+});
+
 test('the author of an HN post becomes a contact whose address is flagged by code, from the post text', async () => {
   reset({ posts: [{ url: 'https://news.ycombinator.com/item?id=77', author: 'poster', source: 'hn', text: 'Acme hiring, mail jobs@acme.test https://job-boards.greenhouse.io/acme/jobs/9', status: 'new' }] });
   const gh = { jobs: [{ id: 9, title: 'Software Engineer', company_name: 'Acme', location: { name: 'Berlin' }, first_published: '2026-11-20T00:00:00Z', content: 'x' }] };
@@ -205,7 +228,7 @@ test('an address published word for word in an X post counts like one in an HN c
     { url: 'https://x.com/poster_b/status/102', author: 'poster_b', source: 'x', text: 'Hiring, DM me', status: 'new' },
     { url: 'https://x.com/poster_c/status/103', author: 'poster_c', source: 'x', text: 'Hiring: a@acme-c.test or b@acme-c.test', status: 'new' },
   ] });
-  const obj = { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'e', place: '', remote: false, since: null }, postings: [], batch: ['https://x.com/poster_a/status/101', 'https://x.com/poster_b/status/102', 'https://x.com/poster_c/status/103'], outcomes: [101, 102, 103].map((n) => ({ url: `https://x.com/poster_${'abc'[n - 101]}/status/${n}`, outcome: 'lead' })), leads: [{ url: 'https://x.com/poster_c/status/103', email: 'b@acme-c.test' }] };
+  const obj = { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'e', place: '', remote: false, since: null }, postings: [], batch: ['https://x.com/poster_a/status/101', 'https://x.com/poster_b/status/102', 'https://x.com/poster_c/status/103'], outcomes: [101, 102, 103].map((n) => ({ url: `https://x.com/poster_${'abc'[n - 101]}/status/${n}`, outcome: 'lead', role: 'Engineer' })), leads: [{ url: 'https://x.com/poster_c/status/103', email: 'b@acme-c.test' }] };
   const out = await ing.ingest({ obj, state: store.loadState(), profile: {}, overlay: empty, fetch: async () => ({ ok: false }), now: NOW });
   assert.deepEqual(out.held, []);
   const [a, b, c] = store.loadState().leads;

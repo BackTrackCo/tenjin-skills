@@ -5,8 +5,9 @@
 First release of Job Search.
 
 - Find and review jobs from company boards, Hacker News and the web, with optional paid sources through Tenjin. Add your pay preferences to your note.
+- Applications go in sets of 10, best first, so the first one goes in early; the sets pace the work and never lower the total.
 - Choose whether to apply yourself, have the skill fill forms, approve each application or opt in to auto apply. Fully auto apply also agrees to privacy notices and terms for you.
-- Find hiring contacts and draft introductions. You send referral messages yourself, or ask the agent to send them.
+- Find hiring contacts and draft introductions, only with people hiring for your kind of role. You send referral messages yourself, or ask the agent to send them.
 - Track applications and opt in to company event updates.
 
 The search sources, the search rounds and the contact rules build on [vraspar/find-jobs](https://github.com/vraspar/find-jobs).

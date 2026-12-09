@@ -6,9 +6,10 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath } from './lib/paths.mjs';
-import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, recordWriting, updateState, view } from './lib/store.mjs';
+import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, passedCheck, readOldStateFields, recordWriting, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
+import { READ_POST_MAX, packGroups } from './lib/postinfo.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
@@ -74,12 +75,14 @@ export function readySheets(st, profile = readProfile(), overlay = loadOverlay()
 const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
 const REVIEW_MAX = 20;
+// The person's role as the job check file and the post review batch file state it: one helper, so both files say it alike.
+const roleOf = (profile) => { const s = profile.search || {}; return { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])] }; };
 // The check reads the jobs from a file, not from the command's output: 20 whole postings are more than one tool result shows (about
 // 30,000 characters in Claude Code). The file holds the person's part once, then each job with its whole text in lines of at most 160
 // characters, because a file reader can cut a long line. The output names the file and lists the jobs.
 const REVIEW_LINE = 160;
 const POSTS_READ = 'Read this whole file: each post\'s `text` is its lines in order. If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines` in J work).';
-const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines`).';
+const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines`). A job with `textCutAt` has more text than the file holds: judge it on the text you have.';
 const wrapText = (t) => {
   const out = [];
   let line = '';
@@ -200,7 +203,7 @@ function roundWork(st, profile) {
     return { job: j, fields: j.questions.filter((q) => want.has(q.label)), map: j.questions.filter((q) => unmapped.has(q.label)), mapContext: mapContext(j, profile), context: companyContextFor(st, j) };
   }).filter((x) => x.fields.length || x.map.length);
   const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro);
-  const intros = Object.values(st.jobs).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length);
+  const intros = Object.values(st.jobs).filter(passedCheck).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length);
   return { sheets, leads, intros };
 }
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
@@ -662,10 +665,11 @@ const commands = {
     const head = {
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
-      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+      person: { ...roleOf(profile), place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
     };
     // rev: the version of the text written; the rank sends it back, so the review counts for the text it read
-    const jobs = keys.map((k) => { const v = reviewView(st.jobs[k]); return { ...v, text: wrapText(v.text), rev: st.jobs[k].hash || null }; });
+    // a posting past READ_POST_MAX is read on its first READ_POST_MAX characters and says so; the state keeps all of it
+    const jobs = keys.map((k) => { const v = reviewView(st.jobs[k]); return { ...v, text: wrapText(v.text.slice(0, READ_POST_MAX)), ...(v.text.length > READ_POST_MAX ? { textCutAt: READ_POST_MAX, textChars: v.text.length } : {}), rev: st.jobs[k].hash || null }; });
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-review-')), 'review.json');
     const body = JSON.stringify({ read: REVIEW_READ, ...head, jobs }, null, 2);
     fs.writeFileSync(file, body);
@@ -710,17 +714,19 @@ const commands = {
     // An empty list is not an error: wl.empty says so (exit 0 for every list). A committed round ends by starting the watcher again.
     let dir = null;
     if (flags.groups !== undefined) {
-      // the jobs for the check as files of 20 keys each, so that the Agent prompt of a check subagent is one line
+      // the jobs for the check as files of up to 20 keys each, fewer when their text passes READ_BATCH_CHARS, so that the Agent prompt of a check subagent is one line
       dir = flags.groups === true ? fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-check-')) : String(flags.groups);
       fs.mkdirSync(dir, { recursive: true });
       const keys = wl.items.filter((i) => i.reason === 'new_job' || i.reason === 'review_due').map((i) => i.key);
-      // a last group of fewer than 5 jobs is shared with the group before it (two even groups, none above 20: `review show` takes 20)
-      const chunks = [];
-      for (let k = 0; k < keys.length; k += REVIEW_MAX) chunks.push(keys.slice(k, k + REVIEW_MAX));
+      // a last group of fewer than 5 jobs is shared with the group before it (two even groups, none above 20: `review show` takes 20),
+      // when each half still fits READ_BATCH_CHARS of job text
+      const curState = loadState();
+      const size = (k) => String((curState.jobs[k] || {}).desc || '').length;
+      const chunks = packGroups(keys, size, REVIEW_MAX);
       if (chunks.length > 1 && chunks[chunks.length - 1].length < 5) {
-        const both = [...chunks[chunks.length - 2], ...chunks.pop()];
-        chunks[chunks.length - 1] = both.slice(0, Math.ceil(both.length / 2));
-        chunks.push(both.slice(Math.ceil(both.length / 2)));
+        const both = [...chunks[chunks.length - 2], ...chunks[chunks.length - 1]];
+        const halves = [both.slice(0, Math.ceil(both.length / 2)), both.slice(Math.ceil(both.length / 2))];
+        if (halves.every((h) => packGroups(h, size, REVIEW_MAX).length === 1)) chunks.splice(chunks.length - 2, 2, ...halves);
       }
       const groups = chunks.map((c, n) => {
         const file = path.join(dir, `check-${n + 1}.json`);
@@ -732,7 +738,7 @@ const commands = {
       const grouped = new Set(keys);
       wl.items = wl.items.filter((i) => !((i.reason === 'new_job' || i.reason === 'review_due') && grouped.has(i.key)));
     }
-    // Each post review batch (up to 100 whole posts) goes to a file with its gate (and the freelance check, until the person answers it), and the item names the file:
+    // Each post review batch (up to 100 whole posts, fewer when they are long) goes to a file with its gate (and the freelance check, until the person answers it), and the item names the file:
     // the output stays small enough to be read whole, and the Agent prompt of a post review subagent is one line.
     if (wl.items.some((i) => i.reason === 'post_review')) {
       if (!dir) dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-posts-'));
@@ -742,7 +748,7 @@ const commands = {
         const { posts, freelanceCheck, ...rest } = it;
         const file = path.join(dir, `post-review-${++n}.json`);
         // in lines, each post's text too, so that a large batch can be read in parts (the Read tool splits a file by lines)
-        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
+        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, person: roleOf(readProfile()), ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
         fs.writeFileSync(file, body);
         return { ...rest, file, lines: body.split('\n').length, count: posts.length };
       });

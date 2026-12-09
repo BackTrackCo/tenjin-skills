@@ -147,6 +147,7 @@ export function unattendedRuleFailure(job, profile, overlay, now = Date.now()) {
   if (job.fit < UNATTENDED_FIT_BAR) return 'score_below_unattended_bar';
   // A warning the review marked hold (a layoff, a stealth company, a recruiter post: its judgment), or a suspected injection the browser
   // reported, keeps the job for the person.
+  if (job.layoffDue) return 'layoff_check_pending';
   if ((job.holdWarnings || []).length || (job.warnings || []).includes('injection_suspected')) return 'warning_blocks_unattended';
   for (const l of activeLessons(overlay, now)) {
     if (l.effect === 'host_attended' && l.subject === job.ats) return 'lesson_host_attended';

@@ -262,7 +262,7 @@ test('a hiring post with a board link becomes a posting in code, its author beco
 test('a lead needs no record from the model when code has its handle or its one email', async () => {
   reset();
   store.updateState((s) => { s.posts = [{ url: 'https://x.com/someone/status/7', author: 'someone', source: 'x', text: 'hiring', status: 'new' }, { url: 'hn:1', author: 'pg', source: 'hn', text: 'Acme hiring, mail jobs@acme.test', status: 'new' }]; });
-  const obj = { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'e', place: '', remote: false, since: null }, postings: [], batch: ['https://x.com/someone/status/7', 'hn:1'], outcomes: [{ url: 'https://x.com/someone/status/7', outcome: 'lead' }, { url: 'hn:1', outcome: 'lead' }] };
+  const obj = { need: 'hn_hiring_posts', status: 'fulfilled', query: { role: 'e', place: '', remote: false, since: null }, postings: [], batch: ['https://x.com/someone/status/7', 'hn:1'], outcomes: [{ url: 'https://x.com/someone/status/7', outcome: 'lead', role: 'Engineer' }, { url: 'hn:1', outcome: 'lead', role: 'Engineer' }] };
   const out = await ing.ingest({ obj, state: store.loadState(), profile: {}, overlay: empty, fetch: fakeFetch({}), now: NOW });
   assert.deepEqual(out.held, []);
   assert.deepEqual(store.loadState().leads.map((l) => [l.channel, l.handle || l.email]), [['x', 'someone'], ['email', 'jobs@acme.test']]);

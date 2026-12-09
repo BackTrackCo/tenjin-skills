@@ -14,7 +14,7 @@ import { catchUpDays } from './sweep.mjs';
 import { screenJob } from './verify.mjs';
 import { loadState, updateState } from './store.mjs';
 import { flattenRaw } from './websearch.mjs';
-import { boardLinksOf, emailsIn, handleOf, isOwnServices } from './postinfo.mjs';
+import { boardLinksOf, emailsIn, handleOf, isOwnServices, postTextOf } from './postinfo.mjs';
 
 // The request tool's envelope status, copied exactly. Only a fulfilled result is clean. Every other word
 // (unverified, running, needs_approval, needs_input, unpaid, failed, native) holds the source for this run.
@@ -300,10 +300,10 @@ function planPosts({ obj, state, plan }) {
     if (o.outcome === 'lead') {
       const post = posts.get(o.url);
       // The handle and the email are read by code from the post's own record and text; the model's record is optional.
-      const emails = emailsIn(post.text || '');
+      const emails = emailsIn(postTextOf(post));
       const l = leads.get(o.url) || (post.source === 'x' || /^https?:\/\/(x|twitter)\.com\//i.test(o.url) || emails.length === 1 ? { url: o.url, ...(emails.length === 1 ? { email: emails[0] } : {}) } : null);
       if (!l) return `post ${o.url} is marked lead but has no lead record`;
-      const text = post.text || '';
+      const text = postTextOf(post);
       const handle = l.handle ? String(l.handle).replace(/^@/, '') : null;
       let channel = null;
       const isX = post.source === 'x' || /^https?:\/\/(x|twitter)\.com\//i.test(o.url);
@@ -319,6 +319,8 @@ function planPosts({ obj, state, plan }) {
         if (!l.email && handle && !text.includes(handle)) return `lead ${o.url}: the handle is not word for word in the post`;
         channel = l.email ? 'email' : 'other';
       } else return `lead ${o.url}: an HN comment needs an email or a handle that appears in it`;
+      // the review must name the opening it found: only then can it have judged it against the role of the person
+      if (!String(o.role || l.role || '').trim()) return `lead ${o.url}: name the opening for the person in role`;
       plan.leads.push({ url: o.url, key: leadKey(o.url), source: isX ? 'x' : 'hn', channel, author: post.author || '', handle: isX ? String(post.author).replace(/^@/, '') : handle, email: l.email || null, emailFromPost: Boolean(l.email) && emailsIn(text).includes(l.email), employer: o.employer || l.employer || '', role: o.role || l.role || '', place: o.place || l.place || '', excerpt: text.slice(0, 280), status: 'new', foundAt: new Date().toISOString(), intro: null, joinedJob: null });
     }
     plan.outcomes.push({ url: o.url, outcome: o.outcome, reason: o.reason || null });
@@ -362,15 +364,16 @@ export function leadKey(url) {
 async function webPostings(results, getBoard, state, foundBy = null) {
   const out = { postings: [], posts: [], closed: 0, held: [], ownServices: 0 };
   const known = new Set((state.posts || []).map((p) => p.url));
-  // A post goes to the post review. The review reads the first 1,000 characters (`text`). The whole text (`body`, up to 6,000) stays on
-  // the post, and code puts it on the job record that the review makes from the post: the model never copies it.
+  // A post goes to the post review. The review reads the whole post (`body`, or `text` when the post is short). `text`, the first 1,000
+  // characters, is only the key of the duplicate check and of the seen-post hash. The whole text stays on the post, and code puts it on
+  // the job record that the review makes from the post: the model never copies it.
   const queue = (r, source) => {
     const full = source === 'web' ? [r.title, r.snippet].filter(Boolean).join('\n') : String(r.snippet || r.title || '');
     const text = full.slice(0, 1000);
     if (isOwnServices(full)) { out.ownServices++; return; } // a person who offers their own services: no job offer
     if (known.has(r.url) || postSeen(state, { url: r.url, text })) return;
     known.add(r.url);
-    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(full.length > text.length ? { body: full.slice(0, 6000) } : {}), ...(Array.isArray(r.links) && r.links.length ? { links: r.links } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });
+    out.posts.push({ url: r.url, author: r.author || '', postedAt: r.postedAt || null, text, ...(full.length > text.length ? { body: full } : {}), ...(Array.isArray(r.links) && r.links.length ? { links: r.links } : {}), status: 'new', source, ...(foundBy ? { foundBy } : {}) });
   };
   for (const r of results) {
     const k = resultKind(r.url);
@@ -602,7 +605,7 @@ function authorContact(state, pj, plan) {
   const job = state.jobs[key];
   if (!job || (state.contacts[key] || []).some((c) => c.sourceUrl === post.url)) return;
   const handle = handleOf(post);
-  const emails = emailsIn(post.text || '');
+  const emails = emailsIn(postTextOf(post));
   if (isYc(post.url) && !post.author) return;
   // an address in the post, an X post's included, makes the contact an email one; the handle stays the DM link
   const email = emails.length === 1 ? emails[0] : null;
