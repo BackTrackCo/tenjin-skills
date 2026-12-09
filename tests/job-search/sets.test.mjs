@@ -158,3 +158,9 @@ test('a fit job that enters the set gets its layoff search before it is prepared
   assert.equal(store.loadState().jobs[a.key].layoffDue, undefined, 'a checked job is not asked again');
   assert.throws(() => store.applyOp(store.loadState(), { op: 'layoff', key: a.key, warning: '  ' }), /layoff warning/);
 });
+
+test('the wake line counts layoff_due items as layoff searches, not as layoffs', () => {
+  assert.equal(report.itemWords('layoff_due', 3), '3 layoff searches');
+  assert.doesNotMatch(report.itemWords('layoff_due', 3), /^3 layoffs$/);
+  assert.match(report.itemWords('layoff_due', 1), /^1 layoff search/);
+});

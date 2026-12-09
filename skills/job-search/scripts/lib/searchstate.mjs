@@ -96,8 +96,8 @@ export const fitWaiting = (state) => Object.values(state.jobs).filter((j) => liv
 // What waits for the check: new jobs that were not checked at their last text, and the posts of the post review.
 export const awaitingCheck = (state) => Object.values(state.jobs).filter(unchecked).length + (state.posts || []).filter((p) => p.status === 'new').length;
 
-// The size of the search when the person set no number: the size of the setup question's recommended answer, 50 in the first
-// period and then 10 for each round (graph.json `search.recommended`), the same for any interval, as the person's own number is.
+// The size of the search when the person set no number: the size of the setup question's recommended answer, 20 in the first
+// period and then 5 for each round (graph.json `search.recommended`), the same for any interval, as the person's own number is.
 // The first period is the one with no search before it. It is a size for the search, never a cap on what is prepared or applied to.
 export function recommendedNumber(state, profile, now) {
   const rec = graph().search.recommended;

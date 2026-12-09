@@ -1,6 +1,6 @@
 // The questions, as data for Claude Code's question tool (AskUserQuestion). In an attended turn, every question that has
 // choices goes through it, never as a list in prose: 1 to 4 questions per call, 2 to 4 options each, a short label and a
-// one-line description, the default first and labelled "(Recommended)" (or "(from your resume)" for a resume guess). A question
+// one-line description, the default first and labelled "(Recommended)" ("(Default)" for the number of positions, or "(from your resume)" for a resume guess). A question
 // whose answer only the person knows has no default and no marker (NO_MARKER).
 // The tool adds its own free-text answer; no question or option text names it. A choice is only for a question whose options
 // usually hold the answer: a typed answer (a place, a phone, pay, an address, a name) is a plain question, `{plain}`, with the
@@ -67,9 +67,9 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
         { label: 'Once a week', description: 'One search a week, a round for a week of postings. Without Tenjin, about a seventh of the Haiku usage of a daily search.' },
       ]),
       q('Positions', 'How many new jobs should I make ready in each round?', [
-        { label: '50 now, 10 each round (Recommended)', description: 'Up to fifty jobs from the last two weeks on the first round, then up to ten new jobs in each round after.' },
-        { label: '100 now, 20 each round', description: 'A big push: up to a hundred jobs from the last two weeks on the first round, then up to twenty in each round.' },
-        { label: '20 now, 5 each round', description: 'A light search: up to twenty jobs on the first round, then up to five in each round.' },
+        { label: '20 now, 5 each round (Default)', description: 'Up to twenty jobs from the last two weeks on the first round, then up to five new jobs in each round after.' },
+        { label: '40 now, 10 each round', description: 'Up to forty jobs from the last two weeks on the first round, then up to ten new jobs in each round after.' },
+        { label: '80 now, 20 each round', description: 'A big push: up to eighty jobs from the last two weeks on the first round, then up to twenty new jobs in each round after.' },
         { label: 'As many as possible', description: 'Every job that fits, in every round, with no number set. Tenjin\'s daily limit stays as the guard.' },
       ]),
       q('Where', 'Where do you prefer to apply?', [
@@ -85,7 +85,7 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
 // The plan, in one question: the plan read from the resume and the first note in one block, with each option's month. "Looks good"
 // records the defaults, "As many as possible" records no number, and "Change something" asks only the question for that part
 // (`J ask plan --part mode|frequency|positions|where`, from startQuestions above).
-export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 50, perRound: 10, where: 'employer' };
+export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 20, perRound: 5, where: 'employer' };
 // What a stored positions rule says in words, for the plan block (an imported or earlier rule is shown, never replaced by the default).
 const positionsWords = (rule) => {
   const v = rule && rule.value;
@@ -379,7 +379,7 @@ export function validateAsk(p) {
         if (!o.label || !o.description || o.description.includes('\n')) bad.push(`${at}: each option needs a label and a one-line description`);
         if (NAMES_OTHER.test(`${o.label} ${o.description}`)) bad.push(`${at}: an option names the free-text option`);
       }
-      if (!x.multiSelect && !NO_MARKER.has(x.header) && !/\((Recommended|from your resume|from your LinkedIn)\)$/.test(x.options[0].label) && !/^(Skip them|Yes|Install|Employer's site \(I apply\))/.test(x.options[0].label)) bad.push(`${at}: the first option is the default and carries its marker`);
+      if (!x.multiSelect && !NO_MARKER.has(x.header) && !/\((Recommended|Default|from your resume|from your LinkedIn)\)$/.test(x.options[0].label) && !/^(Skip them|Yes|Install|Employer's site \(I apply\))/.test(x.options[0].label)) bad.push(`${at}: the first option is the default and carries its marker`);
     }
   }
   return bad;
