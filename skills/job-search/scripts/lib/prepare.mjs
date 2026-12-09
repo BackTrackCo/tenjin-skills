@@ -6,6 +6,7 @@ import { park, plannedJobs, unpark } from './work.mjs';
 import { loadOverlay } from './overlay.mjs';
 import { mapNoneNeedsAnswer, parseWritingResult } from './writing.mjs';
 import { referralHold } from './referral.mjs';
+import { nextSet } from './sets.mjs';
 
 // The sheet check, shared by `J sheet check` and the prepare step: a passing sheet moves a prepared job to apply_ready; a
 // failing one parks the job with the reason and the names of what is missing.
@@ -72,9 +73,9 @@ const questionsUrl = (job) => {
 export async function prepareInCode({ fetch, profile }) {
   const fetched = {};
   const attempted = new Set();
-  // The jobs this pass prepares: the shortlisted ones and the planned ones it shortlists below.
+  // The jobs this pass prepares: the shortlisted ones and the planned ones it shortlists below (the next set, best first).
   const cur = loadState();
-  const planned = new Set(plannedJobs(cur, profile, loadOverlay()).filter((j) => j.status === 'reviewed' && !j.parked).map((j) => j.key));
+  const planned = new Set(nextSet(cur, plannedJobs(cur, profile, loadOverlay()), profile, loadOverlay()).map((j) => j.key));
   for (const j of Object.values(cur.jobs)) {
     if (!(j.status === 'shortlisted' || planned.has(j.key)) || j.questions || j.questionsTried || !fetch) continue;
     const url = questionsUrl(j);
@@ -88,10 +89,12 @@ export async function prepareInCode({ fetch, profile }) {
   return updateState((s) => {
     const out = { ready: [], needsWriting: [], waiting: [] };
     const answers = loadAnswers().entries;
-    // A job the skill plans to apply to is prepared with no question and no shortlist step.
-    for (const j of plannedJobs(s, profile, loadOverlay())) if (j.status === 'reviewed' && !j.parked) applyOp(s, { op: 'transition', key: j.key, to: 'shortlisted' });
+    // A job the skill plans to apply to is prepared with no question, 10 at a time, best first. The count and the shortlist happen in
+    // this one update, under the state lock, so two callers never shortlist past the set.
+    for (const j of nextSet(s, plannedJobs(s, profile, loadOverlay()), profile, loadOverlay())) applyOp(s, { op: 'transition', key: j.key, to: 'shortlisted' });
     for (const j of Object.values(s.jobs)) {
       if (j.status !== 'shortlisted') continue;
+      if (j.layoffDue) { out.waiting.push(j.key); continue; } // its layoff search comes before it is prepared
       if (!j.questions && fetched[j.key]) j.questions = fetched[j.key];
       if (!j.questions) {
         if (attempted.has(j.key)) j.questionsTried = true; // a failed fetch: the model step takes it

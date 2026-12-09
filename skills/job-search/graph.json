@@ -156,6 +156,7 @@
     "rank",
     "titles",
     "warn",
+    "layoff",
     "transition",
     "contact",
     "draft",
@@ -172,6 +173,7 @@
     "review_due",
     "reverify_due",
     "contacts_requested",
+    "layoff_due",
     "prepare_due",
     "apply_ready",
     "follow_up_due",
@@ -239,8 +241,9 @@
   },
   "followUpDays": 14,
   "staleListingDays": 60,
+  "prepare": {"setSize": 10},
   "search": {
-    "recommended": {"first": 50, "perRound": 10},
+    "recommended": {"first": 20, "perRound": 5},
     "harness": {"subagentsAtOnce": 20, "note": "a limit of the harness for all subagents of the session together, not a target"}
   },
   "rows": {

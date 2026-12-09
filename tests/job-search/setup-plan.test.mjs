@@ -29,14 +29,14 @@ test('--no-limit records period_max none, a skipped question records nothing, a 
   assert.equal(skip, 'skip');
 });
 
-test('needOf: an explicit none gives sizeFrom all and no number; a skip keeps 50 and 10; a number wins', () => {
+test('needOf: an explicit none gives sizeFrom all and no number; a skip keeps 20 and 5; a number wins', () => {
   const st = store.emptyState();
   const all = ss.needOf(st, profile, rule('none'), NOW);
   assert.equal(all.sizeFrom, 'all');
   assert.equal(all.number, null);
   assert.equal(all.need, Number.POSITIVE_INFINITY);
   assert.equal(ss.needOf(st, profile, empty, NOW).sizeFrom, 'recommended');
-  assert.equal(ss.needOf(st, profile, empty, NOW).number, 50);
+  assert.equal(ss.needOf(st, profile, empty, NOW).number, 20);
   assert.deepEqual(ss.needOf(st, profile, rule(20), NOW).sizeFrom, 'number');
   assert.equal(ap.periodLimit(rule('none')), null, 'applying has no cap');
   assert.equal(ss.needOf(st, profile, rule({ catchUp: null, perRound: 'none', at: new Date(NOW).toISOString() }), NOW).sizeFrom, 'all');
@@ -121,7 +121,7 @@ test('the positions question and the plan say "each round", never "a day"', () =
   assert.match(pq.question, /each round/);
   assert.doesNotMatch(JSON.stringify(pq), /\d+ daily|a day|per day/);
   const plan = q.planQuestion({ profile, overlay: empty, note: '' });
-  assert.match(JSON.stringify(plan), /up to 10 in each round/);
+  assert.match(JSON.stringify(plan), /up to 5 in each round/);
   assert.doesNotMatch(JSON.stringify(plan.questions), /a day\b/);
 });
 
@@ -274,7 +274,7 @@ test('"Looks good" keeps a positions rule from the setup, and the plan shows it'
   assert.equal(r.code, 0, r.stdout);
   assert.deepEqual(ov.loadOverlay().rules.find((x) => x.effect === 'period_max').value.perRound, 4, 'the imported rule is still there');
   const without = q.planQuestion({ profile: { search: { role: 'engineer' } }, overlay: empty, note: '' });
-  assert.match(without.record.looksGood, /--catch-up 50 --per-round 10/);
+  assert.match(without.record.looksGood, /--catch-up 20 --per-round 5/);
 });
 
 test('round windows are as long as the stated interval: three times a week is 56 hours, every 10 hours is 10', () => {

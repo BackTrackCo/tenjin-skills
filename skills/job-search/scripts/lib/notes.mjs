@@ -8,6 +8,10 @@ export const NOTES = [
     'Minimum pay is no longer a setting. Tell me your minimum pay and I’ll add it to your note, which I read when I review each job.',
     'Fully auto apply now agrees to privacy notices and terms, including arbitration, without asking first.',
   ] },
+  { id: 2, lines: [
+    'I now apply in sets of 10, best first, so the first goes in early. The sets only pace the work; the total stays the same.',
+    'I now write intros and emails only to people hiring for your kind of role.',
+  ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
 export const NOTES_NEXT = 'Say this list in the chat first, as printed, then run J notes seen.';
