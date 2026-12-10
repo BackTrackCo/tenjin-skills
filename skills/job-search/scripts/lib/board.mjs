@@ -14,7 +14,8 @@ import { readProfile } from './watcher.mjs';
 import { pidAlive, watcherStatus } from './lease.mjs';
 import { WRITING_HOLDS, applyPathOf, consentStatus, inFlight, parkReasons, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { itemStillLeft, itemVersion, periodOffer, waitsForPerson } from './work.mjs';
+import { itemStillLeft, itemVersion, periodOffer, plainReason, plannedJobs, waitsForPerson } from './work.mjs';
+import { yesNeeded as reportYesNeeded } from './report.mjs';
 import { isFillOnly } from './fillonly.mjs';
 import { messageOf, referralEntry, referralListAnswered, referralListWaiting, referralWaiting } from './referral.mjs';
 import { due as pendingEmails } from './email.mjs';
@@ -64,8 +65,9 @@ const liveJob = (j, profile, overlay) => {
 };
 // A yes counts only for the sheet it was given to, as the submit gate reads it: a sheet rebuilt after the yes needs a new one.
 const approvedNow = (state, j) => { const a = state.approvals[j.key]; return Boolean(a && j.sheet && j.sheet.passed === true && a.sheetHash === j.sheet.hash); };
-// The same test as the report: a yes is needed only when the mode asks for one, and never while the job waits for a referral.
-const yesNeeded = (state, profile, j, overlay) => !approvedNow(state, j) && !j.fillOnly && !['fill_only', 'open_only'].includes(profile.applyMode) && (!String(profile.applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile)) && !referralHeld(j, profile, overlay);
+// The report's test (a yes is needed only when the mode asks for one, and never while the job waits for a referral), with the yes bound
+// to the sheet it was given to.
+const yesNeeded = (state, profile, j, overlay) => !approvedNow(state, j) && reportYesNeeded({ approvals: {} }, profile, j, overlay);
 // A job past its last submit check (`mayAt`) may be going out now, so it gets no new yes until its result is in.
 const isReady = (state, profile, j, overlay) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval && j.sheet)) && j.employerPosting && !j.parked && !j.mayAt && live(j) && yesNeeded(state, profile, j, overlay);
 const factItem = (j, base) => {
@@ -73,9 +75,14 @@ const factItem = (j, base) => {
   return { id: `fact:${j.key}`, kind: 'fact', ...base, facts: open.filter((u) => u.factKey).map((u) => ({ name: u.factKey, label: u.label, options: u.options || [] })), inChat: open.filter((u) => !u.factKey).map((u) => u.label) };
 };
 
+// A job's warnings in words: a code the browser recorded reads as the chat's stop reason does.
+const warningsOf = (j) => (j.warnings || []).map((w) => (w === 'injection_suspected' ? `Its page has ${plainReason(w)}` : w));
+
 function card(j, profile) {
   return {
     key: j.key, company: j.company, title: j.title, mark: j.mark || null, fitLine: j.fitLine || '', hash: j.sheet.hash, pay: j.salary || null,
+    // The warnings the chat shows with its approval (a layoff, a stealth company): the person reads them before the yes.
+    warnings: warningsOf(j),
     fresh: (j.sheet.fields || []).filter((f) => f.tag === 'new_writing').map((f) => ({ label: f.label, value: String(f.value ?? '') })),
     fields: fieldsOf(j),
     // A page the skill opened for the person (open-only mode, before a switch): they may have applied there already.
@@ -181,7 +188,7 @@ const waitStages = (asks) => new Map(asks.flatMap((x) => (x.kind === 'approve' ?
 const dueRefs = (asks) => new Set(asks.filter((x) => x.kind === 'referral' && x.step === 'due').map((x) => x.ref));
 
 // Where an application stands, as one word the page turns into a line.
-function stageOf(state, profile, j, readyKeys, now, overlay) {
+function stageOf(state, profile, j, readyKeys, now, overlay, turn) {
   if (j.status === 'skipped' && j.appliedImport) return 'imported'; // an import's match: applied before, not skipped by the person
   if (j.status === 'skipped') return 'skipped';
   if (j.status === 'closed') return 'closed';
@@ -194,23 +201,32 @@ function stageOf(state, profile, j, readyKeys, now, overlay) {
   if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status) && referralHeld(j, profile, overlay)) return 'referral';
   // A recorded stop (a failed sheet check, a stop in Chrome, no Chrome tools) waits for the person, with or without a yes.
   if (j.status === 'stopped' || j.parked || j.noChromeTools) return 'stopped';
-  // A yes on file. The work list hands the job out on the same check (work.mjs waitsForPerson): with the stops above, only an auto mode
-  // with no current consent holds it. A fill-only job is filled and never sent; Chrome has a job for its submit; any other is queued.
-  if (j.status === 'apply_ready' && approvedNow(state, j)) {
+  // A yes on file, or in an auto mode a ready job that needs no yes (it goes out on its own). The work list hands either out on the same
+  // check (work.mjs waitsForPerson): with the stops above, only an auto mode with no current consent holds it. A fill-only job is filled
+  // and never sent; Chrome has a job for its submit; any other is queued.
+  const yes = j.status === 'apply_ready' && approvedNow(state, j);
+  const own = !yes && j.status === 'apply_ready' && j.sheet && j.sheet.passed === true && String(profile.applyMode || '').startsWith('auto') && applyPathOf(j, profile) === 'employer' && !yesNeeded(state, profile, j, overlay);
+  if (yes || own) {
     if (waitsForPerson(state, profile, { reason: 'apply_ready', key: j.key }, overlay)) return 'consent';
     if (isFillOnly(j, overlay, profile)) return 'fill';
-    return inFlight(j, now) && j.inFlight.submit ? 'sending' : 'approved';
+    if (inFlight(j, now) && j.inFlight.submit) return 'sending';
+    return yes ? 'approved' : 'auto';
   }
   if (['shortlisted', 'prepared', 'apply_ready'].includes(j.status)) return 'preparing';
+  // A planned job that waits for a place in the set of 10 (sets.mjs): the report says "waiting its turn".
+  if (turn.has(j.key)) return 'turn';
   return null;
 }
+// The planned jobs that wait for a place in the set of 10, as the report lists them. A job the person applies to on a job site does not
+// wait: Today offers its page now.
+const turnOf = (state, profile, overlay, now) => new Set(plannedJobs(state, profile, overlay, now).filter((j) => j.status === 'reviewed' && applyPathOf(j, profile) !== 'site').map((j) => j.key));
 
-function rowOf(state, profile, j, readyKeys, since, now, overlay, due) {
-  const stage = stageOf(state, profile, j, readyKeys, now, overlay);
+function rowOf(state, profile, j, readyKeys, since, now, overlay, due, turn) {
+  const stage = stageOf(state, profile, j, readyKeys, now, overlay, turn);
   const ref = stage === 'referral' ? referralEntry(profile, j.company, { loose: true }) : null;
   return {
     key: j.key, title: j.title, company: j.company, place: placeOf(j), pay: j.salary || null, posted: j.posted || null,
-    mark: j.mark || null, fitLine: j.fitLine || '', warnings: j.warnings || [], status: j.status, statusAt: j.statusAt || null,
+    mark: j.mark || null, fitLine: j.fitLine || '', warnings: warningsOf(j), status: j.status, statusAt: j.statusAt || null,
     stage, skipReason: j.skipReason || null, site: applyPathOf(j, profile) === 'site' ? siteOf(j) : null, employer: Boolean(j.employerPosting),
     isNew: Boolean(since && j.firstSeen && Date.parse(j.firstSeen) >= Date.parse(since)),
     // A job that waits for a referral whose follow-up Today asks now says so on its row.
@@ -248,7 +264,8 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
   const asks = asksOf(state, profile, now, overlay);
   const readyKeys = waitStages(asks);
   const due = dueRefs(asks);
-  const jobs = Object.values(state.jobs).map((j) => liveJob(j, profile, overlay)).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since, now, overlay, due));
+  const turn = turnOf(state, profile, overlay, now);
+  const jobs = Object.values(state.jobs).map((j) => liveJob(j, profile, overlay)).sort(byMarkThenScore).map((j) => rowOf(state, profile, j, readyKeys, since, now, overlay, due, turn));
   const apps = appsOf(state);
   const freq = frequencyOf(profile);
   return {
@@ -279,10 +296,11 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
 export function jobDetail(key, { state = loadState(), profile = readProfile(), overlay = loadOverlay() } = {}) {
   if (!state.jobs[key]) return null;
   const j = liveJob(state.jobs[key], profile, overlay);
-  const asks = asksOf(state, profile, Date.now(), overlay);
+  const now = Date.now();
+  const asks = asksOf(state, profile, now, overlay);
   const readyKeys = waitStages(asks);
   const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
-  const row = rowOf(state, profile, j, readyKeys, null, Date.now(), overlay, dueRefs(asks));
+  const row = rowOf(state, profile, j, readyKeys, null, now, overlay, dueRefs(asks), turnOf(state, profile, overlay, now));
   const ref = row.stage === 'referral' ? referralEntry(profile, j.company, { loose: true }).key : null;
   const open = OPEN.includes(j.status) && Boolean(openUrlOf(j, profile));
   return {
@@ -363,9 +381,11 @@ export const ACTIONS = {
   poke: { ok: () => true, run: (b, J) => J(['poke']) },
 };
 
+// A command the board runs for a click says so (`JOB_SEARCH_FROM_BOARD`): its output goes to the page, never to the chat, so it must not
+// take a line meant for the person in the chat. The upkeep block of `out()` after an update reads it (BackTrackCo/tenjin-skills#28).
 export function runJ(jobsPath, args) {
   return new Promise((resolve) => {
-    execFile(process.execPath, [jobsPath, ...args], { env: process.env, timeout: 120000, maxBuffer: 16 << 20 }, (err, stdout) => {
+    execFile(process.execPath, [jobsPath, ...args], { env: { ...process.env, JOB_SEARCH_FROM_BOARD: '1' }, timeout: 120000, maxBuffer: 16 << 20 }, (err, stdout) => {
       let json = null;
       try { json = JSON.parse(stdout); } catch {}
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 2) : 0, json });

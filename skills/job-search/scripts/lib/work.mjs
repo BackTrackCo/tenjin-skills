@@ -7,7 +7,6 @@ import { applyPathOf, consentStatus, parkedNow, periodLimit, referralHeld, unatt
 import { openUrlOf } from './open.mjs';
 import { dollars, featureMonths, hintLines, outdatedLine } from './prices.mjs';
 import { employerName } from './employer.mjs';
-import { appliedBefore } from './import.mjs';
 import { noteOf } from './prefs.mjs';
 import { resolveWatchList } from './sweep.mjs';
 import { importMatcher, reviewStale, sha } from './dedupe.mjs';
@@ -252,7 +251,8 @@ export function plannedJobs(state, profile, overlay, now = Date.now()) {
   const floor = (profile.unattended || {}).minScore;
   // A job the person applies to on a job site is planned too: its page is opened with the prepared answers.
   const ok = (j) => ((j.employerPosting && ['exact', 'confirmed'].includes(j.employerPosting.confidence) && j.openConfirmed === true) || ((j.siteLinks || []).length && applyPathOf(j, profile) === 'site')) && !j.left && !(typeof floor === 'number' && !(typeof j.fit === 'number' && j.fit >= floor));
-  const all = Object.values(state.jobs).filter((j) => PLAN_STATES.includes(j.status) && ok(j) && !appliedBefore(state, j)).sort(byMarkThenScore);
+  const applied = importMatcher(state); // one pass over the imports: the board reads this list on each poll
+  const all = Object.values(state.jobs).filter((j) => PLAN_STATES.includes(j.status) && ok(j) && !applied(j)).sort(byMarkThenScore);
   const limit = periodLimit(overlay, { profile, now });
   if (limit === null) return all;
   const began = (j) => j.status !== 'reviewed' || Boolean(j.siteShownAt);

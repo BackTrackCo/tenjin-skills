@@ -1122,12 +1122,13 @@ test('a closed job ends its steps on the plain dot, as a skipped job does', asyn
   assert.equal((await last(skipped))[0], '');
 });
 
-test('a job not planned yet shows no answers, no step under way and no "What I\'ll send"; its current step is its row\'s line; a job the person applies to on a job site still has the facts to copy', async () => {
+test('a job with no sheet yet shows no answers, no step under way and no "What I\'ll send"; its current step is its row\'s line; a job the person applies to on a job site still has the facts to copy', async () => {
   const profile = { applyMode: 'attended', facts: { first_name: 'Ada', email: 'ada@example.test' } };
   const rev = mkJob({ key: 'https://boards.greenhouse.io/co70/jobs/70', company: 'Co70', status: 'reviewed', fit: 80 });
   const fresh = mkJob({ key: 'https://boards.greenhouse.io/co71/jobs/71', company: 'Co71', status: 'new' });
   const st = stateOf([rev, fresh]);
-  for (const [j, rowLine] of [[rev, null], [fresh, 'Not checked yet']]) {
+  // A reviewed job the report plans waits for its place in the set of 10.
+  for (const [j, rowLine] of [[rev, 'Waiting its turn'], [fresh, 'Not checked yet']]) {
     const d = board.jobDetail(j.key, { state: st, profile, overlay: NO_RULES });
     assert.deepEqual([d.fields, d.hash], [[], null], `${j.status}: no answers before a sheet`);
     const pg = await openPage(st, profile);
@@ -1428,4 +1429,61 @@ test('a job stopped at its form before any yes shows the stop as the step under 
   assert.deepEqual(steps.slice(1, 3), [['Stopped, needs you', 'now'], ['Sent', 'todo']]);
   assert.equal(steps.filter(([t]) => t === 'Stopped, needs you').length, 1);
   assert.doesNotMatch(pg.html(), /<span>Stopped, needs you<\/span><span>Stopped, needs you/);
+});
+
+// ---- The sets of 10 and the layoff search (#26) on the board --------------------------------------------------------------------------
+const LAYOFF = 'Laid off 12% of staff in October 2026';
+
+test('the approve card shows a job’s warning, and a job with a warning gets its own yes, never a place in "Send these"', async () => {
+  const warn = readyJob(91, { warnings: [LAYOFF], holdWarnings: [LAYOFF] });
+  const st = stateOf([warn, readyJob(92), readyJob(93)]);
+  const card = board.asksOf(st, { applyMode: 'attended', ...LISTED }, Date.now(), NO_RULES).find((a) => a.kind === 'approve').jobs.find((c) => c.key === warn.key);
+  assert.deepEqual(card.warnings, [LAYOFF], 'the card carries the warning the chat shows with its approval');
+  const pg = await openPage(st);
+  assert.match(pg.html(), new RegExp(`<b>Co91</b> · Software Engineer</p><p class="d">${LAYOFF}</p>`), 'the warning is on its card');
+  await pg.press('Send these 2');
+  assert.deepEqual(pg.sent.filter((b) => b.action === 'approve').map((b) => b.key).sort(), [readyJob(92).key, readyJob(93).key], 'the group send leaves it out');
+});
+
+test('in an auto mode a ready job that needs no yes says it goes out on its own, never "Preparing answers", and can still be skipped', async () => {
+  const profile = { ...AUTO, ...LISTED };
+  const sendable = { fit: 95, placeFit: 'yes', placeFitFor: ['Berlin'] }; // a job the unattended rules take
+  const st = stateOf([readyJob(94, sendable), readyJob(95, { fit: 85 })], { lease: fresh() });
+  ap.recordConsent(st, profile, NO_RULES, Date.now(), 'skip');
+  const stages = () => Object.fromEntries(board.boardView({ state: st, profile, overlay: NO_RULES, prefs: {} }).jobs.map((x) => [x.company, x.stage]));
+  assert.deepEqual(stages(), { Co94: 'auto', Co95: 'waiting' }, 'a score under the unattended bar still waits for a yes');
+  st.jobs[readyJob(94).key].inFlight = SENDING('h94');
+  assert.equal(stages().Co94, 'sending', 'in Chrome now');
+  delete st.jobs[readyJob(94).key].inFlight;
+  const pg = await openPage(st, profile);
+  assert.match(pg.html(), /Running · Co94 is queued to send/, 'the status line counts it as queued');
+  assert.equal(await jobLine(pg), 'Queued to send');
+  await pg.click({ job: readyJob(94).key });
+  assert.deepEqual(stepsOf(pg).slice(1, 4), [['Answers ready', 'done'], ['Goes out on its own', 'done'], ['Queued to send', 'now']]);
+  assert.ok(pg.button('Not for me'), 'the person can still stop it');
+  assert.equal(pg.button('Take back my yes'), null, 'it has no yes to take back');
+  const off = stateOf([readyJob(94, sendable)]);
+  ap.recordConsent(off, profile, NO_RULES, Date.now(), 'skip');
+  assert.equal(await jobLine(await openPage(off, profile)), 'Ready. Tell Claude Code “continue my job search” to send it.');
+  // A fill-only job is filled for the person, so it has no step that says it goes out on its own.
+  const fill = stateOf([readyJob(98, { ...sendable, fillOnly: true })], { lease: fresh() });
+  ap.recordConsent(fill, profile, NO_RULES, Date.now(), 'skip');
+  const fp = await openPage(fill, profile);
+  await fp.click({ job: readyJob(98).key });
+  assert.deepEqual(stepsOf(fp).slice(1, 3), [['Answers ready', 'done'], ['I’ll fill it in Chrome. You press Submit.', 'now']]);
+});
+
+test('a planned job that waits for its place in the set of 10 says "Waiting its turn", as the report does, with no step under way', async () => {
+  const wait = mkJob({ key: 'https://boards.greenhouse.io/co96/jobs/96', company: 'Co96', status: 'reviewed', fit: 82 });
+  const unplanned = mkJob({ key: 'https://boards.greenhouse.io/co97/jobs/97', company: 'Co97', status: 'reviewed', fit: 81, employerPosting: null });
+  const profile = { applyMode: 'attended', ...LISTED };
+  const site = mkJob({ key: 'https://boards.greenhouse.io/co99/jobs/99', company: 'Co99', status: 'reviewed', fit: 80, employerPosting: null, siteLinks: INDEED });
+  const st = stateOf([wait, unplanned, site]);
+  const stages = (prof) => Object.fromEntries(board.boardView({ state: st, profile: prof, overlay: NO_RULES, prefs: {} }).jobs.map((x) => [x.company, x.stage]));
+  assert.deepEqual(stages(profile), { Co96: 'turn', Co97: null, Co99: null }, 'only a job the report plans waits its turn');
+  // A job the person applies to on a job site waits for no place: Today offers its page now.
+  assert.notEqual(stages({ ...profile, apply: { where: 'site', source: 'person' } }).Co99, 'turn');
+  const pg = await openPage(st, profile);
+  await pg.click({ job: wait.key });
+  assert.deepEqual(stepsOf(pg).slice(1, 3), [['Waiting its turn', 'now'], ['Preparing answers', 'todo']]);
 });

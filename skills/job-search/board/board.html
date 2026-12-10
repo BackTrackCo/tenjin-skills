@@ -370,15 +370,16 @@ const W = {
   boardStopped: 'The board stopped.',
   openAgain: 'Ask Claude Code to open it again.',
 };
-const STAGE = {preparing:'Preparing answers', waiting:'Needs your approval', filled:'Filled in, you submit', submitted:'Sent', confirmed:'Employer confirmed receipt', interview:'Interview', offer:'Offer', rejected:'They said no', withdrawn:'You withdrew', stopped:'Stopped, needs you', closed:'Closed', imported:'You applied before', referral:'Waiting for your referral'};
+const STAGE = {preparing:'Preparing answers', waiting:'Needs your approval', filled:'Filled in, you submit', submitted:'Sent', confirmed:'Employer confirmed receipt', interview:'Interview', offer:'Offer', rejected:'They said no', withdrawn:'You withdrew', stopped:'Stopped, needs you', closed:'Closed', imported:'You applied before', referral:'Waiting for your referral', turn:'Waiting its turn'};
 // The stages that wait for the person: a yes, a fact the form asks, the where choice. The last two say what their Today row says.
 const WAITS = ['waiting','fact','where'];
-// An approved job: in Chrome now, queued for the running watcher (it sends it at once), waiting for a loop, filled only under a fill-only
-// rule, or held until the person agrees to the auto mode again (the Today row in chat says which).
-const GOING = ['approved','sending','fill','consent'];
+// An approved job, or in an auto mode a ready job that needs no yes (`auto`): in Chrome now, queued for the running watcher, waiting for
+// a loop, filled only under a fill-only rule, or held until the person agrees to the auto mode again (the Today row in chat says which).
+const GOING = ['approved','sending','fill','consent','auto'];
 const NO_LOOP = 'Approved. Tell Claude Code “continue my job search” to send it.';
+const AUTO_NO_LOOP = 'Ready. Tell Claude Code “continue my job search” to send it.';
 const consentLine = () => chatLabel(V.asks.find((a) => a.id === 'chat:consent') || {step:'no_consent'}).text;
-const sendLine = (stage) => (stage === 'sending' ? 'Sending' : stage === 'fill' ? MODES.fill.job : stage === 'consent' ? consentLine() : V.loop.running ? 'Queued to send' : NO_LOOP);
+const sendLine = (stage) => (stage === 'sending' ? 'Sending' : stage === 'fill' ? MODES.fill.job : stage === 'consent' ? consentLine() : V.loop.running ? 'Queued to send' : stage === 'auto' ? AUTO_NO_LOOP : NO_LOOP);
 const REASONS = [['work','The work'],['level','The level'],['place','The place'],['pay','The pay'],['company','The company'],['closed','It’s closed'],['notjob','Not a real job']];
 const REASON_SAID = {work:'the work', level:'the level', place:'the place', pay:'the pay', company:'the company', closed:'it’s closed', 'not a job':'not a real job'};
 const MODES = {
@@ -497,8 +498,11 @@ const cardOf = (k) => { const a = approveItem(); return a ? a.jobs.find((x) => x
 // its sheet changed, the page shows the record, never the old edit.
 const editsOf = (c) => { const e = c && S.edits[c.key]; return e && e.hash === c.hash ? e.words : {}; };
 const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn(editsOf(c), f.label));
-// A job whose page the person opened gets its own card with "I applied", so a group send never sends one they may have applied to.
-const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), clean: cards.filter((c) => !c.fresh.length && !c.opened)});
+// A job whose page the person opened gets its own card with "I applied", so a group send never sends one they may have applied to. A job
+// with a warning (a layoff, a stealth company) gets its own card with the warning, so a group send never sends one the person did not read.
+const warned = (c) => (c.warnings || []).length > 0;
+const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), warn: cards.filter((c) => !c.fresh.length && !c.opened && warned(c)), clean: cards.filter((c) => !c.fresh.length && !c.opened && !warned(c))});
+const warnLines = (c) => (c.warnings || []).map((w) => `<p class="d">${esc(w)}</p>`).join('');
 
 function label(it) {
   const co = it.company;
@@ -575,10 +579,11 @@ function statusLine() {
   const p = V.asks.find((x) => x.kind === 'paused');
   if (p) return `<div class="status stop"><i></i>Paused · ${esc(HELD[p.reason] || 'needs you')}</div>`;
   if (!V.loop.running) return `<div class="status stop"><i></i>Not running · tell Claude Code “continue my job search”</div>`;
-  const who = (st) => { const cos = V.jobs.filter((j) => j.stage === st).map((j) => j.company); return cos.length > 3 ? plural(cos.length, 'application') : both(cos); };
+  const who = (st) => { const cos = V.jobs.filter((j) => [].concat(st).includes(j.stage)).map((j) => j.company); return cos.length > 3 ? plural(cos.length, 'application') : both(cos); };
   const n = (st) => V.jobs.filter((j) => j.stage === st).length;
   if (n('sending')) return `<div class="status live"><i></i>Running · sending ${esc(who('sending'))}</div>`;
-  if (n('approved')) return `<div class="status live"><i></i>Running · ${esc(who('approved'))} ${n('approved') === 1 ? 'is' : 'are'} queued to send</div>`;
+  const queued = n('approved') + n('auto');
+  if (queued) return `<div class="status live"><i></i>Running · ${esc(who(['approved','auto']))} ${queued === 1 ? 'is' : 'are'} queued to send</div>`;
   return `<div class="status"><i></i>Running · I search ${esc(V.settings.frequencyWords)}</div>`;
 }
 function heroTitle() {
@@ -617,21 +622,23 @@ function factBody(it) {
   return `${inputs}${it.facts.length ? `<div class="acts"><button class="b pri" data-a="facts" data-id="${esc(it.id)}">Save the answers</button><button class="b q" data-a="skipq" data-id="${esc(it.id)}">Not for me</button></div>` : ''}${chat}`;
 }
 // Approval: an application with a new answer I wrote shows that answer in full and gets its own yes, and so does one whose page the person
-// opened. The rest use only saved answers, so one tap sends them.
+// opened or one with a warning. The rest use only saved answers, so one tap sends them.
 function approveBody(it) {
-  const {fresh: fr, opened: op, clean: cl} = split(it.jobs);
+  const {fresh: fr, opened: op, warn: wr, clean: cl} = split(it.jobs);
   let h = '';
   SHOWN_CLEAN = cl;
-  for (const c of [...fr.slice(0, 2), ...op, ...cl]) SHOWN.set(c.key, c);
+  for (const c of [...fr.slice(0, 2), ...op, ...wr, ...cl]) SHOWN.set(c.key, c);
   const applied = (c) => (c.opened ? `<button class="b" data-a="appliedcard" data-k="${esc(c.key)}">I applied</button>` : '');
   for (const c of fr.slice(0, 2)) {
     const ed = editsOf(c);
-    h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>Includes ${c.fresh.length === 1 ? '1 new answer' : `${num(c.fresh.length)} new answers`} I wrote. Please read ${c.fresh.length === 1 ? 'it' : 'them'} before sending.</p>
+    h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}<p>Includes ${c.fresh.length === 1 ? '1 new answer' : `${num(c.fresh.length)} new answers`} I wrote. Please read ${c.fresh.length === 1 ? 'it' : 'them'} before sending.</p>
       ${c.fresh.map((a) => `<figure class="newans"><figcaption>${esc(a.label)}${Object.hasOwn(ed, a.label) ? ' · your words' : ''}</figcaption><blockquote>${esc(Object.hasOwn(ed, a.label) ? ed[a.label] : a.value)}</blockquote></figure>`).join('')}
       <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button>${applied(c)}<button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
   }
-  for (const c of op) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p><p>You opened its page before. If you applied there, tell me, and I won’t send it.</p>
+  for (const c of op) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}<p>You opened its page before. If you applied there, tell me, and I won’t send it.</p>
       <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Send</button>${applied(c)}<button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
+  for (const c of wr) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button><button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
   if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
   if (cl.length) {
     const cos = cl.map((c) => c.company), why = V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes.' : '';
@@ -679,7 +686,7 @@ function stageLine(j) {
   if (j.stage === 'fact' || j.stage === 'where') return {t: askLine(j), attn: true};
   if (j.stage === 'waiting') return {t: yesLine(j), attn: true};
   if (j.stage === 'referral') return j.referralDue ? {t: 'Is your referral in?', attn: true} : {t: [STAGE.referral, j.referrer].filter(Boolean).join(' · '), mute: true};
-  if (GOING.includes(j.stage)) return {t: sendLine(j.stage), attn: j.stage === 'consent' || (!V.loop.running && j.stage === 'approved')};
+  if (GOING.includes(j.stage)) return {t: sendLine(j.stage), attn: j.stage === 'consent' || (!V.loop.running && ['approved','auto'].includes(j.stage))};
   return {t: STAGE[j.stage], attn: j.stage === 'waiting' || j.stage === 'stopped'};
 }
 function jobRow(j) {
@@ -742,11 +749,14 @@ function jobSteps(d) {
   // the step under way: before the answers are ready it takes their place and no yes is asked yet; a question after them takes the
   // yes's place. A stop after the answers or the yes shows beside the send.
   const approved = GOING.includes(st) || sent || d.yes, ready = d.passed && st !== 'preparing', ask = st === 'fact' || st === 'where' ? askLine(d) : '';
+  // In an auto mode a job that needs no yes goes out on its own: no yes to show. A fill-only one is filled for the person: no yes step.
+  const own = V.mode === 'auto' && GOING.includes(st) && !d.yes, noYesStep = own && st === 'fill';
   const hold = approved ? '' : ask || (st === 'stopped' && !ready ? STAGE.stopped : '');
-  // A job not planned yet (no stage, no form) has no step under way: its current step is its row's line, when the row has one.
-  const planned = Boolean(st || d.hash), line = !planned && stageLine(d);
-  return [found, ...(line ? [[line.t, 'now']] : []), [ready || approved ? 'Answers ready' : hold || STAGE.preparing, ready || approved ? 'done' : planned ? 'now' : 'todo'],
-    ...(hold && !ready ? [] : [[approved ? 'Approved by you' : ask || (st === 'referral' ? STAGE.referral : yesLine(d)), approved ? 'done' : ready ? 'now' : 'todo']]),
+  // A job not started yet (no stage, no form, or waiting its turn) has no step under way: its current step is its row's line, when the
+  // row has one.
+  const started = Boolean((st && st !== 'turn') || d.hash), line = !started && stageLine(d);
+  return [found, ...(line ? [[line.t, 'now']] : []), [ready || approved ? 'Answers ready' : hold || STAGE.preparing, ready || approved ? 'done' : started ? 'now' : 'todo'],
+    ...((hold && !ready) || noYesStep ? [] : [[own ? 'Goes out on its own' : approved ? 'Approved by you' : ask || (st === 'referral' ? STAGE.referral : yesLine(d)), approved ? 'done' : ready ? 'now' : 'todo']]),
     [GOING.includes(st) ? sendLine(st) : STAGE.submitted, sent ? 'done' : approved ? 'now' : 'todo', sent ? ago(d.applied ? d.applied.at : d.statusAt) : st === 'stopped' && !hold ? STAGE.stopped : approved && st === 'referral' ? STAGE.referral : ''],
     [STAGE.confirmed, ['confirmed','interview','offer'].includes(st) ? 'done' : 'todo'], outcome];
 }
@@ -768,7 +778,7 @@ function jobView() {
     <div class="sh"><h2>Where it is</h2></div>${tl(jobSteps(d))}`;
   if (!['skipped','closed','imported'].includes(d.stage)) {
     if (fields.length) h += `<div class="sh"><h2>${copyable ? 'Answers to copy' : byPerson ? 'Answers I prepared' : sent ? 'What I sent' : 'What I’ll send'}</h2><span class="aside">${fields.length} answers</span></div>${prov(fields)}${answers(fields, {copy: copyable, editable: ri >= 0, edits: editsOf(c)})}`;
-    else if (!sent && (d.stage || d.hash)) h += `<div class="sh"><h2>What I’ll send</h2></div><p class="empty">I’m preparing the answers. You see them here before anything is sent.</p>`;
+    else if (!sent && ((d.stage && d.stage !== 'turn') || d.hash)) h += `<div class="sh"><h2>What I’ll send</h2></div><p class="empty">I’m preparing the answers. You see them here before anything is sent.</p>`;
     if (d.contacts.length) h += `<div class="sh"><h2>Someone to write to</h2></div>${d.contacts.map((p, i) => `<div class="person"><b>${esc(p.name)}</b>${p.title ? `, ${esc(p.title)}` : ''}<p>${esc(p.how)}${p.notConfirmed ? ' Not confirmed.' : ''}</p>${p.intro ? `<div class="acts" style="margin-top:8px"><button class="b" data-a="copyintro" data-i="${i}">Copy the intro draft</button></div>` : ''}</div>`).join('')}<p class="note">You send it yourself.</p>`;
   }
   const recs = sent ? [['reply','They replied'],['interview','Interview'],['rejected','They said no'],['offer','An offer'],['withdrawn','I withdrew']].filter(([o]) => canRecord(d.status, o)) : [];
@@ -779,7 +789,7 @@ function jobView() {
   if (S.notFor) h += `<div class="bar"><p class="qh">Why not this one?</p><div class="chips">${REASONS.map(([r, l]) => `<button class="chip" data-a="nope" data-r="${r}">${l}</button>`).join('')}<button class="chip q" data-a="notfor-cancel">Cancel</button></div><p class="note">Your reason is kept with the job.</p></div>`;
   else if (ri >= 0 && !sent) h += `<div class="bar"><div class="acts"><button class="b pri" data-a="sendjob"${S.editing !== null ? ' disabled' : ''}>${fresh1 ? 'Approve and send' : 'Send'}</button>${d.opened && !d.site ? '<button class="b" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>${rl.length > 1 ? `<button class="link" data-a="nextready" style="margin-left:auto">Next ready (${ri + 1} of ${rl.length}) ›</button>` : ''}</div>${S.editing !== null || fresh1 ? `<p class="note">${S.editing !== null ? 'Save or cancel your edit first.' : 'Your yes covers the new answer above.'}</p>` : ''}</div>`;
   // A job past its last submit check after a take-back is still sent: it has no yes left to take back.
-  else if (GOING.includes(d.stage)) h += `<div class="bar">${d.yes ? '<div class="acts"><button class="b" data-a="withdraw">Take back my yes</button></div>' : ''}<p class="note">${esc(sendLine(d.stage).replace(/[^.]$/, '$&.'))}</p></div>`;
+  else if (GOING.includes(d.stage)) h += `<div class="bar">${d.yes ? '<div class="acts"><button class="b" data-a="withdraw">Take back my yes</button></div>' : d.stage !== 'sending' ? '<div class="acts"><button class="b q" data-a="notfor">Not for me</button></div>' : ''}<p class="note">${esc(sendLine(d.stage).replace(/[^.]$/, '$&.'))}</p></div>`;
   else if (d.stage === 'stopped' && d.yes) h += `<div class="bar"><div class="acts"><button class="b" data-a="withdraw">Take back my yes</button><button class="b q" data-a="notfor">Not for me</button></div><p class="note">I stopped at its form, so it does not go out now. Your yes stays until you take it back.</p></div>`;
   else if (skippable) {
     // The person applies themselves: "I applied" stays here once the page was opened, the site shown or the form filled, whatever
