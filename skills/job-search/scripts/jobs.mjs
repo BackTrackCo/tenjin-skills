@@ -2531,7 +2531,7 @@ const commands = {
         const e = em.emailState(s);
         return { drafts: list.map((c) => ({ id: c.id, to: c.to, subject: c.subject, text: c.text, employer: c.employer, role: c.role })), mode: em.emailConsentCurrent(s, profile, overlay) ? 'auto' : 'ask', askMode: !e.modeAsked && !em.emailConsentCurrent(s, profile, overlay), connector: e.connector };
       });
-      return out({ ...r, next: r.drafts.length ? (r.askMode ? 'J ask email-mode first (J email mode ask|auto), then J ask email, then J email approve <ids>' : r.mode === 'auto' ? 'J email next --unattended' : 'J ask email, then J email approve <ids> --skip-rest') : 'no drafts' });
+      return out({ ...r, next: r.drafts.length ? (r.askMode ? 'J ask email-mode first ("Ask me each batch": J email mode ask; "Send without asking": J consent record email), then J ask email, then J email approve <ids>' : r.mode === 'auto' ? 'J email next --unattended' : 'J ask email, then J email approve <ids> --skip-rest') : 'no drafts' });
     }
     if (sub === 'mode') {
       if (rest[0] !== 'ask') return out({ error: 'email mode ask (the person picked "Ask me each batch"); "send without asking" is J consent record email' }, 2);

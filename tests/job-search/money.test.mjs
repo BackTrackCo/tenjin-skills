@@ -655,8 +655,8 @@ test('the install procedure lives once, in the printed steps; hard gate 9 names 
   assert.doesNotMatch(read('references', 'questions.md'), /Change no Tenjin setting/);
   const setup = read('references', 'setup.md');
   const yes = setup.split('\n').find((l) => l.startsWith('- **The amount:**'));
-  assert.match(yes, /follow `install\.steps`/);
-  assert.match(yes, /run `install\.command` exactly once/);
+  assert.match(yes, /follow its `next` and `install\.steps`/);
+  assert.match(yes, /run `install\.command` once/);
   for (const copied of [/install or update the Tenjin CLI/, /Follow the funding step the install returns/, /Terms and Privacy/, /--max-auto-spend/]) assert.doesNotMatch(yes, copied);
   // the one place the sequence is told
   const steps = money.installInfo({ profile: {}, overlay: { rules: [] }, status: 'missing', now: NOW, platform: 'darwin' }).steps;
