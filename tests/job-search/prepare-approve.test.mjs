@@ -24,7 +24,7 @@ const reset = (jobs = [], profile = { places: ['New York'], facts: { first_name:
 };
 const plain = [{ label: 'First name', required: true, type: 'input_text' }, { label: 'Email', required: true, type: 'input_text' }, { label: 'Resume', required: true, type: 'input_file' }];
 const student = { label: 'Are you currently a student?', required: true, type: 'multi_value_single_select', options: ['Yes', 'No'] };
-const planned = (n, over = {}) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'reviewed', fit: 90 - n, company: `Co${n}`, title: `Engineer ${n}`, questions: plain, v: 1, ...over });
+const planned = (n, over = {}) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'reviewed', fit: 90 - n, company: `Co${n}`, title: `Engineer ${n}`, questions: plain, v: 1, layoffCheckedAt: '2026-12-01T00:00:00Z', ...over });
 
 test('a job the skill plans to apply to is prepared with no question and no shortlist step; one outside the period\'s set is left alone', async () => {
   const a = planned(1);

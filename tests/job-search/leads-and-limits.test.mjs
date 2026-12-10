@@ -134,9 +134,21 @@ test('a lead keeps the X handle from the post record, an HN email only word for 
   assert.equal(ing.leadKey('https://twitter.com/ada_dev/status/111'), ing.leadKey('https://x.com/other/status/111'));
 });
 
+test('a lead with no role is refused, and other_role is a plain reason of a no_fit post', async () => {
+  seed();
+  const noRole = await run(file({ outcomes: posts().map((p, i) => ({ url: p.url, outcome: i === 0 ? 'lead' : 'no_fit' })), leads: [{ url: posts()[0].url }] }));
+  assert.match(noRole.held[0], /name the opening for the person in role/);
+  assert.equal(store.loadState().leads.length, 0);
+  assert.equal(store.loadState().posts.length, 5, 'nothing was recorded by the refused file');
+  const ok = await run(file({ outcomes: posts().map((p, i) => ({ url: p.url, outcome: i === 0 ? 'lead' : 'no_fit', ...(i === 0 ? { role: 'Platform Engineer' } : { reason: 'other_role' }) })), leads: [{ url: posts()[0].url }] }));
+  assert.equal(ok.held.length, 0);
+  assert.equal(store.loadState().leads[0].role, 'Platform Engineer');
+  assert.equal(store.loadState().posts.length, 0);
+});
+
 test('the intros for a round\'s new leads come from one writer call, fit their channel, and are never sent or gated', async () => {
   seed();
-  const outcomes = posts().map((p, i) => ({ url: p.url, outcome: i === 0 || i === 2 ? 'lead' : 'not_hiring' }));
+  const outcomes = posts().map((p, i) => ({ url: p.url, outcome: i === 0 || i === 2 ? 'lead' : 'not_hiring', ...(i === 0 || i === 2 ? { role: 'Software Engineer' } : {}) }));
   await run(file({ outcomes, leads: [{ url: posts()[0].url }, { url: posts()[2].url, email: 'jobs@initech.test' }] }));
   runJobs(home, ['profile', 'set', JSON.stringify({ facts: { first_name: 'Ada' }, resumeText: 'Ada builds compilers.' })]);
   const req = runJobs(home, ['write-prompt', '--leads', 'x']).json;
@@ -145,7 +157,7 @@ test('the intros for a round\'s new leads come from one writer call, fit their c
   assert.match(req.prompt, /"channel":"x"/);
   assert.match(req.prompt, /"channel":"email"/);
   const result = path.join(home, 'lead-intros.json');
-  fs.writeFileSync(result, JSON.stringify({ 'https://x.com/ada_dev/status/111': { text: 'Hi, I build compilers and your platform role fits.' }, 'hn:333': { subject: 'Software Engineer', text: 'Hello, a short note about the role.' } }));
+  fs.writeFileSync(result, JSON.stringify({ 'https://x.com/ada_dev/status/111': { text: 'Hi, I build compilers and your platform role fits.' }, 'hn:333': { subject: 'Software Engineer', text: 'Hello, a short note about the role.\nAda' } }));
   assert.equal(runJobs(home, ['leads', 'save', '--result', result]).json.saved, 2);
   const s = store.loadState();
   assert.ok(s.leads.every((l) => l.intro && l.intro.text));

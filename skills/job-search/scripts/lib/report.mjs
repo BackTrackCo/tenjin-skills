@@ -49,8 +49,8 @@ export function ruleText(r) {
   return `${r.effect} ${typeof v === 'object' ? JSON.stringify(v) : v}`;
 }
 // What the wake log counts: items handled, in words ("13 new jobs"), apart from the number of wakes.
-const REASON_WORDS = { new_job: 'new job', employer_page: 'employer page', search_due: 'search', post_review: 'post review', review_due: 'review', prepare_due: 'prepare', apply_ready: 'application', contacts_requested: 'contacts request',  need_due: 'search need', email_due: 'email batch' };
-export const itemWords = (reason, n) => { const w = REASON_WORDS[reason] || reason.replace(/_due$/, '').replace(/_/g, ' '); return `${n} ${w}${n > 1 ? 's' : ''}`; };
+const REASON_WORDS = { new_job: 'new job', employer_page: 'employer page', search_due: 'search', post_review: 'post review', review_due: 'review', layoff_due: 'layoff search', prepare_due: 'prepare', apply_ready: 'application', contacts_requested: 'contacts request',  need_due: 'search need', email_due: 'email batch' };
+export const itemWords = (reason, n) => { const w = REASON_WORDS[reason] || reason.replace(/_due$/, '').replace(/_/g, ' '); return `${n} ${w}${n > 1 ? (/(s|ch|sh|x)$/.test(w) ? 'es' : 's') : ''}`; };
 
 export const CONTACTS_LINE = 'Contacts: I can find someone to write to for the jobs above (a hiring manager, team lead or founder); messages are drafts you send.';
 export const ALL_LINE = 'That is the short report. `J report --all`, or ask for the full report, shows everything else.';
@@ -105,7 +105,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
     const paid = ((state.search || {}).history || []).filter((h) => h.paid && Date.parse(h.at) >= since);
     if (paid.length) L.push(`${paid.length} paid search${paid.length === 1 ? '' : 'es'} in this period, about ${fmt(searchCostCents(paid))}.`);
   }
-  const stateOf = (j) => (j.status === 'apply_ready' ? (referralHeld(j, profile || {}, overlay) ? 'waiting for your referral' : state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j, overlay) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : 'being prepared');
+  const stateOf = (j) => (j.status === 'apply_ready' ? (referralHeld(j, profile || {}, overlay) ? 'waiting for your referral' : state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j, overlay) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : j.status === 'reviewed' ? 'waiting its turn' : 'being prepared');
   if (planned.length || done.length) {
     L.push('', `## Planned to apply to (${planned.length + done.length})`);
     for (const j of planned) L.push(`- ${scoreOf(j)} | ${j.title}, ${j.company}${placeOf(j) ? `, ${placeOf(j)}` : ''}${j.salary ? ` | pay: ${j.salary}` : ''}${(j.warnings || []).length ? ` | warnings: ${j.warnings.join('; ')}` : ''} | ${stateOf(j)}`);

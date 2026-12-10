@@ -57,7 +57,7 @@ test('J yc, J boards read and J hn --words do not close the plan item; J search 
   assert.equal(item().title, 'Plan the search round');
   runJobs(h, ['yc', '--budget', '1'], { offline: true });
   runJobs(h, ['hn', '--words', 'go'], { offline: true });
-  assert.equal(item().need, 50, 'single searches leave the item due and the need as it was');
+  assert.equal(item().need, 20, 'single searches leave the item due and the need as it was');
   assert.equal(runJobs(h, ['search', 'round']).code, 2, 'the end of a round needs --done');
   const r = runJobs(h, ['search', 'round', '--done', '--waves', '3']);
   assert.equal(r.code, 0, r.stdout);
@@ -358,9 +358,9 @@ test('the first period of the recommended size is the period of the start; a rou
   reset();
   const st = store.loadState();
   st.start = { positionsAt: new Date(NOW - 5 * DAY).toISOString() };
-  assert.equal(ss.needOf(st, profile, empty, NOW).number, 10, 'five days after the start, with no round record at all');
+  assert.equal(ss.needOf(st, profile, empty, NOW).number, 5, 'five days after the start, with no round record at all');
   st.start = { positionsAt: new Date(NOW - 3600000).toISOString() };
-  assert.equal(ss.needOf(st, profile, empty, NOW).number, 50);
+  assert.equal(ss.needOf(st, profile, empty, NOW).number, 20);
   const day = Date.parse('2026-12-01T22:00:00');
   st.search.history.push({ id: 's1', kind: 'sweep', input: {}, at: new Date(day).toISOString(), found: 0, new: 0 });
   st.search.planClaimAt = new Date(day - 3600000).toISOString(); // the plan item was claimed on the evening of 1 December
@@ -422,7 +422,7 @@ test('a later J start record does not start a new first period', () => {
   reset();
   const st = store.loadState();
   st.start = { firstAt: new Date(NOW - 10 * DAY).toISOString(), positionsAt: new Date(NOW - 1000).toISOString() };
-  assert.equal(ss.needOf(st, profile, empty, NOW).number, 10);
+  assert.equal(ss.needOf(st, profile, empty, NOW).number, 5);
   const h = tmpHome();
   runJobs(h, ['profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Toronto' } })]);
   runJobs(h, ['start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer']);
@@ -619,7 +619,8 @@ test('the post review gate defines the employer, the lead rule and the query; re
   assert.match(gate, /Never make up an employer/);
   assert.match(gate, /`Upwork, client not named`/);
   assert.match(gate, /a post that asks for a direct message or an email is a lead/);
-  assert.match(gate, /"role": "<the role of the person>"/);
+  assert.match(gate, /Copy `person\.role` into `query\.role`: `\{"role": "<person\.role>"/);
+  assert.match(gate, /no_fit` with reason `other_role`/);
   const review = fs.readFileSync(path.join(dir, 'review.md'), 'utf8');
   assert.match(review, /`<Site>, client not named`[^\n]*warning `unnamed company`/);
   const search = fs.readFileSync(path.join(dir, 'search.md'), 'utf8');

@@ -115,6 +115,7 @@ test('unattended: a table of rule cases, each to apply or to the attended queue'
     ['no score', { fit: undefined }, 'score_below_rule'],
     ['a fit job above the floor and under the bar waits for the person', { fit: 89 }, 'score_below_unattended_bar'],
     ['a fit job at the bar goes', { fit: ap.UNATTENDED_FIT_BAR }, null],
+    ['a job whose layoff search is still due waits', { layoffDue: true }, 'layoff_check_pending'],
     ['a possible job never goes, whatever its score', { mark: 'possible', fit: 99 }, 'possible_job'],
     ['no mark fails closed', { mark: undefined }, 'no_fit_mark'],
     ['a warning review held', { warnings: ['layoffs announced'], holdWarnings: ['layoffs announced'] }, 'warning_blocks_unattended'],

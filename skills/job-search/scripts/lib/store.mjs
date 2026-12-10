@@ -4,6 +4,7 @@ import { graph } from './graph.mjs';
 import { isYc } from './platforms.mjs';
 import { ensureDir, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
 import { LATEST_NOTE } from './notes.mjs';
+import { checkMessage, recordOf } from './message.mjs';
 
 export const SCHEMA_VERSION = 1;
 // A job's version changes only on real news about it: new data, a re-verify result, a status change. The watcher and the
@@ -15,6 +16,13 @@ const CHANNELS = ['x', 'linkedin', 'email', 'other'];
 export const MARKS = ['fit', 'possible'];
 const markOrder = (j) => (j.mark === 'possible' ? 1 : 0);
 export const byMarkThenScore = (a, b) => markOrder(a) - markOrder(b) || (b.fit ?? -1) - (a.fit ?? -1);
+// A job that passed the check: it was reviewed (or went on) and the check kept it as fit or possible. Intros and emails go only to
+// the contacts of such a job; the contacts of a new job wait for its check.
+// Left out: new (not checked), skipped and closed (dropped or gone), rejected and withdrawn (over). `stopped` is in: the browser stopped a job that
+// passed the check, and the person applies by hand. confirmed, interview and offer follow `submitted`. The slot holds (parked, referral hold, opened,
+// filled, waiting for a yes) are not statuses: those jobs stay shortlisted, prepared or apply_ready.
+const CHECKED_STATUSES = ['reviewed', 'shortlisted', 'prepared', 'apply_ready', 'submitted', 'confirmed', 'interview', 'offer', 'stopped'];
+export const passedCheck = (j) => Boolean(j) && CHECKED_STATUSES.includes(j.status) && MARKS.includes(j.mark);
 const CONTACT_TITLES_MAX = 4;
 
 export function emptyState() {
@@ -202,12 +210,22 @@ export function applyOp(state, op) {
       // hold: the review judged this warning one the person sees before any unattended submit
       if (op.hold === true) job.holdWarnings = [...new Set([...(job.holdWarnings || []), String(op.warning).slice(0, 120)])];
       break;
+    case 'layoff': {
+      // The layoff search of a job in a set of 10 is done. A found layoff or freeze is a warning with hold, so the job never goes unattended.
+      if (op.warning !== undefined && !String(op.warning).trim()) throw new Error('layoff warning must be text, or left out when nothing was found');
+      if (op.warning) applyOp(state, { op: 'warn', key: op.key, warning: op.warning, hold: true });
+      delete job.layoffDue;
+      job.layoffCheckedAt = new Date().toISOString();
+      break;
+    }
     case 'transition': {
       const allowed = g.transitions[job.status] || [];
       if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets a rank op and any warn op it needs, never a transition (mark it possible and name the reason in line)'}`);
       job.status = op.to;
       bump(job);
       job.statusAt = op.at || new Date().toISOString();
+      // A fit job that enters a set of 10 gets its layoff search before it is prepared (a `layoff` op ends it).
+      if (op.to === 'shortlisted' && job.mark === 'fit' && !job.layoffCheckedAt) job.layoffDue = true;
       if (op.to === 'submitted') { job.fillReady = null; job.submitNow = null; job.inFlight = null; }
       if (op.to === 'skipped') job.skipReason = String(op.reason || 'no reason given').slice(0, 160);
       if (op.to === 'submitted') {
@@ -237,6 +255,10 @@ export function applyOp(state, op) {
         if (!String(op.subject || '').trim()) throw new Error('an email intro needs a subject line');
         if (text.split(/\s+/).length > 120) throw new Error('an email intro is about 120 words at most');
       } else if (text.length > 300) throw new Error('an X or LinkedIn intro is under 300 characters');
+      // The draft check: `op.facts` is the profile's facts, set by the callers that have the profile. A contact made from a post has only a
+      // username, so its greeting names no one.
+      const bad = checkMessage(text, { channel: c.channel, profile: { facts: op.facts || {} }, record: recordOf({ name: c.fromPost ? '' : c.name, handles: c.fromPost ? [c.name] : [] }) });
+      if (bad.length) throw new Error(`the intro is refused: ${bad.join('; ')}`);
       c.intro = { channel: c.channel, subject: c.channel === 'email' ? String(op.subject) : null, text, writtenAt: op.at || new Date().toISOString(), sources: [c.sourceUrl] };
       break;
     }
@@ -335,6 +357,8 @@ export function compactState(state, now = Date.now()) {
   let postsPruned = 0;
   let hnTrimmed = 0;
   const prunedKeys = new Set();
+  // A lead keeps the whole post only while it waits for its intro.
+  for (const l of state.leads || []) if (l && l.status !== 'new' && 'postText' in l) delete l.postText;
   for (const [key, j] of Object.entries(state.jobs || {})) {
     if (!j || !PRUNE_STATUSES.has(j.status)) continue;
     if (!j.appliedImport && typeof j.desc === 'string' && j.desc.length > ENDED_TEXT_KEEP) j.desc = `${j.desc.slice(0, ENDED_SIDE).trimEnd()} ... ${j.desc.slice(-ENDED_SIDE).trimStart()}`;

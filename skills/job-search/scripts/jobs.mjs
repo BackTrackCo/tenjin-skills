@@ -5,10 +5,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
-import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath } from './lib/paths.mjs';
-import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, readOldStateFields, recordWriting, updateState, view } from './lib/store.mjs';
+import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath, writingSamplesPath } from './lib/paths.mjs';
+import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, passedCheck, readOldStateFields, recordWriting, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
+import { READ_POST_MAX, packGroups } from './lib/postinfo.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
 import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
@@ -26,7 +27,7 @@ import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './l
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
-import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, companyContextFor, parseIntroResult, parseWritingResult, MAX_RULES_CHARS, readWritingRules } from './lib/writing.mjs';
+import { DEFAULT_RULES, activeDefaults, defaultRulesBlock, removeDefault, buildContactMessageRequest, buildIntroRequest, buildLeadIntroRequest, buildWritingRequest, DISCLOSURE_RULE, companyContextFor, buildStyleSummaryRequest, saveStyleSummary, currentStyle, refreshStyle, readSamples, parseIntroResult, parseWritingResult, promptExtraTokens, readWritingRules } from './lib/writing.mjs';
 import { pruneResults } from './lib/router.mjs';
 import { firstApplicationHosts, renderReport, yesNeeded } from './lib/report.mjs';
 import { LATEST_NOTE, notesText } from './lib/notes.mjs';
@@ -34,6 +35,7 @@ import { CHROME_STEPS, maySubmit, stateLine } from './lib/approval.mjs';
 import { openPage, checkOpenUrl, openUrlOf } from './lib/open.mjs';
 import { pushSettings } from './lib/pushsettings.mjs';
 import { dollars, writerJobCents } from './lib/prices.mjs';
+import { checkMessage, recordOf } from './lib/message.mjs';
 import { copyJobResume, copyToUploads, removeJobStage, removeStage, resumeSourceFor, stageUpload, workingFolder } from './lib/uploads.mjs';
 import { importApplied, inLedger, listImports, undoImport } from './lib/import.mjs';
 import { FALLBACK_REASONS, FEATURES, NOT_READY, costChange, partMonths, runningMonth, limitAsk, budgetFor, budgetRaise, dayOf, featureOfMoment, featuresOf, fundAmount, hasChoice, paidSourcesReady, runningFeatures, installInfo, markLines, markWritingLines, moneyCounts, moneyLines, moneyOf, moneyQuestion, monthCents, parseFeatures, recordAnswer, recordSpend, runwayAsk, runwayOf, setupDue, sourcesOff, writingLines } from './lib/money.mjs';
@@ -72,12 +74,14 @@ export function readySheets(st, profile = readProfile(), overlay = loadOverlay()
 const heldForReferral = (j) => `${j.company}: the referral is pending, so this job waits; it gets no approval until J referral in <company> or J referral without <company>`;
 // One job as the check reads it: the board's own facts, how sure we are that it is open, and the text the state keeps.
 const REVIEW_MAX = 20;
+// The person's role as the job check file and the post review batch file state it: one helper, so both files say it alike.
+const roleOf = (profile) => { const s = profile.search || {}; return { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])] }; };
 // The check reads the jobs from a file, not from the command's output: 20 whole postings are more than one tool result shows (about
 // 30,000 characters in Claude Code). The file holds the person's part once, then each job with its whole text in lines of at most 160
 // characters, because a file reader can cut a long line. The output names the file and lists the jobs.
 const REVIEW_LINE = 160;
 const POSTS_READ = 'Read this whole file: each post\'s `text` is its lines in order. If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines` in J work).';
-const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines`).';
+const REVIEW_READ = 'Read this whole file before you mark any job: the person\'s part, then each job with its whole posting in `text` (one line after another). If the Read tool says the file is too long, read it in parts with offset and limit until its last line (`lines`). A job with `textCutAt` has more text than the file holds: judge it on the text you have.';
 const wrapText = (t) => {
   const out = [];
   let line = '';
@@ -177,7 +181,7 @@ function chooseWriter(req, counts = {}, partial = false) {
   if (!featuresOf(st).includes('writing')) return partial ? {} : req;
   const body = partial ? {} : req;
   if ((st.tenjin || {}).status !== 'ready') return { writer: 'opus', fallback: 'not_ready', ...body, next: 'make the Opus call as printed, then record it with --writer opus --fallback not_ready on the result command' };
-  const estimateCents = writerJobCents(counts);
+  const estimateCents = writerJobCents({ ...counts, extraInTokens: promptExtraTokens() });
   if (estimateCents > liveRoundLimit()) return { writer: 'opus', fallback: 'needs_approval', ...body, next: 'this one call is over the paid writer\'s per-call share: make the Opus call as printed, then record it with --writer opus --fallback needs_approval' };
   return { writer: 'neon', parts: [{ part: 1, of: 1, description: req.description, ...(partial ? {} : { prompt: req.prompt }), estimateCents }], opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool with {neon: {prompt, description}} and no other field (the prompt printed here, or for a referral request the prompt in this output); write its result to a file and record it with --writer neon --spent <atomic USDC from the call> on the result command; if the call is refused, needs approval, stops, or its answer does not read, make the Opus call and record it with --writer opus --fallback <cause> (--spent for money that was spent)' };
 }
@@ -197,10 +201,17 @@ function roundWork(st, profile) {
     const unmapped = new Set(j.sheet.unmapped || []);
     return { job: j, fields: j.questions.filter((q) => want.has(q.label)), map: j.questions.filter((q) => unmapped.has(q.label)), mapContext: mapContext(j, profile), context: companyContextFor(st, j) };
   }).filter((x) => x.fields.length || x.map.length);
-  const leads = (st.leads || []).filter((l) => l.status === 'new' && !l.intro);
-  const intros = Object.values(st.jobs).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length);
+  // Every message ends with the person's first name, so no message is written before it is known.
+  const named = hasFirstName(profile);
+  const leads = named ? (st.leads || []).filter((l) => l.status === 'new' && !l.intro) : [];
+  const intros = named ? Object.values(st.jobs).filter(passedCheck).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length) : [];
   return { sheets, leads, intros };
 }
+const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
+const STYLE_NEXT = 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn';
+const NAME_NEXT = 'ask the person their first name in one plain question (an older setup did not save it), save it with J fact set first_name <name>, then run this command again; messages wait for it, sheets do not';
+// The messages wait when the first name is missing and there are some that would be written.
+const namePending = (st, profile) => !hasFirstName(profile) && ((st.leads || []).some((l) => l.status === 'new' && !l.intro) || Object.values(st.jobs).filter(passedCheck).some((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)));
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
 // part, a one-part round is checked whole, and a larger round only for the jobs, leads and contacts that the result names. An explicit null for a
 // required field is the writer saying it cannot answer (kept as before); a missing key, or an empty string, is a gap. Optional fields are skipped.
@@ -654,10 +665,11 @@ const commands = {
     const head = {
       note: loadPrefs().note,
       ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
-      person: { role: s.role || null, roleWords: [...(s.roleWords || []), ...(s.variants || [])], place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
+      person: { ...roleOf(profile), place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
     };
     // rev: the version of the text written; the rank sends it back, so the review counts for the text it read
-    const jobs = keys.map((k) => { const v = reviewView(st.jobs[k]); return { ...v, text: wrapText(v.text), rev: st.jobs[k].hash || null }; });
+    // a posting past READ_POST_MAX is read on its first READ_POST_MAX characters and says so; the state keeps all of it
+    const jobs = keys.map((k) => { const v = reviewView(st.jobs[k]); return { ...v, text: wrapText(v.text.slice(0, READ_POST_MAX)), ...(v.text.length > READ_POST_MAX ? { textCutAt: READ_POST_MAX, textChars: v.text.length } : {}), rev: st.jobs[k].hash || null }; });
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-review-')), 'review.json');
     const body = JSON.stringify({ read: REVIEW_READ, ...head, jobs }, null, 2);
     fs.writeFileSync(file, body);
@@ -702,17 +714,19 @@ const commands = {
     // An empty list is not an error: wl.empty says so (exit 0 for every list). A committed round ends by starting the watcher again.
     let dir = null;
     if (flags.groups !== undefined) {
-      // the jobs for the check as files of 20 keys each, so that the Agent prompt of a check subagent is one line
+      // the jobs for the check as files of up to 20 keys each, fewer when their text passes READ_BATCH_CHARS, so that the Agent prompt of a check subagent is one line
       dir = flags.groups === true ? fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-check-')) : String(flags.groups);
       fs.mkdirSync(dir, { recursive: true });
       const keys = wl.items.filter((i) => i.reason === 'new_job' || i.reason === 'review_due').map((i) => i.key);
-      // a last group of fewer than 5 jobs is shared with the group before it (two even groups, none above 20: `review show` takes 20)
-      const chunks = [];
-      for (let k = 0; k < keys.length; k += REVIEW_MAX) chunks.push(keys.slice(k, k + REVIEW_MAX));
+      // a last group of fewer than 5 jobs is shared with the group before it (two even groups, none above 20: `review show` takes 20),
+      // when each half still fits READ_BATCH_CHARS of job text
+      const curState = loadState();
+      const size = (k) => String((curState.jobs[k] || {}).desc || '').length;
+      const chunks = packGroups(keys, size, REVIEW_MAX);
       if (chunks.length > 1 && chunks[chunks.length - 1].length < 5) {
-        const both = [...chunks[chunks.length - 2], ...chunks.pop()];
-        chunks[chunks.length - 1] = both.slice(0, Math.ceil(both.length / 2));
-        chunks.push(both.slice(Math.ceil(both.length / 2)));
+        const both = [...chunks[chunks.length - 2], ...chunks[chunks.length - 1]];
+        const halves = [both.slice(0, Math.ceil(both.length / 2)), both.slice(Math.ceil(both.length / 2))];
+        if (halves.every((h) => packGroups(h, size, REVIEW_MAX).length === 1)) chunks.splice(chunks.length - 2, 2, ...halves);
       }
       const groups = chunks.map((c, n) => {
         const file = path.join(dir, `check-${n + 1}.json`);
@@ -724,7 +738,7 @@ const commands = {
       const grouped = new Set(keys);
       wl.items = wl.items.filter((i) => !((i.reason === 'new_job' || i.reason === 'review_due') && grouped.has(i.key)));
     }
-    // Each post review batch (up to 100 whole posts) goes to a file with its gate (and the freelance check, until the person answers it), and the item names the file:
+    // Each post review batch (up to 100 whole posts, fewer when they are long) goes to a file with its gate (and the freelance check, until the person answers it), and the item names the file:
     // the output stays small enough to be read whole, and the Agent prompt of a post review subagent is one line.
     if (wl.items.some((i) => i.reason === 'post_review')) {
       if (!dir) dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-search-posts-'));
@@ -734,7 +748,7 @@ const commands = {
         const { posts, freelanceCheck, ...rest } = it;
         const file = path.join(dir, `post-review-${++n}.json`);
         // in lines, each post's text too, so that a large batch can be read in parts (the Read tool splits a file by lines)
-        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
+        const body = JSON.stringify({ read: POSTS_READ, gate: it.gate, person: roleOf(readProfile()), ...(freelanceCheck ? { freelanceCheck } : {}), posts: posts.map((p) => ({ ...p, text: wrapText(p.text) })) }, null, 2);
         fs.writeFileSync(file, body);
         return { ...rest, file, lines: body.split('\n').length, count: posts.length };
       });
@@ -1090,7 +1104,6 @@ const commands = {
         const line = `- ${words}`;
         if (text.split('\n').includes(line)) return out({ added: false, rules: text });
         const next = text ? `${text}\n${line}` : line;
-        if (next.length > MAX_RULES_CHARS) return out({ error: `the writing rules are over ${MAX_RULES_CHARS} characters; drop a rule first` }, 2);
         ensureDir(path.dirname(file));
         fs.writeFileSync(file, `${next}\n`, { mode: 0o600 });
         return out({ added: true, rules: next });
@@ -1103,7 +1116,52 @@ const commands = {
       }
       return out({ rules: text, defaults: activeDefaults().map((r) => ({ ...r, default: true })) });
     }
-    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json] | writing rules [add --words "<rule>"] | writing on|off' }, 2);
+    if (sub === 'sample') {
+      // The person's own writing, for the style of the writer: `sample add --text|--file`, `skip`, `show`, `remove`. Kept in samples.md, never in
+      // the rules file and never in a prompt: code measures its style and one Opus call summarises it (`writing style`).
+      const file = writingSamplesPath();
+      const record = (status) => updateState((s) => { s.writingSample = { status, at: new Date().toISOString() }; });
+      const afterChange = () => {
+        const st = refreshStyle();
+        return { samples: st.traits ? st.traits.samples : 0, words: st.traits ? st.traits.words : 0, ...(st.hash ? { styleSummaryDue: st.stale, next: STYLE_NEXT } : {}) };
+      };
+      if (key === 'add') {
+        let text;
+        if (flags.file && flags.file !== true) text = fs.readFileSync(String(flags.file), 'utf8');
+        else if (flags.text !== undefined) text = flags.text === true ? fs.readFileSync(0, 'utf8') : String(flags.text);
+        else return out({ error: 'writing sample add --file <file> | --text (the text on standard input, or --text "...")' }, 2);
+        text = text.trim();
+        if (!text) return out({ error: 'the sample is empty' }, 2);
+        ensureDir(path.dirname(file));
+        fs.appendFileSync(file, `${readSamples().trim() ? '\n' : ''}## ${new Date().toISOString().slice(0, 10)}\n${text}\n`, { mode: 0o600 });
+        fs.chmodSync(file, 0o600);
+        record('added');
+        return out({ added: true, ...afterChange() });
+      }
+      if (key === 'skip') { record('skipped'); return out({ skipped: true }); }
+      if (key === 'show') return out({ samples: readSamples() });
+      if (key === 'remove') {
+        if (fs.existsSync(file)) fs.writeFileSync(file, '', { mode: 0o600 });
+        record('removed');
+        return out({ removed: true, ...afterChange() });
+      }
+      return out({ error: 'writing sample add --text|--file | skip | show | remove' }, 2);
+    }
+    if (sub === 'style') {
+      if (key === 'prompt') {
+        try { return out(buildStyleSummaryRequest()); } catch (e) { return out({ error: e.message }, 2); }
+      }
+      if (key === 'save') {
+        if (!flags.file || flags.file === true) return out({ error: 'writing style save --file <the JSON of the summary>' }, 2);
+        let obj;
+        try { obj = JSON.parse(fs.readFileSync(String(flags.file), 'utf8').replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return out({ error: 'the summary is not JSON' }, 2); }
+        const r = saveStyleSummary(obj);
+        if (!r.ok) return out({ saved: false, problems: r.problems, next: 'call the summary again and tell it these reasons' }, 2);
+        return out({ saved: true, say: Object.values(r.summary).slice(0, 3).join(' ') });
+      }
+      return out({ error: 'writing style prompt | save --file <file>' }, 2);
+    }
+    if (sub !== 'approve') return out({ error: 'writing approve <key> [--edits file.json] | writing rules [add --words "<rule>"] | writing sample add|skip|show|remove | writing style prompt|save | writing on|off' }, 2);
     const profile = readProfile();
     const job = loadState().jobs[key];
     if (!job || !job.sheet) throw new Error('build the sheet first');
@@ -1226,9 +1284,13 @@ const commands = {
   },
 
   async 'write-prompt'([key], flags) {
+    // Until the person has answered the writing sample question, every writer prompt says to ask it once (a woken turn asks nothing and
+    // writes without a sample); while the style summary is missing or older than the samples, it says to make it. Neither holds the prompt.
+    const style = refreshStyle();
+    const emit = (o, code) => out({ ...o, ...(loadState().writingSample ? {} : { askWritingSample: 'ask the writing sample question once, before this writer call: J ask writing-sample, then J writing sample add --text|--file <file> or J writing sample skip, then run this command again; a woken turn asks nothing' }), ...(style.hash && style.stale ? { styleSummaryDue: true, styleNext: STYLE_NEXT } : {}) }, code);
     // Every writer prompt but the round's goes through the one chooser: writing off prints it as it was; with writing on, a ready Tenjin gets the
     // paid writer's call in one part, and anything else the Opus call with its fallback cause. `counts` sizes the estimate.
-    const chosen = (req, counts) => out(chooseWriter(req, counts));
+    const chosen = (req, counts) => emit(chooseWriter(req, counts));
     if (flags.round) {
       // One writer call per round: the sheets that need writing, the new leads and the contacts that can be messaged.
       const st = loadState();
@@ -1237,25 +1299,32 @@ const commands = {
       // The context a mapped choice rests on is kept as it was shown, so the result is checked against what the writer saw.
       if (sheets.some((x) => x.map.length)) updateState((s) => { for (const x of sheets) if (x.map.length && s.jobs[x.job.key]) s.jobs[x.job.key].mapContext = x.mapContext; });
       const { leads, intros } = roundWork(st, profile);
+      const waits = namePending(st, profile);
+      const outN = (o) => emit(waits && o.writer ? { ...o, next: o.next ? `${o.next}. Also: ${NAME_NEXT}` : NAME_NEXT } : o);
       try {
+        if (waits && !sheets.length) return emit({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
         const req = buildRoundRequest({ sheets, leads, intros, profile });
         // Writing off: today's Opus call. Writing on with Tenjin ready: the Tenjin subagent tool's `neon` door, in parts that each fit 80% of the per-call
         // limit, with the same prompt and the same JSON result; Opus is the fallback for any part that does not come back written.
-        if (!featuresOf(st).includes('writing')) return out({ writer: 'opus', ...req });
-        if ((st.tenjin || {}).status !== 'ready') return out({ writer: 'opus', fallback: 'not_ready', ...req, next: 'make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback not_ready' });
+        if (!featuresOf(st).includes('writing')) return outN({ writer: 'opus', ...req });
+        if ((st.tenjin || {}).status !== 'ready') return outN({ writer: 'opus', fallback: 'not_ready', ...req, next: 'make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback not_ready' });
         const limit = liveRoundLimit();
         const split = splitRound({ sheets, leads, intros }, limit);
-        if (split.some((w) => w.estimateCents > limit)) return out({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
+        if (split.some((w) => w.estimateCents > limit)) return outN({ writer: 'opus', fallback: 'needs_approval', ...req, next: 'the smallest part of this round is over 80% of your per-call limit, so the paid writer cannot take it: make the Opus call as printed, then J write-result --round --result <file> --writer opus --fallback needs_approval' });
         const ids = issueParts(split);
         const parts = split.map((w, i) => { const r = buildRoundRequest({ sheets: w.sheets, leads: w.leads, intros: w.intros, profile }); return { part: i + 1, id: ids[i], of: split.length, description: split.length > 1 ? `${r.description} (part ${i + 1} of ${split.length})` : r.description, prompt: r.prompt, counts: r.counts, estimateCents: w.estimateCents }; });
-        return out({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part-id <id of that part> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --part-id <id of that part> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
+        return outN({ writer: 'neon', parts, opus: { model: 'opus', description: req.description }, next: 'call the Tenjin subagent tool once for each part with {neon: {prompt, description}} and no other field, all in one message; for each part write its result to a file and run J write-result --round --result <file> --part-id <id of that part> --writer neon --spent <actualAtomic>; a part that is not completed or whose result does not parse goes to one Agent model opus call with that part\'s prompt, then J write-result --round --result <file> --part-id <id of that part> --writer opus --fallback <refused|needs_approval|stopped|payment|parse> [--spent <actualAtomic>]; no follow-up message to a worker' });
       } catch (e) {
-        return out({ nothing: true, note: e.message });
+        return outN({ nothing: true, note: e.message });
       }
     }
     if (flags.leads) {
+      if (!hasFirstName(readProfile())) return emit({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
       const open = (loadState().leads || []).filter((l) => l.status === 'new' && !l.intro);
       return chosen(buildLeadIntroRequest({ leads: open, profile: readProfile() }), { intros: open.length });
+    }
+    if (flags.intros || flags.contacts) {
+      if (!hasFirstName(readProfile())) return emit({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
     }
     if (flags.intros) {
       const st = loadState();
@@ -1312,7 +1381,7 @@ const commands = {
         for (const [jk, byName] of Object.entries(r.intros)) {
           for (const [name, v] of Object.entries(byName)) {
             try {
-              applyOp(s, { op: 'intro', key: jk, name, subject: v.subject, text: v.text });
+              applyOp(s, { op: 'intro', key: jk, name, subject: v.subject, text: v.text, facts: profile.facts });
               intros++;
             } catch {
               refused++;
@@ -1325,6 +1394,11 @@ const commands = {
         recordSpend(s, 'writing', cents);
         return { ...sheets, leads, intros, refused, writer, ...(flags.fallback ? { fallback: flags.fallback } : {}) };
       });
+      // A writer that left work out is told to the parent, never dropped silently: the work stays pending and the next prompt carries it again.
+      if (!saved.error && writer !== 'neon') {
+        const missing = roundGaps(state, r, flags.part === undefined ? undefined : Number(flags.part), rec);
+        if (missing.length) saved.missing = missing;
+      }
       return out(saved, saved.error ? 2 : 0);
     }
     const profile = readProfile();
@@ -1966,8 +2040,8 @@ const commands = {
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
-    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
-    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
+    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
+    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | writing-sample | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
     if (p.plain) return out(p);
@@ -2196,7 +2270,7 @@ const commands = {
       if (!rec.referrer) return out({ error: 'a draft needs the referrer\'s name first: J referral name <company> <name>' }, 2);
       const job = bestJobAt(loadState(), profile, key);
       const role = job ? `the ${job.title} role at ${company}. Name the role title and give this link: ${job.employerPosting.url}` : `a role at ${company}`;
-      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most ${MESSAGE_MAX} characters) from the person to ${rec.referrer}, asking whether they would refer them for ${role}. Use only facts from the resume and the profile; no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.${[defaultRulesBlock(), readWritingRules() && `The person's own writing rules, follow them:\n${readWritingRules()}`].filter(Boolean).map((b) => `\n\n${b}`).join('')}`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
+      return out({ company, referrer: rec.referrer, prompt: `Write a short, warm request (at most ${MESSAGE_MAX} characters) from the person to ${rec.referrer}, asking whether they would refer them for ${role}. Use only facts from the resume and the profile; ${DISCLOSURE_RULE} no claim about the relationship beyond what the person said; end with thanks. Plain text, no placeholders.${[defaultRulesBlock(), readWritingRules() && `The person's own writing rules, follow them:\n${readWritingRules()}`].filter(Boolean).map((b) => `\n\n${b}`).join('')}`, ...(() => { const w = chooseWriter({ model: 'opus', description: `Write a referral request for ${company}` }, { intros: 1 }, true); const after = `then J referral draft-save ${id} --text <file>; the draft is shown to the person, who sends it themselves. The skill never sends it.`; return { ...w, next: w.next ? `${w.next}; ${after}` : `one writer call, ${after}` }; })() });
     }
     // draft-save
     const wf = writerFlags(flags);
@@ -2356,7 +2430,7 @@ const commands = {
     let r;
     try { r = parseIntroResult(fs.readFileSync(flags.result, 'utf8')); } catch (e) { if (wf.writer === 'neon') return out(unreadWriterResult(wf), 4); throw e; }
     if (wf.writer === 'neon' && !Object.keys(r).length) return out(unreadWriterResult(wf), 4);
-    const ops = Object.entries(r).map(([name, v]) => ({ op: 'intro', key, name, subject: v.subject, text: v.text }));
+    const ops = Object.entries(r).map(([name, v]) => ({ op: 'intro', key, name, subject: v.subject, text: v.text, facts: readProfile().facts }));
     updateState((s) => { logRun(s, 'writer', ops.length); noteWriter(s, wf, { intros: ops.length }); });
     return out(applyOps(ops));
   },
@@ -2576,6 +2650,7 @@ const commands = {
 const ingestClaims = (obj) => (key, reason) => (key === obj.jobKey && ((obj.need === 'careers_page' && reason === 'employer_page') || (obj.need === 'people_search' && reason === 'contacts_requested') || (obj.need === 'company_lookup' && reason === 'employer_page'))) || (Array.isArray(obj.batch) && key.startsWith('posts:')) || key === `need:${obj.need}` || (obj.need === 'web_search' && (key === 'web' || key === 'search'));
 
 function saveLeadIntros(s, r, { strict = true } = {}) {
+  const profile = readProfile();
   let n = 0;
   s.__refusedLeadIntros = 0;
   for (const l of s.leads || []) {
@@ -2587,7 +2662,15 @@ function saveLeadIntros(s, r, { strict = true } = {}) {
       s.__refusedLeadIntros++; // in a round, one bad intro is counted and the rest still land
       continue;
     }
+    // the draft check: the greeting names only a person the post names, and an email ends with the person's first name
+    const bad = checkMessage(text, { channel: l.channel, profile, record: recordOf({ text: l.postText || l.excerpt, handles: [l.author, l.handle] }) });
+    if (bad.length) {
+      if (strict) throw new Error(`the intro for ${l.url} is refused: ${bad.join('; ')}`);
+      s.__refusedLeadIntros++;
+      continue;
+    }
     l.intro = { channel: l.channel, subject: l.channel === 'email' ? v.subject : null, text, writtenAt: new Date().toISOString() };
+    delete l.postText; // the writer has read it; only a lead that waits for its intro carries the whole post
     n++;
   }
   joinLeads(s);

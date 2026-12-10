@@ -14,6 +14,12 @@ export function stateDir() {
 export function writingRulesPath() {
   return path.join(rootDir(), 'writing', 'rules.md');
 }
+export function writingSamplesPath() {
+  return path.join(rootDir(), 'writing', 'samples.md');
+}
+export function writingStylePath() {
+  return path.join(rootDir(), 'writing', 'style.json');
+}
 export function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;

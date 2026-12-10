@@ -241,7 +241,10 @@ test('a profile with the removed careerOps field is refused with the field named
 test('no file in the skill or the README mentions the removed feature', () => {
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const files = [...walk(path.join(ROOT, 'skills', 'job-search')), path.join(ROOT, 'README.md')].filter((f) => /\.(md|mjs|json)$/.test(f));
-  for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /career[- ]ops|careerops\.mjs|setup careerops|pipeline add/i, f);
+  // NOTICE.md, and the two source files that point to it, credit the career-ops project whose writing wording and style code the writer
+  // uses; that credit is not the removed feature, which had its own script, setup step and pipeline command
+  const credit = (f) => path.basename(f) === 'NOTICE.md' || ['writing.mjs', 'style.mjs'].includes(path.basename(f)) && /NOTICE\.md/.test(fs.readFileSync(f, 'utf8'));
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), credit(f) ? /careerops\.mjs|setup careerops|pipeline add/i : /career[- ]ops|careerops\.mjs|setup careerops|pipeline add/i, f);
   assert.equal(fs.existsSync(path.join(ROOT, 'skills', 'job-search', 'scripts', 'lib', 'careerops.mjs')), false);
   assert.equal(fs.existsSync(path.join(ROOT, 'skills', 'job-search', 'references', 'careerops.md')), false);
 });
@@ -254,7 +257,8 @@ test('the description covers the find-jobs uses; README names find-jobs and no f
   assert.ok(desc.length < 1536, 'under the listing limit');
   // find-jobs is the company's own work: no license wording about it, and no copyright line, in any file of the skill or the README
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-  for (const f of [...walk(path.join(ROOT, 'skills', 'job-search')), path.join(ROOT, 'README.md')].filter((x) => /\.(md|mjs|json)$/.test(x))) {
+  // NOTICE.md holds the MIT text of the third-party material the skill uses, never of find-jobs
+  for (const f of [...walk(path.join(ROOT, 'skills', 'job-search')), path.join(ROOT, 'README.md')].filter((x) => /\.(md|mjs|json)$/.test(x) && path.basename(x) !== 'NOTICE.md')) {
     const t = fs.readFileSync(f, 'utf8');
     assert.doesNotMatch(t, /find-jobs[^.\n]{0,80}\bMIT\b|\bMIT\b[^.\n]{0,80}find-jobs/i, `${f} says MIT about find-jobs`);
     assert.doesNotMatch(t, /Copyright \(c\) \d{4} vraspar|Permission is hereby granted, free of charge/, `${f} holds the notice`);

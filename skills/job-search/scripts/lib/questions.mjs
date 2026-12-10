@@ -1,7 +1,7 @@
 // The questions, as data for Claude Code's question tool (AskUserQuestion). In an attended turn, every question that has
 // choices goes through it, never as a list in prose: 1 to 4 questions per call, 2 to 4 options each, a short label and a
 // one-line description, the default first and labelled "(Recommended)" (or "(from your resume)" for a resume guess). A question
-// whose answer only the person knows has no default and no marker (NO_MARKER).
+// whose answer only the person knows has no default and no marker (NO_MARKER); the number of positions has no marker either, and its first option is the default.
 // The tool adds its own free-text answer; no question or option text names it. A choice is only for a question whose options
 // usually hold the answer: a typed answer (a place, a phone, pay, an address, a name) is a plain question, `{plain}`, with the
 // guess in its text. Never in an unattended turn: nobody can answer there.
@@ -67,9 +67,9 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
         { label: 'Once a week', description: 'One search a week, a round for a week of postings. Without Tenjin, about a seventh of the Haiku usage of a daily search.' },
       ]),
       q('Positions', 'How many new jobs should I make ready in each round?', [
-        { label: '50 now, 10 each round (Recommended)', description: 'Up to fifty jobs from the last two weeks on the first round, then up to ten new jobs in each round after.' },
-        { label: '100 now, 20 each round', description: 'A big push: up to a hundred jobs from the last two weeks on the first round, then up to twenty in each round.' },
-        { label: '20 now, 5 each round', description: 'A light search: up to twenty jobs on the first round, then up to five in each round.' },
+        { label: '20 now, 5 each round', description: 'Up to twenty jobs from the last two weeks on the first round, then up to five new jobs in each round after.' },
+        { label: '40 now, 10 each round', description: 'Up to forty jobs from the last two weeks on the first round, then up to ten new jobs in each round after.' },
+        { label: '80 now, 20 each round', description: 'A big push: up to eighty jobs from the last two weeks on the first round, then up to twenty new jobs in each round after.' },
         { label: 'As many as possible', description: 'Every job that fits, in every round, with no number set. Tenjin\'s daily limit stays as the guard.' },
       ]),
       q('Where', 'Where do you prefer to apply?', [
@@ -85,7 +85,7 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
 // The plan, in one question: the plan read from the resume and the first note in one block, with each option's month. "Looks good"
 // records the defaults, "As many as possible" records no number, and "Change something" asks only the question for that part
 // (`J ask plan --part mode|frequency|positions|where`, from startQuestions above).
-export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 50, perRound: 10, where: 'employer' };
+export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 20, perRound: 5, where: 'employer' };
 // What a stored positions rule says in words, for the plan block (an imported or earlier rule is shown, never replaced by the default).
 const positionsWords = (rule) => {
   const v = rule && rule.value;
@@ -97,11 +97,14 @@ const positionsWords = (rule) => {
   return `up to ${v} in each round`;
 };
 const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;
+// The person's name as setup saved it from the resume (the first_name and last_name facts); empty until then.
+const nameOf = (profile = {}) => [(profile.facts || {}).first_name, (profile.facts || {}).last_name].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
 export function planFacts(profile = {}, overlay = { rules: [] }) {
   const s = profile.search || {};
   const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
   const rec = graph().search.recommended;
   return [
+    ...(nameOf(profile) ? [`Name: ${nameOf(profile)}`] : []),
     `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
     'Applying: I ask you before each submit',
     `Searching: ${intervalWords(PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
@@ -193,6 +196,15 @@ export function eeoPlainQuestion({ fields = [], company = '' } = {}) {
   const skip = optional ? ' A field marked optional can also be skipped: say skip.' : '';
   if (!names.length) return plain(`The form asks some voluntary demographic questions. Answer each in your own words, or say decline.${skip}`);
   return plain(`${company ? `The ${company} form` : 'The form'} asks these voluntary demographic questions: ${names.join('; ')}. Answer each one in your own words, or say decline.${skip} I keep your words and match them to each form's own options.`);
+}
+
+// Once, before the first writer call: the person's own writing, so the writer can match its style. Optional.
+export function writingSampleQuestion() {
+  return { questions: [q('Writing', 'Do you want your emails and answers to sound like you? Share some of your own writing (a cover letter, an email or a post you wrote). The writer matches how you write and takes nothing else from it.', [
+    { label: 'Paste some of my writing (Recommended)', description: 'Paste it in your next message. I measure its style and keep a short summary of it.' },
+    { label: 'Give a file', description: 'Drag in a file, or name a path.' },
+    { label: 'Skip', description: 'Write without a sample. You can add one later.' },
+  ])] };
 }
 
 export function optionalWritingQuestion() {
@@ -362,8 +374,8 @@ export function approvePickQuestions(sheets, { chromeOff = false } = {}) {
 // The question tool shows its own free-text option; no question or option text may name it ("type under Other"). A form's own
 // option that happens to start with "Other" (for example "Other job boards") is fine.
 const NAMES_OTHER = /\b(under|through|via|in|use|choose|pick|select|type|write|enter)\s+(?:\w+\s+){0,3}["']?Other["']?\b|\bOther:|\bor\s+["']?Other["']?\s*[.?]|\bOther\s+(?:option|field)\b/i;
-// A question whose answer only the person knows (a fact, the terms, a referral, a follow-up) marks no option as the default.
-const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral', 'Follow-up']);
+// A question whose answer only the person knows (a fact, the terms, a referral, a follow-up), and Positions, whose first option is the default, mark no option.
+const NO_MARKER = new Set(['Missing fact', 'Terms', 'Referral', 'Follow-up', 'Positions']);
 export function validateAsk(p) {
   const bad = [];
   if (!p || !Array.isArray(p.questions) || p.questions.length < 1 || p.questions.length > 4) return ['1 to 4 questions per call'];
