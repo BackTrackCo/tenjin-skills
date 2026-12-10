@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALIVE_MS, TICK_MS, beat, claimLease, heartbeat, leaseFresh, releaseLease } from './lease.mjs';
-import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
+import { SKILL_DIR, codeHash, readJson, stateDir } from './paths.mjs';
 import { compactState, loadState, updateState } from './store.mjs';
 import { pruneResults } from './router.mjs';
 import { loadOverlay } from './overlay.mjs';
@@ -15,6 +15,7 @@ import { resolveBoardPosts } from './ingest.mjs';
 import { logWake } from './runlog.mjs';
 import { unattendedBatchOpen } from './work.mjs';
 import { notesText, notesUnseen } from './notes.mjs';
+import { stampChanged, upkeep } from './upkeep.mjs';
 import { hnDue, runHn } from './hn.mjs';
 import { ycDue, runYc } from './yc.mjs';
 
@@ -22,11 +23,8 @@ const DAY = 86400000;
 
 export const readProfile = () => readJson(path.join(stateDir(), 'profile.json'), {});
 
-export function watcherCodeHash() {
-  const h = crypto.createHash('sha256');
-  for (const f of ['scripts/jobs.mjs', 'scripts/lib/watcher.mjs', 'scripts/lib/sweep.mjs', 'scripts/lib/work.mjs', 'scripts/lib/routed.mjs', 'scripts/lib/prepare.mjs', 'scripts/lib/ingest.mjs', 'scripts/lib/notes.mjs']) h.update(fs.readFileSync(path.join(SKILL_DIR, f)));
-  return h.digest('hex');
-}
+// The hash of the code the watcher runs (lib/paths.mjs), one function for the watcher's restart and for upkeep's update stamp.
+export const watcherCodeHash = codeHash;
 
 // One tick: heartbeat, sweep when due, compaction, then say something only if work is due.
 // Returns the lines to print. A quiet tick returns none.
@@ -142,6 +140,14 @@ export async function runWatcher({ holder = Math.random().toString(36).slice(2, 
       return { exit: 0, reason: 'lease_held' };
     }
     const st = loadState(); const wl = workList({ now: clock(), commit: false }); const open = unclaimedDue(st, wl.items, clock());
+    // After an update, the upkeep items that are still needed come first: they are work for the agent, so the watcher does not start.
+    if (stampChanged()) {
+      const u = upkeep();
+      if (u && u.todo) {
+        write(`not started: Job Search was updated and its setup needs ${u.todo.length} upkeep item${u.todo.length === 1 ? '' : 's'}. Run J start status, do the listed items, then start J watch again.`);
+        return { exit: 0, reason: 'upkeep', todo: u.todo.map((t) => t.id) };
+      }
+    }
     // After an update (a running watcher stops when the code changes): the chat says what changed, once, before watching again.
     if (notesUnseen(st)) {
       write(`not started: Job Search was updated. Say this list in the chat as printed, run J notes seen, then start J watch again.\n${notesText(st)}`);

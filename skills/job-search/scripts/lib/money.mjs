@@ -1,4 +1,5 @@
 import { graph } from './graph.mjs';
+import { installerHasNoRouter } from './tenjin.mjs';
 import { dollars, fmt, monthlyEstimate, searchCostCents, contactsCents, featureMonths, featureDays, withContacts, WEEKLY_CONTACTS, writerJobCents } from './prices.mjs';
 import { needOf } from './searchstate.mjs';
 import { ruleValue } from './overlay.mjs';
@@ -178,7 +179,9 @@ export const INSTALLER = {
   win32: (args) => `& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1))) ${args}`,
 };
 const installer = (args, platform = process.platform) => (platform === 'win32' ? INSTALLER.win32 : INSTALLER.sh)(args);
-export const installCommand = (usd, budgetUsd, platform = process.platform) => installer(`--max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}`, platform);
+// A fresh install by a CLI release that has it also carries `--no-router` (writes `router.enabled false`: the hooks' suggestions stop, the request tool
+// keeps working). A refresh takes no such flag (the CLI refuses `--refresh --no-router`): the config command follows it instead.
+export const installCommand = (usd, budgetUsd, platform = process.platform, noRouter = installerHasNoRouter()) => installer(`--max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}${noRouter ? ' --no-router' : ''}`, platform);
 // --yes only answers the spend question: a refresh writes no limit
 export const refreshCommand = (platform = process.platform) => installer('--refresh --yes', platform);
 export const budgetCommand = (budgetUsd) => `tenjin config set sessionBudget ${budgetUsd}`;
@@ -296,7 +299,7 @@ export function installInfo({ profile = {}, overlay = { rules: [] }, features = 
     covered,
     command,
     steps: covered ? 'Say the sentence above. Run no command: Tenjin and its balance stay as they are.' : needsInstall
-      ? 'Say the sentence above and the amount line, then run the command with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J tenjin' + (outdated ? '' : '; if it prints `offersOff`, run that one command with your own Bash call and say the one line it gives (Tenjin offers nothing on its own after a fresh install, when the installed CLI has the setting)') + '. Never in a woken turn.'
+      ? 'Say the sentence above and the amount line, then run the command with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J tenjin' + (outdated ? '' : '; if it prints `offersOff`, run that one command with your own Bash call and say the one line it gives (Tenjin hook suggestions are switched off after a fresh install, when the installed CLI is new enough)') + '. Never in a woken turn.'
       : 'Say the sentence above and the amount line, run the command (the browser opens the Pay step), then J tenjin. Name no limit unless the person asks or a limit stops a call.',
     budget,
   };

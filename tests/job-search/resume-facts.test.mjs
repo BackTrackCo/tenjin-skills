@@ -6,6 +6,7 @@ import { mkJob, runJobs, tmpHome } from './helpers/env.mjs';
 
 const home = tmpHome();
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
+const paths = await import('../../skills/job-search/scripts/lib/paths.mjs');
 const J = (...a) => runJobs(home, a);
 
 // ---- contact facts are taken from the saved resume before the person is asked ------------------------------------------------
@@ -31,7 +32,7 @@ test('a resume with two emails keeps the ask, and a saved fact always wins', () 
 });
 
 test('sheet build saves the one email from the resume as a fact and says so, and J resume show prints the text', () => {
-  store.updateState((s) => { Object.assign(s, store.emptyState()); });
+  store.updateState((s) => { Object.assign(s, store.emptyState()); s.upkeepStamp = paths.codeHash(); }); // no update pending: upkeep stays quiet
   J('profile', 'set', JSON.stringify({ resumeText: 'Ana Rivera\nana@example.com\n', search: { role: 'pm', place: 'Berlin' } }));
   const live = FORM;
   const job = mkJob({ status: 'prepared', title: 'PM', company: 'Acme' });

@@ -4,7 +4,7 @@
 // check, or what the skill does for them, add a note with the next id.
 export const NOTES = [
   { id: 1, lines: [
-    'I now answer visa and work-permit questions for each job using your note and the job’s location. Older saved applications may have reused answers. Ask me to check and fix them with you.',
+    'I now answer visa and work-permit questions for each job using your note and the job’s location. Answers about the right to work or a visa now hold for one job only; I removed the saved ones that were reused across jobs.',
     'Minimum pay is no longer a setting. Tell me your minimum pay and I’ll add it to your note, which I read when I review each job.',
     'Fully auto apply now agrees to privacy notices and terms, including arbitration, without asking first.',
   ] },
@@ -16,6 +16,13 @@ export const NOTES = [
     'I now greet a person by name only when their post or record gives it, and I sign every email with your first name.',
     'My writing now follows six default rules, one of them a guide to sounding less like AI. You can ask me to turn off any of them, and your own rules have no size limit.',
     'Give me a sample of your own writing and I’ll match its style. I use only how it sounds, never its facts.',
+  ] },
+  { id: 4, lines: [
+    'When I ask you to add money, I now show your balance and ask only for what you need on top of it.',
+    'I now show your saved search plan at the start. It is information, so there is nothing to answer.',
+    'I now take your name, email, phone number, LinkedIn and GitHub from your saved resume before I ask.',
+    'You can now use your resume as a writing sample, so the writer matches its words and tone.',
+    'Long searches and lookups now run in the background while we talk.',
   ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;

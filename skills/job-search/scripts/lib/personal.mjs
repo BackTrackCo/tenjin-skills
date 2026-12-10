@@ -2,6 +2,15 @@
 // What the skill knows about the person that no search holds: the name, the email and the phone from the profile facts, and from
 // the resume text each email address, each phone number and the handle of a LinkedIn or GitHub link (5 characters or more). A name is
 // not guessed from the resume.
+// The saved resume text when the person gave it: a file, pasted text or a link. The text the router read from a LinkedIn profile is
+// assembled from fields, not the person's prose, so it is not offered as their writing. Empty string when there is none.
+export function givenResumeText(profile) {
+  const p = profile || {};
+  const text = String(p.resumeText || '').trim();
+  if (!text) return '';
+  if (p.resumeSource === 'link' && /linkedin\.com/i.test(String(p.resumeUrl || ''))) return '';
+  return text;
+}
 export function personalOf(profile) {
   const f = (profile && profile.facts) || {};
   const resume = String((profile && profile.resumeText) || '');

@@ -31,7 +31,6 @@ export const oldFieldError = (list) => {
 export function validateProfile(p) {
   const bad = [];
   const need = (ok, msg) => ok || bad.push(msg);
-  for (const o of oldFields(p)) bad.push(`${o.field} is an old field: ${o.why}`);
   if (!p || typeof p !== 'object' || Array.isArray(p)) return ['the profile must be a JSON object'];
   const has = (k) => p[k] !== undefined;
   if (has('places')) need(strList(p.places), 'places must be a list of strings, for example ["San Francisco"]');

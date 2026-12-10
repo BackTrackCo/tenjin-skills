@@ -23,10 +23,11 @@ import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mj
 import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, referralHeld, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, withWorkNote, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
-import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
-// The one command that turns Tenjin's own offers off after a fresh install by this skill. The request tool keeps working, so the skill's own
-// calls do too. `router.enabled false` would stop the request tool as well: never used here. The parent runs it; no script does.
-const OFFERS_OFF_COMMAND = 'tenjin config set router.offers false';
+import { hintState, findTenjin, installerHasNoRouter, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
+// The one command that turns Tenjin's hook suggestions off after a fresh install by this skill. On a CLI at or above HOOKS_ONLY_FROM
+// (lib/tenjin.mjs) `router.enabled false` stops the hooks' suggestions only and the request tool keeps working, so the skill's own calls do too.
+// On an older CLI it would stop the request tool as well, so it is never given there. The parent runs it; no script does.
+const OFFERS_OFF_COMMAND = 'tenjin config set router.enabled false';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
@@ -54,7 +55,8 @@ import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } fro
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
 import { runPaid, validatePaidFile } from './lib/paid.mjs';
-import { personalOf, missingFromResume } from './lib/personal.mjs';
+import { givenResumeText, personalOf, missingFromResume } from './lib/personal.mjs';
+import { stampChanged, updateBlock } from './lib/upkeep.mjs';
 import { dropSearch, endRound, finishSearch, markFinder, searchFacts, searchOf, startSearch } from './lib/searchstate.mjs';
 import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
@@ -115,11 +117,18 @@ hintLedger.on = true;
 // Each hint kind a command printed is recorded once (state.money.hints), so it never shows again.
 // Only a kind whose line is in the text the person gets is recorded.
 const flushHints = (text = '') => { const shown = takeHints().filter(([, line]) => text.includes(JSON.stringify(line).slice(1, -1)) || text.includes(line)).map(([k]) => k); if (shown.length) { try { updateState((s) => { const m = moneyOf(s); s.money = { ...m, hints: { ...(m.hints || {}), ...Object.fromEntries(shown.map((k) => [k, new Date().toISOString()])) } }; }); } catch {} } };
+let upkeepChecked = false;
 const out = (o, code = 0) => {
   if (code === 0 && o && typeof o === 'object' && !Array.isArray(o) && costStart !== undefined && o.cost === undefined) {
     const before = costStart;
     costStart = undefined;
     try { o = { ...changeNote(before), ...o }; } catch {}
+  }
+  // After an update (the installed skill changed since the last time nothing was left to do), every J command lists the upkeep items still
+  // needed, once they are needed; with none needed it prints nothing.
+  if (code === 0 && !upkeepChecked && o && typeof o === 'object' && !Array.isArray(o) && o.upkeep === undefined && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
+    upkeepChecked = true;
+    try { if (stampChanged()) { const u = updateBlock(); if (u) o = { ...o, upkeep: u }; } } catch {}
   }
   // After a start, every J command says when the watcher is not running: it must be started again (SKILL.md).
   if (o && typeof o === 'object' && !Array.isArray(o) && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
@@ -224,7 +233,7 @@ function takeResumeFacts(profile) {
 }
 const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
 const STYLE_NEXT = 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn';
-const NAME_NEXT = 'read the first and last name from the saved resume first (J resume show prints its text) and save them with J fact set first_name <name> and J fact set last_name <name>; ask the person their first name in one plain question only when the resume has no name; then run this command again; messages wait for it, sheets do not';
+const NAME_NEXT = 'the first name is missing: run J start status and do its upkeep item (read the name from the saved resume, ask the person only when the resume has none), then run this command again; messages wait for it, sheets do not';
 // The messages wait when the first name is missing and there are some that would be written.
 const namePending = (st, profile) => !hasFirstName(profile) && ((st.leads || []).some((l) => l.status === 'new' && !l.intro) || Object.values(st.jobs).filter(passedCheck).some((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)));
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
@@ -496,11 +505,11 @@ const commands = {
       return out({ ...res, ...(answer === 'yes' && !laterKind ? { feature } : {}), ...((loadState().tenjin || {}).status === 'ready' ? budgetNote() : {}) });
     }
     const r = hintState();
-    // A Tenjin this skill just installed (it was recorded missing, and the installer ran in an attended turn) gets its own offers switched off once,
-    // when the installed CLI has the setting. A Tenjin that was already there, or an outdated one that was refreshed, keeps the person's settings.
+    // A Tenjin this skill just installed (it was recorded missing, and the installer ran in an attended turn) gets its hook suggestions switched off once,
+    // when the installed CLI is at or above HOOKS_ONLY_FROM. A Tenjin that was already there keeps the person's settings. A fresh install whose installer command already carried `--no-router` needs no config command, and a refresh (which cannot take that flag) gets it after the refresh.
     const attendedNow = flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended');
     const prior = loadState().tenjin || {};
-    const offersSwitch = attendedNow && prior.status === 'missing' && (r.status === 'ready' || r.status === 'unfunded') && r.offers === true && !prior.offersSwitchAt;
+    const offersSwitch = attendedNow && ((prior.status === 'missing' && !installerHasNoRouter()) || prior.status === 'outdated') && (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
     updateState((s) => {
       s.held = s.held.filter((h) => h.reason !== 'tenjin_missing' && !(h.reason === 'tenjin_setup' && r.status === 'ready'));
       if (r.status === 'ready') s.tenjinSetup = null;
@@ -520,7 +529,7 @@ const commands = {
       next: r.status === 'ready'
         ? readyNext
         : 'Tenjin is not ready. The free path runs. Follow printed asks: the setup choice is J ask money, later money asks are recorded with J tenjin ask-done yes|no|never, and a LinkedIn resume install offer is handled in references/setup.md.',
-      ...(offersSwitch ? { offersOff: { command: OFFERS_OFF_COMMAND, next: 'run the command with your own Bash call in this attended turn, once, then say one line to the person: "Tenjin offers nothing on its own now. The skill still uses it for its own searches. To get Tenjin\'s offers in your other work, ask your agent to turn Tenjin offers on." Give no terminal command to the person. Never run it in a woken turn.' } } : {}),
+      ...(offersSwitch ? { offersOff: { command: OFFERS_OFF_COMMAND, next: 'run the command with your own Bash call in this attended turn, once, then say one line to the person: "Tenjin\'s suggestions in your other work are off now. The skill still uses Tenjin for its own searches. To get the suggestions back, ask your agent to turn Tenjin suggestions on." Give no terminal command to the person. Never run it in a woken turn.' } } : {}),
       ...(r.status === 'ready' ? budgetNote() : {}),
       ...(r.status === 'ready' ? (laterAskPayload(flags.unattended !== true) || {}) : {}),
     });
@@ -615,6 +624,8 @@ const commands = {
       for (const o of oldFields(given)) {
         if (given[o.field] === null) delete next[o.field];
       }
+      // The refusal stays for a write that would save an old field again.
+      { const again = oldFields(given).filter((o) => given[o.field] !== null && !o.nested); if (again.length) return out({ error: oldFieldError(again) }, 2); }
       const bad = validateProfile(next);
       if (bad.length) return out({ error: `the profile was not saved: ${bad.join('; ')}` }, 2);
       writeJsonAtomic(profileFile(), next);
@@ -691,7 +702,6 @@ const commands = {
     const resume = String(profile.resumeText || '').trim();
     const head = {
       note: loadPrefs().note,
-      ...(oldRulesNotice(loadOverlay()) ? { oldRules: oldRulesNotice(loadOverlay()) } : {}),
       person: { ...roleOf(profile), place: s.place || null, remote: s.remote === true, freelance: profile.freelance || 'off', places: verdictPlaces(profile), resumeStart: resume ? resume.slice(0, RESUME_EXCERPT) : null },
     };
     // rev: the version of the text written; the rank sends it back, so the review counts for the text it read
@@ -1156,13 +1166,15 @@ const commands = {
       };
       if (key === 'add') {
         let text;
-        if (flags.file && flags.file !== true) text = fs.readFileSync(String(flags.file), 'utf8');
+        const fromResume = flags['from-resume'] === true;
+        if (fromResume) { text = givenResumeText(readProfile()); if (!text) return out({ error: 'no saved resume that the person gave (a file, pasted text or a link); a LinkedIn profile read by the router is not their own writing' }, 2); }
+        else if (flags.file && flags.file !== true) text = fs.readFileSync(String(flags.file), 'utf8');
         else if (flags.text !== undefined) text = flags.text === true ? fs.readFileSync(0, 'utf8') : String(flags.text);
-        else return out({ error: 'writing sample add --file <file> | --text (the text on standard input, or --text "...")' }, 2);
+        else return out({ error: 'writing sample add --file <file> | --text (the text on standard input, or --text "...") | --from-resume' }, 2);
         text = text.trim();
         if (!text) return out({ error: 'the sample is empty' }, 2);
         ensureDir(path.dirname(file));
-        fs.appendFileSync(file, `${readSamples().trim() ? '\n' : ''}## ${new Date().toISOString().slice(0, 10)}\n${text}\n`, { mode: 0o600 });
+        fs.appendFileSync(file, `${readSamples().trim() ? '\n' : ''}## ${new Date().toISOString().slice(0, 10)}${fromResume ? ' (resume)' : ''}\n${text}\n`, { mode: 0o600 });
         fs.chmodSync(file, 0o600);
         record('added');
         return out({ added: true, ...afterChange() });
@@ -1174,7 +1186,7 @@ const commands = {
         record('removed');
         return out({ removed: true, ...afterChange() });
       }
-      return out({ error: 'writing sample add --text|--file | skip | show | remove' }, 2);
+      return out({ error: 'writing sample add --text|--file|--from-resume | skip | show | remove' }, 2);
     }
     if (sub === 'style') {
       if (key === 'prompt') {
@@ -1948,7 +1960,9 @@ const commands = {
           ? ' Your saved plan is in `plan`: put those lines in the report you write, not in a message.'
           : ' Your saved plan is in `plan`: in the first message of the session, state those lines to the person as information, with one short line that a part can be changed on request (apply mode, how often I search, how many new jobs, or where to apply; J ask plan --part mode|frequency|positions|where). Ask no question about it, wait for no answer and go on with the session.')
         : '';
-      return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart + planNext, ...(planLines ? { plan: planLines } : {}), start: st.start || null });
+      const upkeepNow = updateBlock();
+      upkeepChecked = true;
+      return out({ missing, tenjin, loop, ...(upkeepNow ? { upkeep: upkeepNow } : {}), next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart + planNext, ...(planLines ? { plan: planLines } : {}), start: st.start || null });
     }
     if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-round n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--words text]' }, 2);
     if (flags.where !== undefined && !['employer', 'site', 'ask'].includes(flags.where)) return out({ error: 'where must be employer, site or ask' }, 2);
@@ -2073,7 +2087,7 @@ const commands = {
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
-    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
+    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(readProfile()), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
     if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | writing-sample | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
@@ -2695,14 +2709,7 @@ async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const { pos, flags } = parseArgs(rest);
   if (!commands[cmd]) return out({ error: `unknown command: ${cmd}`, commands: Object.keys(commands) }, 2);
-  // A profile that holds a field from an older version is refused with the field's name; `J profile` itself still runs, to remove it.
-  if (cmd !== 'profile') {
-    const old = oldFields(readProfile());
-    if (old.length) return out({ error: oldFieldError(old) }, 2);
-  }
-  // A state that holds a field from an older version is refused with the field's name, never converted.
-  const oldState = readOldStateFields();
-  if (oldState.length) return out({ error: oldStateError(oldState) }, 2);
+  // A profile or a state that holds a field from an older version still runs: upkeep (lib/upkeep.mjs) lists what is left to do.
   // A command that changes what a submit may do is refused while a batch is open, whoever calls it.
   if (batch.isBatchDenied(cmd, pos[0], batch.batchMode(), flags) && batch.isActive()) return out({ error: `${cmd} ${pos[0] || ''} is refused while a batch is open; close it in an attended session first`.replace('  ', ' ') }, 4);
   if (!['watch', 'arm'].includes(cmd)) costStart = costBefore();

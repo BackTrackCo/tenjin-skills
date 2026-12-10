@@ -78,11 +78,16 @@ function rangeOf(files, key) {
 
 // The samples file holds each sample under a date line, "## <date>": each such part is one sample.
 export const splitSamples = (text) => String(text || '').split(/^## \d{4}-\d{2}-\d{2}[^\n]*\n/m).map((s) => s.trim()).filter(Boolean);
+// A sample that came from the person's resume has "(resume)" in its heading. A resume is bullets and fragments, so it never sets the
+// measured traits (sentence length, contractions, "I"): code measures only the other samples.
+export const RESUME_HEAD = /^## \d{4}-\d{2}-\d{2} \(resume\)[ \t]*$/m;
+export const hasResumeSample = (text) => RESUME_HEAD.test(String(text || ''));
+export const ownSamples = (text) => String(text || '').split(/^(?=## \d{4}-\d{2}-\d{2}[^\n]*$)/m).filter((part) => part.trim() && !RESUME_HEAD.test(part.split('\n')[0])).join('');
 
 // The traits of a set of samples: each sample measured, then the lowest and highest of the four rates. Below MIN_SAMPLE_WORDS there is no
 // range ("too little to call a habit").
 export function traitsOf(samplesText) {
-  const files = splitSamples(samplesText).map((text) => measure(text)).filter((f) => f.words > 0);
+  const files = splitSamples(ownSamples(samplesText)).map((text) => measure(text)).filter((f) => f.words > 0);
   const totalWords = files.reduce((sum, f) => sum + f.words, 0);
   const out = { samples: files.length, words: totalWords, enough: totalWords >= MIN_SAMPLE_WORDS };
   if (out.enough) {

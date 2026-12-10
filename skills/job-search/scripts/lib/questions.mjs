@@ -10,6 +10,7 @@ import { dollars, fmt, monthlyEstimate, planOverlay } from './prices.mjs';
 import { intervalWords } from './schedule.mjs';
 import { REFERRAL_QUESTION } from './referral.mjs';
 import { ackOf, isWork } from './sheet.mjs';
+import { givenResumeText } from './personal.mjs';
 const q = (header, question, options, multiSelect = false) => ({ header, question, multiSelect, options });
 
 // Options that need Claude in Chrome get a note when it is off in this session (`J chrome set off`), and the question says so
@@ -223,9 +224,11 @@ export function eeoPlainQuestion({ fields = [], company = '' } = {}) {
 }
 
 // Once, before the first writer call: the person's own writing, so the writer can match its style. Optional.
-export function writingSampleQuestion() {
+export function writingSampleQuestion(profile = null) {
+  const resume = profile ? givenResumeText(profile) : '';
   return { questions: [q('Writing', 'Do you want your emails and answers to sound like you? Share some of your own writing (a cover letter, an email or a post you wrote). The writer matches how you write and takes nothing else from it.', [
     { label: 'Paste some of my writing (Recommended)', description: 'Paste it in your next message. I measure its style and keep a short summary of it.' },
+    ...(resume ? [{ label: 'Use my resume', description: 'I use the resume you gave me. I match its words and tone, not its bullet form.' }] : []),
     { label: 'Give a file', description: 'Drag in a file, or name a path.' },
     { label: 'Skip', description: 'Write without a sample. You can add one later.' },
   ])] };

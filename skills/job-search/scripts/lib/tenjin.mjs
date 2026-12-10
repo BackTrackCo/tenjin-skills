@@ -5,6 +5,13 @@ import { spawnSync } from 'node:child_process';
 
 // The lowest Tenjin this skill was tested on: the latest release when v0 was written.
 export const TESTED_VERSION = '0.1.0-alpha.35';
+// The first CLI release in which `router.enabled false` stops the hooks' suggestions only. Before it, that setting also stops
+// the request tool, so the skill never gives the command to an older CLI.
+export const HOOKS_ONLY_FROM = '0.1.0-alpha.38';
+// The newest published CLI, which the tenjin.sh installer installs. Raise it when a release ships; until it reaches HOOKS_ONLY_FROM the
+// install command carries no `--no-router`.
+export const LATEST_PUBLISHED = '0.1.0-alpha.37';
+export const installerHasNoRouter = () => compareVersions(LATEST_PUBLISHED, HOOKS_ONLY_FROM) >= 0;
 
 export function parseVersion(v) {
   const m = /(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z]+)\.?(\d+))?/.exec(String(v));
@@ -51,10 +58,9 @@ export function checkTenjin({ run = defaultRun, bin = findTenjin() } = {}) {
   // `install --help` answers without `--fund` is outdated, so the installer brings the release that has it. A help that does not answer is no evidence.
   const help = run(bin, ['install', '--help']);
   if (help.code === 0 && String(help.stdout || '').trim() && !/--fund\b/.test(String(help.stdout))) return { status: 'outdated', version, tested: TESTED_VERSION, bin, detail: 'tenjin install has no --fund' };
-  // The same help also says whether this CLI has the offers switch (`--no-offers`). Only a help that answers and lists it
-  // counts: a help that does not answer is no evidence, so the switch is never assumed.
-  const offers = help.code === 0 && /--no-offers\b/.test(String(help.stdout || ''));
-  return { status: 'present', version, tested: TESTED_VERSION, bin, offers };
+  // Whether the hooks-only switch exists is decided by the release number, never by a probe.
+  const hooksOnly = compareVersions(version, HOOKS_ONLY_FROM) >= 0;
+  return { status: 'present', version, tested: TESTED_VERSION, bin, hooksOnly };
 }
 
 // ---- the hint state: missing, outdated, unfunded or ready ----------------------
@@ -100,5 +106,5 @@ export function hintState({ run = defaultRun, bin = findTenjin() } = {}) {
   if (t.status === 'outdated') return { status: 'outdated', version: t.version, tested: TESTED_VERSION };
   const b = readBalance({ run, bin: t.bin });
   // An unreadable balance is not "unfunded": the router answers for itself, so it counts as ready.
-  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null, offers: t.offers === true };
+  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null, hooksOnly: t.hooksOnly === true };
 }
