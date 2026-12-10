@@ -125,18 +125,29 @@ test('decline_all is gone: J profile set refuses the old field, and the code and
   }
 });
 
-test('an old saved EEO shape is never converted to text: no command is refused, and upkeep drops it; free words become a list item', () => {
+test('an old decline_all is kept as the current EEO text; an answers object or an empty value is dropped; free words become a list item', () => {
   reset({ eeo: 'decline_all' });
   const r = J('start', 'status');
   assert.notEqual(r.code, 2, 'the skill runs');
-  assert.match(r.json.upkeep.did.join(' '), /profile fields/);
-  const after = J('profile', 'get').json;
-  assert.equal(after.eeo, undefined);
-  assert.equal(after.eeoText, undefined, 'removed, not converted');
-  assert.equal(J('work').code, 0);
+  assert.match(r.json.upkeep.did.join(' '), /I kept your choice to decline EEO questions in the current format\./);
+  const p2 = J('profile', 'get').json;
+  assert.equal(p2.eeo, undefined);
+  assert.equal(p2.eeoText, 'Decline to answer every voluntary self-identification (EEO) question.');
+  assert.equal(eeoTextOf(p2), p2.eeoText);
+  assert.equal(J('start', 'status').json.upkeep, undefined, 'not listed again');
+  reset();
+  J('eeo', 'set', 'Decline to answer every voluntary self-identification (EEO) question.');
+  assert.equal(J('profile', 'get').json.eeoText, p2.eeoText, 'equal to a person\'s own J eeo set of those words');
+  // a job held for eeo_missing is resumed once the text exists
+  reset({ eeo: 'decline_all' });
+  const job = mkJob({ status: 'prepared' });
+  store.updateState((s) => { s.jobs[job.key] = { ...job, parked: { reasons: ['eeo_missing'] } }; });
+  J('start', 'status');
+  assert.ok(!store.loadState().jobs[job.key].parked, 'eeo_missing is no longer raised');
   reset({ eeo: { answers: { gender: 'placeholder' } } });
   J('start', 'status');
   assert.equal(J('profile', 'get').json.eeo, undefined);
+  assert.equal(J('profile', 'get').json.eeoText, undefined, 'an answers object is dropped, not converted');
   reset({ eeo: 'I would rather not say' });
   const item = J('start', 'status').json.upkeep.todo.find((t) => t.id === 'old_profile_eeo');
   assert.match(item.do, /I would rather not say.*J eeo set/);

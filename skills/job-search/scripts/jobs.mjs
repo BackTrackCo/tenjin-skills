@@ -506,10 +506,10 @@ const commands = {
     }
     const r = hintState();
     // A Tenjin this skill just installed (it was recorded missing, and the installer ran in an attended turn) gets its hook suggestions switched off once,
-    // when the installed CLI is at or above HOOKS_ONLY_FROM. A Tenjin that was already there keeps the person's settings. A fresh install whose installer command already carried `--no-router` needs no config command, and a refresh (which cannot take that flag) gets it after the refresh.
+    // when the installed CLI is at or above HOOKS_ONLY_FROM. A Tenjin that was already there keeps the person's settings. A fresh install whose installer command already carried `--no-router` needs no config command, and a refresh of a Tenjin this skill installed (state `installedBySkill`; the refresh cannot take that flag) gets it after the refresh. A refresh of a Tenjin the person installed keeps their settings.
     const attendedNow = flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended');
     const prior = loadState().tenjin || {};
-    const offersSwitch = attendedNow && ((prior.status === 'missing' && !installerHasNoRouter()) || prior.status === 'outdated') && (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
+    const offersSwitch = attendedNow && ((prior.status === 'missing' && !installerHasNoRouter()) || (prior.status === 'outdated' && Boolean(prior.installedBySkill))) && (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
     updateState((s) => {
       s.held = s.held.filter((h) => h.reason !== 'tenjin_missing' && !(h.reason === 'tenjin_setup' && r.status === 'ready'));
       if (r.status === 'ready') s.tenjinSetup = null;

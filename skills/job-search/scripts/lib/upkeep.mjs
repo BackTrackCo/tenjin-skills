@@ -9,6 +9,8 @@ import { isOldRule, loadOverlay } from './overlay.mjs';
 import { missingFromResume } from './personal.mjs';
 import { answersFile } from './answers.mjs';
 import { siteLinksOf } from './platforms.mjs';
+import { resumeHeld } from './held.mjs';
+import { validateProfile } from './profile.mjs';
 import { NOTES_NEXT, notesText, notesUnseen } from './notes.mjs';
 
 const profileFile = () => path.join(stateDir(), 'profile.json');
@@ -25,11 +27,15 @@ const stateNeedsCode = (raw) => DEAD_STATE_FIELDS.some((k) => raw && raw[k] !== 
 
 // The old field holds the person's own words only as a free text; "decline_all", an object of answers or an empty value are no words, and code drops them.
 const eeoWords = (p) => (p && typeof p.eeo === 'string' && p.eeo.trim() && p.eeo.trim() !== 'decline_all' && !hasText(p.eeoText) ? p.eeo.trim() : null);
+// An old `eeo: "decline_all"` was the person's choice to decline every voluntary question. It is kept in the current format: the same saved
+// text a person's own `J eeo set` of these words gives.
+export const DECLINE_TEXT = 'Decline to answer every voluntary self-identification (EEO) question.';
+const declineAll = (p) => Boolean(p) && typeof p.eeo === 'string' && p.eeo.trim() === 'decline_all' && !hasText(p.eeoText);
 const profileCodeFixes = (p) => {
   const fixes = [];
   if (p && p.careerOps !== undefined) fixes.push('careerOps');
   if (p && p.apply && p.apply.where === 'linkedin') fixes.push('apply.where');
-  if (p && p.eeo !== undefined && eeoWords(p) === null) fixes.push('eeo');
+  if (p && p.eeo !== undefined && eeoWords(p) === null && !declineAll(p)) fixes.push('eeo');
   return fixes;
 };
 
@@ -65,6 +71,18 @@ export const ITEMS = [
       }
       writeJsonAtomic(profileFile(), next);
       return 'I removed or renamed profile fields that the skill no longer reads.';
+    },
+  },
+  {
+    id: 'eeo_decline_all', kind: 'code',
+    needed: ({ profile }) => declineAll(profile),
+    run: () => {
+      const { eeo, ...base } = readProfile();
+      const next = { ...base, eeoText: DECLINE_TEXT };
+      if (validateProfile(next).length) return null;
+      writeJsonAtomic(profileFile(), next);
+      resumeHeld(next);
+      return 'I kept your choice to decline EEO questions in the current format.';
     },
   },
   {

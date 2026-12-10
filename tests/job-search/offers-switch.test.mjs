@@ -67,12 +67,16 @@ test('an already installed Tenjin, a refreshed one and a woken turn: nothing is 
   assert.equal(runJobs(home, ['tenjin', '--unattended']).json.offersOff, undefined, 'a woken turn never runs it');
 });
 
-test('a refresh (outdated before, at the gate now) gets the config command once; a fresh install on an installer without the flag gets it too', () => {
+test('a refresh of a skill install gets the config command once at the gate; a refresh of the person\'s own install gets nothing', () => {
   seed('outdated', NEW);
+  assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'the person\'s own install keeps their settings');
+  seed('outdated', NEW);
+  store.updateState((s) => { s.tenjin.installedBySkill = '2026-12-01T00:00:00.000Z'; });
   const r = runJobs(home, ['tenjin']).json;
   assert.equal(r.offersOff.command, COMMAND);
   assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'once');
   seed('outdated', OLD);
+  store.updateState((s) => { s.tenjin.installedBySkill = '2026-12-01T00:00:00.000Z'; });
   assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'a refresh that stays below the gate gets nothing');
 });
 
