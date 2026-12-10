@@ -300,7 +300,7 @@ export function installInfo({ profile = {}, overlay = { rules: [] }, features = 
     covered,
     command,
     steps: covered ? 'Say the sentence above. Run no command: Tenjin and its balance stay as they are.' : needsInstall
-      ? 'Say the sentence above and the amount line, then run the command with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J tenjin' + (outdated ? '' : '; if it prints `offersOff`, run that one command with your own Bash call and say the one line it gives (Tenjin hook suggestions are switched off after a fresh install, when the installed CLI is new enough)') + '. Never in a woken turn.'
+      ? 'Say the sentence above and the amount line, then run the command with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J tenjin' + '' + '. Never in a woken turn.'
       : 'Say the sentence above and the amount line, run the command (the browser opens the Pay step), then J tenjin. Name no limit unless the person asks or a limit stops a call.',
     budget,
   };

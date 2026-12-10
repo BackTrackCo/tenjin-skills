@@ -84,10 +84,32 @@ test('with a gate set, a fresh install carries --no-router in its install line a
     seed('missing', NEW);
     assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'the install line already carried the flag');
     assert.ok(store.loadState().tenjin.installedBySkill, 'the skill records that it installed');
+    assert.ok(store.loadState().tenjin.offersSwitchAt, 'the flag in the line already set it, so the command is marked done');
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'and it never comes later');
     for (const status of ['ready', null]) { seed(status, NEW); assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, String(status)); }
     seed('outdated', NEW);
     store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
     assert.equal(runJobs(home, ['tenjin', '--unattended']).json.offersOff, undefined, 'a woken turn never runs it');
+  });
+});
+
+test('a skill install recorded before the gate existed, seen ready at the gate with no refresh, gets the command once; the person\'s own install never does', () => {
+  for (const status of ['ready', 'unfunded', 'outdated']) {
+    withGate(GATE, () => {
+      seed(status, NEW);
+      store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
+      const r = runJobs(home, ['tenjin']).json;
+      assert.equal(r.offersOff && r.offersOff.command, COMMAND, status);
+      assert.ok(store.loadState().tenjin.offersSwitchAt);
+      assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'a second J tenjin gives nothing');
+      seed(status, NEW);
+      assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'the person\'s own install: ' + status);
+    });
+  }
+  withGate(null, () => {
+    seed('ready', '0.1.0-alpha.99');
+    store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'with the shipped null, nothing');
   });
 });
 

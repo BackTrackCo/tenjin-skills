@@ -23,7 +23,7 @@ import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mj
 import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, referralHeld, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, withWorkNote, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
-import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
+import { hintState, installerHasNoRouter, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
@@ -498,17 +498,21 @@ const commands = {
       return out({ ...res, ...(answer === 'yes' && !laterKind ? { feature } : {}), ...((loadState().tenjin || {}).status === 'ready' ? budgetNote() : {}) });
     }
     const r = hintState();
-    // The skill switches off the hooks' suggestions only on a Tenjin it installed itself. A fresh install carries `--no-router` in its install line when a
-    // CLI release has it (HOOKS_ONLY_FROM, lib/tenjin.mjs; null until one does). A refresh cannot take that flag, so a refresh of a Tenjin this skill
-    // installed (state `installedBySkill`) that reaches the gate prints the config command once. A Tenjin the person installed keeps their settings.
+    // The skill switches off the hooks' suggestions only on a Tenjin it installed itself (state `installedBySkill`). A fresh install's line carries
+    // `--no-router` once a CLI release has it (HOOKS_ONLY_FROM, lib/tenjin.mjs; null until one does), so that install needs no command and is marked done.
+    // Any other skill-installed Tenjin, refreshed by the skill or updated by itself, gets the config command once, the first attended time `J tenjin`
+    // sees it at or above the gate. A Tenjin the person installed keeps their settings.
     const attendedNow = flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended');
     const prior = loadState().tenjin || {};
-    const offersSwitch = attendedNow && (prior.status === 'outdated' && Boolean(prior.installedBySkill)) && (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
+    const installsNow = attendedNow && prior.status === 'missing' && r.status !== 'missing' && r.status !== 'outdated';
+    const atGate = (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
+    const offersSwitch = attendedNow && Boolean(prior.installedBySkill || installsNow) && atGate && !(installsNow && installerHasNoRouter());
+    const offersDone = offersSwitch || (installsNow && atGate && installerHasNoRouter());
     updateState((s) => {
       s.held = s.held.filter((h) => h.reason !== 'tenjin_missing' && !(h.reason === 'tenjin_setup' && r.status === 'ready'));
       if (r.status === 'ready') s.tenjinSetup = null;
       if (r.status === 'missing') s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
-      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null, ...(attendedNow && prior.status === 'missing' && r.status !== 'missing' && r.status !== 'outdated' ? { installedBySkill: (s.tenjin || {}).installedBySkill || new Date().toISOString() } : {}), ...(offersSwitch ? { offersSwitchAt: new Date().toISOString() } : {}) };
+      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null, ...(installsNow ? { installedBySkill: (s.tenjin || {}).installedBySkill || new Date().toISOString() } : {}), ...(offersDone ? { offersSwitchAt: new Date().toISOString() } : {}) };
       // a runway ask is made once while the balance is low; it is allowed again after the runway recovers
       if (s.money && s.money.runwayLow && r.status === 'ready') { const rw = runwayOf(s, readProfile(), loadOverlay(), Date.now()); if (rw && rw.days >= 14) s.money = { ...s.money, runwayLow: false }; }
     });
