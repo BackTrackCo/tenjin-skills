@@ -176,7 +176,7 @@ test('the hint lines are the approved copy, built from the prices; one line each
   assert.equal(work.HINT_LINES.contacts, 'With Tenjin, I can search for a hiring manager or team lead for the jobs where I found nobody: about 1.2¢ a job, or about 2.5¢ when I first need to look up the company\'s website.');
   assert.equal(work.HINT_LINES.linkedin_resume, 'With Tenjin, I can read your LinkedIn profile from this link, once, for about 2.3¢.');
   assert.equal(work.tenjinHint({ tenjin: { status: 'outdated', version: '1.2.3' } }, 'contacts').line, 'Your Tenjin (1.2.3) is out of date. Update it to turn these on again.');
-  assert.equal(work.HINT_LINES.writing, 'With Tenjin, a better writing model can write these answers with your own writing rules, for about 8¢ an application at the default pace. More of your Claude plan stays free.');
+  assert.equal(work.HINT_LINES.writing, 'With Tenjin, a better writing model can write these answers with your own writing rules, for about 9¢ an application at the default pace. More of your Claude plan stays free.');
   assert.equal(work.tenjinHint({ tenjin: { status: 'ready' }, money: { features: ['writing'] } }, 'writing'), null, 'none for a person who has the writing feature');
   assert.equal(work.tenjinHint({ tenjin: { status: 'ready' } }, 'writing').moment, 'writing', 'a ready Tenjin without the feature gets the line too');
   for (const m of ['daily_search', 'employer_posting', 'contacts', 'linkedin_resume', 'writing']) {

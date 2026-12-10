@@ -157,7 +157,7 @@ test('the intros for a round\'s new leads come from one writer call, fit their c
   assert.match(req.prompt, /"channel":"x"/);
   assert.match(req.prompt, /"channel":"email"/);
   const result = path.join(home, 'lead-intros.json');
-  fs.writeFileSync(result, JSON.stringify({ 'https://x.com/ada_dev/status/111': { text: 'Hi, I build compilers and your platform role fits.' }, 'hn:333': { subject: 'Software Engineer', text: 'Hello, a short note about the role.' } }));
+  fs.writeFileSync(result, JSON.stringify({ 'https://x.com/ada_dev/status/111': { text: 'Hi, I build compilers and your platform role fits.' }, 'hn:333': { subject: 'Software Engineer', text: 'Hello, a short note about the role.\nAda' } }));
   assert.equal(runJobs(home, ['leads', 'save', '--result', result]).json.saved, 2);
   const s = store.loadState();
   assert.ok(s.leads.every((l) => l.intro && l.intro.text));

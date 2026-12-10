@@ -44,15 +44,24 @@ test('the writing prompt carries the person\'s rules; an empty rules file adds n
   assert.match(withRules.prompt, /own writing rules[\s\S]*excited to apply/);
   const none = w.buildWritingRequest({ job, profile, questions: qs, rulesText: '' });
   assert.doesNotMatch(none.prompt, /own writing rules/, 'an empty file adds no rule of the person\'s own');
-  assert.match(none.prompt, /Default writing rule \(the person can remove it\):\n- Do not use em dashes\./, 'the one default is there');
+  assert.match(none.prompt, /Default writing rules \(the person can remove them\):\n- Do not use em dashes\./, 'the short defaults are there');
 });
 
-test('the writing rules come from the person\'s file; a missing file is empty; over 6,000 characters is refused', () => {
+test('the writing rules come from the person\'s file; a missing file is empty; there is no size limit', () => {
   assert.equal(w.readWritingRules(), '');
   fs.mkdirSync(path.dirname(paths.writingRulesPath()), { recursive: true });
   fs.writeFileSync(paths.writingRulesPath(), '- short sentences\n');
   assert.match(w.buildWritingRequest({ job, profile, questions: qs }).prompt, /short sentences/);
-  assert.throws(() => w.buildWritingRequest({ job, profile, questions: qs, rulesText: 'x'.repeat(6001) }), /over 6000/);
+  // a 50,000-character rules file reaches every prompt whole
+  const big = `- ${'plain words. '.repeat(3850)}`;
+  assert.ok(big.length > 50000);
+  for (const r of [w.buildWritingRequest({ job, profile, questions: qs, rulesText: big }), w.buildRoundRequest({ sheets: [], leads: [LEAD1], intros: [], profile, rulesText: big }), w.buildLeadIntroRequest({ leads: [LEAD1], profile, rulesText: big }), w.buildIntroRequest({ job, profile, contacts: [{ name: 'A', channel: 'x' }], rulesText: big }), w.buildContactMessageRequest({ jobs: [job], profile, contacts: [{ name: 'A' }], rulesText: big })]) assert.ok(r.prompt.includes(big));
+  fs.rmSync(paths.writingRulesPath(), { force: true });
+  // J writing rules add accepts a rule past 6,000 characters
+  const longRule = 'x'.repeat(6001);
+  assert.equal(runJobs(homeDir, ['writing', 'rules', 'add', '--words', longRule]).json.added, true);
+  assert.equal(runJobs(homeDir, ['writing', 'rules', 'add', '--words', longRule + 'y']).json.added, true);
+  fs.rmSync(paths.writingRulesPath(), { force: true });
 });
 
 test('contact messages use the same pin and carry contacts as data', () => {
@@ -84,10 +93,9 @@ test('every dispatch in the skill text names its model', () => {
 
 // The search rows name their tools (JSearch, Exa, X and LinkedIn posts): the ruling that a skill names no seller is set aside for
 // the search tools. Each other seller stays out of the skill's text.
-test('the writing skill ships exactly one default rule and the skill names no seller but its search tools', () => {
+test('the writing skill names samples.md, and the skill names no seller but its search tools', () => {
   const writing = fs.readFileSync(path.join(ROOT, 'skills', 'writing', 'SKILL.md'), 'utf8');
-  assert.match(writing, /exactly one default rule, "Do not use em dashes\."/);
-  assert.match(writing, /There are no other defaults/);
+  assert.match(writing, /samples\.md/);
   for (const f of ['SKILL.md', ...fs.readdirSync(path.join(ROOT, 'skills', 'job-search', 'references')).map((r) => `references/${r}`)]) {
     const text = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', f), 'utf8');
     for (const seller of ['glim', 'Icypeas', 'Apollo', 'BlockRun', 'x402inference']) assert.doesNotMatch(text, new RegExp(seller, 'i'), `${f} names ${seller}`);
@@ -129,21 +137,59 @@ const NO_DASH = 'Do not use em dashes.';
 const LEAD1 = { url: 'https://x.com/someone/status/1', key: 'x:1', channel: 'x', author: 'someone', employer: 'Acme', role: 'Engineer', excerpt: 'hiring', status: 'new', intro: null };
 const resetRules = () => { for (const f of [paths.writingRulesPath(), w.removedDefaultsPath()]) fs.rmSync(f, { force: true }); };
 
-test('a fresh setup: every writer prompt carries the default rule, and J writing rules lists it marked as a default', () => {
-  resetRules();
+const DEFAULT_IDS = ['no_em_dashes', 'humanizer', 'fit_not_gaps', 'point_first', 'job_words', 'one_ask'];
+const GUIDE = fs.readFileSync(path.join(ROOT, 'skills', 'job-search', 'scripts', 'lib', 'vendor', 'humanizer', 'humanizer.md'), 'utf8');
+const SHORT_BLOCK = `Default writing rules (the person can remove them):\n${w.DEFAULT_RULES.filter((r) => !r.file).map((r) => `- ${r.text}`).join('\n')}`;
+const writerPrompts = () => {
   const jj = mkJob();
-  const prompts = [
+  return [
     w.buildWritingRequest({ job: jj, profile, questions: qs }).prompt,
     w.buildContactMessageRequest({ jobs: [jj], profile, contacts: [{ name: 'A' }] }).prompt,
     w.buildIntroRequest({ job: jj, profile, contacts: [{ name: 'A', channel: 'x', title: 'CTO' }] }).prompt,
     w.buildLeadIntroRequest({ leads: [LEAD1], profile }).prompt,
     w.buildRoundRequest({ sheets: [], leads: [LEAD1], intros: [], profile }).prompt,
   ];
-  for (const p of prompts) assert.ok(p.includes(`Default writing rule (the person can remove it):\n- ${NO_DASH}`), p.slice(0, 80));
-  const shown = runJobs(homeDir, ['writing', 'rules']).json;
-  assert.deepEqual(shown.defaults, [{ id: 'no_em_dashes', text: NO_DASH, default: true }]);
+};
+const referralPrompt = () => {
+  runJobs(homeDir, ['referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]']);
+  runJobs(homeDir, ['referral', 'name', 'acme placeholder', 'Pat Placeholder']);
+  return runJobs(homeDir, ['referral', 'draft', 'acme placeholder']).json.prompt;
+};
+
+test('a fresh setup: six defaults, every writer prompt carries the guide with its framing and the short rules, and J writing rules lists each as a default without the guide text', () => {
+  resetRules();
+  assert.deepEqual(w.DEFAULT_RULES.map((r) => r.id), DEFAULT_IDS);
+  assert.equal(w.DEFAULT_RULES.find((r) => r.id === 'no_em_dashes').text, NO_DASH);
+  const guideBlock = `${w.HUMANIZER_FRAMING}\n<writing_guide>\n${GUIDE}\n</writing_guide>`;
+  for (const p of [...writerPrompts(), referralPrompt()]) {
+    assert.ok(p.includes(guideBlock), 'the framing and the whole guide, byte for byte');
+    assert.ok(p.includes(SHORT_BLOCK), 'the five short rules in order');
+  }
+  assert.equal(w.defaultRulesBlock(), `${guideBlock}\n\n${SHORT_BLOCK}`);
+  const run = runJobs(homeDir, ['writing', 'rules']);
+  const shown = run.json;
+  assert.deepEqual(shown.defaults.map((d) => d.id), DEFAULT_IDS);
+  assert.ok(shown.defaults.every((d) => d.default === true));
+  const hz = shown.defaults.find((d) => d.id === 'humanizer');
+  assert.deepEqual(Object.keys(hz).sort(), ['default', 'file', 'id', 'text']);
+  assert.match(hz.text, /humanizer guide against AI writing patterns, version 4\.0\.0, vendored/);
+  assert.match(hz.file, /vendor\/humanizer\/humanizer\.md$/);
+  assert.doesNotMatch(run.stdout, /Wikipedia|<writing_guide>|Signs of AI writing/, 'the listing never prints the guide');
   assert.equal(shown.rules, '', 'the person\'s own rules stay separate and empty');
-  assert.equal(fs.existsSync(paths.writingRulesPath()), false, 'the default is not written into the person\'s file');
+  assert.equal(fs.existsSync(paths.writingRulesPath()), false, 'the defaults are not written into the person\'s file');
+});
+
+test('fit_not_gaps adds the proof sentence, and the disclosure sentence is in every writer prompt, with every default removed too', () => {
+  resetRules();
+  assert.match(w.DEFAULT_RULES.find((r) => r.id === 'fit_not_gaps').text, /Show what the person did \("I built X that does Y"\), not a claim about them \("I am great at X"\)\./);
+  for (const id of DEFAULT_IDS) assert.equal(runJobs(homeDir, ['writing', 'rules', 'remove', '--default', id]).code, 0);
+  assert.equal(w.defaultRulesBlock(), null);
+  for (const p of [...writerPrompts(), referralPrompt()]) {
+    assert.ok(p.includes(w.DISCLOSURE_RULE), p.slice(0, 60));
+    assert.doesNotMatch(p, /writing_guide|Default writing rules/);
+  }
+  assert.match(w.DISCLOSURE_RULE, /do not bring up visa status, pay, health or other sensitive or HR-only facts/);
+  resetRules();
 });
 
 test('the referral request prompt carries the default rule too', () => {
@@ -152,35 +198,61 @@ test('the referral request prompt carries the default rule too', () => {
   runJobs(homeDir, ['referral', 'list', 'set', '--words', 'Acme Placeholder', '--json', '[{"company": "Acme Placeholder"}]']);
   runJobs(homeDir, ['referral', 'name', 'acme placeholder', 'Pat Placeholder']);
   const d = runJobs(homeDir, ['referral', 'draft', 'acme placeholder']).json;
-  assert.match(d.prompt, new RegExp(`Default writing rule[\\s\\S]*${NO_DASH}`));
+  assert.match(d.prompt, new RegExp(`Default writing rules[\\s\\S]*${NO_DASH}`));
 });
 
-test('the person\'s own rules work beside the default, and the default does not count against their limit', () => {
+test('the person\'s own rules work beside the default, and a file of any size reaches the prompt', () => {
   resetRules();
   assert.equal(runJobs(homeDir, ['writing', 'rules', 'add', '--words', 'short sentences']).json.added, true);
   const p = w.buildWritingRequest({ job, profile, questions: qs }).prompt;
-  assert.match(p, new RegExp(`Default writing rule[^\\n]*\\n- ${NO_DASH}`));
+  assert.match(p, new RegExp(`Default writing rules[^\\n]*\\n- ${NO_DASH}`));
   assert.match(p, /own writing rules[\s\S]*short sentences/);
-  // the person's file may reach the limit with the default on top
-  const full = 'x'.repeat(w.MAX_RULES_CHARS);
-  assert.doesNotThrow(() => w.buildWritingRequest({ job, profile, questions: qs, rulesText: full }));
-  assert.throws(() => w.buildWritingRequest({ job, profile, questions: qs, rulesText: `${full}x` }), /over 6000/);
+  // the person's file has no limit, with the defaults on top
+  const full = 'x'.repeat(60000);
+  assert.ok(w.buildWritingRequest({ job, profile, questions: qs, rulesText: full }).prompt.includes(full));
 });
 
-test('removing the default takes it out of every prompt and it does not come back; the person\'s own rules stay', () => {
+test('removing humanizer takes the framing and the guide out of every prompt and changes no other default; a removal holds after a reload', () => {
   resetRules();
   runJobs(homeDir, ['writing', 'rules', 'add', '--words', 'short sentences']);
-  const r = runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'no_em_dashes']);
+  const before = writerPrompts();
+  const r = runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'humanizer']);
   assert.equal(r.code, 0, r.stdout);
-  assert.deepEqual(r.json.defaults, []);
-  for (const p of [w.buildWritingRequest({ job, profile, questions: qs }).prompt, w.buildRoundRequest({ sheets: [], leads: [LEAD1], intros: [], profile }).prompt]) {
-    assert.doesNotMatch(p, /Do not use em dashes|Default writing rule/);
+  assert.deepEqual(r.json.defaults.map((d) => d.id), DEFAULT_IDS.filter((i) => i !== 'humanizer'));
+  for (const p of [...writerPrompts(), referralPrompt(), w.buildRoundRequest({ sheets: [], leads: [LEAD1], intros: [], profile }).prompt]) {
+    assert.ok(!p.includes(w.HUMANIZER_FRAMING));
+    assert.doesNotMatch(p, /<writing_guide>|<\/writing_guide>/);
+    assert.ok(!p.includes(GUIDE.split('\n')[10]), 'no line of the guide');
+    assert.ok(p.includes(SHORT_BLOCK), 'the other five defaults keep their text and order');
     assert.match(p, /own writing rules[\s\S]*short sentences/);
   }
+  assert.ok(before.every((p, i) => p.includes(SHORT_BLOCK) && writerPrompts()[i].length < p.length));
   // it stays removed: another rule added, another list, and a new process all read the same file
   runJobs(homeDir, ['writing', 'rules', 'add', '--words', 'plain words']);
-  assert.deepEqual(runJobs(homeDir, ['writing', 'rules']).json.defaults, []);
-  assert.doesNotMatch(w.buildWritingRequest({ job, profile, questions: qs }).prompt, /Do not use em dashes/);
+  assert.deepEqual(runJobs(homeDir, ['writing', 'rules']).json.defaults.map((d) => d.id), DEFAULT_IDS.filter((i) => i !== 'humanizer'));
+  assert.doesNotMatch(runJobs(homeDir, ['write-prompt', '--leads', 'x']).stdout, /writing_guide/);
+  // every other default is removable on its own, and an unknown id is refused
+  assert.equal(runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'job_words']).code, 0);
+  assert.equal(w.defaultRulesBlock().includes('Do not use: passionate'), false);
   assert.equal(runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'something_else']).code, 2, 'only a known default can be removed');
+  resetRules();
+});
+
+test('the paid writer\'s estimate counts the rules text and the active defaults, and drops when humanizer is removed', () => {
+  resetRules();
+  const prices = w.promptExtraTokens('');
+  const defaultsChars = w.defaultRulesBlock().length;
+  assert.equal(prices, Math.ceil(defaultsChars / 4));
+  assert.ok(prices > 8000, `the guide is about 8,400 tokens: ${prices}`);
+  const extra = w.promptExtraTokens('x'.repeat(40000));
+  assert.equal(extra - prices, 10000, 'the rules text counts, characters divided by 4');
+  const work = { sheets: [], leads: [LEAD1], intros: [] };
+  const withGuide = w.splitRound(work, 1e9, prices)[0].estimateCents;
+  const bigger = w.splitRound(work, 1e9, extra)[0].estimateCents;
+  assert.ok(bigger > withGuide);
+  runJobs(homeDir, ['writing', 'rules', 'remove', '--default', 'humanizer']);
+  const without = w.promptExtraTokens('');
+  assert.ok(without < prices / 10);
+  assert.ok(w.splitRound(work, 1e9, without)[0].estimateCents < withGuide);
   resetRules();
 });

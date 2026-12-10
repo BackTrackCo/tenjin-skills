@@ -6,6 +6,7 @@ import { recordOf } from './referral.mjs';
 import { normLabel } from './store.mjs';
 import { matchAnswer } from './answers.mjs';
 import { hasParts, matchParts } from './parts.mjs';
+import { checkDraft } from './message.mjs';
 
 // Fail-closed stops by label, a layer under the writer's own mapping: a required field stops when one of these matches OR the writer marks
 // it sensitive; an optional one is left empty. They only ever stop or ask; they never fill a value.
@@ -13,7 +14,6 @@ const FORBIDDEN = /\b(ssn|social security|national id|government id|passport|dri
 // A voluntary demographic field: Greenhouse's compliance and demographic questions (group 'eeo') whatever their label, or a label here.
 const EEO = /\b(gender|race|ethnic\w*|hispanic|latino|veteran\w*|disability|sexual orientation|pronouns?|transgender|sex|person of colou?r|military status|first[- ]generation)\b|lgbt/i;
 const isEeo = (q) => q.group === 'eeo' || EEO.test(q.label);
-const PLACEHOLDER = /\[[^\]]*(path|insert|your|company|name|todo)[^\]]*\]|\bTODO\b|lorem ipsum|\{\{|<insert|\bXXX+\b|\[PATH TO/i;
 // A resume given as text only has no work history with titles: a form that asks for one holds the job, which asks once for the file.
 export const NEEDS_HISTORY = /work history|employment history|job titles?|previous (employer|job|role)s?|most recent (role|employer)|current (title|role)/i;
 
@@ -110,18 +110,7 @@ export function mapContext(job, profile = {}) {
 // A pick rests on where the job was found and on whether a referrer is on file (not on the referrer's name).
 const sameContext = (a, b) => Boolean(a && b) && a.heard === b.heard && Boolean(a.referrer) === Boolean(b.referrer);
 
-export function checkDraft(text, { limit = null, profile = {} } = {}) {
-  const problems = [];
-  const t = String(text || '');
-  if (!t.trim()) problems.push('empty');
-  if (limit && t.length > limit) problems.push(`over the ${limit} character limit`);
-  if (/https?:\/\/|www\./i.test(t)) problems.push('contains a link');
-  const f = profile.facts || {};
-  for (const m of t.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []) if (m.toLowerCase() !== String(f.email || '').toLowerCase()) problems.push('email not in the profile');
-  for (const m of t.match(/\+?\d[\d\s().-]{7,}\d/g) || []) if (m.replace(/\D/g, '') !== String(f.phone || '').replace(/\D/g, '')) problems.push('phone not in the profile');
-  if (PLACEHOLDER.test(t)) problems.push('placeholder text');
-  return problems;
-}
+export { checkDraft };
 
 // Greenhouse's questions=true shape: questions, location_questions, compliance, demographic_questions. A demographic question has no
 // fields: its type and its options (`answer_options`) are on the question itself.

@@ -85,23 +85,30 @@ test('a round that is too large splits by job into parts that each fit the limit
   assert.equal(parts.flatMap((p) => p.leads).length, 9);
   assert.equal(parts.flatMap((p) => p.intros).length, 4);
   assert.equal(new Set(parts.flatMap((p) => p.sheets.map((s) => s.job.key))).size, 130);
-  // a normal round at the default plan is one part of about 24 cents
+  // a normal round at the default plan is one part of about 30 cents
   const one = writing.splitRound({ sheets: sheets.slice(0, 3), leads: [], intros: [{ job: mkJob(), contacts: [{ name: 'A' }] }] });
   assert.equal(one.length, 1);
-  assert.equal(one[0].estimateCents, prices.writerJobCents({ applications: 3, intros: 1 }));
-  assert.ok(Math.abs(one[0].estimateCents - 24.4) < 0.05, 'the measured live round: 24.4 cents');
+  assert.equal(one[0].estimateCents, prices.writerJobCents({ applications: 3, intros: 1, extraInTokens: writing.promptExtraTokens() }));
+  assert.ok(one[0].estimateCents > 29 && one[0].estimateCents < 30.5, `with the humanizer guide in the prompt: ${one[0].estimateCents}`);
+  // the shipped prompt at the two measured shapes: 5 sheets, 10 leads and 3 contacts cost $0.467 to $0.537 (mean $0.506) in three live rounds; 2 sheets and 1 contact cost $0.264737
+  const extra = writing.promptExtraTokens();
+  const large = prices.writerJobCents({ applications: 5, intros: 13, extraInTokens: extra });
+  const small = prices.writerJobCents({ applications: 2, intros: 1, extraInTokens: extra });
+  assert.ok(Math.abs(large - 50.6) < 2, `the three-run mean: 50.6 cents, estimated ${large}`);
+  assert.ok(Math.abs(small - 26.5) < 1, `the small round: 26.5 cents, estimated ${small}`);
 });
 
 test('graph.json carries the paid writer\'s price rule, its tokens and what is assumed', () => {
   const w = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).prices.writing;
   assert.deepEqual([w.inPerMillionUsd, w.outPerMillionUsd, w.tool], [3.15, 15.75, 'x402inference-gemini-4-neon']);
-  assert.deepEqual([w.job.inTokens, w.job.reasoningTokens], [17714, 8953]);
+  assert.deepEqual([w.job.inTokens, w.job.reasoningTokens], [17714, 7319]);
   assert.deepEqual([w.application.inTokens, w.application.outTokens], [1800, 600]);
   assert.equal(w.newWritingShare.value, 0.3);
   assert.match(w.newWritingShare.basis, /^assumed/);
   assert.match(w.priceCheckedAt, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(prices.writerJobCents({}), 19.7, 'the fixed part of a job, fitted to the live round');
-  assert.equal(Math.round((prices.writerJobCents({ applications: 1 }) - 19.7) * 10) / 10, 1.5, 'about 1.5 cents for each application');
+  assert.equal(w.job.reasoningPerItem, 784, 'reasoning grows with each text, fitted through two round shapes');
+  assert.equal(prices.writerJobCents({}), 17.1, 'the fixed part of a job, fitted to two live shapes on the shipped prompt');
+  assert.equal(Math.round((prices.writerJobCents({ applications: 1 }) - 17.1) * 10) / 10, 2.8, 'about 2.8 cents for each application, its reasoning included');
 });
 
 test('a paid writer result goes through J write-result as the Opus result does, and its spend is recorded', async () => {
@@ -227,7 +234,7 @@ test('writing on and Tenjin ready: every writer path prints the paid writer\'s c
     const r = J(...args).json;
     assert.equal(r.writer, 'neon', name);
     assert.equal(r.parts.length, 1, name);
-    assert.equal(r.parts[0].estimateCents, prices.writerJobCents(counts), name);
+    assert.equal(r.parts[0].estimateCents, prices.writerJobCents({ ...counts, extraInTokens: writing.promptExtraTokens() }), name);
     assert.ok(r.parts[0].estimateCents <= writing.roundLimitCents(), name);
     assert.equal(r.opus.model, 'opus', name);
     assert.match(r.next, /\{neon: \{prompt, description\}\} and no other field/, name);
@@ -341,7 +348,7 @@ test('parts are sized from the live per-call limit: work that cannot fit one par
   assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $1 limit takes the part');
   limitStubCall(0.2);
   const r = J('write-prompt', '--round').json;
-  assert.deepEqual([r.writer, r.fallback], ['opus', 'needs_approval'], 'the smallest part is 21.2 cents, over 80% of $0.20');
+  assert.deepEqual([r.writer, r.fallback], ['opus', 'needs_approval'], 'the smallest part is 22.6 cents, over 80% of $0.20');
   assert.match(r.next, /--writer opus --fallback needs_approval/);
   assert.ok(r.prompt, 'the Opus call is printed');
   // the single-prompt paths use the same live limit
@@ -350,11 +357,11 @@ test('parts are sized from the live per-call limit: work that cannot fit one par
   const intros = J('write-prompt', '--intros', j.key).json;
   assert.deepEqual([intros.writer, intros.fallback], ['opus', 'needs_approval']);
   // a larger limit is read live too
-  limitStubCall(0.5);
-  assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $0.50 limit holds a 21.2 cent part');
+  limitStubCall(0.3);
+  assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $0.30 limit holds a 22.6 cent part');
   // splitRound takes the limit it is given
   const sheets = Array.from({ length: 30 }, (_, i) => ({ job: mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${i}` }), fields: [], map: [] }));
-  assert.ok(writing.splitRound({ sheets }, writing.roundLimitCents(0.5)).length > writing.splitRound({ sheets }, writing.roundLimitCents(1)).length);
+  assert.ok(writing.splitRound({ sheets }, writing.roundLimitCents(0.3)).length > writing.splitRound({ sheets }, writing.roundLimitCents(1)).length);
   assert.equal(writing.roundLimitCents(0.2), 16);
   assert.equal(writing.roundLimitCents(undefined), 80, 'unreadable: the default limit');
   dropLimitStub();
@@ -660,4 +667,35 @@ test('an incomplete or unreadable Neon part names the same part id in the Opus r
   assert.equal(state.roundParts.issued.find((part) => part.id === id).done, true);
   assert.deepEqual(state.writing.rounds.map(({ writer, fallback, cents }) => [writer, fallback, cents]), [['opus', 'parse', 21.2]]);
   assert.deepEqual(state.paidCalls.map(({ cents, n }) => [cents, n]), [[21.2, 1]]);
+});
+
+test('an Opus round that leaves a lead out hands back what is missing, the lead stays pending, and the prompt asks for every lead', async () => {
+  const j = await fresh('ready', ['writing']);
+  store.updateState((s) => { s.leads = [{ url: 'hn:777', key: 'hn:777', source: 'hn', channel: 'email', author: 'poster', handle: null, email: 'jobs@acme.test', emailFromPost: true, employer: 'Acme', role: 'PM', place: '', excerpt: 'Acme hires.', postText: 'Acme hires.', status: 'new', intro: null, joinedJob: null }]; });
+  const p = J('write-prompt', '--round').json;
+  assert.match(p.parts[0].prompt, /Write one text for every lead and every contact/);
+  const saved = J('write-result', '--round', '--result', result(j, 'noleads.json'), '--part-id', p.parts[0].id, '--writer', 'opus');
+  assert.equal(saved.code, 0, saved.stdout);
+  assert.ok(saved.json.missing.some((m) => /hn:777/.test(m)), JSON.stringify(saved.json));
+  assert.equal(store.loadState().leads.find((l) => l.url === 'hn:777').intro ?? null, null);
+});
+
+test('with no first name saved, the Neon parts and the gap check leave out the same messages, and a message command waits with one next', async () => {
+  const j = await fresh('ready', ['writing']);
+  store.updateState((s) => { s.leads = [{ url: 'hn:777', key: 'hn:777', source: 'hn', channel: 'email', author: 'poster', handle: null, email: 'jobs@acme.test', emailFromPost: true, employer: 'Acme', role: 'PM', place: '', excerpt: 'Acme hires.', postText: 'Acme hires.', status: 'new', intro: null, joinedJob: null }]; });
+  const withName = J('write-prompt', '--round').json;
+  assert.equal(withName.parts[0].counts.leads, 1);
+  J('profile', 'set', JSON.stringify({ ...profile, facts: { email: 'ada@example.test' } }));
+  const noName = J('write-prompt', '--round').json;
+  assert.deepEqual([noName.parts[0].counts.sheets, noName.parts[0].counts.leads], [1, 0]);
+  assert.match(noName.next, /first name/);
+  assert.match(noName.next, /J fact set first_name/);
+  // the gap check reads the same work: a result with answers only is complete
+  const saved = J('write-result', '--round', '--result', result(j, 'noname.json'), '--part-id', noName.parts[0].id, '--writer', 'neon');
+  assert.equal(saved.code, 0, saved.stdout);
+  for (const flag of ['--leads', '--intros']) {
+    const r = J('write-prompt', flag, flag === '--intros' ? j.key : 'x').json;
+    assert.equal(r.nothing, true);
+    assert.match(r.next, /J fact set first_name/);
+  }
 });
