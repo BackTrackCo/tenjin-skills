@@ -19,7 +19,7 @@ Start with `J search facts` for the note, profile, `need`, `counts.awaitingCheck
 - **Freelance (`person.freelance` is `also` or `only`):** plan with "Freelance and contract work" below.
 
 ### Paid searches
-Write the file for `J search paid --file <file>` as `[{"tool": "<id from paid.tools>", "input": {"query": "...", "host": "boards", "remote": true, "country": "us", "days": 7}}]`: `host` only for `exa-search` (a host, a list, or `"boards"`), `country` only for `openwebninja-jsearch` (two letters), `days` for look-back. A query never names the person (no name, email, phone or handle).
+Run `J search paid --file <file>` with Bash `run_in_background: true`, start the turn's Agent calls at once and read its output after the notification (a foreground routed round makes the agents of the turn wait and show "Initializing..."). Write the file for it as `[{"tool": "<id from paid.tools>", "input": {"query": "...", "host": "boards", "remote": true, "country": "us", "days": 7}}]`: `host` only for `exa-search` (a host, a list, or `"boards"`), `country` only for `openwebninja-jsearch` (two letters), `days` for look-back. A query never names the person (no name, email, phone or handle).
 - **Queries:** keep them short (long JSearch queries return empty and still charge). Use X and LinkedIn post searches only for startup or freelance hunts. Posts and pages go to `post_review`; board links are read directly.
 - **Results:** `ok` (`keys`, `knownKeys`), `empty` (valid zero-hit), `not_run` (nothing paid; retry `router_busy` once), `held` (paid and failed), `needs_approval` (stops the file: tell the person and send no more paid searches).
 

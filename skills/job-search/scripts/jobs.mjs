@@ -11,7 +11,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { READ_POST_MAX, packGroups } from './lib/postinfo.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
+import { setupActive, verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -54,7 +54,7 @@ import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } fro
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
 import { runPaid, validatePaidFile } from './lib/paid.mjs';
-import { personalOf } from './lib/personal.mjs';
+import { personalOf, missingFromResume } from './lib/personal.mjs';
 import { dropSearch, endRound, finishSearch, markFinder, searchFacts, searchOf, startSearch } from './lib/searchstate.mjs';
 import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
@@ -209,9 +209,22 @@ function roundWork(st, profile) {
   const intros = named ? Object.values(st.jobs).filter(passedCheck).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length) : [];
   return { sheets, leads, intros };
 }
+// A contact fact that a form needs, that the profile lacks and that the saved resume holds exactly once (an email, a phone number, a LinkedIn or
+// a GitHub profile link, found by pattern) is saved as the fact, as J fact set would, and the person is told in one line, as a statement.
+const FACT_WORDS = { email: 'email', phone: 'phone number', linkedin: 'LinkedIn link', github: 'GitHub link' };
+function takeResumeFacts(profile) {
+  const taken = missingFromResume(profile);
+  const keys = Object.keys(taken);
+  if (!keys.length) return null;
+  const next = { ...profile, facts: { ...(profile.facts || {}), ...taken } };
+  if (validateProfile(next).length) return null;
+  writeJsonAtomic(profileFile(), next);
+  const names = keys.map((k) => FACT_WORDS[k] || k);
+  return { taken, say: `I use the ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} from your resume: ${keys.map((k) => taken[k]).join(', ')}.`, next: 'say that line to the person as a statement in one short message; ask nothing and wait for nothing' };
+}
 const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
 const STYLE_NEXT = 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn';
-const NAME_NEXT = 'ask the person their first name in one plain question (an older setup did not save it), save it with J fact set first_name <name>, then run this command again; messages wait for it, sheets do not';
+const NAME_NEXT = 'read the first and last name from the saved resume first (J resume show prints its text) and save them with J fact set first_name <name> and J fact set last_name <name>; ask the person their first name in one plain question only when the resume has no name; then run this command again; messages wait for it, sheets do not';
 // The messages wait when the first name is missing and there are some that would be written.
 const namePending = (st, profile) => !hasFirstName(profile) && ((st.leads || []).some((l) => l.status === 'new' && !l.intro) || Object.values(st.jobs).filter(passedCheck).some((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)));
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
@@ -430,7 +443,7 @@ function featureSwitch(feature, sub) {
     const st = loadState();
     const status = (st.tenjin || {}).status;
     if (NOT_READY.includes(status)) {
-      const install = installInfo({ profile: readProfile(), overlay: loadOverlay(), features: [feature], budgetFeatures: featuresOf(st), status, now: Date.now() });
+      const install = installInfo({ profile: readProfile(), overlay: loadOverlay(), features: [feature], budgetFeatures: featuresOf(st), status, balanceCents: (st.tenjin || {}).balanceCents, now: Date.now() });
       updateState((s) => {
         if (install.budget !== null) s.money = { ...moneyOf(s), budget: { usd: install.budget, setBy: 'job-search', at: new Date().toISOString() } };
         s.tenjinSetup = { at: new Date().toISOString(), period: periodStart(Date.now(), frequencyOf(readProfile())) };
@@ -498,10 +511,10 @@ const commands = {
     });
     const stNow = loadState();
     const readyNext = paidSourcesReady(stNow)
-      ? 'Tenjin is funded and ready, with paid job sources on. Plan the search round (J search facts); J contacts route runs the contact searches. Do not offer a free-only search first.'
+      ? 'Tenjin is funded and ready, with paid job sources on. Plan the search round (J search facts); J contacts route runs the contact searches (Bash `run_in_background: true`, with the turn\'s Agent calls started at once). Do not offer a free-only search first.'
       : !hasChoice(stNow)
         ? 'Tenjin is funded and ready, with no feature pick yet. Make the money choice once (J ask money, then J money pick <features>) before paid features run; until then the free search runs (J search plan and J work).'
-        : 'Tenjin is funded and ready, and paid job sources are off. Run free search (J search plan and J work); J contacts route runs requested contact searches.';
+        : 'Tenjin is funded and ready, and paid job sources are off. Run free search (J search plan and J work); J contacts route runs requested contact searches (Bash `run_in_background: true`, with the turn\'s Agent calls started at once).';
     return out({
       ...r,
       next: r.status === 'ready'
@@ -527,11 +540,17 @@ const commands = {
       const profile = readProfile();
       const overlay = loadOverlay();
       if (!features.length) {
-        updateState((s) => { s.money = { ...moneyOf(s), answer: 'free', answeredAt: new Date(now).toISOString(), noDay: dayOf(now), features: [], sourcesOff: false, amount: null }; clearQueuedLookups(s); });
+        updateState((s) => { s.money = { ...moneyOf(s), answer: 'free', answeredAt: new Date(now).toISOString(), noDay: dayOf(now), features: [], sourcesOff: false, amount: null }; s.tenjinSetup = null; s.held = s.held.filter((h) => h.reason !== 'tenjin_setup'); clearQueuedLookups(s); });
         return out({ recorded: 'none', features: [], next: 'the free path runs; I ask again only at a moment that shows Tenjin would add jobs' });
       }
       featureOn(features, { replace: true });
       updateState((s) => { clearQueuedLookups(s); });
+      // The balance is read again at pick time (read-only), saved, and used: the one saved by an earlier `J tenjin` may be old. A Tenjin that
+      // cannot be read now keeps its saved state.
+      if (['ready', 'unfunded'].includes((loadState().tenjin || {}).status)) {
+        const live = hintState();
+        if (live.status === 'ready' || live.status === 'unfunded') updateState((s) => { s.tenjin = { ...(s.tenjin || {}), status: live.status, version: live.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(live.balanceCents) ? live.balanceCents : null }; });
+      }
       const status = (loadState().tenjin || {}).status;
       const install = installInfo({ profile, overlay: loadOverlay(), features, status, balanceCents: (loadState().tenjin || {}).balanceCents, now });
       // a yes holds the round until Tenjin is ready, as a yes to any ask does; the limits a fresh install sets are Job Search's own
@@ -543,7 +562,7 @@ const commands = {
           if (!s.held.some((h) => h.reason === 'tenjin_setup')) s.held.push({ reason: 'tenjin_setup', detail: 'waiting for Tenjin to be ready' });
         }
       });
-      return out({ recorded: 'pick', features, amount: install.amount, install, next: NOT_READY.includes(status) ? 'say the install sentence and the amount, run the command, then run J tenjin once the funding step is done' : install.covered ? 'Tenjin is ready and its balance covers this: no install, no fund step; a limit below what the features need gets the limit ask' : 'Tenjin is ready: no install; say the fund sentence and the amount, run the fund command, then J tenjin; a limit below what the features need gets the limit ask', ...budgetNote() });
+      return out({ recorded: 'pick', features, amount: install.amount, install, next: NOT_READY.includes(status) ? 'say the install sentence and the amount line, run the command, then run J tenjin once the funding step is done (`tenjin balance --wait`, a read-only watch for the funds, may run in the background; run J tenjin when it returns). The round is held until J tenjin says ready, so run no free-only search in the meantime (J search plan and J work wait too)' : install.covered ? 'Tenjin is ready and its balance covers this: no install, no fund step; a limit below what the features need gets the limit ask' : 'Tenjin is ready and holds a balance, so the picked features run now on it. Say the balance sentence (install.amountLine), run the fund command for the top-up, then J tenjin, then plan the round with the picked features (J search facts) and run it through the router. Run no free-only search while the payment is pending. A limit below what the features need gets the limit ask', ...budgetNote() });
     }
     if (sub === 'budget') {
       // After the person turns on a feature that spends more: print the raise (if any) for the parent to run in this attended turn.
@@ -767,17 +786,19 @@ const commands = {
 
   async sheet([sub, key], flags) {
     const profile = readProfile();
+    const fromResume = (sub === 'build' || sub === 'check') ? takeResumeFacts(profile) : null;
     if (sub === 'build') {
       const questions = loadQuestions(flags.questions);
       { const bad = partsProblems(questions); if (bad.length) return out({ error: bad.join('; ') }, 2); }
-      return out(updateState((s) => {
+      const built = updateState((s) => {
         const job = s.jobs[key];
         if (!job) throw new Error(`unknown job: ${key}`);
         const sheet = buildSheet({ job, questions, profile, answers: loadAnswers().entries, drafts: job.drafts || {} });
         job.questions = questions;
         job.sheet = { ...sheet, passed: false };
         return sheet;
-      }));
+      });
+      return out(fromResume ? { ...built, resumeFacts: fromResume } : built);
     }
     if (sub === 'check') {
       const live = flags.live ? readJsonArg(flags.live) : null;
@@ -803,7 +824,9 @@ const commands = {
           park(job, ['needs_facts']);
           job.awaitingApproval = false;
           const asks = unattendedTurn ? null : qs.approvalQuestions(job, 'employer', { chromeOff: s.chrome === 'off' });
-          return { ...r, held: 'needs_facts', ...(asks ? { ask: asks, next: 'ask these first, save the answers (J answer add, J agree), rebuild the sheet from the live form (J sheet build <key> --questions <live file>) and check it again; nothing is filled before the sheet is complete' } : { next: 'nobody is asked in this turn: the job holds with one notification' }) };
+          const nameGap = (job.sheet.unanswered || []).some((u) => u.factKey === 'first_name' || u.factKey === 'last_name' || u.factKey === 'full_name');
+          const NAME_FIRST = nameGap ? 'The name is missing: read it from the saved resume first (J resume show), save it with J fact set first_name <name> and J fact set last_name <name>, tell the person in one line which name you use, and ask for the name only when the resume has none. Then: ' : '';
+          return { ...r, held: 'needs_facts', ...(asks ? { ask: asks, next: NAME_FIRST + 'ask these first, save the answers (J answer add, J agree), rebuild the sheet from the live form (J sheet build <key> --questions <live file>) and check it again; nothing is filled before the sheet is complete' } : { next: 'nobody is asked in this turn: the job holds with one notification' }) };
         }
         // A live field the sheet answers itself (an agreement fully auto accepts or the person agreed to, a saved EEO answer) joins the
         // sheet and changes its hash. The handout moves to the checked sheet, so the browser fills those fields too and the last check
@@ -816,7 +839,7 @@ const commands = {
         return r;
       });
       if (res.skippedNoFill) return out(SKIPPED_NO_FILL, 4);
-      return out(res, res.ok ? 0 : 4);
+      return out(fromResume ? { ...res, resumeFacts: fromResume } : res, res.ok ? 0 : 4);
     }
     if (sub === 'readback') {
       releaseStage(key);
@@ -1829,6 +1852,8 @@ const commands = {
     if (sub === 'plan') {
       if (!profile.search || !profile.search.role) return out({ error: 'no search role in the profile' }, 2);
       const st = loadState();
+      // A pick or a yes that waits for the install or the funds holds the round: no free-only search runs meanwhile.
+      if (setupActive(st, profile, Date.now())) return out({ held: 'tenjin_setup', next: 'the picked features wait for Tenjin to be ready: run no free-only search now. Finish the install or funding step, run J tenjin (`tenjin balance --wait` may watch for the funds in the background), and plan the round once it says ready' });
       // Ask first: while the session's Tenjin ask is due, the ask is printed in place of the free queries.
       const ask = askFirst(st, 'daily_search', { unattended: flags.unattended === true || batch.isActive() && batch.batchMode() === 'unattended' });
       if (ask) return out(ask);
@@ -1914,7 +1939,16 @@ const commands = {
           : ['ready', 'missing', 'outdated', 'unfunded'].includes(tenjin)
             ? 'before any search, make the money choice once (J ask money, then J money pick <features>), then run the search (J search facts if paid sources are on, else J search plan) and the report, and tell the person whether the loop is running'
             : 'run J tenjin, make the money choice once if unanswered, then plan the search round (J search facts) if ready with paid sources on (else run free search via J search plan) and the report, and tell the person whether the loop is running';
-      return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart, start: st.start || null });
+      // A saved plan is shown once at the start of a session, as information: no question, no wait. The lines come from what setup recorded.
+      const unattendedNow = flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended');
+      const showPlan = !missing.length;
+      const planLines = showPlan ? qs.savedPlanFacts(profile, loadOverlay()) : null;
+      const planNext = showPlan
+        ? (unattendedNow
+          ? ' Your saved plan is in `plan`: put those lines in the report you write, not in a message.'
+          : ' Your saved plan is in `plan`: in the first message of the session, state those lines to the person as information, with one short line that a part can be changed on request (apply mode, how often I search, how many new jobs, or where to apply; J ask plan --part mode|frequency|positions|where). Ask no question about it, wait for no answer and go on with the session.')
+        : '';
+      return out({ missing, tenjin, loop, next: missing[0] === 'resume' ? 'Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I\'ll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart + planNext, ...(planLines ? { plan: planLines } : {}), start: st.start || null });
     }
     if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-round n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--words text]' }, 2);
     if (flags.where !== undefined && !['employer', 'site', 'ask'].includes(flags.where)) return out({ error: 'where must be employer, site or ask' }, 2);
@@ -2558,6 +2592,8 @@ const commands = {
       if (!r.ok) return out({ error: r.why }, 2);
       return out(updateState((s) => { s.jobs[jobKey].resumeFile = r.path; return { job: jobKey, resumeFile: r.path }; }));
     }
+    // The saved resume text, for the name and the facts the agent reads from it (the name is a semantic read, never done in code).
+    if (sub === 'show') { const p = readProfile(); const t = String(p.resumeText || ''); return out({ resume: t.slice(0, 8000), chars: t.length, truncated: t.length > 8000, source: p.resumeSource || null, next: t ? 'read the first and last name from it and save them with J fact set first_name <name> and J fact set last_name <name>; email, phone and LinkedIn are taken from it by code' : 'no resume text is saved yet' }); }
     if (sub !== 'set') return out({ error: 'resume set --file <path> | --url <link> | --text (the text on standard input, or --text "...")' }, 2);
     const profile = readProfile();
     let r;

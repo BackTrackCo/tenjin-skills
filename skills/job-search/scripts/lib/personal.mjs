@@ -27,3 +27,31 @@ export const personalIn = (text, personal) => {
   const hit = personal.find((x) => (x.word ? new RegExp(`(^|[^a-z0-9])${x.value.replace(/[^a-z0-9]/g, '\\$&')}($|[^a-z0-9])`).test(t) : x.value ? t.includes(x.value) : d.includes(x.digits)));
   return hit ? hit.label : null;
 };
+
+// The contact facts that the saved resume text holds exactly once, found by pattern and never guessed: an email, a phone number, a LinkedIn
+// profile link and a GitHub profile link. A fact with two or more different candidates is left out, so the person is still asked for it.
+// The name is not read here: it is a semantic read that the agent does from the resume text (`J resume show`). A website is not read either.
+export function resumeFacts(profile) {
+  const text = String((profile && profile.resumeText) || '');
+  const out = {};
+  const only = (list) => (new Set(list.map((x) => x.key)).size === 1 ? list[0].value : null);
+  const emails = (text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || []).map((e) => ({ key: e.toLowerCase(), value: e }));
+  const email = only(emails);
+  if (email) out.email = email;
+  const phones = [];
+  for (const m of text.match(/\+?\d[\d\s().-]{5,}\d/g) || []) { const d = m.replace(/\D/g, ''); if (d.length >= 10 && d.length <= 15 && !/^(?:\d{4}[\s.-]+)+\d{4}$/.test(m.trim())) phones.push({ key: d.slice(-10), value: m.trim() }); }
+  const phone = only(phones);
+  if (phone) out.phone = phone;
+  const handles = (re) => [...text.matchAll(re)].map((m) => ({ key: m[1].toLowerCase(), value: m[1] }));
+  const li = only(handles(/linkedin\.com\/in\/([A-Za-z0-9_%-]{5,})(?=\/?(?:[\s)\],;|?#.!:]|$))/gi));
+  if (li) out.linkedin = `https://www.linkedin.com/in/${li}`;
+  const gh = only(handles(/github\.com\/([A-Za-z0-9_-]{5,})(?=\/?(?:[\s)\],;|?#.!:]|$))/gi));
+  if (gh) out.github = `https://github.com/${gh}`;
+  return out;
+}
+// The facts a form needs that the profile does not hold, taken from the resume. Saved facts always win.
+export function missingFromResume(profile) {
+  const saved = (profile && profile.facts) || {};
+  const found = resumeFacts(profile);
+  return Object.fromEntries(Object.entries(found).filter(([k]) => saved[k] === undefined || String(saved[k]).trim() === ''));
+}
