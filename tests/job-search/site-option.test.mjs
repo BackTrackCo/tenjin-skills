@@ -168,17 +168,20 @@ test('on Windows no shell is started: Chrome is spawned directly from its instal
   assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /cmd|powershell|shell\s*:\s*true/i);
 });
 
-test('an old linkedin value is refused with an error naming the field; old job fields in state are refused too', () => {
+test('an old linkedin value or old job fields in state no longer stop the skill: upkeep fixes them, and a write of the old value is refused', () => {
   reset();
   fs.writeFileSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'profile.json'), JSON.stringify({ apply: { where: 'linkedin', source: 'person' } }));
-  const r = runJobs(home, ['report']);
-  assert.equal(r.code, 2);
-  assert.match(r.json.error, /apply\.where \(the "linkedin" value is now "site"/);
-  assert.equal(runJobs(home, ['profile', 'set', JSON.stringify({ apply: { where: 'site', source: 'person' } })]).code, 0, 'J profile still runs, to fix it');
+  const r = runJobs(home, ['start', 'status']);
+  assert.equal(r.code, 0);
+  assert.match(r.json.upkeep.did.join(' '), /profile fields/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.TENJIN_SKILLS_DIR, 'job-search', 'profile.json'), 'utf8')).apply.where, 'site');
   assert.equal(runJobs(home, ['start', 'record', '--where', 'linkedin']).code, 2);
   const j = siteJob(68);
   reset([{ ...j, linkedinUrl: LI }]);
-  const o = runJobs(home, ['report']);
-  assert.equal(o.code, 2);
-  assert.match(o.json.error, /jobs\.\*\.linkedinUrl \(now siteLinks/);
+  const o = runJobs(home, ['start', 'status']);
+  assert.equal(o.code, 0);
+  assert.match(o.json.upkeep.did.join(' '), /moved saved job records/);
+  const kept = store.loadState().jobs[j.key];
+  assert.equal(kept.linkedinUrl, undefined);
+  assert.ok(kept.siteLinks.some((l) => l.url === LI));
 });

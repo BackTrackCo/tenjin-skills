@@ -233,7 +233,7 @@ function takeResumeFacts(profile) {
 }
 const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
 const STYLE_NEXT = 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn';
-const NAME_NEXT = 'the first name is missing: run J start status and do its upkeep item (read the name from the saved resume, ask the person only when the resume has none), then run this command again; messages wait for it, sheets do not';
+const NAME_NEXT = 'the first name is missing: it is the upkeep item `name` of J start status. Read the name from the saved resume (J resume show) and save it with J fact set first_name <name> (ask the person only when the resume has none), then run this command again; messages wait for it, sheets do not';
 // The messages wait when the first name is missing and there are some that would be written.
 const namePending = (st, profile) => !hasFirstName(profile) && ((st.leads || []).some((l) => l.status === 'new' && !l.intro) || Object.values(st.jobs).filter(passedCheck).some((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)));
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no

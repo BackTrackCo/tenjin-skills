@@ -8,6 +8,7 @@ import { loadState, stateFile, updateState } from './store.mjs';
 import { isOldRule, loadOverlay } from './overlay.mjs';
 import { missingFromResume } from './personal.mjs';
 import { answersFile } from './answers.mjs';
+import { siteLinksOf } from './platforms.mjs';
 import { NOTES_NEXT, notesText, notesUnseen } from './notes.mjs';
 
 const profileFile = () => path.join(stateDir(), 'profile.json');
@@ -73,7 +74,7 @@ export const ITEMS = [
       updateState((s) => {
         for (const k of DEAD_STATE_FIELDS) delete s[k];
         for (const j of jobsOf(s)) {
-          if (j.linkedinUrl !== undefined) { if (!j.siteLinks) j.siteLinks = [{ site: 'LinkedIn', url: j.linkedinUrl }]; delete j.linkedinUrl; }
+          if (j.linkedinUrl !== undefined) { if (!(j.siteLinks || []).length) j.siteLinks = siteLinksOf([j.linkedinUrl]); delete j.linkedinUrl; }
           for (const [from, to] of Object.entries(JOB_MOVES)) if (j[from] !== undefined) { if (j[to] === undefined) j[to] = j[from]; delete j[from]; }
           if (j.applyVia === 'linkedin') j.applyVia = 'site';
         }
