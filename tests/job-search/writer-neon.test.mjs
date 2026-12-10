@@ -85,26 +85,30 @@ test('a round that is too large splits by job into parts that each fit the limit
   assert.equal(parts.flatMap((p) => p.leads).length, 9);
   assert.equal(parts.flatMap((p) => p.intros).length, 4);
   assert.equal(new Set(parts.flatMap((p) => p.sheets.map((s) => s.job.key))).size, 130);
-  // a normal round at the default plan is one part of about 45 cents
+  // a normal round at the default plan is one part of about 30 cents
   const one = writing.splitRound({ sheets: sheets.slice(0, 3), leads: [], intros: [{ job: mkJob(), contacts: [{ name: 'A' }] }] });
   assert.equal(one.length, 1);
   assert.equal(one[0].estimateCents, prices.writerJobCents({ applications: 3, intros: 1, extraInTokens: writing.promptExtraTokens() }));
-  assert.ok(one[0].estimateCents > 44.5 && one[0].estimateCents < 46, `with the humanizer guide in the prompt: ${one[0].estimateCents}`);
-  // the shipped prompt at the measured shape: 5 sheets, 10 leads and 3 contacts cost $0.467 to $0.537 (mean $0.506) in three live rounds
-  const shape = prices.writerJobCents({ applications: 5, intros: 13, extraInTokens: writing.promptExtraTokens() });
-  assert.ok(Math.abs(shape - 50.6) < 1, `the three-run mean: 50.6 cents, estimated ${shape}`);
+  assert.ok(one[0].estimateCents > 29 && one[0].estimateCents < 30.5, `with the humanizer guide in the prompt: ${one[0].estimateCents}`);
+  // the shipped prompt at the two measured shapes: 5 sheets, 10 leads and 3 contacts cost $0.467 to $0.537 (mean $0.506) in three live rounds; 2 sheets and 1 contact cost $0.264737
+  const extra = writing.promptExtraTokens();
+  const large = prices.writerJobCents({ applications: 5, intros: 13, extraInTokens: extra });
+  const small = prices.writerJobCents({ applications: 2, intros: 1, extraInTokens: extra });
+  assert.ok(Math.abs(large - 50.6) < 2, `the three-run mean: 50.6 cents, estimated ${large}`);
+  assert.ok(Math.abs(small - 26.5) < 1, `the small round: 26.5 cents, estimated ${small}`);
 });
 
 test('graph.json carries the paid writer\'s price rule, its tokens and what is assumed', () => {
   const w = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'graph.json'), 'utf8')).prices.writing;
   assert.deepEqual([w.inPerMillionUsd, w.outPerMillionUsd, w.tool], [3.15, 15.75, 'x402inference-gemini-4-neon']);
-  assert.deepEqual([w.job.inTokens, w.job.reasoningTokens], [17714, 20400]);
+  assert.deepEqual([w.job.inTokens, w.job.reasoningTokens], [17714, 7319]);
   assert.deepEqual([w.application.inTokens, w.application.outTokens], [1800, 600]);
   assert.equal(w.newWritingShare.value, 0.3);
   assert.match(w.newWritingShare.basis, /^assumed/);
   assert.match(w.priceCheckedAt, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(prices.writerJobCents({}), 37.7, 'the fixed part of a job, fitted to the three live rounds on the shipped prompt');
-  assert.equal(Math.round((prices.writerJobCents({ applications: 1 }) - 37.7) * 10) / 10, 1.5, 'about 1.5 cents for each application');
+  assert.equal(w.job.reasoningPerItem, 784, 'reasoning grows with each text, fitted through two round shapes');
+  assert.equal(prices.writerJobCents({}), 17.1, 'the fixed part of a job, fitted to two live shapes on the shipped prompt');
+  assert.equal(Math.round((prices.writerJobCents({ applications: 1 }) - 17.1) * 10) / 10, 2.8, 'about 2.8 cents for each application, its reasoning included');
 });
 
 test('a paid writer result goes through J write-result as the Opus result does, and its spend is recorded', async () => {
@@ -344,7 +348,7 @@ test('parts are sized from the live per-call limit: work that cannot fit one par
   assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $1 limit takes the part');
   limitStubCall(0.2);
   const r = J('write-prompt', '--round').json;
-  assert.deepEqual([r.writer, r.fallback], ['opus', 'needs_approval'], 'the smallest part is 42 cents, over 80% of $0.20');
+  assert.deepEqual([r.writer, r.fallback], ['opus', 'needs_approval'], 'the smallest part is 22.6 cents, over 80% of $0.20');
   assert.match(r.next, /--writer opus --fallback needs_approval/);
   assert.ok(r.prompt, 'the Opus call is printed');
   // the single-prompt paths use the same live limit
@@ -353,11 +357,11 @@ test('parts are sized from the live per-call limit: work that cannot fit one par
   const intros = J('write-prompt', '--intros', j.key).json;
   assert.deepEqual([intros.writer, intros.fallback], ['opus', 'needs_approval']);
   // a larger limit is read live too
-  limitStubCall(0.6);
-  assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $0.60 limit holds a 42 cent part');
+  limitStubCall(0.3);
+  assert.equal(J('write-prompt', '--round').json.writer, 'neon', 'a $0.30 limit holds a 22.6 cent part');
   // splitRound takes the limit it is given
   const sheets = Array.from({ length: 30 }, (_, i) => ({ job: mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${i}` }), fields: [], map: [] }));
-  assert.ok(writing.splitRound({ sheets }, writing.roundLimitCents(0.6)).length > writing.splitRound({ sheets }, writing.roundLimitCents(1)).length);
+  assert.ok(writing.splitRound({ sheets }, writing.roundLimitCents(0.3)).length > writing.splitRound({ sheets }, writing.roundLimitCents(1)).length);
   assert.equal(writing.roundLimitCents(0.2), 16);
   assert.equal(writing.roundLimitCents(undefined), 80, 'unreadable: the default limit');
   dropLimitStub();

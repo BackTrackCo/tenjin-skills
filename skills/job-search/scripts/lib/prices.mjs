@@ -135,11 +135,12 @@ export const WEEKLY_CONTACTS = 5;
 export const withContacts = (overlay) => ((overlay.rules || []).some((r) => r.effect === 'contact_count') ? overlay : { ...overlay, rules: [...(overlay.rules || []), { effect: 'contact_count', value: WEEKLY_CONTACTS }] });
 const writer = () => graph().prices.writing;
 const tokenCents = (inTokens, outTokens) => ((inTokens * writer().inPerMillionUsd) + (outTokens * writer().outPerMillionUsd)) / 1e4;
-// One writer job is one round: a fixed part for the job, a part for each application that needs new writing and a part for each intro.
+// One writer job is one round: a fixed part for the job, a part for each application that needs new writing and a part for each intro. The model's
+// reasoning is a fixed part plus one term for each text it writes (an application or an intro).
 // `extraInTokens`: input tokens of prompt text that the measured fixed part holds none of (the person's writing rules and the default rules).
 export const writerJobCents = ({ applications = 0, intros = 0, extraInTokens = 0 } = {}) => {
   const w = writer();
-  return tenth(tokenCents(w.job.inTokens + extraInTokens, w.job.reasoningTokens) + applications * tokenCents(w.application.inTokens, w.application.outTokens) + intros * tokenCents(w.intro.inTokens, w.intro.outTokens));
+  return tenth(tokenCents(w.job.inTokens + extraInTokens, w.job.reasoningTokens + (applications + intros) * w.job.reasoningPerItem) + applications * tokenCents(w.application.inTokens, w.application.outTokens) + intros * tokenCents(w.intro.inTokens, w.intro.outTokens));
 };
 // The hiring-manager intros ride in the round's writer call (the round carries the contacts that can be messaged), at the person's weekly
 // contact count spread over the rounds of a week; a referral request is its own writer job with the fixed part.
