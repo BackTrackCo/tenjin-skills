@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 
 // The lowest Tenjin this skill was tested on: the latest release when v0 was written.
 export const TESTED_VERSION = '0.1.0-alpha.35';
-// The first CLI release whose installer takes `--no-router` (the install then writes `router.enabled false`: the hooks' suggestions stop, the request
+// The first CLI release whose installer takes `--no-router` (the install then writes `router.enabled false`: the hooks' offers stop, the request
 // tool keeps working). Set it to the first release that holds that change, and only after it is published; `null` means no CLI has it yet, so the
 // install line never carries `--no-router`. Only a fresh install by this skill carries it: an update or a refresh changes no setting.
 // JOB_SEARCH_HOOKS_ONLY_FROM_TEST lets a test pin the gate with a value; it is read nowhere else.

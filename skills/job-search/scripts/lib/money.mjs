@@ -180,7 +180,7 @@ export const INSTALLER = {
   win32: (args) => `& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1))) ${args}`,
 };
 const installer = (args, platform = process.platform) => (platform === 'win32' ? INSTALLER.win32 : INSTALLER.sh)(args);
-// A fresh install by a CLI release that has it also carries `--no-router` (writes `router.enabled false`: the hooks' suggestions stop, the request tool
+// A fresh install by a CLI release that has it also carries `--no-router` (writes `router.enabled false`: the hooks' offers stop, the request tool
 // keeps working). A refresh takes no such flag and changes no setting.
 export const installCommand = (usd, budgetUsd, platform = process.platform, noRouter = installerHasNoRouter()) => installer(`--max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}${noRouter ? ' --no-router' : ''}`, platform);
 // --yes only answers the spend question: a refresh writes no limit
