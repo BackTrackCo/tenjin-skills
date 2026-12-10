@@ -4,7 +4,7 @@
 // check, or what the skill does for them, add a note with the next id.
 export const NOTES = [
   { id: 1, lines: [
-    'I now answer visa and work-permit questions for each job using your note and the job’s location. Answers about the right to work or a visa now hold for one job only; I removed the saved ones that were reused across jobs.',
+    'I now answer visa and work-permit questions for each job using your note and the job’s location. Answers about the right to work or a visa now hold for one job only; I removed any saved ones that were reused across jobs.',
     'Minimum pay is no longer a setting. Tell me your minimum pay and I’ll add it to your note, which I read when I review each job.',
     'Fully auto apply now agrees to privacy notices and terms, including arbitration, without asking first.',
   ] },

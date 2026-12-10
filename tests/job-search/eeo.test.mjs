@@ -125,7 +125,7 @@ test('decline_all is gone: J profile set refuses the old field, and the code and
   }
 });
 
-test('an old decline_all is kept as the current EEO text; an answers object or an empty value is dropped; free words become a list item', () => {
+test('an old decline_all is kept as the current EEO text; an answers object is kept as text and an empty value is dropped; free words become a list item', () => {
   reset({ eeo: 'decline_all' });
   const r = J('start', 'status');
   assert.notEqual(r.code, 2, 'the skill runs');
@@ -147,7 +147,7 @@ test('an old decline_all is kept as the current EEO text; an answers object or a
   reset({ eeo: { answers: { gender: 'placeholder' } } });
   J('start', 'status');
   assert.equal(J('profile', 'get').json.eeo, undefined);
-  assert.equal(J('profile', 'get').json.eeoText, undefined, 'an answers object is dropped, not converted');
+  assert.equal(J('profile', 'get').json.eeoText, 'gender: placeholder', 'an answers object is kept as text');
   reset({ eeo: 'I would rather not say' });
   const item = J('start', 'status').json.upkeep.todo.find((t) => t.id === 'old_profile_eeo');
   assert.match(item.do, /I would rather not say.*J eeo set/);

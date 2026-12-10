@@ -6,7 +6,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph } from './lib/graph.mjs';
 import { SKILL_DIR, ensureDir, readJson, stateDir, writeJsonAtomic, writingRulesPath, writingSamplesPath } from './lib/paths.mjs';
-import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, oldStateError, passedCheck, readOldStateFields, recordWriting, updateState, view } from './lib/store.mjs';
+import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey, loadState, passedCheck, recordWriting, updateState, view } from './lib/store.mjs';
 
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { READ_POST_MAX, packGroups } from './lib/postinfo.mjs';
@@ -23,11 +23,7 @@ import { readProfile, runWatcher, tick, watcherCodeHash } from './lib/watcher.mj
 import { WRITING_HOLDS, applyNext, applyPathOf, inFlight, confirmDryRun, recordConsent, recordDryRun, recordWritingConsent, referralHeld, revokeConsent } from './lib/apply.mjs';
 import { addAnswer, answersWith, approveWriting, loadAnswers, saveAnswersHeld, withWorkNote, writingAnswers } from './lib/answers.mjs';
 import * as batch from './lib/batch.mjs';
-import { hintState, findTenjin, installerHasNoRouter, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
-// The one command that turns Tenjin's hook suggestions off after a fresh install by this skill. On a CLI at or above HOOKS_ONLY_FROM
-// (lib/tenjin.mjs) `router.enabled false` stops the hooks' suggestions only and the request tool keeps working, so the skill's own calls do too.
-// On an older CLI it would stop the request tool as well, so it is never given there. The parent runs it; no script does.
-const OFFERS_OFF_COMMAND = 'tenjin config set router.enabled false';
+import { hintState, findTenjin, readSessionBudgetUsd, readPerCallUsd } from './lib/tenjin.mjs';
 import { partsProblems } from './lib/parts.mjs';
 import { buildSheet, checkReadBack, checkSheet, completeFromLive, isWork, mapContext, parseGreenhouseQuestions } from './lib/sheet.mjs';
 import { normLabel as normLabelFn } from './lib/store.mjs';
@@ -55,13 +51,17 @@ import { applyFactAnswer, buildFactQuestions, collectFacts, splitByOptions } fro
 import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/profile.mjs';
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
 import { runPaid, validatePaidFile } from './lib/paid.mjs';
-import { givenResumeText, personalOf, missingFromResume } from './lib/personal.mjs';
+import { givenResumeText, personalOf, missingFromResume, takeResumeFacts as personalTake } from './lib/personal.mjs';
 import { stampChanged, updateBlock } from './lib/upkeep.mjs';
 import { dropSearch, endRound, finishSearch, markFinder, searchFacts, searchOf, startSearch } from './lib/searchstate.mjs';
 import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
 import { alreadyApplied, fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
+// The one command that turns Tenjin's hook suggestions off after a fresh install by this skill. On a CLI at or above HOOKS_ONLY_FROM
+// (lib/tenjin.mjs) `router.enabled false` stops the hooks' suggestions only and the request tool keeps working, so the skill's own calls do too.
+// On an older CLI it would stop the request tool as well, so it is never given there. The parent runs it; no script does.
+const OFFERS_OFF_COMMAND = 'tenjin config set router.enabled false';
 
 function loopStatus(st, missing = [], now = Date.now()) {
   const ws = watcherStatus(st, now);
@@ -126,7 +126,7 @@ const out = (o, code = 0) => {
   }
   // After an update (the installed skill changed since the last time nothing was left to do), every J command lists the upkeep items still
   // needed, once they are needed; with none needed it prints nothing.
-  if (code === 0 && !upkeepChecked && o && typeof o === 'object' && !Array.isArray(o) && o.upkeep === undefined && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
+  if (code === 0 && !upkeepChecked && process.env.JOB_SEARCH_FROM_BOARD !== '1' && o && typeof o === 'object' && !Array.isArray(o) && o.upkeep === undefined && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
     upkeepChecked = true;
     try { if (stampChanged()) { const u = updateBlock(); if (u) o = { ...o, upkeep: u }; } } catch {}
   }
@@ -220,16 +220,9 @@ function roundWork(st, profile) {
 }
 // A contact fact that a form needs, that the profile lacks and that the saved resume holds exactly once (an email, a phone number, a LinkedIn or
 // a GitHub profile link, found by pattern) is saved as the fact, as J fact set would, and the person is told in one line, as a statement.
-const FACT_WORDS = { email: 'email', phone: 'phone number', linkedin: 'LinkedIn link', github: 'GitHub link' };
 function takeResumeFacts(profile) {
-  const taken = missingFromResume(profile);
-  const keys = Object.keys(taken);
-  if (!keys.length) return null;
-  const next = { ...profile, facts: { ...(profile.facts || {}), ...taken } };
-  if (validateProfile(next).length) return null;
-  writeJsonAtomic(profileFile(), next);
-  const names = keys.map((k) => FACT_WORDS[k] || k);
-  return { taken, say: `I use the ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} from your resume: ${keys.map((k) => taken[k]).join(', ')}.`, next: 'say that line to the person as a statement in one short message; ask nothing and wait for nothing' };
+  const r = personalTake(profile);
+  return r ? { ...r, next: 'say that line to the person as a statement in one short message; ask nothing and wait for nothing' } : null;
 }
 const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
 const STYLE_NEXT = 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn';
@@ -505,11 +498,12 @@ const commands = {
       return out({ ...res, ...(answer === 'yes' && !laterKind ? { feature } : {}), ...((loadState().tenjin || {}).status === 'ready' ? budgetNote() : {}) });
     }
     const r = hintState();
-    // A Tenjin this skill just installed (it was recorded missing, and the installer ran in an attended turn) gets its hook suggestions switched off once,
-    // when the installed CLI is at or above HOOKS_ONLY_FROM. A Tenjin that was already there keeps the person's settings. A fresh install whose installer command already carried `--no-router` needs no config command, and a refresh of a Tenjin this skill installed (state `installedBySkill`; the refresh cannot take that flag) gets it after the refresh. A refresh of a Tenjin the person installed keeps their settings.
+    // The skill switches off the hooks' suggestions only on a Tenjin it installed itself. A fresh install carries `--no-router` in its install line when a
+    // CLI release has it (HOOKS_ONLY_FROM, lib/tenjin.mjs; null until one does). A refresh cannot take that flag, so a refresh of a Tenjin this skill
+    // installed (state `installedBySkill`) that reaches the gate prints the config command once. A Tenjin the person installed keeps their settings.
     const attendedNow = flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended');
     const prior = loadState().tenjin || {};
-    const offersSwitch = attendedNow && ((prior.status === 'missing' && !installerHasNoRouter()) || (prior.status === 'outdated' && Boolean(prior.installedBySkill))) && (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
+    const offersSwitch = attendedNow && (prior.status === 'outdated' && Boolean(prior.installedBySkill)) && (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
     updateState((s) => {
       s.held = s.held.filter((h) => h.reason !== 'tenjin_missing' && !(h.reason === 'tenjin_setup' && r.status === 'ready'));
       if (r.status === 'ready') s.tenjinSetup = null;
@@ -618,7 +612,7 @@ const commands = {
       ensureDir(stateDir());
       const given = readJsonArg(arg);
       if (!given || typeof given !== 'object' || Array.isArray(given)) return out({ error: 'profile set takes a JSON object, for example {"remote": true}' }, 2);
-      // A field from an earlier version is never converted: it is refused with its name, and removed with null.
+      // A field from an older version: upkeep (lib/upkeep.mjs) converts or removes it, and `J profile` refuses a write that saves it again.
       const prev = readProfile();
       const next = { ...prev, ...given };
       for (const o of oldFields(given)) {
@@ -896,7 +890,7 @@ const commands = {
         if (rest.length) j.parked = { ...j.parked, reasons: rest };
         else unpark(j);
       }
-      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
+      for (const q of res.queue) if (s.jobs[q.key] && !['sheet_not_checked', 'no_recorded_yes', 'no_chrome_tools', 'host_busy', 'parked', 'possible_job', 'no_fit_mark', 'score_below_unattended_bar', 'warning_blocks_unattended', 'review_due'].includes(q.reason)) park(s.jobs[q.key], [q.reason]);
       for (const h of res.handouts) {
         logRun(s, 'browser', 1);
         (s.handouts ||= []).push({ key: h.key, at: new Date().toISOString(), counted: Boolean(h.submit || h.fillOnly) });

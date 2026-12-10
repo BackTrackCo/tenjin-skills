@@ -6,7 +6,7 @@ import path from 'node:path';
 import { codeHash, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
 import { loadState, stateFile, updateState } from './store.mjs';
 import { isOldRule, loadOverlay } from './overlay.mjs';
-import { missingFromResume } from './personal.mjs';
+import { missingFromResume, takeResumeFacts } from './personal.mjs';
 import { answersFile } from './answers.mjs';
 import { siteLinksOf } from './platforms.mjs';
 import { resumeHeld } from './held.mjs';
@@ -25,7 +25,10 @@ const jobsOf = (raw) => Object.values((raw && raw.jobs) || {}).filter((j) => j &
 const staleJobFields = (raw) => jobsOf(raw).some((j) => j.linkedinUrl !== undefined || Object.keys(JOB_MOVES).some((k) => j[k] !== undefined) || j.applyVia === 'linkedin');
 const stateNeedsCode = (raw) => DEAD_STATE_FIELDS.some((k) => raw && raw[k] !== undefined) || staleJobFields(raw);
 
-// The old field holds the person's own words only as a free text; "decline_all", an object of answers or an empty value are no words, and code drops them.
+// The old field holds the person's own words as a free text, or as an object `{ answers: { <label>: <answer> } }`. "decline_all" is a choice kept as
+// text (below). Only an empty value, or an object with no non-empty answer, holds no words, and code drops it.
+const eeoAnswerPairs = (p) => (p && p.eeo && typeof p.eeo === 'object' && p.eeo.answers && typeof p.eeo.answers === 'object' ? Object.entries(p.eeo.answers).map(([k, v]) => [String(k).trim(), String(v == null ? '' : v).trim()]).filter(([k, v]) => k && v) : []);
+const eeoAnswersText = (p) => (hasText(p.eeoText) ? '' : eeoAnswerPairs(p).map(([k, v]) => `${k}: ${v}`).join('; '));
 const eeoWords = (p) => (p && typeof p.eeo === 'string' && p.eeo.trim() && p.eeo.trim() !== 'decline_all' && !hasText(p.eeoText) ? p.eeo.trim() : null);
 // An old `eeo: "decline_all"` was the person's choice to decline every voluntary question. It is kept in the current format: the same saved
 // text a person's own `J eeo set` of these words gives.
@@ -35,7 +38,7 @@ const profileCodeFixes = (p) => {
   const fixes = [];
   if (p && p.careerOps !== undefined) fixes.push('careerOps');
   if (p && p.apply && p.apply.where === 'linkedin') fixes.push('apply.where');
-  if (p && p.eeo !== undefined && eeoWords(p) === null && !declineAll(p)) fixes.push('eeo');
+  if (p && p.eeo !== undefined && eeoWords(p) === null && !declineAll(p) && !eeoAnswersText(p)) fixes.push('eeo');
   return fixes;
 };
 
@@ -46,16 +49,7 @@ export const ITEMS = [
   {
     id: 'resume_facts', kind: 'code',
     needed: ({ profile }) => Object.keys(missingFromResume(profile)).length > 0,
-    run: () => {
-      const profile = readProfile();
-      const taken = missingFromResume(profile);
-      const keys = Object.keys(taken);
-      if (!keys.length) return null;
-      writeJsonAtomic(profileFile(), { ...profile, facts: { ...(profile.facts || {}), ...taken } });
-      const words = { email: 'email', phone: 'phone number', linkedin: 'LinkedIn link', github: 'GitHub link' };
-      const names = keys.map((k) => words[k] || k);
-      return `I use the ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} from your resume: ${keys.map((k) => taken[k]).join(', ')}.`;
-    },
+    run: () => { const r = takeResumeFacts(readProfile()); return r ? r.say : null; },
   },
   {
     id: 'old_profile_fields', kind: 'code',
@@ -83,6 +77,18 @@ export const ITEMS = [
       writeJsonAtomic(profileFile(), next);
       resumeHeld(next);
       return 'I kept your choice to decline EEO questions in the current format.';
+    },
+  },
+  {
+    id: 'eeo_answers', kind: 'code',
+    needed: ({ profile }) => Boolean(eeoAnswersText(profile)),
+    run: () => {
+      const { eeo, ...base } = readProfile();
+      const next = { ...base, eeoText: eeoAnswersText({ eeo }) };
+      if (validateProfile(next).length) return null;
+      writeJsonAtomic(profileFile(), next);
+      resumeHeld(next);
+      return 'I kept your saved EEO answers in the current format.';
     },
   },
   {

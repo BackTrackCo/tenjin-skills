@@ -143,8 +143,12 @@ export async function runWatcher({ holder = Math.random().toString(36).slice(2, 
     // After an update, the upkeep items that are still needed come first: they are work for the agent, so the watcher does not start.
     if (stampChanged()) {
       const u = upkeep();
+      if (u && u.did && !u.todo) {
+        write(`not started: Job Search was updated. Say these lines in the chat as printed, then start J watch again.\n${u.did.map((l) => `- ${l}`).join('\n')}`);
+        return { exit: 0, reason: 'upkeep_did', did: u.did };
+      }
       if (u && u.todo) {
-        write(`not started: Job Search was updated and its setup needs ${u.todo.length} upkeep item${u.todo.length === 1 ? '' : 's'}. Run J start status, do the listed items, then start J watch again.`);
+        write(`not started: Job Search was updated and its setup needs ${u.todo.length} upkeep item${u.todo.length === 1 ? '' : 's'}. Run J start status, do the listed items, then start J watch again.${u.did ? `\nSay these lines in the chat as printed:\n${u.did.map((l) => `- ${l}`).join('\n')}` : ''}`);
         return { exit: 0, reason: 'upkeep', todo: u.todo.map((t) => t.id) };
       }
     }

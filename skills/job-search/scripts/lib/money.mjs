@@ -160,7 +160,8 @@ export function fundSentence({ top, balanceCents, monthCents: month, status }) {
   const tail = `add $${top.add} once; nothing renews.`;
   if (status === 'missing' || status === 'outdated') return `You add $${top.add} once; nothing renews.`;
   if (!top.known) return `I could not read your Tenjin balance, so this amount does not count what is already in it. You add $${top.add} once; nothing renews.`;
-  const lasts = balanceCents > 0 && month > 0 ? ` At about ${dollars(month)} a month, that lasts ${runwayWords((balanceCents / (month / 30)) / 30)}.` : '';
+  if (!(balanceCents > 0)) return `You add $${top.add} once; nothing renews.`; // nothing in it: no balance to count
+  const lasts = month > 0 ? ` At about ${dollars(month)} a month, that lasts ${runwayWords((balanceCents / (month / 30)) / 30)}.` : '';
   return `Your Tenjin balance is ${dollars(balanceCents)}.${lasts} To make it last about ${AMOUNT_MONTHS} months, ${tail}`;
 }
 // The install Job Search runs sets two limits sized from the picked features: $1 a call, and a daily budget of about 2 times the busiest
@@ -401,9 +402,9 @@ export function runwayAsk(state, profile, overlay, now, { attended = true } = {}
   const m = moneyOf(state);
   if (r.days >= RUNWAY_DAYS || m.runwayLow) return null;
   const running = runningFeatures(state);
-  const target = fundAmount(profile, overlay, running.length ? running : ['sources'], now);
-  const top = topUp(target, r.balanceCents);
-  const amount = top.add || target; // a balance that covers the target but runs low at the measured pace still gets a full top-up
+  // The target is 3 months at the pace the runway measured, never below the minimum, so the amount asked lasts about that long at this pace.
+  const target = Math.max(MIN_FUND, Math.ceil((AMOUNT_MONTHS * r.monthCents) / 100));
+  const amount = topUp(target, r.balanceCents).add;
   return { kind: 'runway', days: r.days, amount, question: { questions: [{ header: 'Tenjin', question: `Your Tenjin balance is ${dollars(r.balanceCents)} and lasts about ${r.days} more day${r.days === 1 ? '' : 's'} at this pace. Add $${amount} once so that it lasts about ${AMOUNT_MONTHS} months?`, multiSelect: false, options: [
     { label: `Add $${amount} once (Recommended)`, description: 'You add the money once; nothing renews.' },
     { label: 'Not now', description: 'I ask this once while your balance is low.' },

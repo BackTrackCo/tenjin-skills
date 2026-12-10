@@ -1362,7 +1362,7 @@ test('the fund sentence names the balance and what it buys, then the amount; an 
   assert.match(unknown.amountLine, /^I could not read your Tenjin balance, so this amount does not count what is already in it\. You add \$\d+ once; nothing renews\.$/);
   const none = info('unfunded', null);
   assert.equal(none.amount, target);
-  assert.match(none.amountLine, /^Your Tenjin balance is \$0(\.00)?\. To make it last about 3 months, add \$\d+ once; nothing renews\.$/);
+  assert.equal(none.amountLine, `You add \u0024${target} once; nothing renews.`, 'nothing in it: no balance to count');
   assert.equal(info('missing', null).amountLine, `You add $${target} once; nothing renews.`, 'a missing Tenjin has no balance to count');
 });
 

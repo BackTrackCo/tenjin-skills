@@ -1,3 +1,6 @@
+import path from 'node:path';
+import { stateDir, writeJsonAtomic } from './paths.mjs';
+import { validateProfile } from './profile.mjs';
 // What a search must never carry: the person's own name, email, phone and profile handles.
 // What the skill knows about the person that no search holds: the name, the email and the phone from the profile facts, and from
 // the resume text each email address, each phone number and the handle of a LinkedIn or GitHub link (5 characters or more). A name is
@@ -63,4 +66,18 @@ export function missingFromResume(profile) {
   const saved = (profile && profile.facts) || {};
   const found = resumeFacts(profile);
   return Object.fromEntries(Object.entries(found).filter(([k]) => saved[k] === undefined || String(saved[k]).trim() === ''));
+}
+
+// Saves what missingFromResume finds as profile facts, as `J fact set` would, and returns the facts with the one line that says so (a statement
+// for the person). One function for the sheet commands and for upkeep. Null when there is nothing to take or the profile would not validate.
+const FACT_WORDS = { email: 'email', phone: 'phone number', linkedin: 'LinkedIn link', github: 'GitHub link' };
+export function takeResumeFacts(profile) {
+  const taken = missingFromResume(profile);
+  const keys = Object.keys(taken);
+  if (!keys.length) return null;
+  const next = { ...profile, facts: { ...(profile.facts || {}), ...taken } };
+  if (validateProfile(next).length) return null;
+  writeJsonAtomic(path.join(stateDir(), 'profile.json'), next);
+  const names = keys.map((k) => FACT_WORDS[k] || k);
+  return { taken, say: `I use the ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} from your resume: ${keys.map((k) => taken[k]).join(', ')}.` };
 }

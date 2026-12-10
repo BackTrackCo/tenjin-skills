@@ -5,13 +5,13 @@ import { spawnSync } from 'node:child_process';
 
 // The lowest Tenjin this skill was tested on: the latest release when v0 was written.
 export const TESTED_VERSION = '0.1.0-alpha.35';
-// The first CLI release in which `router.enabled false` stops the hooks' suggestions only. Before it, that setting also stops
-// the request tool, so the skill never gives the command to an older CLI.
-export const HOOKS_ONLY_FROM = '0.1.0-alpha.38';
-// The newest published CLI, which the tenjin.sh installer installs. Raise it when a release ships; until it reaches HOOKS_ONLY_FROM the
-// install command carries no `--no-router`.
-export const LATEST_PUBLISHED = '0.1.0-alpha.37';
-export const installerHasNoRouter = () => compareVersions(LATEST_PUBLISHED, HOOKS_ONLY_FROM) >= 0;
+// The first CLI release in which `router.enabled false` stops the hooks' suggestions only. Set it to the first release that holds that change,
+// and only after that release is published; `null` means no CLI has it yet, so the skill never gives the command and the install line never
+// carries `--no-router`. The tenjin.sh installer installs the latest release, so once this is set, a fresh install is at or above it.
+// JOB_SEARCH_HOOKS_ONLY_FROM_TEST lets a test pin the paths with a value; it is read nowhere else.
+export const HOOKS_ONLY_FROM = null;
+export const hooksOnlyFrom = () => (process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST ? process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST : HOOKS_ONLY_FROM);
+export const installerHasNoRouter = (gate = hooksOnlyFrom()) => gate !== null;
 
 export function parseVersion(v) {
   const m = /(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z]+)\.?(\d+))?/.exec(String(v));
@@ -59,7 +59,8 @@ export function checkTenjin({ run = defaultRun, bin = findTenjin() } = {}) {
   const help = run(bin, ['install', '--help']);
   if (help.code === 0 && String(help.stdout || '').trim() && !/--fund\b/.test(String(help.stdout))) return { status: 'outdated', version, tested: TESTED_VERSION, bin, detail: 'tenjin install has no --fund' };
   // Whether the hooks-only switch exists is decided by the release number, never by a probe.
-  const hooksOnly = compareVersions(version, HOOKS_ONLY_FROM) >= 0;
+  const gate = hooksOnlyFrom();
+  const hooksOnly = gate !== null && compareVersions(version, gate) >= 0;
   return { status: 'present', version, tested: TESTED_VERSION, bin, hooksOnly };
 }
 

@@ -24,7 +24,8 @@ case "$*" in
 esac
 `, { mode: 0o755 });
 const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
-const NEW = '0.1.0-alpha.38';
+const GATE = '0.1.0-alpha.38'; // the tests pin the gate with a value; the shipped constant is null
+const NEW = GATE;
 const OLD = '0.1.0-alpha.37';
 const HELP = '--fund <usd>\n';
 const seed = (status, version, help = HELP) => {
@@ -34,65 +35,67 @@ const seed = (status, version, help = HELP) => {
   store.updateState((s) => { Object.assign(s, store.emptyState()); s.tenjin = { ...s.tenjin, status }; });
 };
 const COMMAND = 'tenjin config set router.enabled false';
+const withGate = (gate, fn) => { const old = process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST; if (gate === null) delete process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST; else process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST = gate; try { return fn(); } finally { if (old === undefined) delete process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST; else process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST = old; } };
+const SKILL_INSTALL = '2026-12-01T00:00:00.000Z';
 
-test('a fresh install by the skill: a CLI at or above the gate gets the one command, once', () => {
-  seed('missing', NEW);
-  const r = runJobs(home, ['tenjin']).json;
-  assert.equal(r.status, 'ready');
-  assert.equal(r.offersOff.command, COMMAND);
-  assert.match(r.offersOff.next, /Tenjin's suggestions in your other work are off now\./);
-  assert.ok(!/router\.offers|no-offers/.test(JSON.stringify(r)), 'the old setting is gone');
-  assert.ok(store.loadState().tenjin.installedBySkill, 'the skill records that it installed');
-  assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'a later J tenjin does not give it again');
-  assert.ok(calls().every((c) => ['--version', 'install --help', 'balance --json', 'config get sessionBudget --json', 'config get maxAutoSpend --json'].includes(c)), 'the script runs no config set');
-});
-
-test('a CLI below the gate gets no switch command, whatever its help says, and no error', () => {
-  for (const help of [HELP, '', '--fund <usd>\n--no-offers\n']) {
-    seed('missing', OLD, help);
-    const r = runJobs(home, ['tenjin']);
-    assert.equal(r.code, 0);
-    assert.equal(r.json.status, 'ready');
-    assert.equal(r.json.offersOff, undefined);
-    assert.equal(store.loadState().tenjin.offersSwitchAt, undefined);
-  }
-});
-
-test('an already installed Tenjin, a refreshed one and a woken turn: nothing is given', () => {
-  for (const status of ['ready', null]) {
-    seed(status, NEW);
-    assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, String(status));
-  }
-  seed('missing', NEW);
-  assert.equal(runJobs(home, ['tenjin', '--unattended']).json.offersOff, undefined, 'a woken turn never runs it');
-});
-
-test('a refresh of a skill install gets the config command once at the gate; a refresh of the person\'s own install gets nothing', () => {
-  seed('outdated', NEW);
-  assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'the person\'s own install keeps their settings');
-  seed('outdated', NEW);
-  store.updateState((s) => { s.tenjin.installedBySkill = '2026-12-01T00:00:00.000Z'; });
-  const r = runJobs(home, ['tenjin']).json;
-  assert.equal(r.offersOff.command, COMMAND);
-  assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'once');
-  seed('outdated', OLD);
-  store.updateState((s) => { s.tenjin.installedBySkill = '2026-12-01T00:00:00.000Z'; });
-  assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'a refresh that stays below the gate gets nothing');
-});
-
-test('the install command carries --no-router only when the published installer has it; a refresh never does', async () => {
+test('the shipped gate is null: no CLI has the hooks-only switch, so nothing is given on any path and the install line has no --no-router', async () => {
+  assert.equal(tenjinLib.HOOKS_ONLY_FROM, null);
   const money = await import('../../skills/job-search/scripts/lib/money.mjs');
-  assert.equal(tenjinLib.installerHasNoRouter(), false, 'alpha.37 is the latest published: below the gate');
-  assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5');
-  assert.equal(money.installCommand(5, 3, 'darwin', true), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5 --no-router');
-  assert.match(money.installCommand(5, 3, 'win32', true), /--fund 5 --no-router$/);
-  assert.doesNotMatch(money.refreshCommand('darwin'), /--no-router/);
+  withGate(null, () => {
+    assert.equal(tenjinLib.installerHasNoRouter(), false);
+    assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5');
+    for (const [status, mine] of [['missing', false], ['outdated', true], ['outdated', false], ['ready', true]]) {
+      seed(status, '0.1.0-alpha.99');
+      if (mine) store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
+      const r = runJobs(home, ['tenjin']);
+      assert.equal(r.code, 0);
+      assert.equal(r.json.offersOff, undefined, `${status} ${mine}`);
+    }
+    const run = (version) => (cmd, args) => (args[0] === '--version' ? { code: 0, stdout: version } : args[0] === 'install' ? { code: 0, stdout: '--fund <usd>\n--no-offers\n' } : { code: 0, stdout: '{}' });
+    assert.equal(tenjinLib.checkTenjin({ run: run('0.1.0-alpha.99'), bin: 'tenjin' }).hooksOnly, false);
+  });
 });
 
-test('the gate is one named constant and checkTenjin decides by version, with no help probe', () => {
-  assert.equal(tenjinLib.HOOKS_ONLY_FROM, '0.1.0-alpha.38');
-  const run = (version) => (cmd, args) => (args[0] === '--version' ? { code: 0, stdout: version } : args[0] === 'install' ? { code: 0, stdout: '--fund <usd>\n--no-offers\n' } : { code: 0, stdout: '{}' });
-  assert.equal(tenjinLib.checkTenjin({ run: run('0.1.0-alpha.38'), bin: 'tenjin' }).hooksOnly, true);
-  assert.equal(tenjinLib.checkTenjin({ run: run('0.1.0-alpha.40'), bin: 'tenjin' }).hooksOnly, true);
-  assert.equal(tenjinLib.checkTenjin({ run: run('0.1.0-alpha.37'), bin: 'tenjin' }).hooksOnly, false);
+test('with a gate set, a refresh of a skill install gets the config command once, and a refresh of the person\'s own install gets nothing', () => {
+  withGate(GATE, () => {
+    seed('outdated', NEW);
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'the person\'s own install keeps their settings');
+    seed('outdated', NEW);
+    store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
+    const r = runJobs(home, ['tenjin']).json;
+    assert.equal(r.offersOff.command, COMMAND);
+    assert.match(r.offersOff.next, /Tenjin's suggestions in your other work are off now\./);
+    assert.ok(!/router\.offers|no-offers/.test(JSON.stringify(r)), 'the old setting is gone');
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'once');
+    assert.ok(calls().every((c) => ['--version', 'install --help', 'balance --json', 'config get sessionBudget --json', 'config get maxAutoSpend --json'].includes(c)), 'the script runs no config set');
+    seed('outdated', OLD);
+    store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'a refresh that stays below the gate gets nothing');
+  });
+});
+
+test('with a gate set, a fresh install carries --no-router in its install line and then needs no config command; a woken turn and a ready Tenjin get nothing', async () => {
+  const money = await import('../../skills/job-search/scripts/lib/money.mjs');
+  withGate(GATE, () => {
+    assert.equal(tenjinLib.installerHasNoRouter(), true);
+    assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5 --no-router');
+    assert.match(money.installCommand(5, 3, 'win32'), /--fund 5 --no-router$/);
+    assert.doesNotMatch(money.refreshCommand('darwin'), /--no-router/);
+    seed('missing', NEW);
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'the install line already carried the flag');
+    assert.ok(store.loadState().tenjin.installedBySkill, 'the skill records that it installed');
+    for (const status of ['ready', null]) { seed(status, NEW); assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, String(status)); }
+    seed('outdated', NEW);
+    store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
+    assert.equal(runJobs(home, ['tenjin', '--unattended']).json.offersOff, undefined, 'a woken turn never runs it');
+  });
+});
+
+test('checkTenjin decides by the gate version, with no help probe', () => {
+  const run = (version) => (cmd, args) => (args[0] === '--version' ? { code: 0, stdout: version } : args[0] === 'install' ? { code: 0, stdout: '--fund <usd>\n' } : { code: 0, stdout: '{}' });
+  withGate(GATE, () => {
+    assert.equal(tenjinLib.checkTenjin({ run: run('0.1.0-alpha.38'), bin: 'tenjin' }).hooksOnly, true);
+    assert.equal(tenjinLib.checkTenjin({ run: run('0.1.0-alpha.40'), bin: 'tenjin' }).hooksOnly, true);
+    assert.equal(tenjinLib.checkTenjin({ run: run('0.1.0-alpha.37'), bin: 'tenjin' }).hooksOnly, false);
+  });
 });
