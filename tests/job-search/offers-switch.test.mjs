@@ -143,7 +143,7 @@ test('a printed offersOff comes back until offers-done ran or refused; each stop
       assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, answer);
     }
     const q = runJobs(home, ['ask', 'offers']).json.questions[0];
-    assert.deepEqual(q.options.map((o) => o.label), ['Turn them off', 'Leave them on']);
+    assert.deepEqual(q.options.map((o) => o.label), ['Turn them off (Recommended)', 'Leave them on']);
   });
 });
 
