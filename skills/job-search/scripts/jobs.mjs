@@ -58,11 +58,6 @@ import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
 import { DEFAULT_YC_BUDGET_MS, runYc } from './lib/yc.mjs';
 import { alreadyApplied, fillRulesKey, isFillOnly, markFillReady, markSubmitted } from './lib/fillonly.mjs';
-// The one command that turns Tenjin's hook suggestions off after a fresh install by this skill. On a CLI at or above HOOKS_ONLY_FROM
-// (lib/tenjin.mjs) `router.enabled false` stops the hooks' suggestions only and the request tool keeps working, so the skill's own calls do too.
-// On an older CLI it would stop the request tool as well, so it is never given there. The parent runs it; no script does.
-const OFFERS_OFF_COMMAND = 'tenjin config set router.enabled false';
-
 function loopStatus(st, missing = [], now = Date.now()) {
   const ws = watcherStatus(st, now);
   if (ws.running) return { running: true, state: 'running', pid: ws.pid, detail: 'Loop is running in the background (J watch).' };
@@ -465,13 +460,6 @@ const SKIPPED_NO_FILL = { error: 'This job was skipped or closed after it was ha
 const commands = {
   // Only sets the hint state the hint moments read. It never stops the start and asks nothing.
   async tenjin([sub, answer], flags = {}) {
-    if (sub === 'offers-done') {
-      // Records the end of the suggestions switch: the command ran, or the person refused it. Parent only (a board subagent sets JOB_SEARCH_FROM_BOARD) and attended only.
-      if (!['ran', 'refused'].includes(answer)) return out({ error: 'tenjin offers-done ran|refused' }, 2);
-      if (flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended') || process.env.JOB_SEARCH_FROM_BOARD === '1') return out({ error: 'offers-done is recorded by the parent in an attended turn only', why: 'not_attended_parent' }, 4);
-      updateState((s) => { s.tenjin = { ...(s.tenjin || {}), offersSwitchAt: new Date().toISOString(), offersSwitch: answer }; });
-      return out({ recorded: true, offers: answer });
-    }
     if (sub === 'ask-done') {
       // The answer to a later ask goes in the ask ledger (lib/money.mjs): a no is "Not now" with its day, "never" is "Don't ask again". A yes turns on
       // the one feature that the ask was about (`--feature`, `sources` when none is named; a writing ask is about `writing`).
@@ -505,22 +493,11 @@ const commands = {
       return out({ ...res, ...(answer === 'yes' && !laterKind ? { feature } : {}), ...((loadState().tenjin || {}).status === 'ready' ? budgetNote() : {}) });
     }
     const r = hintState();
-    // The skill switches off the hooks' suggestions only on a Tenjin it installed itself (state `installedBySkill`). A fresh install's line carries
-    // `--no-router` once a CLI release has it (HOOKS_ONLY_FROM, lib/tenjin.mjs; null until one does), so that install needs no command and is marked done.
-    // Any other skill-installed Tenjin, refreshed by the skill or updated by itself, gets the config command once, the first attended time `J tenjin`
-    // sees it at or above the gate. A Tenjin the person installed keeps their settings.
-    const attendedNow = flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended');
-    const prior = loadState().tenjin || {};
-    const installsNow = attendedNow && prior.status === 'missing' && r.status !== 'missing' && r.status !== 'outdated';
-    const atGate = (r.status === 'ready' || r.status === 'unfunded') && r.hooksOnly === true && !prior.offersSwitchAt;
-    const offersSwitch = attendedNow && Boolean(prior.installedBySkill || installsNow) && atGate && !(installsNow && installerHasNoRouter());
-    // a printed `offersOff` is marked done only by `J tenjin offers-done` after the command ran or the person refused; the flag already wrote the setting
-    const offersDone = installsNow && atGate && installerHasNoRouter();
     updateState((s) => {
       s.held = s.held.filter((h) => h.reason !== 'tenjin_missing' && !(h.reason === 'tenjin_setup' && r.status === 'ready'));
       if (r.status === 'ready') s.tenjinSetup = null;
       if (r.status === 'missing') s.held.push({ reason: 'tenjin_missing', detail: 'missing' });
-      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null, ...(installsNow ? { installedBySkill: (s.tenjin || {}).installedBySkill || new Date().toISOString() } : {}), ...(offersDone ? { offersSwitchAt: new Date().toISOString() } : {}) };
+      s.tenjin = { ...(s.tenjin || {}), status: r.status, version: r.version || null, checkedAt: new Date().toISOString(), balanceCents: Number.isFinite(r.balanceCents) ? r.balanceCents : null };
       // a runway ask is made once while the balance is low; it is allowed again after the runway recovers
       if (s.money && s.money.runwayLow && r.status === 'ready') { const rw = runwayOf(s, readProfile(), loadOverlay(), Date.now()); if (rw && rw.days >= 14) s.money = { ...s.money, runwayLow: false }; }
     });
@@ -535,7 +512,6 @@ const commands = {
       next: r.status === 'ready'
         ? readyNext
         : 'Tenjin is not ready. The free path runs. Follow printed asks: the setup choice is J ask money, later money asks are recorded with J tenjin ask-done yes|no|never, and a LinkedIn resume install offer is handled in references/setup.md.',
-      ...(offersSwitch ? { offersOff: { command: OFFERS_OFF_COMMAND, next: 'run the command with your own Bash call in this attended turn. On success, run `J tenjin offers-done ran`, then say one line to the person: "Tenjin\'s suggestions in your other work are off now. The skill still uses Tenjin for its own searches. To get the suggestions back, ask your agent to turn Tenjin suggestions on." If Claude Code auto mode blocks the command, ask the person once (J ask offers): on yes, run the command once more, then `J tenjin offers-done ran`; on no, run `J tenjin offers-done refused`. If the person refuses Claude Code\'s permission prompt, run `J tenjin offers-done refused`. If the command fails for another reason, do nothing more: this comes back at the next attended `J tenjin`. Give no terminal command to the person. Never run it in a woken turn.' } } : {}),
       ...(r.status === 'ready' ? budgetNote() : {}),
       ...(r.status === 'ready' ? (laterAskPayload(flags.unattended !== true) || {}) : {}),
     });
@@ -2093,8 +2069,8 @@ const commands = {
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }
-    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), offers: () => qs.offersQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(readProfile()), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
-    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | offers | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | writing-sample | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
+    const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(readProfile()), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion() }[kind];
+    if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | writing-sample | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
     const p = make();
     if (p.plain) return out(p);

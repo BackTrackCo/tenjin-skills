@@ -5,10 +5,10 @@ import { spawnSync } from 'node:child_process';
 
 // The lowest Tenjin this skill was tested on: the latest release when v0 was written.
 export const TESTED_VERSION = '0.1.0-alpha.35';
-// The first CLI release in which `router.enabled false` stops the hooks' suggestions only. Set it to the first release that holds that change,
-// and only after that release is published; `null` means no CLI has it yet, so the skill never gives the command and the install line never
-// carries `--no-router`. The tenjin.sh installer installs the latest release, so once this is set, a fresh install is at or above it.
-// JOB_SEARCH_HOOKS_ONLY_FROM_TEST lets a test pin the paths with a value; it is read nowhere else.
+// The first CLI release whose installer takes `--no-router` (the install then writes `router.enabled false`: the hooks' suggestions stop, the request
+// tool keeps working). Set it to the first release that holds that change, and only after it is published; `null` means no CLI has it yet, so the
+// install line never carries `--no-router`. Only a fresh install by this skill carries it: an update or a refresh changes no setting.
+// JOB_SEARCH_HOOKS_ONLY_FROM_TEST lets a test pin the gate with a value; it is read nowhere else.
 export const HOOKS_ONLY_FROM = null;
 export const hooksOnlyFrom = () => (process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST ? process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST : HOOKS_ONLY_FROM);
 export const installerHasNoRouter = (gate = hooksOnlyFrom()) => gate !== null;
@@ -58,10 +58,7 @@ export function checkTenjin({ run = defaultRun, bin = findTenjin() } = {}) {
   // `install --help` answers without `--fund` is outdated, so the installer brings the release that has it. A help that does not answer is no evidence.
   const help = run(bin, ['install', '--help']);
   if (help.code === 0 && String(help.stdout || '').trim() && !/--fund\b/.test(String(help.stdout))) return { status: 'outdated', version, tested: TESTED_VERSION, bin, detail: 'tenjin install has no --fund' };
-  // Whether the hooks-only switch exists is decided by the release number, never by a probe.
-  const gate = hooksOnlyFrom();
-  const hooksOnly = gate !== null && compareVersions(version, gate) >= 0;
-  return { status: 'present', version, tested: TESTED_VERSION, bin, hooksOnly };
+  return { status: 'present', version, tested: TESTED_VERSION, bin };
 }
 
 // ---- the hint state: missing, outdated, unfunded or ready ----------------------
@@ -107,5 +104,5 @@ export function hintState({ run = defaultRun, bin = findTenjin() } = {}) {
   if (t.status === 'outdated') return { status: 'outdated', version: t.version, tested: TESTED_VERSION };
   const b = readBalance({ run, bin: t.bin });
   // An unreadable balance is not "unfunded": the router answers for itself, so it counts as ready.
-  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null, hooksOnly: t.hooksOnly === true };
+  return { status: b.ok && b.atomic === 0n ? 'unfunded' : 'ready', version: t.version, tested: TESTED_VERSION, balanceCents: b.ok ? Number(b.atomic / 10000n) : null };
 }
