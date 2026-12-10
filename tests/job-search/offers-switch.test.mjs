@@ -66,6 +66,8 @@ test('with a gate set, a refresh of a skill install gets the config command once
     assert.equal(r.offersOff.command, COMMAND);
     assert.match(r.offersOff.next, /Tenjin's suggestions in your other work are off now\./);
     assert.ok(!/router\.offers|no-offers/.test(JSON.stringify(r)), 'the old setting is gone');
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff.command, COMMAND, 'until recorded');
+    runJobs(home, ['tenjin', 'offers-done', 'ran']);
     assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'once');
     assert.ok(calls().every((c) => ['--version', 'install --help', 'balance --json', 'config get sessionBudget --json', 'config get maxAutoSpend --json'].includes(c)), 'the script runs no config set');
     seed('outdated', OLD);
@@ -100,6 +102,7 @@ test('a skill install recorded before the gate existed, seen ready at the gate w
       store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
       const r = runJobs(home, ['tenjin']).json;
       assert.equal(r.offersOff && r.offersOff.command, COMMAND, status);
+      runJobs(home, ['tenjin', 'offers-done', 'ran']);
       assert.ok(store.loadState().tenjin.offersSwitchAt);
       assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'a second J tenjin gives nothing');
       seed(status, NEW);
@@ -110,6 +113,37 @@ test('a skill install recorded before the gate existed, seen ready at the gate w
     seed('ready', '0.1.0-alpha.99');
     store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; });
     assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, 'with the shipped null, nothing');
+  });
+});
+
+test('a printed offersOff comes back until offers-done ran or refused; each stops it for good; unattended and subagent records are refused', () => {
+  withGate(GATE, () => {
+    const mine = () => { seed('ready', NEW); store.updateState((s) => { s.tenjin.installedBySkill = SKILL_INSTALL; }); };
+    mine();
+    const first = runJobs(home, ['tenjin']).json;
+    assert.equal(first.offersOff.command, COMMAND);
+    assert.match(first.offersOff.next, /offers-done ran/);
+    assert.match(first.offersOff.next, /auto mode blocks/);
+    assert.match(first.offersOff.next, /Never run it in a woken turn\./);
+    assert.equal(store.loadState().tenjin.offersSwitchAt, undefined, 'printing it marks nothing');
+    assert.equal(runJobs(home, ['tenjin']).json.offersOff.command, COMMAND, 'it comes back at the next attended J tenjin');
+    const bad = runJobs(home, ['tenjin', 'offers-done', 'ran', '--unattended']);
+    assert.notEqual(bad.code, 0);
+    assert.equal(store.loadState().tenjin.offersSwitchAt, undefined);
+    process.env.JOB_SEARCH_FROM_BOARD = '1';
+    const sub = runJobs(home, ['tenjin', 'offers-done', 'ran']);
+    delete process.env.JOB_SEARCH_FROM_BOARD;
+    assert.notEqual(sub.code, 0);
+    assert.equal(store.loadState().tenjin.offersSwitchAt, undefined);
+    assert.notEqual(runJobs(home, ['tenjin', 'offers-done', 'maybe']).code, 0);
+    for (const answer of ['ran', 'refused']) {
+      mine();
+      assert.ok(runJobs(home, ['tenjin']).json.offersOff);
+      assert.equal(runJobs(home, ['tenjin', 'offers-done', answer]).code, 0);
+      assert.equal(runJobs(home, ['tenjin']).json.offersOff, undefined, answer);
+    }
+    const q = runJobs(home, ['ask', 'offers']).json.questions[0];
+    assert.deepEqual(q.options.map((o) => o.label), ['Turn them off', 'Leave them on']);
   });
 });
 

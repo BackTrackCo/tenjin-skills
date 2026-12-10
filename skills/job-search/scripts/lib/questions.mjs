@@ -234,6 +234,14 @@ export function writingSampleQuestion(profile = null) {
   ])] };
 }
 
+// Asked only after Claude Code auto mode blocked the command that turns off Tenjin's suggestions.
+export function offersQuestion() {
+  return { questions: [q('Suggestions', "Turn off Tenjin's suggestions while you work on other things? The skill still uses Tenjin for its own searches.", [
+    { label: 'Turn them off (Recommended)', description: 'Tenjin stops suggesting its tools outside this skill. You can ask your agent to turn them on again.' },
+    { label: 'Leave them on', description: 'Nothing changes.' },
+  ])] };
+}
+
 export function optionalWritingQuestion() {
   return { questions: [q('Optional', 'For optional free-text fields (such as an optional cover letter), what should an unattended run do?', [
     { label: 'Skip them', description: 'Leave optional free-text fields empty and go on.' },
