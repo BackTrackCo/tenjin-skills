@@ -358,16 +358,17 @@
       }
     },
     "writing": {
-      "checkedAt": "2026-12-04",
+      "checkedAt": "2026-12-09",
       "tool": "x402inference-gemini-4-neon",
       "priceCheckedAt": "2026-11-26",
       "inPerMillionUsd": 3.15,
       "outPerMillionUsd": 15.75,
-      "note": "the seller's price for the Neon writer, its 5% included; Tenjin charges no routing fee on a Neon job. One writer job is one round. Fitted to one measured live round of 2026-12-04 (3 sheets, 8 free-text fields, 4 mapped fields and 1 intro, no writing rules; one call at effort low, 103 seconds): 23,214 input tokens and 10,853 output tokens settled at $0.244059. The application and intro parts stay as estimated; the job's fixed part is the one set to fit the measured total.",
+      "note": "the seller's price for the Neon writer, its 5% included; Tenjin charges no routing fee on a Neon job. One writer job is one round. Fitted to two round shapes measured live on 2026-12-09 on the shipped prompt; see job.basis.",
       "job": {
         "inTokens": 17714,
-        "reasoningTokens": 8953,
-        "basis": "measured 2026-12-04, set to fit one live round: the round's 23,214 input tokens and 10,853 output tokens (8,198 of them reasoning) less 3 applications and 1 intro at the estimates below"
+        "reasoningTokens": 7319,
+        "reasoningPerItem": 784,
+        "basis": "measured 2026-12-09 on the shipped prompt (the default rules and the humanizer guide in it), set to fit the reasoning of two round shapes at effort low: 2 sheets and 1 intro (3 texts) gave 9,671 reasoning tokens in one run ($0.264737), and the mean of three runs of 5 sheets and 13 messages (18 texts) gave 21,436 (spread 22%; $0.467 to $0.537, mean $0.506). A fixed part and one term for each text through those two points: 784 tokens a text and 7,319 fixed. Two shapes cannot separate an application from an intro, so the term is the same for both"
       },
       "application": {
         "inTokens": 1800,

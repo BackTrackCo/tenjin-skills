@@ -97,11 +97,14 @@ const positionsWords = (rule) => {
   return `up to ${v} in each round`;
 };
 const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;
+// The person's name as setup saved it from the resume (the first_name and last_name facts); empty until then.
+const nameOf = (profile = {}) => [(profile.facts || {}).first_name, (profile.facts || {}).last_name].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
 export function planFacts(profile = {}, overlay = { rules: [] }) {
   const s = profile.search || {};
   const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
   const rec = graph().search.recommended;
   return [
+    ...(nameOf(profile) ? [`Name: ${nameOf(profile)}`] : []),
     `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
     'Applying: I ask you before each submit',
     `Searching: ${intervalWords(PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
@@ -193,6 +196,15 @@ export function eeoPlainQuestion({ fields = [], company = '' } = {}) {
   const skip = optional ? ' A field marked optional can also be skipped: say skip.' : '';
   if (!names.length) return plain(`The form asks some voluntary demographic questions. Answer each in your own words, or say decline.${skip}`);
   return plain(`${company ? `The ${company} form` : 'The form'} asks these voluntary demographic questions: ${names.join('; ')}. Answer each one in your own words, or say decline.${skip} I keep your words and match them to each form's own options.`);
+}
+
+// Once, before the first writer call: the person's own writing, so the writer can match its style. Optional.
+export function writingSampleQuestion() {
+  return { questions: [q('Writing', 'Do you want your emails and answers to sound like you? Share some of your own writing (a cover letter, an email or a post you wrote). The writer matches how you write and takes nothing else from it.', [
+    { label: 'Paste some of my writing (Recommended)', description: 'Paste it in your next message. I measure its style and keep a short summary of it.' },
+    { label: 'Give a file', description: 'Drag in a file, or name a path.' },
+    { label: 'Skip', description: 'Write without a sample. You can add one later.' },
+  ])] };
 }
 
 export function optionalWritingQuestion() {

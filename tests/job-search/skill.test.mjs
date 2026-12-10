@@ -25,7 +25,9 @@ test('the skill ships no private repo or issue link, no home path and no em dash
   for (const f of walk(SKILL).filter((x) => /\.(md|json|mjs)$/.test(x))) {
     const t = fs.readFileSync(f, 'utf8');
     assert.doesNotMatch(t, PRIVATE, f);
-    assert.doesNotMatch(t, /\/Users\/|\/home\/[a-z]|\u2014/, f);
+    assert.doesNotMatch(t, /\/Users\/|\/home\/[a-z]/, f);
+    // the vendored humanizer guide is upstream text, copied byte for byte, and keeps its two em dashes; no other file may hold one
+    if (path.relative(SKILL, f) !== path.join('scripts', 'lib', 'vendor', 'humanizer', 'humanizer.md')) assert.doesNotMatch(t, /\u2014/, f);
   }
 });
 

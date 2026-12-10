@@ -251,7 +251,7 @@ test('intro length checks per channel; no consent gate and no writing_needs_yes'
   assert.throws(() => store.applyOps([{ op: 'intro', key: j.key, name: 'Cy', text: 'short' }]), /subject line/);
   assert.throws(() => store.applyOps([{ op: 'intro', key: j.key, name: 'Cy', subject: 's', text: Array(121).fill('w').join(' ') }]), /120 words/);
   assert.throws(() => store.applyOps([{ op: 'intro', key: j.key, name: 'Nobody', text: 'x' }]), /no such contact/);
-  store.applyOps([{ op: 'intro', key: j.key, name: 'Cy', subject: 's', text: Array(120).fill('w').join(' ') }, { op: 'intro', key: j.key, name: 'Bo', text: 'x'.repeat(300) }]);
+  store.applyOps([{ op: 'intro', key: j.key, name: 'Cy', subject: 's', text: Array(120).fill('w').join(' ') }, { op: 'intro', key: j.key, name: 'Bo', text: 'y'.repeat(300) }]);
   assert.ok(store.loadState().contacts[j.key].every((c) => c.intro));
   assert.equal(store.loadState().held.length, 0);
   assert.equal(JSON.stringify(store.loadState().parked || null), 'null');

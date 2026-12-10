@@ -12,6 +12,11 @@ export const NOTES = [
     'I now apply in sets of 10, best first, so the first goes in early. The sets only pace the work; the total stays the same.',
     'I now write intros and emails only to people hiring for your kind of role.',
   ] },
+  { id: 3, lines: [
+    'I now greet a person by name only when their post or record gives it, and I sign every email with your first name.',
+    'My writing now follows six default rules, one of them a guide to sounding less like AI. You can ask me to turn off any of them, and your own rules have no size limit.',
+    'Give me a sample of your own writing and I’ll match its style. I use only how it sounds, never its facts.',
+  ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
 export const NOTES_NEXT = 'Say this list in the chat first, as printed, then run J notes seen.';
