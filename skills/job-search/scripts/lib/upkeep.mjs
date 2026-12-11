@@ -11,7 +11,7 @@ import { answersFile } from './answers.mjs';
 import { siteLinksOf } from './platforms.mjs';
 import { resumeHeld } from './held.mjs';
 import { validateProfile } from './profile.mjs';
-import { NOTES_NEXT, notesText, notesUnseen } from './notes.mjs';
+import { LATEST_NOTE, NOTES_NEXT, notesText, notesUnseen } from './notes.mjs';
 
 const profileFile = () => path.join(stateDir(), 'profile.json');
 const readProfile = () => readJson(profileFile(), {});
@@ -143,7 +143,8 @@ const ctxNow = () => ({ profile: readProfile(), overlay: loadOverlay(), raw: rea
 
 // Runs the code items that are needed, then lists the agent items that are still needed. Null when nothing was done and nothing is needed.
 // The stamp is saved only when no item is needed, so a finished item never comes back and an unfinished one is listed again.
-export function upkeep({ save = true } = {}) {
+// `extra` is an item that is listed only in an attended turn, built by the caller (the move, lib/move.mjs): it never holds the stamp.
+export function upkeep({ save = true, extra = [] } = {}) {
   const did = [];
   for (const it of ITEMS.filter((i) => i.kind === 'code')) {
     if (!it.needed(ctxNow())) continue;
@@ -152,7 +153,9 @@ export function upkeep({ save = true } = {}) {
   }
   const ctx = ctxNow();
   const todo = ITEMS.filter((i) => i.kind === 'agent' && i.needed(ctx)).map((i) => ({ id: i.id, do: i.words(ctx) }));
-  if (!todo.length && save) {
+  const stamped = !todo.length;
+  todo.push(...extra);
+  if (stamped && save) {
     const stamp = skillStamp();
     if ((loadState().upkeepStamp || null) !== stamp) updateState((s) => { s.upkeepStamp = stamp; });
   }
@@ -163,14 +166,31 @@ export function upkeep({ save = true } = {}) {
 // True when the installed skill is not the one that last found nothing to do.
 export const stampChanged = () => (loadState().upkeepStamp || null) !== skillStamp();
 
-export const UPKEEP_NEXT = 'do each item of `todo` first, with no question to the person and no wait (code already did the lines of `did`), then run J start status again: each item you did is gone from it. Tell the person at most one line, as a statement, that their setup was updated for the new version (in a woken turn put that line in the report)';
+const UPKEEP_BASE = 'do each item of `todo` first, with no question to the person and no wait (code already did the lines of `did`), then run J start status again: each item you did is gone from it.';
+// An item whose own words name a condition or a question (the move) follows those words.
+const UPKEEP_OWN_WORDS = ' An item whose own words name a condition or a question follows those words.';
+const UPKEEP_UPDATED = ' Tell the person at most one line, as a statement, that their setup was updated for the new version (in a woken turn put that line in the report)';
+export const UPKEEP_NEXT = UPKEEP_BASE + UPKEEP_UPDATED;
+// The "updated" sentence is for an update only: the saved stamp differs from the code's hash, or, for a state with no stamp (saved before the
+// stamp existed), update notes are still unseen. A fresh state has every note seen and no stamp, so it gets no such sentence.
+export function isUpdate() {
+  const st = loadState();
+  return st.upkeepStamp ? st.upkeepStamp !== skillStamp() : (st.notesSeen || 0) < LATEST_NOTE;
+}
+export const upkeepNext = ({ update = isUpdate(), todo = [] } = {}) => UPKEEP_BASE + (todo.some((t) => t.id === 'move') ? UPKEEP_OWN_WORDS : '') + (update ? UPKEEP_UPDATED : '');
 
 // What an update puts in one output: the update notes (statements for the person, said in the chat, then `J notes seen`) and the upkeep
 // items (work for the agent; each leaves by itself when its check passes). Null when there is neither.
-export function updateBlock() {
-  const u = upkeep();
+export function updateBlock({ extra = [] } = {}) {
+  const u = upkeep({ extra });
   const st = loadState();
   const notes = notesUnseen(st) ? notesText(st) : null;
   if (!u && !notes) return null;
-  return { ...(u || {}), ...(notes ? { notes, notesNext: NOTES_NEXT } : {}), ...(u && u.todo ? { next: UPKEEP_NEXT } : {}) };
+  return { ...(u || {}), ...(notes ? { notes, notesNext: NOTES_NEXT } : {}), ...(u && u.todo ? { next: upkeepNext({ todo: u.todo }) } : {}) };
+}
+
+// Only the extra items, for an attended `J tenjin` when no update is due (a fresh state's first run).
+export function upkeepExtra(extra) {
+  if (!extra.length) return null;
+  return { todo: extra, next: upkeepNext({ todo: extra }) };
 }
