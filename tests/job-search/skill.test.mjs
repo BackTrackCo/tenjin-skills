@@ -38,7 +38,7 @@ test('the pinned models in the skill match the plan: browser, review, contacts a
 test('the start: the task list only through a task tool, never as text; the first message comes from J start status', () => {
   const fm = /^allowed-tools: (.*)$/m.exec(md)[1];
   for (const tool of ['TaskCreate', 'TaskUpdate', 'TodoWrite']) assert.ok(fm.split(' ').includes(tool), `${tool} is allowed`);
-  assert.match(md, /If you have a task list tool, make the setup list with it; never write the steps as text\./);
+  assert.match(md, /Name any task list from `J start status` `steps`, word for word; never write steps as text\./);
   assert.match(md, /say the `next` text of `J start status` as given/);
   assert.doesNotMatch(md, /Waiting for your resume|mark each done|three-item/);
   assert.doesNotMatch(md, /resume path|the path/i);
