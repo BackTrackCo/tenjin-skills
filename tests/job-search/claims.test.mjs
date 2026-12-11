@@ -80,7 +80,7 @@ test('without the claim the same three items woke the watcher: that was the nois
   assert.match(r.out[1], /3 employer_page/);
 });
 
-test('a claim that times out on an item nobody worked wakes nobody; an item that changed while claimed wakes the model', async () => {
+test('a claim that times out on a still-open item wakes once, with a version change', async () => {
   const j = fresh(4);
   reset([j]);
   store.updateState((s) => { Object.assign(s.jobs[j.key], { status: 'reviewed', reviewedHash: s.jobs[j.key].hash, fit: 70, mark: 'fit' }); });
@@ -92,21 +92,10 @@ test('a claim that times out on an item nobody worked wakes nobody; an item that
   assert.deepEqual(await tick(T0 + 60000), [], 'claimed: no wake');
   assert.deepEqual(await tick(T0 + 19 * 60000), [], 'still inside the limit');
   assert.equal(work.CLAIM_MS, 20 * 60000);
-  // a woken round claims it again and leaves it, round after round: the same version never wakes the model
-  let t = T0;
-  for (let round = 0; round < 3; round++) {
-    for (let m = 1; m <= 25; m++) assert.deepEqual(await tick(t + m * 60000), [], `round ${round}, minute ${m}: no wake`);
-    t += 25 * 60000;
-    work.workList({ now: t, commit: true });
-  }
-  assert.ok(work.workList({ now: t }).items.some((i) => i.key === j.key && i.reason === 'employer_page'), 'the item still shows in J work');
-  // news about the job while it is claimed: the claim ends on a new version, which wakes the model once
-  store.updateState((s) => { s.jobs[j.key].employerWebsite = 'other.test'; });
-  assert.deepEqual(await tick(t + 60000), [], 'claimed: no wake yet');
-  const woke = await tick(t + 21 * 60000);
-  assert.equal(woke.length, 1, 'the claim timed out on a changed item: one wake');
+  const woke = await tick(T0 + 21 * 60000);
+  assert.equal(woke.length, 1, 'the claim timed out on an item still open: one wake');
   assert.match(woke[0], /1 employer_page/);
-  assert.deepEqual(await tick(t + 22 * 60000), [], 'once, not again');
+  assert.deepEqual(await tick(T0 + 22 * 60000), [], 'once, not again');
   assert.equal(store.loadState().claims[`${j.key}|employer_page`], undefined);
 });
 

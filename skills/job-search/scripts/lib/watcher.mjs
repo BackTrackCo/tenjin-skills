@@ -83,11 +83,10 @@ export async function tick(ctx) {
       updateState((st) => { st.held = [...st.held.filter((h) => !String(h.detail).startsWith('code:')), { reason: 'source_empty', detail: `code: ${e.message}` }]; });
     }
   }
-  // Claimed work is in flight: settle the claims (end the ones past their limit, drop the ones for items no longer due). A claim
-  // that ended on the version it was made at counts as sent: the item wakes nobody until it changes.
+  // Claimed work is in flight: settle the claims (end the ones past their limit on a still-open item, drop the ones for items
+  // no longer due), then read the list again, so a timed-out item carries its version change.
   const token = (i) => `${i.key}:${i.reason}:${i.v}`;
-  { const before = workList({ now, commit: false, unattended: true });
-    updateState((st) => { const quiet = settleClaims(st, before.items, now); if (quiet.length) st.watcher = { ...(st.watcher || {}), sent: [...((st.watcher || {}).sent || []), ...quiet.map(token)] }; }); }
+  { const before = workList({ now, commit: false, unattended: true }); updateState((st) => settleClaims(st, before.items, now)); }
   const wl = workList({ now, commit: false, unattended: true });
   const claimState = loadState();
   // Wake the model only for due work it can act on now. What waits for the person never wakes it (its one notification

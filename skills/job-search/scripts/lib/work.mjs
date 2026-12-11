@@ -167,9 +167,8 @@ export const itemStillLeft = (state, key, profile, now) => Boolean(state.leftIte
 // claims the items it prints. The watcher's wake set leaves claimed items out. A claim ends when the item's result is
 // ingested, when it is left, when the item is no longer due, or at the time limit. The limit is 20 minutes: a little longer
 // than the slowest claimed step, one browser application (a few minutes, up to about a quarter of an hour with slow pages),
-// so a step that is still running keeps its claim, while an agent that died holds its item for at most 20 minutes. A claim keeps
-// the item's version: an item that changed while claimed wakes the model when the claim times out, and an item that did not change
-// wakes nobody (settleClaims). An apply loop refreshes its claims.
+// so a step that is still running keeps its claim, while an agent that died holds its item for at most 20 minutes. An item
+// still open when its claim times out gets a version change, so it wakes the model once. An apply loop refreshes its claims.
 export const CLAIM_MS = 20 * 60000;
 const ckey = (i) => `${i.key}|${i.reason}`;
 export const claimActive = (state, item, now = Date.now()) => {
@@ -177,24 +176,27 @@ export const claimActive = (state, item, now = Date.now()) => {
   return Boolean(c && now - Date.parse(c.at) < CLAIM_MS);
 };
 export function claimItems(state, items, now = Date.now()) {
-  for (const i of items) if (!i.waitsForPerson) (state.claims ||= {})[ckey(i)] = { at: new Date(now).toISOString(), v: i.v };
+  for (const i of items) if (!i.waitsForPerson) (state.claims ||= {})[ckey(i)] = { at: new Date(now).toISOString() };
   // the claim of the plan item gives the period of the round that follows
   if (items.some((i) => i.reason === 'search_due' && i.title === 'Plan the search round')) { const se = (state.search ||= {}); const lastEnd = Math.max(0, ...((se.rounds || []).map((r) => Date.parse(r.at)))); if (!se.planClaimAt || Date.parse(se.planClaimAt) <= lastEnd) se.planClaimAt = new Date(now).toISOString(); } // the first claim after the last round stays until the round ends
 }
-// Drop claims for items that are no longer due, and end claims past the limit. Returns the items whose claim ended on the version
-// it was made at: nothing new came, so they wake nobody (the watcher counts them as sent). They still show in `J work` and come back
-// at the next wake of any kind or the person's next turn. An item that changed while claimed wakes the model.
+// Drop claims for items that are no longer due, and end claims past the limit: an item still due then wakes once.
 export function settleClaims(state, items, now = Date.now()) {
-  const due = new Map(items.map((i) => [ckey(i), i]));
-  const quiet = [];
+  const due = new Set(items.map(ckey));
+  const base = Object.fromEntries(items.map((i) => [ckey(i), String(i.v || '').replace(/~\d+$/, '')]));
   for (const [k, c] of Object.entries(state.claims || {})) {
-    if (!due.has(k)) delete state.claims[k];
+    if (!due.has(k)) { delete state.claims[k]; delete (state.claimBase || {})[k]; }
     else if (now - Date.parse(c.at) >= CLAIM_MS) {
       delete state.claims[k];
-      if (c.v === due.get(k).v) quiet.push(due.get(k));
+      // An item still open wakes the model once when its claim times out (a helper that died, or a turn that ended without its
+      // outcome command). Timing out again with nothing new about the item wakes nobody: an item the model cannot progress does
+      // not come back every twenty minutes.
+      if ((state.claimBase || {})[k] !== base[k]) {
+        (state.claimEpochs ||= {})[k] = (state.claimEpochs[k] || 0) + 1;
+        (state.claimBase ||= {})[k] = base[k];
+      }
     }
   }
-  return quiet;
 }
 // A round is open while any claimed item has not been handled: the session starts the watcher last, after it.
 export const roundOpen = (state, now = Date.now()) => Object.values(state.claims || {}).some((c) => now - Date.parse(c.at) < CLAIM_MS);
@@ -551,6 +553,7 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   for (const i of items) {
     const job = state.jobs[i.key];
     i.v = i.rv ? i.rv : i.reason === 'email_due' ? sha(canonical(pendingEmails(state).map((c) => c.id))).slice(0, 10) : i.reason === 'need_due' ? (() => { const n = state.search.needPending.find((x) => `need:${x.kind}` === i.key); return `${n.round}:${n.at}`; })() : job ? itemVersion(job) : i.reason === 'search_due' ? `${state.routed.lastSearchAt}` : String(i.posts ? i.posts.length : 0);
+    { const ep = (state.claimEpochs || {})[ckey(i)]; if (ep) i.v = `${i.v}~${ep}`; } // a timed-out claim on a still-open item: one more wake
     i.waitsForPerson = waitsForPerson(state, profile, i, overlay);
   }
   for (const i of items) {

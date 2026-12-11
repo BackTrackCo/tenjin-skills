@@ -27,7 +27,7 @@ const lead = (i, over = {}) => ({ url: `hn:${i}`, key: `hn:${i}`, source: 'hn', 
 const ready = (n, over = {}) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'apply_ready', company: `Co${n}`, fit: 90, verifiedAt: new Date(NOW).toISOString(), sheet: { hash: `h${n}`, passed: true, eeoMissing: false, unanswered: [], forbidden: [], fields: [] }, ...over });
 
 // ---- 8 ------------------------------------------------------------------------------------------------------------
-test('8: an item the model cannot progress wakes nobody when its claim times out, not every twenty minutes', () => {
+test('8: an item the model cannot progress wakes it once when its claim times out, not every twenty minutes', () => {
   const j = ready(1);
   reset({ jobs: { [j.key]: j }, approvals: { [j.key]: { sheetHash: 'h1' } } }, { applyMode: 'attended' });
   const items = (at) => work.workList({ now: at }).items;
@@ -38,11 +38,14 @@ test('8: an item the model cannot progress wakes nobody when its claim times out
   const tokenAt = (at) => items(at).find((i) => i.key === j.key).v;
   claim(NOW);
   const v0 = tokenAt(NOW);
-  assert.deepEqual(settle(NOW + 21 * 60000).map((i) => i.key), [j.key], 'the timeout on the version it was claimed at is quiet');
-  assert.equal(tokenAt(NOW + 21 * 60000), v0, 'and changes no version');
+  settle(NOW + 21 * 60000);
+  const v1 = tokenAt(NOW + 21 * 60000);
+  assert.notEqual(v1, v0, 'the first timeout wakes it once');
   claim(NOW + 21 * 60000);
-  assert.deepEqual(settle(NOW + 42 * 60000).map((i) => i.key), [j.key], 'the second timeout is quiet too');
-  assert.equal(tokenAt(NOW + 42 * 60000), v0);
+  settle(NOW + 42 * 60000);
+  assert.equal(tokenAt(NOW + 42 * 60000), v1, 'the second timeout changes nothing: no new wake');
+  settle(NOW + 63 * 60000);
+  assert.equal(tokenAt(NOW + 63 * 60000), v1);
 });
 
 test('8: an approved job with no Chrome tools, an auto mode with no consent, and a repeat email draft do not wake the model', () => {

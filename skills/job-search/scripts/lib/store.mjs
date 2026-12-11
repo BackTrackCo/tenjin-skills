@@ -100,6 +100,7 @@ export function emptyState() {
     watcherEver: false,
     tenjinSetup: null,
     claims: {},
+    claimEpochs: {},
     companySizes: {},
     lastCompactAt: null,
   };
