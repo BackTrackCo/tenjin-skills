@@ -1,0 +1,458 @@
+{
+ "_note": "Trimmed from real Greenhouse job board API responses (questions=true) of the audit's forms; descriptions removed. Each entry is as the API sent it.",
+ "education": "education_required",
+ "questions": [
+  {
+   "label": "First Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "first_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Last Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "last_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Email",
+   "required": true,
+   "fields": [
+    {
+     "name": "email",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Resume/CV",
+   "required": false,
+   "fields": [
+    {
+     "name": "resume",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "resume_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Do you currently, or have you previously, worked at Capital One or a company acquired by Capital One as an employee, contractor, consultant, or temp? (For example Capital One Bank, N.A., Capital One Services, Inc., Chevy Chase Bank, Discover, Hibernia, ING Direct, North Fork Bank)",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_37096614002",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "Please confirm receipt of the above linked Global Data Privacy Notice and US Arbitration Agreement.",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_68297516",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Confirmed",
+       "value": 738521587
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "Are you at least 18 years of age?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_68297513",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "What is the zip code of your primary residence?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_69595779",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Please describe any need for a reasonable accommodation for this hiring process (no documentation required).",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_38239661002",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Additional Information",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_20374548004",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Pronouns\n",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_35543952003",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "He/him/his",
+       "value": 174033076003
+      },
+      {
+       "label": "She/her/hers",
+       "value": 174033077003
+      },
+      {
+       "label": "They/them/theirs",
+       "value": 174033078003
+      },
+      {
+       "label": "My pronouns are not listed",
+       "value": 174033079003
+      },
+      {
+       "label": "I prefer not to say",
+       "value": 174033080003
+      },
+      {
+       "label": "I prefer to self describe",
+       "value": 174033081003
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "location_questions": [
+  {
+   "label": "Longitude",
+   "required": true,
+   "fields": [
+    {
+     "name": "longitude",
+     "type": "input_hidden",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Latitude",
+   "required": true,
+   "fields": [
+    {
+     "name": "latitude",
+     "type": "input_hidden",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Location",
+   "required": true,
+   "fields": [
+    {
+     "name": "location",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  }
+ ],
+ "compliance": [
+  {
+   "type": "eeoc",
+   "questions": [
+    {
+     "required": false,
+     "label": "VeteranStatus",
+     "fields": [
+      {
+       "name": "veteran_status",
+       "type": "multi_value_single_select",
+       "values": [
+        {
+         "label": "I don't wish to answer",
+         "value": "3"
+        },
+        {
+         "label": "I identify as one or more of the classifications of a protected veteran",
+         "value": "2"
+        },
+        {
+         "label": "I am not a protected veteran",
+         "value": "1"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "eeoc",
+   "questions": [
+    {
+     "required": false,
+     "label": "Race",
+     "fields": [
+      {
+       "name": "race",
+       "type": "multi_value_single_select",
+       "values": [
+        {
+         "label": "Decline To Self Identify",
+         "value": "8"
+        },
+        {
+         "label": "Two or More Races",
+         "value": "7"
+        },
+        {
+         "label": "Native Hawaiian or Other Pacific Islander",
+         "value": "6"
+        },
+        {
+         "label": "White",
+         "value": "5"
+        },
+        {
+         "label": "Hispanic or Latino",
+         "value": "4"
+        },
+        {
+         "label": "Black or African American",
+         "value": "3"
+        },
+        {
+         "label": "Asian",
+         "value": "2"
+        },
+        {
+         "label": "American Indian or Alaskan Native",
+         "value": "1"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "required": false,
+     "label": "Gender",
+     "fields": [
+      {
+       "name": "gender",
+       "type": "multi_value_single_select",
+       "values": [
+        {
+         "label": "Decline To Self Identify",
+         "value": "3"
+        },
+        {
+         "label": "Female",
+         "value": "2"
+        },
+        {
+         "label": "Male",
+         "value": "1"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "demographic_questions": {
+  "header": "Voluntary self-identification",
+  "questions": [
+   {
+    "id": 1478,
+    "label": "Please identify your sex.",
+    "required": true,
+    "type": "multi_value_multi_select",
+    "answer_options": [
+     {
+      "id": 8363,
+      "label": "Female",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 8364,
+      "label": "Male",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 335343,
+      "label": "Other",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 8368,
+      "label": "I don't wish to answer",
+      "free_form": false,
+      "decline_to_answer": true
+     }
+    ]
+   },
+   {
+    "id": 1215,
+    "label": "Do you identify as a member of the 2SLGBTQIA+ community?",
+    "required": true,
+    "type": "multi_value_single_select",
+    "answer_options": [
+     {
+      "id": 6771,
+      "label": "Yes",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 6772,
+      "label": "No",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 11799,
+      "label": "I don't wish to answer",
+      "free_form": false,
+      "decline_to_answer": true
+     }
+    ]
+   },
+   {
+    "id": 1217,
+    "label": "Do you identify as a Person of Colour?",
+    "required": true,
+    "type": "multi_value_single_select",
+    "answer_options": [
+     {
+      "id": 6783,
+      "label": "Yes",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 6784,
+      "label": "No",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 11801,
+      "label": "I don't wish to answer",
+      "free_form": false,
+      "decline_to_answer": true
+     }
+    ]
+   },
+   {
+    "id": 1259,
+    "label": "What is your military status?",
+    "required": true,
+    "type": "multi_value_single_select",
+    "answer_options": [
+     {
+      "id": 7065,
+      "label": "I am on active duty",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 7066,
+      "label": "I am part of the national guard or on reserve",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 7064,
+      "label": "I have never served in the military",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 8288,
+      "label": "I identify as a protected veteran",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 8289,
+      "label": "I identify as a non-protected veteran",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 8290,
+      "label": "I identify in multiple military status categories",
+      "free_form": false,
+      "decline_to_answer": false
+     },
+     {
+      "id": 7067,
+      "label": "I don't wish to answer",
+      "free_form": false,
+      "decline_to_answer": true
+     }
+    ]
+   }
+  ]
+ }
+}

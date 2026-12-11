@@ -1,0 +1,399 @@
+{
+  "name": "job-search",
+  "schemaVersion": 1,
+  "hosts": [
+    "greenhouse",
+    "lever",
+    "ashby"
+  ],
+  "recruiterBoards": [
+    "clera",
+    "jobgether",
+    "hirehire"
+  ],
+  "demoBoards": [
+    "leverdemo-8",
+    "leverdemo-60",
+    "olympicagency"
+  ],
+  "nonJobBoards": [
+    "prolificacademicltd"
+  ],
+  "applyHostNames": {
+    "greenhouse": [
+      "boards.greenhouse.io",
+      "job-boards.greenhouse.io",
+      "job-boards.eu.greenhouse.io"
+    ],
+    "lever": [
+      "jobs.lever.co",
+      "jobs.eu.lever.co"
+    ],
+    "ashby": [
+      "jobs.ashbyhq.com"
+    ]
+  },
+  "neverHosts": [
+    "linkedin.com",
+    "indeed.com",
+    "glassdoor.com",
+    "ziprecruiter.com",
+    "monster.com",
+    "simplyhired.com",
+    "careerbuilder.com",
+    "dice.com",
+    "wellfound.com",
+    "ycombinator.com",
+    "workatastartup.com",
+    "x.com",
+    "twitter.com",
+    "reddit.com",
+    "upwork.com",
+    "fiverr.com",
+    "freelancer.com",
+    "toptal.com",
+    "contra.com",
+    "guru.com",
+    "peopleperhour.com"
+  ],
+  "events": {
+    "windowDays": 60,
+    "recheckDays": 7,
+    "paceMs": 5000,
+    "lumaHost": "luma.com",
+    "ycPath": "/events",
+    "domains": ["luma.com", "lu.ma", "eventbrite.com", "meetup.com", "ycombinator.com"]
+  },
+  "ycRead": {
+    "host": "www.ycombinator.com",
+    "paceMs": 5000
+  },
+  "statuses": [
+    "new",
+    "reviewed",
+    "shortlisted",
+    "prepared",
+    "apply_ready",
+    "submitted",
+    "confirmed",
+    "interview",
+    "offer",
+    "rejected",
+    "withdrawn",
+    "skipped",
+    "closed",
+    "stopped"
+  ],
+  "transitions": {
+    "new": [
+      "reviewed",
+      "skipped",
+      "closed",
+      "stopped"
+    ],
+    "reviewed": [
+      "shortlisted",
+      "skipped",
+      "closed",
+      "stopped"
+    ],
+    "shortlisted": [
+      "prepared",
+      "skipped",
+      "closed",
+      "stopped"
+    ],
+    "prepared": [
+      "apply_ready",
+      "stopped",
+      "closed",
+      "skipped"
+    ],
+    "apply_ready": [
+      "submitted",
+      "prepared",
+      "stopped",
+      "closed"
+    ],
+    "submitted": [
+      "confirmed",
+      "interview",
+      "rejected",
+      "offer",
+      "withdrawn",
+      "closed"
+    ],
+    "confirmed": [
+      "interview",
+      "rejected",
+      "withdrawn",
+      "offer"
+    ],
+    "interview": [
+      "rejected",
+      "offer",
+      "withdrawn"
+    ],
+    "stopped": [
+      "prepared",
+      "closed",
+      "skipped"
+    ],
+    "skipped": [],
+    "closed": [],
+    "rejected": [],
+    "withdrawn": [],
+    "offer": []
+  },
+  "terminal": [
+    "skipped",
+    "closed",
+    "rejected",
+    "withdrawn",
+    "offer"
+  ],
+  "ops": [
+    "rank",
+    "titles",
+    "warn",
+    "layoff",
+    "transition",
+    "contact",
+    "draft",
+    "approve",
+    "signal",
+    "intro"
+  ],
+  "workReasons": [
+    "search_due",
+    "post_review",
+    "employer_page",
+    "fill_ready",
+    "new_job",
+    "review_due",
+    "reverify_due",
+    "contacts_requested",
+    "layoff_due",
+    "prepare_due",
+    "apply_ready",
+    "follow_up_due",
+    "need_due",
+    "email_due",
+    "referral_list",
+    "referral_pending",
+    "events_due",
+    "open_ready",
+    "site_ready",
+    "site_applied"
+  ],
+  "heldReasons": [
+    "source_empty",
+    "tenjin_missing",
+    "chrome_disconnected",
+    "no_chrome_tools",
+    "stopped",
+    "tenjin_setup"
+  ],
+  "ruleEffects": [
+    "exclude_company",
+    "place",
+    "remote",
+    "period_max",
+    "contact_count",
+    "notify_quiet_hours",
+    "notify_off",
+    "fill_only",
+    "referral_delay_days",
+    "events_window_days"
+  ],
+  "lessonEffects": [
+    "host_last",
+    "host_attended",
+    "company_attended",
+    "fewer_queries"
+  ],
+  "lessonTriggers": {
+    "captcha_stops_on_host": {
+      "count": 2,
+      "windowDays": 7,
+      "effect": "host_attended"
+    },
+    "form_broke_fill": {
+      "effect": "company_attended"
+    },
+    "step_over_time": {
+      "effect": "fewer_queries"
+    }
+  },
+  "lessonDays": [
+    14,
+    30,
+    60
+  ],
+  "sweep": {
+    "catchUpAfterHours": 20,
+    "maxCatchUpDays": 14,
+    "defaultHour": 7
+  },
+  "unattendedWindow": {
+    "verifiedHours": 24,
+    "duplicateDays": 90
+  },
+  "followUpDays": 14,
+  "staleListingDays": 60,
+  "prepare": {"setSize": 10},
+  "search": {
+    "recommended": {"first": 20, "perRound": 5},
+    "harness": {"subagentsAtOnce": 20, "note": "a limit of the harness for all subagents of the session together, not a target"}
+  },
+  "rows": {
+    "firstSinceDays": 30,
+    "noPlaceWords": ["remote", "anywhere", "worldwide", "global", "distributed", "flexible", "position", "role", "job", "work", "working", "based", "friendly", "first", "only", "fully", "eligible", "hybrid", "home", "from", "wfh", "100", "or"],
+    "countryAliases": {"us": ["usa"], "ca": ["can"], "gb": ["uk"], "uk": ["gb"]},
+    "boardHosts": ["jobs.ashbyhq.com", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co"],
+    "tools": {
+      "exa-search": {"kind": "web_search", "fixed": {"type": "lite", "numResults": 10}, "maxHosts": 20, "maxQuery": 400},
+      "openwebninja-jsearch": {"kind": "job_postings", "fixed": {"num_pages": 3}, "maxQuery": 300},
+      "anyapi-x-search": {"kind": "job_posts_x", "fixed": {"queryType": "Latest"}, "maxQuery": 500},
+      "anyapi-linkedin-search-posts": {"kind": "job_posts_linkedin", "fixed": {}, "maxQuery": 300, "emptyOn404": true}
+    }
+  },
+  "needTemplates": {
+    "careers_page": "find the careers page of {company} from its website {url} and the job board it uses",
+    "linkedin_profile": "read the public LinkedIn profile at {url}: return the profile as JSON",
+    "people_search": "people search: {role} at {company} ({url}){where}",
+    "people_search_warm": "people search: people at {company} ({url}) who worked at {past} before",
+    "event_web": "coming events by {company} near {place}: meetups, talks, hackathons, office hours, demo days and recruiting events",
+    "event_posts_x": "posts on X that mention a meetup, talk or hackathon by {company} in the coming days",
+    "event_posts_linkedin": "public LinkedIn posts that mention an event by {company}",
+    "event_posts_people": "public LinkedIn posts of one key person at {company}, by their profile link"
+  },
+  "prices": {
+    "checkedAt": "2026-12-01",
+    "routingFeeShare": 0.15,
+    "note": "estimate = the recorded provider price, plus the 15% routing fee for a routed query only, rounded up to a tenth of a cent; a call by catalog tool id carries no routing fee (confirmed from the router's own call records, 2026-11-25)",
+    "needs": {
+      "board_search": {
+        "via": "tool_id",
+        "providerUsd": 0.004,
+        "estimateCents": 0.4
+      },
+      "job_postings": {
+        "via": "tool_id",
+        "providerUsd": 0.003,
+        "estimateCents": 0.3
+      },
+      "job_posts_x": {
+        "via": "tool_id",
+        "providerUsd": 0.00148,
+        "estimateCents": 0.2
+      },
+      "job_posts_linkedin": {
+        "via": "tool_id",
+        "providerUsd": 0.0022,
+        "estimateCents": 0.3
+      },
+      "careers_page": {
+        "via": "routed_query",
+        "providerUsd": 0.005,
+        "estimateCents": 0.6
+      },
+      "people_search": {
+        "via": "routed_query",
+        "providerUsd": 0.01,
+        "estimateCents": 1.2
+      },
+      "company_lookup": {
+        "via": "tool_id",
+        "providerUsd": 0.01225,
+        "estimateCents": 1.3
+      },
+      "linkedin_profile": {
+        "via": "routed_query",
+        "providerUsd": 0.02,
+        "estimateCents": 2.3
+      },
+      "event_posts_x": {
+        "via": "routed_query",
+        "providerUsd": 0.005,
+        "estimateCents": 0.6
+      },
+      "event_posts_linkedin": {
+        "via": "tool_id",
+        "providerUsd": 0.0022,
+        "estimateCents": 0.3
+      },
+      "event_posts_people": {
+        "via": "tool_id",
+        "providerUsd": 0.006,
+        "estimateCents": 0.6
+      }
+    },
+    "month": {
+      "checkedAt": "2026-12-02",
+      "source": "The 2026-12-01 Job Search runs on tenjin-skills#2: a first round of about 50 fit jobs used 9 to 17 paid searches (US$0.024 to US$0.051), and a later-day round with a need of 10 used 9 (US$0.030). The shares and counts marked assumed below are not measured; the measured 30-day figure replaces the estimate after 7 days of use.",
+      "daysInMonth": 30,
+      "paidSearches": {
+        "perJob": 0.24,
+        "minPerRound": 9,
+        "allPerRound": 20,
+        "basis": "measured: 12 searches for a need of 50 and 9 for a need of 10"
+      },
+      "applicationPageShare": {
+        "value": 0.3,
+        "basis": "assumed: the share of jobs that come from a site other than the employer's own"
+      },
+      "companyLookupShare": {
+        "value": 0.5,
+        "basis": "assumed: the share of contact searches that first need the company's website"
+      },
+      "allJobsPerDay": {
+        "value": 20,
+        "basis": "assumed: new fit jobs a day when no number caps the search"
+      },
+      "defaultContactJobs": 5,
+      "eventsCompaniesShare": {
+        "value": 0.3,
+        "basis": "assumed: the share of applied-to companies whose events are searched"
+      }
+    },
+    "writing": {
+      "checkedAt": "2026-12-09",
+      "tool": "x402inference-gemini-4-neon",
+      "priceCheckedAt": "2026-11-26",
+      "inPerMillionUsd": 3.15,
+      "outPerMillionUsd": 15.75,
+      "note": "the seller's price for the Neon writer, its 5% included; Tenjin charges no routing fee on a Neon job. One writer job is one round. Fitted to two round shapes measured live on 2026-12-09 on the shipped prompt; see job.basis.",
+      "job": {
+        "inTokens": 17714,
+        "reasoningTokens": 7319,
+        "reasoningPerItem": 784,
+        "basis": "measured 2026-12-09 on the shipped prompt (the default rules and the humanizer guide in it), set to fit the reasoning of two round shapes at effort low: 2 sheets and 1 intro (3 texts) gave 9,671 reasoning tokens in one run ($0.264737), and the mean of three runs of 5 sheets and 13 messages (18 texts) gave 21,436 (spread 22%; $0.467 to $0.537, mean $0.506). A fixed part and one term for each text through those two points: 784 tokens a text and 7,319 fixed. Two shapes cannot separate an application from an intro, so the term is the same for both"
+      },
+      "application": {
+        "inTokens": 1800,
+        "outTokens": 600,
+        "basis": "estimated: about 900 prompt tokens in each of the 2 calls, and about 600 tokens of answers"
+      },
+      "intro": {
+        "inTokens": 100,
+        "outTokens": 100,
+        "basis": "estimated"
+      },
+      "newWritingShare": {
+        "value": 0.3,
+        "basis": "assumed: the share of a round's jobs that need new writing"
+      },
+      "introsPerRound": {
+        "value": 1,
+        "basis": "assumed: one intro in each round"
+      },
+      "introsPerContactJob": {
+        "value": 1,
+        "basis": "assumed: one intro for each job that gets a hiring manager; these ride in the round's writer call"
+      },
+      "perCallLimitUsd": 1,
+      "perCallLimitShare": 0.8
+    }
+  }
+}
