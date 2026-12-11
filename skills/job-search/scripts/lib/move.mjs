@@ -81,10 +81,10 @@ export function claudeOk({ env = process.env } = {}) {
   return Boolean(v) && atLeast(v, MIN_CLAUDE);
 }
 
-// What `claude plugin list --json` says about the plugin in the old install's scope (in `<root>` for a project install). `listed`: an entry with the id
-// and the scope (and the root, for a project install). `installed`: listed, enabled, and its skill file is on disk.
+// What `claude plugin list --json` says about the plugin in the old install's scope (in `<root>` for a project install). `installed`: an entry with the id, the scope
+// (and the root, for a project install), enabled, and its skill file on disk.
 export function pluginState({ scope, root }, { env = process.env } = {}) {
-  const none = { listed: false, installed: false };
+  const none = { installed: false };
   if (!PLUGIN_SCOPE[scope]) return none;
   const raw = claude(['plugin', 'list', '--json'], { cwd: scope === 'project' ? root : undefined, env });
   let list;
@@ -93,7 +93,7 @@ export function pluginState({ scope, root }, { env = process.env } = {}) {
   const entry = list.find((e) => e && e.id === PLUGIN_ID && e.scope === PLUGIN_SCOPE[scope] && (scope !== 'project' || (typeof e.projectPath === 'string' && real(e.projectPath) === real(root))));
   if (!entry) return none;
   const file = typeof entry.installPath === 'string' ? path.join(entry.installPath, 'skills', 'start', 'SKILL.md') : null;
-  return { listed: true, installed: entry.enabled === true && Boolean(file) && fs.existsSync(file) };
+  return { installed: entry.enabled === true && Boolean(file) && fs.existsSync(file) };
 }
 
 // `move.json` in the state folder: the time of the last real try, the scope and the project root (everjobs reads `triedAt` and `root`), and the time
@@ -122,7 +122,7 @@ export const confirmedAt = (dir = stateDir()) => { const t = Date.parse(readMove
 export const moved = (dir = stateDir()) => confirmedAt(dir) !== null;
 
 // The item, when the move is due in this run; null otherwise. `attended` is the caller's word that the person's own message started the turn
-// (never a wake, `--unattended`, an open unattended batch or a subagent). Every check must hold: the scope is known; no try in the last hour; the
+// (not an unattended run: no `--unattended`, no open unattended batch, not the local board; the item's own words skip a wake, a background task and a compaction resume). Every check must hold: the scope is known; no try in the last hour; the
 // lock of the install's own scope tracks this copy from the branch and can be saved; Claude Code can run the install.
 export function moveItem({ attended = false, now = Date.now(), dir = stateDir(), skillDir = SKILL_DIR, env = process.env, home = os.homedir() } = {}) {
   if (!attended) return null;

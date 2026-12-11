@@ -52,8 +52,8 @@ import { eeoTextOf, oldFieldError, oldFields, validateProfile } from './lib/prof
 import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/routed.mjs';
 import { runPaid, validatePaidFile } from './lib/paid.mjs';
 import { givenResumeText, personalOf, missingFromResume, takeResumeFacts as personalTake } from './lib/personal.mjs';
-import { stampChanged, updateBlock, upkeepExtra } from './lib/upkeep.mjs';
-import { MOVE_WORDS, markMoveTried, moveItem, moveQuestion, moveStatus } from './lib/move.mjs';
+import { stampChanged, updateBlock } from './lib/upkeep.mjs';
+import { MOVE_WORDS, markMoveTried, moveItem, moveQuestion, moveStatus, moved } from './lib/move.mjs';
 import { dropSearch, endRound, finishSearch, markFinder, searchFacts, searchOf, startSearch } from './lib/searchstate.mjs';
 import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
@@ -114,7 +114,7 @@ hintLedger.on = true;
 // Only a kind whose line is in the text the person gets is recorded.
 const flushHints = (text = '') => { const shown = takeHints().filter(([, line]) => text.includes(JSON.stringify(line).slice(1, -1)) || text.includes(line)).map(([k]) => k); if (shown.length) { try { updateState((s) => { const m = moneyOf(s); s.money = { ...m, hints: { ...(m.hints || {}), ...Object.fromEntries(shown.map((k) => [k, new Date().toISOString()])) } }; }); } catch {} } };
 let upkeepChecked = false;
-// A turn the person's own message started: not `--unattended`, not an open unattended batch, not a subagent. Only such a turn carries the move.
+// Not an unattended run: no `--unattended`, no open unattended batch, not the local board (`JOB_SEARCH_FROM_BOARD`). The item's own words skip a wake, a background task and a compaction resume.
 const attendedTurn = (flags = {}) => flags.unattended !== true && !(batch.isActive() && batch.batchMode() === 'unattended') && process.env.JOB_SEARCH_FROM_BOARD !== '1';
 const out = (o, code = 0) => {
   if (code === 0 && o && typeof o === 'object' && !Array.isArray(o) && costStart !== undefined && o.cost === undefined) {
@@ -132,7 +132,7 @@ const out = (o, code = 0) => {
   if (o && typeof o === 'object' && !Array.isArray(o) && process.argv[2] !== 'watch' && process.argv[2] !== 'arm') {
     try {
       const st = loadState();
-      if (st.watcherEver && !watcherStatus(st).running && !roundOpen(st)) o = { ...o, watcher: 'stopped' };
+      if (st.watcherEver && !watcherStatus(st).running && !roundOpen(st) && !moved()) o = { ...o, watcher: 'stopped' };
     } catch {}
   }
   const body = JSON.stringify(o, null, 2) + '\n';
@@ -517,7 +517,7 @@ const commands = {
     if (freshState && attendedTurn(flags)) {
       try {
         const m = moveItem({ attended: true });
-        if (m) { upkeepHere = stampChanged() ? updateBlock({ extra: [m] }) : upkeepExtra([m]); upkeepChecked = true; }
+        if (m) { upkeepHere = updateBlock({ extra: [m] }); upkeepChecked = true; }
       } catch {}
     }
     return out({

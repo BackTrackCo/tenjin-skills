@@ -170,7 +170,6 @@ const UPKEEP_BASE = 'do each item of `todo` first, with no question to the perso
 // An item whose own words name a condition or a question (the move) follows those words.
 const UPKEEP_OWN_WORDS = ' An item whose own words name a condition or a question follows those words.';
 const UPKEEP_UPDATED = ' Tell the person at most one line, as a statement, that their setup was updated for the new version (in a woken turn put that line in the report)';
-export const UPKEEP_NEXT = UPKEEP_BASE + UPKEEP_UPDATED;
 // The "updated" sentence is for an update only: the saved stamp differs from the code's hash, or, for a state with no stamp (saved before the
 // stamp existed), update notes are still unseen. A fresh state has every note seen and no stamp, so it gets no such sentence.
 export function isUpdate() {
@@ -187,10 +186,4 @@ export function updateBlock({ extra = [] } = {}) {
   const notes = notesUnseen(st) ? notesText(st) : null;
   if (!u && !notes) return null;
   return { ...(u || {}), ...(notes ? { notes, notesNext: NOTES_NEXT } : {}), ...(u && u.todo ? { next: upkeepNext({ todo: u.todo }) } : {}) };
-}
-
-// Only the extra items, for an attended `J tenjin` when no update is due (a fresh state's first run).
-export function upkeepExtra(extra) {
-  if (!extra.length) return null;
-  return { todo: extra, next: upkeepNext({ todo: extra }) };
 }

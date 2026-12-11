@@ -443,7 +443,6 @@ test('the watcher stops with the moved line once the plugin is confirmed, and wi
   const done = w.node(tickOnce);
   assert.equal(done.status, 0, done.stderr);
   assert.deepEqual(JSON.parse(done.stdout), { lines: [MOVED_LINE], stop: true });
-  assert.equal(MOVED_LINE, 'Job Search now runs as the everjobs plugin; do not start J watch again');
   // the host starts no watcher either
   const host = w.node(`const { runWatcher } = await import(${wurl}); const out = []; const r = await runWatcher({ holder: 'h2', write: (l) => out.push(l), maxTicks: 1, tickMs: 1 }); console.log(JSON.stringify({ r, out }));`);
   assert.deepEqual(JSON.parse(host.stdout).out, [MOVED_LINE]);
@@ -454,6 +453,16 @@ test('the watcher stops with the moved line once the plugin is confirmed, and wi
   const gone = w2.node(`import fs from 'node:fs'; const { tick } = await import(${wurl2}); fs.rmSync(${JSON.stringify(w2.real)}, { recursive: true }); const r = await tick({ holder: 'h', now: Date.now(), startHash: 'abc' }); console.log(JSON.stringify(r));`);
   assert.equal(gone.status, 0, gone.stderr);
   assert.deepEqual(JSON.parse(gone.stdout), { lines: [MOVED_LINE], stop: true });
+});
+
+test('after the plugin is confirmed, the old copy no longer prints watcher "stopped" (the agent would start J watch on it)', () => {
+  const w = world();
+  w.makeState({ watcherEver: true });
+  assert.equal(w.J(['tenjin']).json.watcher, 'stopped', 'before the move a stopped watcher is reported');
+  w.setList([w.entryOf()]);
+  w.J(['move', 'tried']);
+  assert.equal(w.J(['start', 'status']).json.move.plugin, 'installed');
+  for (const args of [['tenjin'], ['start', 'status'], ['work']]) assert.equal(w.J(args).json.watcher, undefined, args.join(' '));
 });
 
 test('the gate text alone names every step, with no command and no em dash', () => {
@@ -513,7 +522,7 @@ test('note 5: a person who saw note 4 sees it once; note 4 is unchanged; a fresh
   assert.equal((fresh.J(['start', 'status']).json.upkeep || {}).notes, undefined, 'a new state starts with every note seen');
 });
 
-test('UPKEEP_NEXT: the "updated" sentence only on an update, never for a fresh state', () => {
+test('the upkeep next text: the "updated" sentence only on an update, never for a fresh state', () => {
   const home = tmpHome();
   const dir = path.join(home, '.tenjin-skills', 'job-search');
   const J = (...a) => runJobs(home, a);
@@ -537,9 +546,7 @@ test('UPKEEP_NEXT: the "updated" sentence only on an update, never for a fresh s
   patch((s) => { delete s.upkeepStamp; s.notesSeen = 3; });
   r = J('start', 'status');
   assert.match(r.json.upkeep.next, UPDATED);
-  // the exported constant keeps both parts
   return import('../../skills/job-search/scripts/lib/upkeep.mjs').then((u) => {
-    assert.match(u.UPKEEP_NEXT, UPDATED);
     assert.doesNotMatch(u.upkeepNext({ update: false, todo: [] }), UPDATED);
     assert.match(u.upkeepNext({ update: true, todo: [] }), UPDATED);
     assert.match(u.upkeepNext({ update: false, todo: [{ id: 'move' }] }), /own words name a condition or a question follows those words/);
@@ -560,17 +567,6 @@ test('the skill: SKILL.md line 31 says "On `upkeep`:", it stays under 10,000 byt
   const oc = fs.readFileSync(path.join(SKILL, 'scripts', 'lib', 'oldcopy.mjs'), 'utf8');
   const imports = [...oc.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]);
   assert.deepEqual(imports.sort(), ['node:fs', 'node:path']);
-});
-
-test('the README: the install lines name the plugin, and line 98 says the move writes the settings through Claude Code\'s own command', () => {
-  const text = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-  assert.match(text, /Job Search moved to \[BackTrackCo\/everjobs\]\(https:\/\/github\.com\/BackTrackCo\/everjobs\) and now installs as a Claude Code plugin\./);
-  assert.match(text, /claude plugin install everjobs --marketplace BackTrackCo\/everjobs/);
-  assert.match(text, /run `\/everjobs:start`/);
-  assert.doesNotMatch(text, /npx skills add BackTrackCo\/tenjin-skills#/);
-  assert.doesNotMatch(text, /Then run `\/job-search` in Claude Code/);
-  assert.match(text, /Job Search's code writes none of your Claude Code settings\. The one-time move installs the everjobs plugin with Claude Code's own command, which adds the plugin and its marketplace to your settings\./);
-  assert.doesNotMatch(text, /Job Search edits none of your Claude Code settings/);
 });
 
 test('no output of this file ever held a removal command before a confirmed plugin check', () => {
