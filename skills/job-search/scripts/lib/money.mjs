@@ -295,9 +295,9 @@ export function installInfo({ profile = {}, overlay = { rules: [] }, features = 
   const command = covered ? null : missing ? installCommand(amount, budget === null ? 1 : budget, platform) : outdated ? `${refreshCommand(platform)} && tenjin fund ${amount}` : `tenjin fund ${amount}`;
   return {
     say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : covered ? 'Your Tenjin balance already covers this' : 'I will add funds to your Tenjin balance',
-    amount,
+    amount: covered ? 0 : amount, // a covered balance adds nothing
     target,
-    amountLine: covered ? (top.covered ? 'Nothing to add now.' : `Your Tenjin balance is ${dollars(known)}.${monthSum > 0 ? ` At about ${dollars(monthSum)} a month, that lasts ${runwayWords((known / (monthSum / 30)) / 30)}.` : ''}`) : fundSentence({ top, balanceCents: known, monthCents: monthSum, status }),
+    amountLine: covered ? `Your Tenjin balance is ${dollars(known)}.${monthSum > 0 ? ` At about ${dollars(monthSum)} a month, that lasts ${runwayWords((known / (monthSum / 30)) / 30)}.` : ''}` : fundSentence({ top, balanceCents: known, monthCents: monthSum, status }),
     needsInstall,
     covered,
     command,

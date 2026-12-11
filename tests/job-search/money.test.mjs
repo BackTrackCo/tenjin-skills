@@ -1387,7 +1387,14 @@ test('a ready Tenjin whose balance lasts a month is covered below the target; un
   assert.equal(zero.covered, false);
   assert.match(zero.command, /^tenjin fund \d+$/);
   assert.equal(info('unfunded', 0).covered, false, 'only a ready Tenjin is covered this way');
-  assert.equal(info('ready', target * 100).amountLine, 'Nothing to add now.');
+  const full = info('ready', 900);
+  assert.equal(full.covered, true);
+  assert.equal(full.amount, 0);
+  assert.equal(full.command, null);
+  assert.match(full.amountLine, /^Your Tenjin balance is \$9\.00\. At about \$\d+\.\d\d a month, that lasts about /);
+  assert.equal(a.amount, 0, 'a covered balance adds nothing');
+  assert.equal(info('ready', 900, []).amountLine, 'Your Tenjin balance is $9.00.', 'with no picked feature there is no month to say');
+  for (const cents of [0, 100]) { const r = info('ready', cents); assert.equal(r.amount, 5); assert.equal(r.command, 'tenjin fund 5'); }
 });
 
 test('the runway ask names the balance and asks for the difference', () => {
