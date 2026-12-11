@@ -6,7 +6,7 @@ import { REFERRAL_LIST_LINE, referralListWaiting, referralNote } from './referra
 import { watcherStatus } from './lease.mjs';
 import { byMarkThenScore } from './store.mjs';
 import { WRITING_HOLDS, parkReasons, parkedNow, referralHeld, unattendedNeedsYes } from './apply.mjs';
-import { liveRules, oldRulesNotice } from './overlay.mjs';
+import { liveRules } from './overlay.mjs';
 import { checkBacklog } from './searchstate.mjs';
 import { fmt, searchCostCents } from './prices.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
@@ -135,7 +135,6 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
   }
   if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
   if (freelanceWaits(state, profile)) L.push('', FREELANCE_LINE);
-  { const oldNotice = oldRulesNotice(overlay); if (oldNotice) L.push('', oldNotice); }
   const held = state.held.filter((h) => PERSON_HELD.includes(h.reason));
   if (held.length) { L.push('', '## Needs you'); for (const h of held) L.push(`- ${h.reason.replace(/_/g, ' ')}${h.detail ? `: ${h.detail}` : ''}`); }
   const mail = pendingEmails(state);
@@ -269,8 +268,6 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   const w = state.watched;
   if ((profile && profile.watch || []).length) L.push('', `## Watched boards checked: ${w ? `${w.ok} of ${w.checked} answered` : 'none yet'}`);
   L.push('', `Cost the router reported: ${(state.routed && state.routed.lastCost) || 'none reported'}`);
-  const oldNotice = oldRulesNotice(overlay);
-  if (oldNotice) L.push('', '## Old rules', `- ${oldNotice}`);
   const newRules = liveRules(overlay).filter((r) => !since || r.date >= since.slice(0, 10));
   if (newRules.length) {
     L.push('', '## Rules (your words)');

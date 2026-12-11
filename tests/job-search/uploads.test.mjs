@@ -207,10 +207,10 @@ test('no text asks for /add-dir or "go on", and the grant path is gone', () => {
   assert.equal(J('uploads', 'set', 'granted').code, 2);
 });
 
-test('an old uploads grant in state is refused with the field named', () => {
+test('an old uploads grant in state no longer stops the skill: upkeep removes it', () => {
   reset();
   store.updateState((s) => { s.uploads = 'granted'; });
-  const r = J('report');
-  assert.equal(r.code, 2);
-  assert.match(r.json.error, /uploads \(the uploads folder grant is gone/);
+  assert.equal(J('report').code, 0);
+  assert.equal(J('start', 'status').code, 0);
+  assert.equal(store.loadState().uploads, undefined);
 });

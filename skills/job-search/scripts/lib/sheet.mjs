@@ -1,4 +1,5 @@
 import { canonical, loadOverlay } from './overlay.mjs';
+import { missingFromResume } from './personal.mjs';
 import { isFillOnly } from './fillonly.mjs';
 import { eeoTextOf } from './profile.mjs';
 import { sha } from './dedupe.mjs';
@@ -142,7 +143,8 @@ export const TAGS = ['fact', 'upload', 'answer', 'record', 'ack', 'new_writing']
 // A field nobody has mapped yet waits for the round's writer call while the job is being prepared (`unmapped`); after that, a required
 // one is asked of the person and an optional one stays empty.
 export function buildSheet({ job, questions, profile, answers = [], drafts = {}, overlay = loadOverlay() }) {
-  const facts = profile.facts || {};
+  // A contact fact the profile lacks and the saved resume holds exactly once is used as saved (the same value `J fact set` would store).
+  const facts = { ...(profile.facts || {}), ...missingFromResume(profile) }; // a saved fact is never in missingFromResume, so it wins
   const fields = [];
   const unanswered = [];
   const forbidden = [];

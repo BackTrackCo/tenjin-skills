@@ -32,7 +32,7 @@ test('the skill ships no private repo or issue link, no home path and no em dash
 });
 
 test('the pinned models in the skill match the plan: browser, review, contacts and search haiku, writing opus', () => {
-  assert.match(md, /browser `haiku`, review `haiku` \(effort `medium`\), contacts `haiku`, search `haiku`, writing `opus`/);
+  assert.match(md, /browser `haiku`, review `haiku` \(effort `medium`\), contacts `haiku`, search `haiku`, layoff `haiku`, writing `opus`/);
 });
 
 test('the start: the task list only through a task tool, never as text; the first message comes from J start status', () => {

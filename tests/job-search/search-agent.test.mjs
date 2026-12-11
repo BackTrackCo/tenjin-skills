@@ -376,7 +376,7 @@ test('the slice file names only J commands, forbids own scripts and direct reads
   assert.ok(prompts.every((p) => p.split(/\s+/).length < 70), 'each is a line or two');
   const md = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
   const row = md.split('\n').find((l) => l.startsWith('| `search_due`'));
-  assert.match(row, /Agent `model: "haiku"`/);
+  assert.match(md, /search `haiku`/, 'gate 10 holds the search pin');
   assert.match(row, /Each uses only `J` commands/);
   assert.doesNotMatch(ref, /J search next|J search rows|search writer/i, 'the parts of the fixed rounds and the writer are gone');
   assert.ok(md.length <= 10000, `SKILL.md is ${md.length} characters`);

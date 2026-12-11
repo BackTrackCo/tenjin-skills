@@ -338,3 +338,28 @@ test('the plan block shows the name that setup saved from the resume, and no nam
   assert.equal(q.planFacts(withName)[0], 'Name: Ada Lovelace');
   assert.doesNotMatch(q.planQuestion({ profile }).questions[0].question, /Name:/);
 });
+
+// ---- the saved plan is shown at the start, as information ------------------------------------------------------------
+test('start status with a saved plan prints the plan lines from what was saved, and a next that asks no question', () => {
+  J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' }, places: ['Berlin'], resumeText: 'x' }));
+  assert.equal(J('start', 'record', '--mode', 'fill_only', '--frequency', 'weekly', '--catch-up', '40', '--per-round', '10', '--where', 'site').code, 0);
+  const r = J('start', 'status').json;
+  assert.deepEqual(r.missing, []);
+  assert.ok(r.plan.includes('Applying: I fill each form and stop before submit; you press submit'), 'the saved mode, not the default');
+  assert.ok(r.plan.some((l) => /^Searching: .*week/.test(l)), 'the saved frequency, not the default');
+  assert.ok(r.plan.some((l) => /^New jobs: 40 jobs now, then up to 10 in each round/.test(l)), 'the saved number');
+  assert.ok(r.plan.some((l) => /^Where: on the job site/.test(l)));
+  assert.match(r.next, /state those lines to the person as information/);
+  assert.match(r.next, /Ask no question about it, wait for no answer/);
+  assert.ok(!/J ask plan\b(?! --part)/.test(r.next), 'no plan question is started');
+  const woken = J('start', 'status', '--unattended').json;
+  assert.match(woken.next, /put those lines in the report you write, not in a message/);
+});
+
+test('start status with no saved plan prints no plan lines', () => {
+  store.updateState((s) => { s.start = {}; });
+  J('profile', 'set', JSON.stringify({ applyMode: null, frequency: null }));
+  const r = J('start', 'status').json;
+  assert.ok(r.missing.includes('start_questions'));
+  assert.equal(r.plan, undefined);
+});

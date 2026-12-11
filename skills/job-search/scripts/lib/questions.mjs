@@ -10,6 +10,7 @@ import { dollars, fmt, monthlyEstimate, planOverlay } from './prices.mjs';
 import { intervalWords } from './schedule.mjs';
 import { REFERRAL_QUESTION } from './referral.mjs';
 import { ackOf, isWork } from './sheet.mjs';
+import { givenResumeText } from './personal.mjs';
 const q = (header, question, options, multiSelect = false) => ({ header, question, multiSelect, options });
 
 // Options that need Claude in Chrome get a note when it is off in this session (`J chrome set off`), and the question says so
@@ -112,6 +113,30 @@ export function planFacts(profile = {}, overlay = { rules: [] }) {
     'Where: on the employer\'s own site',
   ];
 }
+// The saved plan in the same lines, from what the person's setup recorded (the apply mode, the frequency, the positions rule and where to apply),
+// never the defaults. Shown at the start of a session as information; it asks nothing.
+const MODE_WORDS = {
+  attended: 'I ask you before each submit',
+  auto_no_new: 'I submit without asking, from your resume and answers you gave or approved',
+  auto_write: 'I submit without asking, and write answers to new questions from your resume',
+  fill_only: 'I fill each form and stop before submit; you press submit',
+  open_only: 'I open each application page; you fill and submit',
+};
+const WHERE_WORDS = { employer: "on the employer's own site", site: 'on the job site, where I give you the answers and you apply', ask: 'I ask which one for each job on a job site' };
+export function savedPlanFacts(profile = {}, overlay = { rules: [] }) {
+  const s = profile.search || {};
+  const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
+  const rec = graph().search.recommended;
+  const rule = positionsRuleOf(overlay);
+  return [
+    ...(nameOf(profile) ? [`Name: ${nameOf(profile)}`] : []),
+    `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
+    `Applying: ${MODE_WORDS[profile.applyMode] || MODE_WORDS.attended}`,
+    `Searching: ${intervalWords(profile.frequency || PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
+    rule ? `New jobs: ${positionsWords(rule)}` : `New jobs: ${rec.first} jobs now, then up to ${rec.perRound} in each round`,
+    `Where: ${WHERE_WORDS[(profile.apply || {}).where] || WHERE_WORDS.employer}`,
+  ];
+}
 export function planQuestion({ profile = {}, overlay = { rules: [] }, note = '', chromeOff = false } = {}) {
   const asProfile = { ...profile, frequency: PLAN_DEFAULTS.frequency };
   const kept = positionsRuleOf(overlay); // a positions rule that came from the person's setup stays under "Looks good"
@@ -199,9 +224,11 @@ export function eeoPlainQuestion({ fields = [], company = '' } = {}) {
 }
 
 // Once, before the first writer call: the person's own writing, so the writer can match its style. Optional.
-export function writingSampleQuestion() {
+export function writingSampleQuestion(profile = null) {
+  const resume = profile ? givenResumeText(profile) : '';
   return { questions: [q('Writing', 'Do you want your emails and answers to sound like you? Share some of your own writing (a cover letter, an email or a post you wrote). The writer matches how you write and takes nothing else from it.', [
     { label: 'Paste some of my writing (Recommended)', description: 'Paste it in your next message. I measure its style and keep a short summary of it.' },
+    ...(resume ? [{ label: 'Use my resume', description: 'I use the resume you gave me. I match its words and tone, not its bullet form.' }] : []),
     { label: 'Give a file', description: 'Drag in a file, or name a path.' },
     { label: 'Skip', description: 'Write without a sample. You can add one later.' },
   ])] };
@@ -325,7 +352,9 @@ export function approvalQuestions(job, path = 'employer', { chromeOff = false, r
     else plainFacts.push({ label: u.label, fact: u.factKey || null, plain: fq.plain });
   }
   if (facts.length || plainFacts.length) {
-    return { application, step: 'facts first', questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J answer add --label <label> --value <answer> --key <job> saves the answer to a question with no fact name; J agree <key> <label> records a yes to an acknowledgment, and J agree <key> <label> --decline its decline or blank choice)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
+    // A missing name is read from the saved resume first (a semantic read, done by the agent); the person is asked only when the resume has none.
+    const nameGap = (sheet.unanswered || []).some((u) => ['first_name', 'last_name', 'full_name'].includes(u.factKey));
+    return { application, step: 'facts first', ...(nameGap ? { first: 'The name is missing: read it from the saved resume first (J resume show), save it with J fact set first_name <name> and J fact set last_name <name>, tell the person in one line which name you use, and ask the name questions below only when the resume has none.' } : {}), questions: facts.slice(0, 4), plain: plainFacts, then: 'J ask approval --key <job> again once every fact is saved (J approve <key> --facts <json> saves choices; J fact set <name> <value> saves a plain answer; J answer add --label <label> --value <answer> --key <job> saves the answer to a question with no fact name; J agree <key> <label> records a yes to an acknowledgment, and J agree <key> <label> --decline its decline or blank choice)', next: 'show the application, ask the fact questions in their own call; the approval comes after, with the completed sheet' };
   }
   return { application, questions: asks, plain: [], next: 'show the application, then ask this one call; record with J approve <key> [--fill-only|--via employer|site]; say the state line it prints as given' };
 }
