@@ -1,6 +1,6 @@
 // Upkeep: one list of checks that find what an older setup still needs. Each check reads the profile, the state or the rules and decides every
 // time, with no version number and no "first run" flag, so a finished item is never listed again. Code does the items that need no judgment and
-// says so in one line; the agent does the items that need judgment (no question to the person, no wait) and runs `J start status` again. With
+// says so in one line; the agent does the items that need judgment (no question to the person, no wait, unless the item's own words say otherwise) and runs `J start status` again. With
 // nothing needed, nothing is printed.
 import path from 'node:path';
 import { codeHash, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
