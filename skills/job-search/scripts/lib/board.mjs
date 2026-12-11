@@ -14,7 +14,7 @@ import { readProfile } from './watcher.mjs';
 import { pidAlive, watcherStatus } from './lease.mjs';
 import { WRITING_HOLDS, applyPathOf, consentStatus, inFlight, parkReasons, referralHeld, unattendedNeedsYes } from './apply.mjs';
 import { openUrlOf } from './open.mjs';
-import { itemStillLeft, itemVersion, periodOffer, plainReason, plannedJobs, waitsForPerson } from './work.mjs';
+import { awaitsKeep, itemStillLeft, itemVersion, periodOffer, pickList, pickPending, plainReason, plannedJobs, waitsForPerson } from './work.mjs';
 import { yesNeeded as reportYesNeeded } from './report.mjs';
 import { isFillOnly } from './fillonly.mjs';
 import { messageOf, referralEntry, referralListAnswered, referralListWaiting, referralWaiting } from './referral.mjs';
@@ -24,6 +24,7 @@ import { frequencyOf, intervalWords } from './schedule.mjs';
 import { loadPrefs } from './prefs.mjs';
 import { collectFacts } from './facts.mjs';
 import { importMatcher } from './dedupe.mjs';
+import { sweepEstimate } from './boardsearch.mjs';
 
 const DAY = 86400000;
 const OPEN = ['new', 'reviewed', 'shortlisted', 'prepared', 'apply_ready'];
@@ -231,7 +232,42 @@ function rowOf(state, profile, j, readyKeys, since, now, overlay, due, turn) {
     isNew: Boolean(since && j.firstSeen && Date.parse(j.firstSeen) >= Date.parse(since)),
     // A job that waits for a referral whose follow-up Today asks now says so on its row.
     referrer: ref ? ref.record.referrer || null : null, referralDue: Boolean(ref && due.has(ref.key)),
+    // The first-run pick: a job the person kept, and one that waits for their keep (nothing is done for it until then).
+    kept: Boolean(j.kept), keep: awaitsKeep(state, j),
   };
+}
+const postingUrl = (j) => [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
+
+// The first run, for a person with a pick on record (none for a person who started before it existed): while the first search runs, how
+// far it got; once the chat showed the list, the jobs to keep, in the chat's order (`pick.shown`, as `J keep` numbers them).
+// The sources the page names, each with the search kinds and the free source names (`foundBy`) that count for it.
+const SOURCES = [['boards', ['sweep', 'boards']], ['hn', ['hn']], ['yc', ['yc']], ['sites', ['paid', 'web']]];
+function firstRun(state, profile, overlay) {
+  const pick = (state.start || {}).pick;
+  if (!pick) return null;
+  if (!pickPending(state)) return { pick: 'done' };
+  if (pick.shownAt) {
+    const listed = (pick.shown || []).length ? pick.shown.map((k) => state.jobs[k]).filter(Boolean) : pickList(state, profile, overlay);
+    return { pick: 'pending', shown: true, list: listed.filter((j) => live(j)).map((j) => ({ key: j.key, url: postingUrl(j) })) };
+  }
+  return { pick: 'pending', shown: false, search: searchProgress(state, Date.parse(pick.at)) };
+}
+// The searches from the pick on: a source reads while one of its searches has no end time, and is done once it has a search or a job.
+// After the round ended, a source that never ran is left out. The bar counts the done sources, and a sweep that reads by its share of the
+// boards it selected; the time left comes only from the sweep's own estimate.
+function searchProgress(state, from) {
+  const se = state.search || {};
+  const runs = (se.history || []).filter((e) => Date.parse(e.at) >= from);
+  const ended = (se.rounds || []).some((r) => Date.parse(r.at) >= from);
+  const mine = (kinds) => { const ids = new Set(runs.filter((e) => kinds.includes(e.kind)).map((e) => e.id)); return (j) => ids.has(j.foundBy) || (kinds.includes(j.foundBy) && Date.parse(j.firstSeen) >= from); };
+  const sources = SOURCES.map(([id, kinds]) => {
+    const own = runs.filter((e) => kinds.includes(e.kind));
+    const found = Object.values(state.jobs).filter(mine(kinds)).length;
+    return { id, state: !ended && own.some((e) => !e.endAt) ? 'reading' : own.length || found ? 'done' : 'next', found };
+  }).filter((x) => !ended || x.state !== 'next');
+  const sweep = ended ? null : runs.find((e) => e.kind === 'sweep' && !e.endAt && e.selected > 0);
+  const read = sweep ? Math.min(sweep.boardsRead || 0, sweep.selected) : 0;
+  return { sources, found: sources.reduce((n, x) => n + x.found, 0), part: sweep ? read / sweep.selected : 0, minutesLeft: sweep ? sweepEstimate(sweep.selected - read).minutes[1] || null : null };
 }
 
 // Where an application stands, from the ledger and the job record while it is kept. An import's match to a saved job marks that job
@@ -274,7 +310,7 @@ export function boardView({ state = loadState(), profile = readProfile(), overla
     // as it lasts 20 minutes after the session stopped.
     loop: { running: watcherStatus(state, now).running, everRan: Boolean(state.watcherEver) },
     mode: modeOf(profile),
-    asks, jobs, apps,
+    asks, jobs, apps, first: firstRun(state, profile, overlay),
     // The status changes `J outcome` accepts (graph.json), so the page offers only those.
     transitions: graph().transitions,
     settings: {
@@ -299,7 +335,7 @@ export function jobDetail(key, { state = loadState(), profile = readProfile(), o
   const now = Date.now();
   const asks = asksOf(state, profile, now, overlay);
   const readyKeys = waitStages(asks);
-  const url = [j.employerPosting && j.employerPosting.url, j.url].find((u) => /^https?:\/\//.test(String(u || ''))) || null;
+  const url = postingUrl(j);
   const row = rowOf(state, profile, j, readyKeys, null, now, overlay, dueRefs(asks), turnOf(state, profile, overlay, now));
   const ref = row.stage === 'referral' ? referralEntry(profile, j.company, { loose: true }).key : null;
   const open = OPEN.includes(j.status) && Boolean(openUrlOf(j, profile));
@@ -377,6 +413,8 @@ export const ACTIONS = {
   frequency: { ok: (b) => FREQUENCIES.includes(b.value), run: (b, J) => J(['frequency', 'set', ...b.value.split(' ')]) },
   // A step on a listed company's referral, by its key: the person asked (they copied the message), it is in, not yet, or apply without it.
   referral: { ok: (b) => ['asked', 'in', 'notyet', 'without'].includes(b.step) && isText(b.company, 300) && Object.hasOwn(readProfile().referrals || {}, b.company), run: (b, J) => J(['referral', b.step, b.company]) },
+  // The first-run pick's Start, or one more job kept after it: `J keep <key...>`.
+  keep: { ok: (b) => Array.isArray(b.keys) && b.keys.length > 0 && b.keys.length <= 200 && b.keys.every(isKey), run: (b, J) => J(['keep', ...b.keys]) },
   // After the yeses of one click, once: a running watcher ticks now (`J poke`).
   poke: { ok: () => true, run: (b, J) => J(['poke']) },
 };
