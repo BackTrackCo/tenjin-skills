@@ -276,13 +276,21 @@ function endPick(state, how, now) {
   const pick = state.start.pick;
   Object.assign(pick, { status: 'done', doneAt: new Date(now).toISOString(), how });
 }
-// `J keep <key...> | --all | --none`: the person's answer to the pick, or later one more job kept (the board's Keep). A kept job is worked on
+// `J keep <number|key...> | --all | --none`: the person's answer to the pick, or later one more job kept (the board's Keep). A kept job is worked on
 // as any other; only a job that passed the check can be kept. While the pick is pending, any answer ends it. `--all` keeps the jobs the
 // pick shows that still wait for a keep; `--none` keeps nothing. Every refusal lands nothing.
 export function keepJobs(state, { keys = [], all = false, none = false } = {}, profile = {}, overlay = { rules: [] }, now = Date.now()) {
   const pending = pickPending(state);
   if ((all || none) && !(state.start || {}).pick) return { refused: 'There is no list of jobs to pick from. Keep a job by its key.' };
-  const list = all ? pickList(state, profile, overlay, Infinity).filter((j) => awaitsKeep(state, j)).slice(0, PICK_SIZE) : none ? [] : keys.map((k) => state.jobs[k]);
+  // The person answers with the list the report showed: a number is that line of it (`pick.shown`, saved by `J report`), so the
+  // answer holds even when a later check changes the order.
+  const shown = ((state.start || {}).pick || {}).shown || [];
+  const numbered = (k) => /^\d+$/.test(String(k)) && !state.jobs[k];
+  const bad = keys.find((k) => numbered(k) && !(Number(k) >= 1 && Number(k) <= shown.length));
+  if (bad !== undefined) return { refused: `There is no job number ${bad} on the list.` };
+  keys = keys.map((k) => (numbered(k) ? shown[Number(k) - 1] : k));
+  const listed = shown.length ? shown.map((k) => state.jobs[k]).filter((j) => j && awaitsKeep(state, j)) : pickList(state, profile, overlay, Infinity).filter((j) => awaitsKeep(state, j)).slice(0, PICK_SIZE);
+  const list = all ? listed : none ? [] : keys.map((k) => state.jobs[k]);
   for (const [i, j] of list.entries()) {
     if (!j) return { refused: `There is no job with the key ${keys[i]}.` };
     if (!passedCheck(j)) return { refused: `${j.company}, ${j.title} did not pass the check (or it was skipped or closed), so it cannot be kept.` };

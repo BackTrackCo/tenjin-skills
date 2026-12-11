@@ -787,8 +787,8 @@ const commands = {
   },
   // The person's answer to the first-run pick, in chat or by the board's Keep: only kept jobs are worked on. After the pick, one more job.
   async keep(keys, flags) {
-    if (!keys.length && flags.all !== true && flags.none !== true) return out({ error: 'keep <key...> | --all | --none' }, 2);
-    const r = updateState((s) => keepJobs(s, { keys, all: flags.all === true, none: flags.none === true }, readProfile(), loadOverlay()));
+    if (!keys.length && flags.all !== true && flags.none !== true) return out({ error: 'keep <number|key...> | --all | --none' }, 2);
+    const r = updateState((s) => keepJobs(s, { keys: keys.map(String), all: flags.all === true, none: flags.none === true }, readProfile(), loadOverlay()));
     if (r.refused) return out({ error: r.refused }, 4);
     return out({ ...r, next: 'run J work --commit now: the kept jobs are prepared from it' });
   },
@@ -1491,7 +1491,7 @@ const commands = {
     updateState((st) => {
       st.lastReportAt = new Date().toISOString();
       if (askReferral) st.start = { ...(st.start || {}), referralAskedAt: st.lastReportAt };
-      if (pick.length && pickPending(st)) st.start.pick.shownAt ||= st.lastReportAt;
+      if (pick.length && pickPending(st)) Object.assign(st.start.pick, { shownAt: st.start.pick.shownAt || st.lastReportAt, shown: pick.map((j) => j.key) });
       if (all) {
         st.updateLines = [];
         st.uploadLines = [];

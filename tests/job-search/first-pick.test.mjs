@@ -141,6 +141,16 @@ test('J report shows the pick in list form, best first, stamps when it was shown
   assert.ok(!after.split('\n').some((l) => /^\d+\. Co/.test(l)), 'no pick list after the pick');
 });
 
+test('the person answers with the numbers of the list the report showed, even after a later check changes the order', () => {
+  fresh([checked(1), checked(2), checked(3)]);
+  J('report');
+  store.updateState((s) => { s.jobs[key(3)].fit = 99; }); // a later check moves Co3 to the top of the list
+  assert.equal(J('keep', '9').code, 4, 'no line 9 on the list');
+  const r = J('keep', '1', '3');
+  assert.deepEqual(r.json.kept.map((k) => k.key), [key(1), key(3)], 'lines 1 and 3 of the list the person saw');
+  assert.equal(store.loadState().start.pick.how, 'picked');
+});
+
 test('a pending pick holds the freelance question and the writing sample question', () => {
   fresh([checked(1)]);
   store.updateState((s) => { s.freelanceOfferAt = new Date().toISOString(); });
