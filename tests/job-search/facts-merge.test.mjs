@@ -119,7 +119,7 @@ test('forms with different option lists: one list is shown, a form that does not
   assert.deepEqual(parts[1].shown, ['Agree', 'Disagree']);
 });
 
-test('nothing is asked in a turn the watcher woke: the jobs hold and the push says how many questions wait', () => {
+test('nothing is asked in a turn the watcher woke: the jobs hold and the push says how many jobs wait for answers', () => {
   reset();
   prepared(30, 'Acme Placeholder', [q('Current company')]);
   prepared(31, 'Beta Placeholder', [sel('Pick option number 1?', ['Alpha', 'Beta'])]);
@@ -131,7 +131,12 @@ test('nothing is asked in a turn the watcher woke: the jobs hold and the push sa
   assert.equal(J('facts', 'answer', 'fact:current_company', 'Placeholder Corp').code, 4, 'and records no answer');
   J('batch', 'close');
   const line = work.notifyLine(store.loadState(), { rules: [], lessons: [] }, Date.now()).line;
-  assert.match(line, /2 questions wait for your answers/);
+  assert.match(line, /2 jobs need your answers/);
+  // one more question on a job that already waits is no new push: the push counts jobs, not questions
+  store.updateState((s) => { s.notified = work.notifyLine(s, { rules: [], lessons: [] }, Date.now()).next; });
+  prepared(30, 'Acme Placeholder', [q('Current company'), q('Notice period')]);
+  assert.equal(J('ask', 'facts', '--unattended').json.waiting, 3, 'three questions now, on the same two jobs');
+  assert.equal(work.notifyLine(store.loadState(), { rules: [], lessons: [] }, Date.now()).line, null);
 });
 
 test('every part of the push line is a plain phrase, never a bare reason code', () => {
@@ -149,7 +154,7 @@ test('every part of the push line is a plain phrase, never a bare reason code', 
   store.updateState((s) => { s.held = ['chrome_disconnected', 'no_chrome_tools', 'stopped'].map((reason) => ({ reason, detail: reason === 'stopped' ? 'Acme Placeholder: writing failed' : '' })); });
   const line = work.notifyLine(store.loadState(), { rules: [], lessons: [] }, Date.now()).line;
   assert.doesNotMatch(line, /[a-z]+_[a-z_]+/, line);
-  assert.doesNotMatch(line, /needs you: stopped/);
+  assert.doesNotMatch(line, /needs you: stopped/i);
   assert.match(line, /Claude in Chrome lost its connection/);
 });
 

@@ -76,28 +76,62 @@ test('the notify line: a new item notifies once, an unchanged parked set does no
   const j = mkJob({ company: 'Globex' });
   reset([j]);
   store.updateState((s) => work.park(s.jobs[j.key], ['captcha']));
-  const first = work.workList({ now: NOW, commit: true });
+  const round = () => work.workList({ now: NOW, commit: true, unattended: true });
+  const first = round();
   assert.match(first.notify, /Globex/);
   assert.ok(first.notify.length < 200);
   assert.doesNotMatch(first.notify, /[*_`#\[\]]/);
-  assert.equal(work.workList({ now: NOW, commit: true }).notify, null);
+  assert.equal(round().notify, null);
   store.updateState((s) => work.park(s.jobs[j.key], ['login']));
-  assert.ok(work.workList({ now: NOW, commit: true }).notify);
-  assert.equal(work.workList({ now: NOW, commit: true }).notify, null);
+  assert.ok(round().notify);
+  assert.equal(round().notify, null);
+});
+
+test('an attended turn gives no push line and marks nothing as pushed: the person is in the chat', () => {
+  const j = mkJob({ status: 'apply_ready', company: 'Globex' });
+  reset([j]);
+  assert.equal(work.workList({ now: NOW, commit: true }).notify, null, 'J work --commit in the person\'s turn');
+  assert.equal(runJobs(home, ['work', '--commit']).json.notify, null, 'the command line too');
+  assert.match(work.workList({ now: NOW, commit: true, unattended: true }).notify, /Globex is ready for your yes/, 'a later woken round still pushes what the person was not shown');
+  reset([mkJob({ status: 'apply_ready', company: 'Initech' })]);
+  runJobs(home, ['report']);
+  assert.equal(work.workList({ now: NOW, commit: true, unattended: true }).notify, null, 'the report showed it: no push');
+});
+
+test('at most one push a day: a later change that day is held and goes out with the next day\'s push', () => {
+  const co = (n) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'apply_ready', company: `Co${n}` });
+  reset([co(1)]);
+  const round = (at) => work.workList({ now: at, commit: true, unattended: true });
+  assert.match(round(Date.now()).notify, /Co1 is ready for your yes/);
+  assert.equal(runJobs(home, ['notify', 'result', 'sent']).code, 0);
+  const noon = new Date(); noon.setHours(12, 0, 0, 0);
+  const today = noon.getTime();
+  store.updateState((s) => { s.jobs[co(2).key] = co(2); });
+  const held = round(today);
+  assert.equal(held.notify, null, 'a second change the same day: no line');
+  assert.equal(held.notifyQuiet, true, 'held, so the watcher keeps it as not yet pushed');
+  store.updateState((s) => { s.jobs[co(3).key] = co(3); });
+  assert.equal(round(today + 3600000).notify, null, 'still the same day');
+  const next = round(today + 24 * 3600000).notify;
+  assert.match(next, /2 jobs are ready for your yes/, 'the next day: one push carries both held changes');
+  assert.equal(round(today + 24 * 3600000 + 60000).notify, null, 'once');
+  runJobs(home, ['notify', 'result', 'unknown']);
+  store.updateState((s) => { s.jobs[co(4).key] = co(4); });
+  assert.equal(round(Date.now()).notify, null, 'an answer that cannot tell counts as a push');
 });
 
 test('applications waiting for a yes notify; notify_off and quiet hours silence it', () => {
   reset([mkJob({ status: 'apply_ready' }), mkJob({ status: 'apply_ready' })]);
-  assert.match(work.workList({ now: NOW }).notify, /2 applications wait for your yes/);
+  assert.match(work.workList({ now: NOW, unattended: true }).notify, /2 jobs are ready for your yes/);
   overlay.addRule({ effect: 'notify_off', value: true, words: 'stop notifying me' });
-  assert.equal(work.workList({ now: NOW }).notify, null);
+  assert.equal(work.workList({ now: NOW, unattended: true }).notify, null);
   overlay.removeRule(overlay.loadOverlay().rules[0].id);
   const h = new Date(NOW).getHours();
   overlay.addRule({ effect: 'notify_quiet_hours', value: `${h}-${(h + 2) % 24}`, words: 'no pushes at night' });
-  assert.equal(work.workList({ now: NOW, commit: true }).notify, null);
+  assert.equal(work.workList({ now: NOW, commit: true, unattended: true }).notify, null);
   // not committed while quiet, so it still pushes after quiet hours
   overlay.removeRule(overlay.loadOverlay().rules[0].id);
-  assert.ok(work.workList({ now: NOW, commit: true }).notify);
+  assert.ok(work.workList({ now: NOW, commit: true, unattended: true }).notify);
 });
 
 test('the lease is refused while fresh and reclaimed when stale', async () => {

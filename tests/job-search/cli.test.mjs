@@ -70,11 +70,11 @@ test('stop parks the job, records the stop, two captcha stops on a host make a l
   assert.equal(store.loadState().jobs[a.key].parked.reasons[0], 'captcha');
   const les = runJobs(home, ['lessons', 'derive']);
   assert.deepEqual(les.json.map((l) => l.effect).sort(), ['host_attended', 'host_last']);
-  const w1 = runJobs(home, ['work', '--commit']);
-  assert.match(w1.json.notify, /2 stops need you/);
+  const w1 = runJobs(home, ['work', '--commit', '--unattended']);
+  assert.match(w1.json.notify, /2 jobs need you: a bot check/);
   assert.equal(w1.code, 0);
   assert.equal(w1.json.empty, true, 'parked jobs are not work items');
-  assert.equal(runJobs(home, ['work', '--commit']).json.notify, null);
+  assert.equal(runJobs(home, ['work', '--commit', '--unattended']).json.notify, null);
 });
 
 test('sheet build, check and approve through the CLI, then apply next in an open batch', () => {

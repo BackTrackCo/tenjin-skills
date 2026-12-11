@@ -11,7 +11,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { READ_POST_MAX, packGroups } from './lib/postinfo.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { setupActive, verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups, awaitsKeep, keepJobs, pickList, pickPending } from './lib/work.mjs';
+import { setupActive, verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups, awaitsKeep, keepJobs, pickList, pickPending, pushDay } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -1471,7 +1471,7 @@ const commands = {
     return out({ ...r, ok: !unread }, unread ? 4 : 0);
   },
 
-  // The default report is short: one count line, the jobs planned, and what needs the person now. `--all` is the full report.
+  // The default report is short: lists of the new jobs code picked, the jobs planned, and what needs the person now. `--all` is the full report.
   // The full report is always saved to the reports folder.
   async report(_, flags) {
     const s = loadState();
@@ -2021,8 +2021,8 @@ const commands = {
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);
     const next = ['attended', 'fill_only', 'open_only'].includes(mode)
-      ? `Do not stop after recording start choices: run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`
-      : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, start J watch last (or state manual / schedule loop status in Codex), and end with an explicit Loop status line.`;
+      ? `Do not stop after recording start choices: run the first search and J report, then start J watch last (or state manual / schedule loop status in Codex).`
+      : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, then start J watch last (or state manual / schedule loop status in Codex).`;
     return out({ ...budgetNote(), recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
   },
   // The payload for Claude Code's question tool, so the questions are asked as choices, never as a list in prose.
@@ -2698,6 +2698,7 @@ const commands = {
       w.notifyResult = result;
       w.notifyAt = new Date().toISOString();
       if (result === 'sent') s.pushSent = true; // a sent push proves Remote Control and "Push when Claude decides" are both on
+      if (result !== 'not_sent') s.pushDay = pushDay(Date.now()); // at most one push a day (notifyLine)
       // One reminder at a push result, once: off says the /config sentence, none says both, present says nothing.
       const say = result === 'not_sent' && !s.rcPushSaid ? qs.rcAtPush(reason, pushSettings()) : null;
       if (say) s.rcPushSaid = true;

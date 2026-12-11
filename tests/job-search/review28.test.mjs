@@ -138,7 +138,7 @@ test('the whole path: the gate refuses it with no person, the report waits for a
   assert.deepEqual(un.queue.map((x) => x.reason), ['warning_blocks_unattended']);
   // the report waits for the person's yes and does not say applying next
   const text = report.renderReport(state, empty, { now: NOW2, profile: prof, short: true });
-  assert.match(text, /waiting for your yes/);
+  assert.match(text, /Ready for your yes \(1\):\n- Acme, Engineer/);
   assert.doesNotMatch(text, /applying next/);
   // the approval shows the warning
   const q = qs.approvalQuestions(state.jobs[job.key], 'employer');

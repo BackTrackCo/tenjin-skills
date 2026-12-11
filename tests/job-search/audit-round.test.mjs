@@ -95,7 +95,7 @@ test('a notify-only wake comes at most once per round, only for a changed waitin
   await arm();
   const first = await tick(NOW + 1000);
   assert.equal(first.length, 1);
-  assert.match(first[0], /notify: 1 application waits for your yes/);
+  assert.match(first[0], /notify: Wait1 is ready for your yes/);
   // the same round: a changed waiting set waits for the next round
   store.updateState((s) => { const j = waiting(2); s.jobs[j.key] = j; });
   assert.deepEqual(await tick(NOW + 2000), [], 'one notify-only wake per round');
@@ -103,7 +103,7 @@ test('a notify-only wake comes at most once per round, only for a changed waitin
   store.updateState((s) => { s.sweep.lastAt = '2026-11-25T07:00:00Z'; });
   const next = await tick(NOW + 3000);
   assert.equal(next.length, 1);
-  assert.match(next[0], /2 applications wait/);
+  assert.match(next[0], /2 jobs are ready for your yes/);
   // a set that only shrinks sends nothing
   store.updateState((s) => { delete s.jobs[Object.keys(s.jobs)[0]]; s.sweep.lastAt = '2026-11-26T07:00:00Z'; });
   assert.deepEqual(await tick(NOW + 4000), []);
@@ -122,7 +122,7 @@ test('after a push that came back "not sent" there is no notify-only wake until 
   store.updateState((s) => { const j = noPosting(5); s.jobs[j.key] = j; });
   const wake = await tick(NOW + 3000);
   assert.equal(wake.length, 1);
-  assert.match(wake[0], /1 employer_page; notify: 2 applications wait/, 'the line rides an actionable wake');
+  assert.match(wake[0], /1 employer_page; notify: 2 jobs are ready for your yes/, 'the line rides an actionable wake');
 });
 
 test('an answer that cannot tell sent from not sent allows notify-only wakes only for items that block work', async () => {
@@ -132,7 +132,7 @@ test('an answer that cannot tell sent from not sent allows notify-only wakes onl
   store.updateState((s) => { s.sweep.lastAt = '2026-11-25T07:00:00Z'; s.held.push({ reason: 'chrome_disconnected', detail: 'Acme' }); });
   const l = await tick(NOW + 2000);
   assert.equal(l.length, 1);
-  assert.match(l[0], /needs you: Claude in Chrome lost its connection/);
+  assert.match(l[0], /Needs you: Claude in Chrome lost its connection/);
 });
 
 test('an actionable wake carries the line in the same round, and the same due set is never sent twice', async () => {

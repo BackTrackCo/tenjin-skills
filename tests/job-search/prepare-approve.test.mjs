@@ -158,18 +158,19 @@ test('the mode description says it prepares, shows and waits for the yes; the fi
 
 const mine = (n, fit, company) => mkJob({ key: `https://www.example-jobs.test/view/${n}`, status: 'reviewed', employerPosting: null, openConfirmed: false, unresolved: 'no_board', company, fit, title: `Role ${n}`, v: 1 });
 
-test('the default report is short: a count line, the planned jobs, what needs the person now, and the --all line; --all is the full report', () => {
+test('the default report is short: the new jobs, the jobs that need the person now and the best to apply to yourself, as lists; --all is the full report', () => {
   const ready = planned(6, { status: 'apply_ready', sheet: { hash: 'h', passed: true, eeoMissing: false, fields: [{ label: 'Why us?', value: 'Because compilers.', tag: 'new_writing', required: true }] } });
   const profile = reset([ready, mine(1, 70, 'MixRank'), mine(2, 68, 'Ledgebrook'), mine(3, 66, 'Rippling'), mine(4, 40, 'Lowfit')]);
   store.updateState((s) => { s.held = [{ reason: 'source_empty', detail: 'Figma: rate limited (429)' }]; s.watched = { ok: 1, checked: 2 }; });
   J('profile', 'set', JSON.stringify({ watch: [{ url: 'https://boards.greenhouse.io/figma' }] }));
   const out = J('report').stdout;
   assert.match(out, /^# Job Search report/);
-  assert.match(out, /\n4 new jobs; 1 planned to apply to; 4 for you to apply to yourself \(best you can apply to yourself: MixRank, Ledgebrook, Rippling\)\./);
-  assert.doesNotMatch(out, /Lowfit/, 'at most three, by fit, by company only');
-  assert.match(out, /## Planned to apply to \(1\)\n- 84 \| Engineer 6, Co6, Berlin \| waiting for your yes/);
-  assert.match(out, /## Need your yes \(1\)\n- Co6, Engineer 6\n {2}- new answer, "Why us\?": Because compilers\./);
-  assert.match(out, /`J report --all`, or ask for the full report/);
+  assert.match(out, /\n5 new jobs\.\n/, 'the jobs the check kept');
+  assert.match(out, /You apply yourself \(4\), the best:\n- MixRank, Role 1 · Berlin\n- Ledgebrook, Role 2 · Berlin\n- Rippling, Role 3 · Berlin\n/);
+  assert.doesNotMatch(out, /Lowfit/, 'at most three, by fit');
+  assert.match(out, /Ready for your yes \(1\):\n- Co6, Engineer 6 · Berlin\n {2}- new answer, "Why us\?": Because compilers\./);
+  assert.equal(out.split('Co6, Engineer 6').length, 2, 'each job is in one list');
+  assert.doesNotMatch(out, /J report --all|Loop:|wait for the check/, 'no word on the skill\'s own state');
   for (const gone of ['Sources held', 'Watched boards', 'Cost the router', 'Apply yourself (', 'Left alone', 'Found on the employer', 'Model wakes']) assert.doesNotMatch(out, new RegExp(gone.replace(/[()]/g, '\\$&')), `${gone} is behind --all`);
   assert.ok(out.split('\n').length < 25);
   const all = J('report', '--all').stdout;
@@ -177,6 +178,25 @@ test('the default report is short: a count line, the planned jobs, what needs th
   assert.match(all, /Figma: rate limited/);
   assert.ok(fs.readFileSync(path.join(dir(), 'reports', `${new Date().toISOString().slice(0, 10)}.md`), 'utf8').includes('## Sources held this run'), 'the full report is always saved');
   assert.equal(profile.facts.first_name, 'Ada');
+});
+
+test('a later short report keeps every group as a list, says which new jobs code picked, and shows no loop line, raw code or check backlog', () => {
+  const sheet = { hash: 'h', passed: true, eeoMissing: false, fields: [] };
+  const now = Date.now();
+  const fresh = planned(8, { checkedAt: new Date(now).toISOString() });
+  const jobs = [planned(1, { status: 'apply_ready', sheet }), planned(2, { status: 'apply_ready', sheet, fillReady: true }), planned(3, { status: 'prepared' }), planned(4), planned(5, { status: 'submitted' }), mine(7, 70, 'MixRank'), fresh];
+  reset([...jobs, mkJob({ key: 'https://example-jobs.test/unchecked', finder: { fit: 90 } })], { applyMode: 'attended', referralList: { answeredAt: '2026-11-25T00:00:00.000Z', words: 'none' } });
+  store.updateState((s) => { s.approvals[jobs[1].key] = { sheetHash: 'h' }; work.park(s.jobs[jobs[2].key], ['captcha', 'needs_facts']); s.held = [{ reason: 'chrome_disconnected', detail: 'Acme' }]; });
+  const out = report.renderReport(store.loadState(), empty, { now, since: new Date(now - 1000).toISOString(), profile: J('profile', 'get').json, short: true });
+  assert.match(out, /\n1 new job today\. I'm getting it ready:\n1\. Co8, Engineer 8 · Berlin: waiting its turn\nSay if you don't want one\./);
+  for (const [head, who] of [['Ready for your yes (1)', 'Co1'], ['Filled, waiting for your submit (1)', 'Co2'], ['Waiting on you (1)', 'Co3'], ['Getting ready (1)', 'Co4'], ['Submitted (1)', 'Co5'], ['You apply yourself (1)', 'MixRank']]) {
+    assert.match(out, new RegExp(`\\n${head.replace(/[()]/g, '\\$&')}[^\\n]*:\\n- ${who}, `), head);
+  }
+  assert.match(out, /Co3, Engineer 3 · Berlin: a bot check, a missing answer/, 'stops in plain words');
+  assert.match(out, /Needs you:\n- Claude in Chrome lost its connection \(Acme\)/);
+  assert.doesNotMatch(out, /Loop|J report --all|for the check|warnings:/);
+  assert.doesNotMatch(out, /\b[a-z]+_[a-z_]+\b/, 'no raw code');
+  for (const j of jobs) assert.equal(out.split(`${j.company}, ${j.title}`).length, 2, `${j.company} is in one list`);
 });
 
 test('the contacts offer is a question with 5 first, and only when there are planned jobs', () => {

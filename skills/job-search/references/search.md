@@ -1,6 +1,6 @@
 # Search
 
-Searches wait while an unattended apply batch is open. Runs when `J work` lists `search_due`. When Tenjin is ready and paid job sources are on (`routed: true`), you plan the round (section 1) and Haiku subagents run its slices (section 2). Otherwise (Tenjin not ready, no money pick yet, or paid job sources off), or when the person asks for free-only, use the free path (section 3). In attended runs, report one line per wave (for example, `wave 2: 14 new jobs, 6 marked 80+`).
+Searches wait while an unattended apply batch is open. Runs when `J work` lists `search_due`. When Tenjin is ready and paid job sources are on (`routed: true`), you plan the round (section 1) and Haiku subagents run its slices (section 2). Otherwise (Tenjin not ready, no money pick yet, or paid job sources off), or when the person asks for free-only, use the free path (section 3).
 
 ## 1. Plan the round (with Tenjin and paid job sources on)
 

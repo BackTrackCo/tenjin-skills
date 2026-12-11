@@ -101,11 +101,13 @@ test('the facts count the jobs that wait by the finder\'s number, show one short
   assert.equal(runJobs(h, ['search', 'jobs']).code, 2);
 });
 
-test('the report names the jobs that wait for the check and the paid searches of the period with their cost', () => {
+test('the full report names the jobs that wait for the check; the short report names the paid searches of the period with their cost', () => {
   reset([job({ key: 'https://example-jobs.test/1', finder: { fit: 90, why: 'x', at: 'x' }, foundBy: 's1' })]);
   store.updateState((s) => { s.search.history.push({ id: 's1', kind: 'paid', input: { tool: 'exa-search', query: 'a' }, tool: 'exa-search', at: new Date(NOW).toISOString(), found: 1, new: 1, paid: true, status: 'ok' }); });
   const text = report.renderReport(store.loadState(), empty, { now: NOW, profile, short: true });
-  assert.match(text, /1 job waits for the check \(1 with a finder's number of 80 or more\)/);
+  const full = report.renderReport(store.loadState(), empty, { now: NOW, profile });
+  assert.match(full, /1 job waits for the check \(1 with a finder's number of 80 or more\)/);
+  assert.doesNotMatch(text, /the check/, 'the check is the skill\'s own work: not in the person\'s report');
   assert.match(text, /1 paid search in this period, about 0\.4¢/);
 });
 
