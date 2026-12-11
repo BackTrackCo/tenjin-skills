@@ -96,7 +96,7 @@ const PLAN_MESSAGE = `Got it. Here's what I can do:
 What would you like?
 
 For the first round, I'd suggest I just show you the best jobs. You pick, we tune the search, and then I get going on the ones you keep. If you want me to fill or send from the very start, just say so.`;
-const PLAN_MODES = { 'find the jobs': 'open_only', 'fill them, you press submit': 'fill_only', 'fill and send after your yes': 'attended', 'send on my own': 'auto: ask J ask auto next' };
+const PLAN_MODES = { 'find the jobs': 'open_only', 'fill them, you press submit': 'fill_only', 'fill and send after your yes': 'attended', 'send on my own': 'auto: ask J ask auto next', 'yes to the first-round suggestion only': 'attended' };
 // What a stored positions rule says in words, for the saved plan (an imported or earlier rule is shown, never replaced by the default).
 const positionsWords = (rule) => {
   const v = rule && rule.value;

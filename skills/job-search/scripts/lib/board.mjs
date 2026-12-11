@@ -267,7 +267,7 @@ function searchProgress(state, from) {
   }).filter((x) => !ended || x.state !== 'next');
   const sweep = ended ? null : runs.find((e) => e.kind === 'sweep' && !e.endAt && e.selected > 0);
   const read = sweep ? Math.min(sweep.boardsRead || 0, sweep.selected) : 0;
-  return { sources, found: sources.reduce((n, x) => n + x.found, 0), part: sweep ? read / sweep.selected : 0, minutesLeft: sweep ? sweepEstimate(sweep.selected - read).minutes[1] || null : null };
+  return { sources, ended, found: sources.reduce((n, x) => n + x.found, 0), part: sweep ? read / sweep.selected : 0, minutesLeft: sweep ? sweepEstimate(sweep.selected - read).minutes[1] || null : null };
 }
 
 // Where an application stands, from the ledger and the job record while it is kept. An import's match to a saved job marks that job

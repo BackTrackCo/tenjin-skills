@@ -72,9 +72,9 @@ const SENT_STATUSES = ['submitted', 'confirmed', 'interview', 'offer', 'rejected
 const SETUP_STEPS = ['Read your resume', 'Your preferences', 'Find your first jobs', 'You pick the jobs'];
 // The line said after the paid extras answer: the saved plan in words.
 const WHERE_SAY = { employer: " and apply on each company's own site", site: ' and give you the answers to apply on the job site', ask: ' and ask you where to apply when a job is also on a job site' };
-function planSay(mode, frequency, where) {
+function planSay(mode, frequency, where, count) {
   const tail = mode === 'open_only' ? '' : mode === 'fill_only' && where === 'employer' ? " and fill the forms on each company's own site" : WHERE_SAY[where] || '';
-  return `I'll check for new jobs ${intervalWords(frequency).replace('once a day', 'every day')}${tail}. You can change any of this anytime.`;
+  return `I'll check for new jobs ${intervalWords(frequency).replace('once a day', 'every day')}${count ? ` (${count})` : ''}${tail}. You can change any of this anytime.`;
 }
 
 // The sheets waiting for the person's yes, best fit first: the report lists them one line each, by the same test (yesNeeded), so
@@ -1996,7 +1996,7 @@ const commands = {
         : '';
       const upkeepNow = updateBlock();
       upkeepChecked = true;
-      return out({ missing, tenjin, loop, ...(upkeepNow ? { upkeep: upkeepNow } : {}), next: missing[0] === 'resume' ? 'Hi! I find jobs that fit you, and I can fill out or send the applications too. Send me your resume as a file, a link or pasted text, and I\'ll set up your search.' : missing.length ? 'Do not stop mid-setup: ask only what the resume lacks (references/setup.md step 2), then J ask plan and J start record.' : `${afterStart}.${planNext}`, ...(missing.length ? { steps: SETUP_STEPS } : {}), ...(planLines ? { plan: planLines } : {}), start: st.start || null });
+      return out({ missing, tenjin, loop, ...(upkeepNow ? { upkeep: upkeepNow } : {}), next: missing[0] === 'resume' ? 'Hi! I find jobs that fit you, and I can fill out or send the applications too. Send me your resume as a file, a link or pasted text, and I\'ll set up your search.' : missing.length ? (profile.search || {}).role ? 'Do not stop mid-setup: run J ask plan, say its message, then J start record.' : 'Do not stop mid-setup: ask only what the resume lacks (references/setup.md step 2), then J ask plan and J start record.' : `${afterStart}.${planNext}`, ...(missing.length ? { steps: SETUP_STEPS } : {}), ...(planLines ? { plan: planLines } : {}), start: st.start || null });
     }
     if (sub === 'later') {
       // When to offer more than the person picked, in their words; `done` once it was offered. Absent means never offer.
@@ -2056,8 +2056,8 @@ const commands = {
     const loop = loopStatus(stAfter, []);
     const next = ['attended', 'fill_only', 'open_only'].includes(mode)
       ? `Do not stop after recording start choices: run the first search and J report, then start J watch last (or state manual / schedule loop status in Codex).`
-      : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, then start J watch last (or state manual / schedule loop status in Codex).`;
-    return out({ ...budgetNote(), recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), say: planSay(mode, frequency, where), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for auto_write)' });
+      : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, then start J watch last (or state manual / schedule loop status in Codex).` + (flags['no-pick'] === true ? " There is no pick: mark the task 'You pick the jobs' done." : '');
+    return out({ ...budgetNote(), recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), say: planSay(mode, frequency, where, (qs.savedPlanFacts(nextProfile, loadOverlay()).find((l) => l.startsWith('New jobs: ')) || '').slice(10)), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for auto_write)' });
   },
   // The payload for Claude Code's question tool, so the questions are asked as choices, never as a list in prose.
   async ask([kind], flags) {

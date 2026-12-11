@@ -162,7 +162,7 @@ test('J ask plan prints what the skill can do as a plain message, a map of the l
   assert.equal(r.code, 0, r.stdout);
   assert.equal(r.json.questions, undefined, 'not a question-tool payload');
   assert.match(r.json.message, /What would you like\?/);
-  assert.deepEqual(Object.values(r.json.modes).map((m) => m.split(':')[0]), ['open_only', 'fill_only', 'attended', 'auto']);
+  assert.deepEqual(Object.values(r.json.modes).map((m) => m.split(':')[0]), ['open_only', 'fill_only', 'attended', 'auto', 'attended'], 'a yes to the first-round suggestion alone is attended');
   assert.match(r.json.record, /--catch-up 20 --per-round 5/);
   for (const part of ['mode', 'frequency', 'positions', 'where']) {
     const p = J('ask', 'plan', '--part', part);
@@ -336,8 +336,9 @@ test('start status with no saved plan prints no plan lines', () => {
 
 test('J start record says the plan back in one line, built from the frequency, the mode and where to apply', () => {
   const say = (...a) => J('start', 'record', ...a).json.say;
-  assert.match(say('--mode', 'attended', '--every', '3 hours', '--where', 'site'), /^I'll check for new jobs every 3 hours and give you the answers to apply on the job site\./);
-  assert.match(say('--mode', 'fill_only', '--frequency', 'daily', '--where', 'employer'), /every day and fill the forms on each company's own site\./);
-  assert.match(say('--mode', 'auto_no_new', '--frequency', 'weekly', '--where', 'ask'), /once a week and ask you where to apply/);
+  assert.match(say('--mode', 'attended', '--every', '3 hours', '--where', 'site'), /^I'll check for new jobs every 3 hours \([^)]*\) and give you the answers to apply on the job site\./);
+  assert.match(say('--mode', 'attended', '--frequency', 'daily', '--catch-up', '30', '--per-round', '7'), /every day \(30 jobs now, then up to 7 in each round\) and apply/, 'the count the person chose');
+  assert.match(say('--mode', 'fill_only', '--frequency', 'daily', '--where', 'employer'), /every day \([^)]*\) and fill the forms on each company's own site\./);
+  assert.match(say('--mode', 'auto_no_new', '--frequency', 'weekly', '--where', 'ask'), /once a week \([^)]*\) and ask you where to apply/);
   assert.doesNotMatch(say('--mode', 'open_only', '--frequency', 'weekly', '--where', 'site'), / and /, 'finding only: nothing about applying');
 });

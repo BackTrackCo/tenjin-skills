@@ -95,7 +95,7 @@ function pickLines(state, profile, overlay, pick) {
     `Found ${pick.length} job${pick.length === 1 ? '' : 's'} I like for you:`,
     ...pick.map((j, i) => `${i + 1}. ${jobLine(j)}${j.mark === 'possible' ? ` (possible: ${j.fitLine || 'one doubt'})` : ''}`),
     ...(tail.length ? [`${tail.join(' and ')} ${rest.length === 1 ? 'is' : 'are'} in the Jobs tab on your board.`] : []),
-    'Which ones should I go after? Say "all", name them, or tap Keep on the board.',
+    `Which ones should I go after? Name them, say "all" for ${pick.length === 1 ? 'this one' : `these ${pick.length}`}, or tap Keep on the board.`,
   ];
 }
 // One job in a short list: its line, and why it is only possible.

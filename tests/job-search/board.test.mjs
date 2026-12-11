@@ -1538,6 +1538,18 @@ test('while the first search runs, Today shows how far it got from what the sear
   assert.deepEqual(sourceLines(html).map((x) => x[0]), ['Company job boards', 'Hacker News “Who is hiring?”']);
 });
 
+test('a first search that ended with no good fit says so, and not that it is still checking', async () => {
+  const st = stateOf([], pickAt());
+  const hn = ss.startSearch(st, { kind: 'hn', input: {} });
+  st.jobs[found(1, hn).key] = found(1, hn, { mark: 'possible', fitLine: 'level one step off' });
+  ss.finishSearch(st, hn, { found: 1, new: 1 });
+  st.search.rounds.push({ at: ago(0) });
+  const html = unesc((await openPage(st, SEARCHER)).html());
+  assert.match(html, /Search done/);
+  assert.match(html, /<h2>No good fits yet<\/h2><\/div><p class="lead">I’ll look again at the next search\.<\/p>/);
+  assert.doesNotMatch(html, /still checking/);
+});
+
 test('the pick shows the jobs the chat listed, in its order; Keep and Not for me stay on the page until Start, which keeps and then skips', async () => {
   const js = [found(1, 's1'), found(2, 's1'), found(3, 's1', { mark: 'possible', fitLine: 'level one step off' })];
   const pg = await openPage(stateOf(js, pickAt({ shownAt: ago(60000), shown: [js[2].key, js[0].key, js[1].key] })), SEARCHER);

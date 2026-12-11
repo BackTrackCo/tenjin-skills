@@ -24,6 +24,11 @@ export const NOTES = [
     'You can now use your resume as a writing sample, so the writer matches its words and tone.',
     'Long searches and lookups now run in the background while we talk.',
   ] },
+  { id: 5, lines: [
+    'I now send at most one notification a day, and none while you are in the chat.',
+    'The ways I apply have new names: Find the jobs; Fill them, you press submit; Fill and send after your yes; and Send on my own.',
+    'The Jobs tab on your board now opens on your strong fits. Choose All to see the rest.',
+  ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
 export const NOTES_NEXT = 'Say this list in the chat first, as printed, then run J notes seen.';
