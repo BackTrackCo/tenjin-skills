@@ -23,7 +23,7 @@ case "$*" in
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `, { mode: 0o755 });
-const GATE = '0.1.0-alpha.38'; // the tests pin the gate with a value; the shipped constant is null
+const GATE = '0.1.0-alpha.38'; // the shipped gate; tests pin another value only through the test override
 const seed = (status, version) => {
   fs.rmSync(log, { force: true });
   fs.writeFileSync(verFile, version);
@@ -31,16 +31,14 @@ const seed = (status, version) => {
 };
 const withGate = (gate, fn) => { const old = process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST; if (gate === null) delete process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST; else process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST = gate; try { return fn(); } finally { if (old === undefined) delete process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST; else process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST = old; } };
 
-test('the shipped gate is null, and the fresh install line has no --no-router', () => {
-  assert.equal(tenjinLib.HOOKS_ONLY_FROM, null);
-  withGate(null, () => {
-    assert.equal(tenjinLib.installerHasNoRouter(), false);
-    assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5');
-  });
+test('the shipped gate is 0.1.0-alpha.38, and a gate of null leaves the flag off', () => {
+  assert.equal(tenjinLib.HOOKS_ONLY_FROM, GATE);
+  assert.equal(tenjinLib.installerHasNoRouter(null), false);
+  assert.equal(money.installCommand(5, 3, 'darwin', false), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5');
 });
 
-test('with a gate set, only the fresh install line carries --no-router, and a refresh never does', () => {
-  withGate(GATE, () => {
+test('with the shipped gate, only the fresh install line carries --no-router, and a refresh never does', () => {
+  withGate(null, () => {
     assert.equal(tenjinLib.installerHasNoRouter(), true);
     assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5 --no-router');
     assert.match(money.installCommand(5, 3, 'win32'), /--fund 5 --no-router$/);
@@ -49,7 +47,7 @@ test('with a gate set, only the fresh install line carries --no-router, and a re
 });
 
 test('no J tenjin output carries a config command, on any path, attended or unattended', () => {
-  for (const gate of [null, GATE]) {
+  for (const gate of [null]) { // null: the shipped gate
     withGate(gate, () => {
       for (const [status, version] of [['missing', GATE], ['outdated', GATE], ['outdated', '0.1.0-alpha.37'], ['ready', GATE], ['unfunded', GATE], ['ready', '0.1.0-alpha.99']]) {
         for (const args of [['tenjin'], ['tenjin', '--unattended']]) {

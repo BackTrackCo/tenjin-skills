@@ -145,10 +145,10 @@ test('the install command that the pick prints runs with the computed amount and
     const r = spawnSync('/bin/sh', ['-c', install.command], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   }
-  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), picks.map((p) => `install --max-auto-spend 1 --session-budget ${p.install.budget} --fund ${p.amount}`), 'the installer got the flags once');
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), picks.map((p) => `install --max-auto-spend 1 --session-budget ${p.install.budget} --fund ${p.amount} --no-router`), 'the installer got the flags once');
   assert.ok(picks[1].install.budget > picks[0].install.budget, 'a pick with writing is sized larger');
-  assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5');
-  assert.equal(money.installCommand(5, 3, 'win32'), '& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1))) --max-auto-spend 1 --session-budget 3 --fund 5');
+  assert.equal(money.installCommand(5, 3, 'darwin'), 'curl -fsSL https://tenjin.sh/install.sh | sh -s -- --max-auto-spend 1 --session-budget 3 --fund 5 --no-router');
+  assert.equal(money.installCommand(5, 3, 'win32'), '& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1))) --max-auto-spend 1 --session-budget 3 --fund 5 --no-router');
   assert.equal(money.budgetCommand(4), 'tenjin config set sessionBudget 4');
 });
 
@@ -523,7 +523,7 @@ test('the pick names the installer, and a later ask carries the same install obj
   assert.match(q.questions[0].options[0].description, /installer from tenjin\.sh/);
   assert.equal(q.questions[0].options[0].label, 'Add Tenjin, $5 once (Recommended)');
   const info = money.installInfo({ profile, overlay: empty, features: ['sources'], status: 'missing', now: NOW });
-  assert.match(info.command, /^curl -fsSL https:\/\/tenjin\.sh\/install\.sh \| sh -s -- --max-auto-spend 1 --session-budget \d+ --fund 5$/);
+  assert.match(info.command, /^curl -fsSL https:\/\/tenjin\.sh\/install\.sh \| sh -s -- --max-auto-spend 1 --session-budget \d+ --fund 5 --no-router$/);
   assert.match(money.freePathQuestion({ line: ask.line, month: 'x', status: 'unfunded', feature: 'sources', amount: 5 }).questions[0].options[0].description, /I add the funds after your yes\./);
 });
 
@@ -567,7 +567,7 @@ test('one install, one command: no command runs a bare installer or a bare tenji
       const outdated = info('outdated', platform);
       const usd = missing.amount;
       const runner = platform === 'win32' ? '& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1)))' : 'curl -fsSL https://tenjin.sh/install.sh | sh -s --';
-      assert.match(missing.command, new RegExp(`^${runner.replace(/[$()|&[\]\\.]/g, '\\$&')} --max-auto-spend 1 --session-budget [1-9]\\d* --fund ${usd}$`), `${platform} missing`);
+      assert.match(missing.command, new RegExp(`^${runner.replace(/[$()|&[\]\\.]/g, '\\$&')} --max-auto-spend 1 --session-budget [1-9]\\d* --fund ${usd} --no-router$`), `${platform} missing`);
       assert.equal(outdated.command, `${runner} --refresh --yes && tenjin fund ${usd}`, `${platform} outdated`);
       assert.doesNotMatch(outdated.command, /--max-auto-spend|--session-budget|--fund/);
       assert.equal(info('unfunded', platform).command, `tenjin fund ${usd}`);
@@ -623,7 +623,7 @@ test('an explicit "add Tenjin" returns the money question at once, after two old
   assert.equal(r.questions[0].options.length, 3);
   assert.equal(r.install, undefined, 'the amount comes with the pick');
   const pick = J('money', 'pick', 'sources').json;
-  assert.match(pick.install.command, /--session-budget [1-9]\d* --fund \d+$/);
+  assert.match(pick.install.command, /--session-budget [1-9]\d* --fund \d+ --no-router$/);
   assert.match(pick.install.steps, /Run no separate installer/);
   // and when Tenjin is ready there is nothing to add
   reset({ tenjin: { status: 'ready', balanceCents: 500 } });
@@ -818,7 +818,7 @@ test('each feature has an on command with its own amount and an off command that
       const r = J(...cmd.length === 1 ? [cmd[0], 'on'] : cmd).json;
       const amount = money.fundAmount({ frequency: 'daily' }, ovl.loadOverlay(), [feature], Date.now());
       assert.equal(r.amount, amount, `${feature} ${status}`);
-      assert.match(r.install.command, status === 'missing' ? new RegExp(`--session-budget [1-9]\\d* --fund ${amount}$`) : new RegExp(`tenjin fund ${amount}$`));
+      assert.match(r.install.command, status === 'missing' ? new RegExp(`--session-budget [1-9]\\d* --fund ${amount} --no-router$`) : new RegExp(`tenjin fund ${amount}$`));
       assert.deepEqual(store.loadState().money.features, [feature]);
       assert.ok(store.loadState().held.some((h) => h.reason === 'tenjin_setup'));
       plain();
