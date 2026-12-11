@@ -419,6 +419,8 @@ for (const scope of ['global', 'project']) {
       assert.deepEqual(c.args.slice(0, 7), ['plugin', 'install', 'everjobs', '--marketplace', 'BackTrackCo/everjobs', '--scope', scope === 'global' ? 'user' : 'local']);
       assert.equal(c.cwd, w.root || w.home);
     }
+    // the only claude calls that code itself makes are the version and the plugin list
+    for (const c of calls.filter((x) => x.bin === 'claude' && x.args[1] !== 'install')) assert.ok(['--version', 'plugin list --json'].includes(c.args.join(' ')), c.args.join(' '));
     const npx = calls.filter((c) => c.bin === 'npx');
     assert.equal(npx.length, 1);
     assert.deepEqual(npx[0].args, scope === 'global' ? ['skills', 'remove', 'job-search', '-g', '-y'] : ['skills', 'remove', 'job-search', '-y']);
