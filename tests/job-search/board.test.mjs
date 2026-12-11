@@ -965,6 +965,18 @@ test('Settings shows "Every 3 hours" as chosen when the profile stores it', asyn
   assert.match(pg.html(), /<button class="on" data-freq="every 3 hours">/);
 });
 
+test('Settings: the three ways the board can set are radios; sending on its own is plain text that says on or off', async () => {
+  const radios = (pg) => [...pg.html().matchAll(/role="radio" aria-checked="(\w+)" data-mode="(\w+)"/g)].map((m) => `${m[2]}:${m[1]}`);
+  const pg = await openPage(stateOf([]), { applyMode: 'attended' });
+  await pg.click({ go: 'settings' });
+  assert.deepEqual(radios(pg), ['ask:true', 'fill:false', 'open:false'], 'no radio the page cannot set');
+  assert.match(pg.html(), /<span>Send on my own, by my rules<\/span><\/div><div class="val">Off<\/div><div class="src">To turn it on, ask Claude Code\./);
+  const auto = await openPage(stateOf([]), { applyMode: 'auto_no_new', unattended: { roles: ['engineer'], places: ['Berlin'], minScore: 90, hosts: ['*'] } });
+  await auto.click({ go: 'settings' });
+  assert.deepEqual(radios(auto), ['ask:false', 'fill:false', 'open:false'], 'each radio switches away from it');
+  assert.match(auto.html(), /<span>Send on my own, by my rules<\/span><\/div><div class="val">On<\/div>/);
+});
+
 test('"Open the page" goes on to the job, where its answers are ready to copy', async () => {
   const j = readyJob(42);
   const pg = await openPage(stateOf([j]), { applyMode: 'open_only' }, { act: (b) => ({ code: 0, result: b.action === 'open' ? { results: [{ key: b.key, opened: true }] } : {} }) });

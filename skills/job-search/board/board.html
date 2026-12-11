@@ -417,7 +417,7 @@ async function api(path, body) {
 }
 
 const S = {view:'today', job:null, from:'today', jobFilter:'all', jq:'', aq:'', notFor:false, open:null, showAll:false, expandFollow:false,
-  editing:null, edits:{}, editFact:null, order:[], done:{}, step:{}, hidden:{}, watch:{}, celebrate:null, busy:false, autoNote:false, since:null,
+  editing:null, edits:{}, editFact:null, order:[], done:{}, step:{}, hidden:{}, watch:{}, celebrate:null, busy:false, since:null,
   jobShow:PAGE, more:{}, secOpen:{}};
 
 /* ---------- pictures: one mark for each application, at any count ---------- */
@@ -857,9 +857,10 @@ function appsView() {
 function settingsView() {
   const s = V.settings, u = s.unattended;
   const groups = [
-    ['s-apply','How I apply', `<p class="lead">It applies from the next round.</p><div role="radiogroup" aria-label="How I apply">${Object.entries(MODES).map(([k, m]) => { const on = V.mode === k; return `<button class="radio ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-mode="${k}"><i></i><span><b>${esc(m.name)}</b><small>${esc(m.help)}</small></span></button>`; }).join('')}</div>
+    ['s-apply','How I apply', `<p class="lead">It applies from the next round.</p><div role="radiogroup" aria-label="How I apply">${Object.entries(MODES).filter(([k]) => k !== 'auto').map(([k, m]) => { const on = V.mode === k; return `<button class="radio ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-mode="${k}"><i></i><span><b>${esc(m.name)}</b><small>${esc(m.help)}</small></span></button>`; }).join('')}</div>
+      <div class="fld"><div class="lab"><span>${esc(MODES.auto.name)}</span></div><div class="val">${V.mode === 'auto' ? 'On' : 'Off'}</div><div class="src">${V.mode === 'auto' ? esc(MODES.auto.help) : 'To turn it on, ask Claude Code. It shows you the rules first and fills one form as a test.'}</div></div>
       ${V.mode === 'auto' && u ? `<div class="rules">${[['Roles', (u.roles || []).join(', ')], ['Places', (u.places || []).join(', ')], ['Remote jobs too', u.remote ? 'Yes' : 'No'], ['Skip these levels', (u.excludeLevels || []).join(', ')], ['Skip these companies', (u.excludeCompanies || []).join(', ')]].filter(([, v]) => v).map(([l, v, src]) => `<div class="fld"><div class="lab"><span>${l}</span></div><div class="val">${esc(v)}</div>${src ? `<div class="src">${esc(src)}</div>` : ''}</div>`).join('')}<p class="info">Only strong fits. Possible jobs always wait for your yes. To change these rules, ask Claude Code.</p></div>` : ''}
-      ${S.autoNote ? `<p class="box">Ask Claude Code to turn this on. It shows you the rules first, and fills one form as a test before anything goes out on its own.</p>` : ''}`],
+`],
     ['s-look','What I look for', `${s.search ? `<div class="fld"><div class="lab"><span>Role</span></div><div class="val">${esc(s.search.role)}</div></div><div class="fld"><div class="lab"><span>Places</span></div><div class="val">${esc([s.search.place, s.search.remote ? 'remote' : ''].filter(Boolean).join(', or ') || 'Anywhere')}</div></div>` : ''}
       ${s.note ? `<div class="fld"><div class="lab"><span>Your note</span></div><div class="val">${esc(s.note)}</div><div class="src">I read this with every job.</div></div>` : ''}<p class="info">To change these, ask Claude Code. The next search uses them.</p>`],
     ['s-answers','Profile facts', `<p class="lead">The facts from your profile that I use on forms, such as your work status, notice period and pay expectations.</p>${s.facts.length ? s.facts.map((f) => f.readOnly
@@ -1058,14 +1059,13 @@ document.addEventListener('click', async (e) => {
   if (!el || S.busy) return;
   const d = el.dataset;
   if (d.anchor && S.view === 'settings' && !d.go) { const t = document.getElementById(d.anchor); if (t) t.scrollIntoView({behavior:'smooth', block:'start'}); return; }
-  if (d.go) { S.view = d.go; S.editing = null; S.editFact = null; S.notFor = false; S.autoNote = false; if (d.jf) S.jobFilter = d.jf; render(); if (d.anchor) { const t = document.getElementById(d.anchor); if (t) t.scrollIntoView({block:'start'}); } return; }
+  if (d.go) { S.view = d.go; S.editing = null; S.editFact = null; S.notFor = false; if (d.jf) S.jobFilter = d.jf; render(); if (d.anchor) { const t = document.getElementById(d.anchor); if (t) t.scrollIntoView({block:'start'}); } return; }
   if (d.job) return goJob(d.job);
   if (d.filter) { S.jobFilter = d.filter; S.jobShow = PAGE; return render(true); }
   if (d.open) { if (S.open === d.open && el.closest('.nr.on')) return; return openRow(d.open); }
   if (d.mode) {
-    if (d.mode === 'auto') { if (V.mode !== 'auto') { S.autoNote = true; render(true); } return; }
     if (V.mode === d.mode) return;
-    if (await act({action:'mode', mode:MODES[d.mode].key})) { S.autoNote = false; toast('Saved. It applies from the next round.'); await reload(); render(true); }
+    if (await act({action:'mode', mode:MODES[d.mode].key})) { toast('Saved. It applies from the next round.'); await reload(); render(true); }
     return;
   }
   if (d.freq) { if (await act({action:'frequency', value:d.freq})) { toast('Saved. It applies from the next round.'); await reload(); render(true); } return; }
