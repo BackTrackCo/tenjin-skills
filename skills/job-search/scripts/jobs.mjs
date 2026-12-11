@@ -11,7 +11,7 @@ import { applyOp, applyOps, bump, byMarkThenScore, compactState, companyTitleKey
 import { addRule, deriveLessons, isOldRule, liveRules, loadOverlay, oldRulesNotice, removeRule } from './lib/overlay.mjs';
 import { READ_POST_MAX, packGroups } from './lib/postinfo.mjs';
 import { NOTE_WORD_CAP, loadPrefs, noteHistory, setNote } from './lib/prefs.mjs';
-import { setupActive, verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups } from './lib/work.mjs';
+import { setupActive, verdictPlaces, markShown, periodRoom, roundOpen, refreshClaims, releaseClaims, itemVersion, LEAVE_REASONS, ITEM_LEAVE_REASONS, askFirst, tenjinHint, takeHints, hintLedger, itemKind, leaveItem, leaveRecord, park, unpark, workList, gatesOnce, stopWeeklyContacts, lookupKeys, clearQueuedLookups, awaitsKeep, keepJobs, pickList, pickPending } from './lib/work.mjs';
 import { applyRoundDrafts, checkJobSheet, keptDrafts, prepareInCode, syncReferralState, writableFields } from './lib/prepare.mjs';
 import { logRun } from './lib/runlog.mjs';
 import * as em from './lib/email.mjs';
@@ -774,8 +774,23 @@ const commands = {
         return { ...rest, file, lines: body.split('\n').length, count: posts.length };
       });
     }
-    const printed = gatesOnce(wl);
+    // The first run opens the board by itself, once: the committed round that hands out the first search starts it while the pick is
+    // pending, so the person watches the jobs come in and keeps them there. JOB_SEARCH_BOARD=off: no board, as for the report.
+    let board = null;
+    const st = loadState();
+    if (flags.commit === true && wl.items.some((i) => i.reason === 'search_due') && pickPending(st) && !st.start.boardOpenedAt && process.env.JOB_SEARCH_BOARD !== 'off') {
+      try { board = await ensureBoard(fileURLToPath(import.meta.url)); } catch {}
+      if (board) updateState((s) => { s.start.boardOpenedAt = new Date().toISOString(); });
+    }
+    const printed = { ...(board ? { board: { url: board.url, open: true, next: 'open this link in the Browser pane now and give it to the person; without the Browser pane run J board --open with run_in_background' } } : {}), ...gatesOnce(wl) };
     return out(flags.commit === true ? { ...printed, then: 'start J watch last, with run_in_background, after every item is handed out or done' } : printed);
+  },
+  // The person's answer to the first-run pick, in chat or by the board's Keep: only kept jobs are worked on. After the pick, one more job.
+  async keep(keys, flags) {
+    if (!keys.length && flags.all !== true && flags.none !== true) return out({ error: 'keep <key...> | --all | --none' }, 2);
+    const r = updateState((s) => keepJobs(s, { keys, all: flags.all === true, none: flags.none === true }, readProfile(), loadOverlay()));
+    if (r.refused) return out({ error: r.refused }, 4);
+    return out({ ...r, next: 'run J work --commit now: the kept jobs are prepared from it' });
   },
 
   async sheet([sub, key], flags) {
@@ -1302,7 +1317,8 @@ const commands = {
       if (!rule) addRule({ effect: 'contact_count', value: flags.count === 'default' ? 5 : Number(flags.count), words: String(flags.words || 'contacts for 5 jobs (no answer, the default)') });
       const cur = loadOverlay().rules.filter((r) => r.effect === 'contact_count').pop();
       const n = cur.value === 'all' ? Infinity : Number(cur.value) || 5;
-      keys = Object.values(loadState().jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status)).sort(byMarkThenScore).slice(0, n).map((j) => j.key);
+      const st = loadState();
+      keys = Object.values(st.jobs).filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && !awaitsKeep(st, j)).sort(byMarkThenScore).slice(0, n).map((j) => j.key);
     }
     return out(updateState((s) => {
       s.contactsRequested = [...new Set([...(s.contactsRequested || []), ...keys])];
@@ -1314,7 +1330,8 @@ const commands = {
     // Until the person has answered the writing sample question, every writer prompt says to ask it once (a woken turn asks nothing and
     // writes without a sample); while the style summary is missing or older than the samples, it says to make it. Neither holds the prompt.
     const style = refreshStyle();
-    const emit = (o, code) => out({ ...o, ...(loadState().writingSample ? {} : { askWritingSample: 'ask the writing sample question once, before this writer call: J ask writing-sample, then J writing sample add --text|--file <file> or J writing sample skip, then run this command again; a woken turn asks nothing' }), ...(style.hash && style.stale ? { styleSummaryDue: true, styleNext: STYLE_NEXT } : {}) }, code);
+    // The writing sample question also waits while the first-run pick is pending: the first writer call after it asks it.
+    const emit = (o, code) => out({ ...o, ...(loadState().writingSample || pickPending(loadState()) ? {} : { askWritingSample: 'ask the writing sample question once, before this writer call: J ask writing-sample, then J writing sample add --text|--file <file> or J writing sample skip, then run this command again; a woken turn asks nothing' }), ...(style.hash && style.stale ? { styleSummaryDue: true, styleNext: STYLE_NEXT } : {}) }, code);
     // Every writer prompt but the round's goes through the one chooser: writing off prints it as it was; with writing on, a ready Tenjin gets the
     // paid writer's call in one part, and anything else the Opus call with its fallback cause. `counts` sizes the estimate.
     const chosen = (req, counts) => emit(chooseWriter(req, counts));
@@ -1461,17 +1478,20 @@ const commands = {
     const all = flags.all === true;
     const money = moneyLines(s, readProfile(), loadOverlay(), Date.now());
     const writerLines = writingLines(s);
-    // The referral question comes once, right after the first report, in every apply mode, while the list is unanswered.
-    const askReferral = !referralListAnswered(readProfile()) && !(s.start && s.start.referralAskedAt);
+    // The referral question comes once, right after the first report after the first-run pick, in every apply mode, while the list is unanswered.
+    const askReferral = !referralListAnswered(readProfile()) && !(s.start && s.start.referralAskedAt) && !pickPending(s);
     const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: [...money.lines, ...writerLines], askReferral };
     const full = renderReport(s, loadOverlay(), base);
-    const text = all ? full : renderReport(s, loadOverlay(), { ...base, short: true });
+    // While the first-run pick is pending, the short report lists the jobs to keep and asks which; the full report is as it was.
+    const pick = !all && pickPending(s) ? pickList(s, readProfile(), loadOverlay()) : [];
+    const text = all ? full : renderReport(s, loadOverlay(), { ...base, short: true, pick });
     const notes = notesText(s); // what changed in an update, shown after the report until the agent runs `J notes seen`
     const dir = ensureDir(path.join(stateDir(), 'reports'));
     fs.appendFileSync(path.join(dir, `${new Date().toISOString().slice(0, 10)}.md`), `${full}\n\n`, { mode: 0o600 });
     updateState((st) => {
       st.lastReportAt = new Date().toISOString();
       if (askReferral) st.start = { ...(st.start || {}), referralAskedAt: st.lastReportAt };
+      if (pick.length && pickPending(st)) st.start.pick.shownAt ||= st.lastReportAt;
       if (all) {
         st.updateLines = [];
         st.uploadLines = [];
@@ -1991,11 +2011,12 @@ const commands = {
     writeJsonAtomic(profileFile(), nextProfile);
     if (fillOnlyFlip(profile, nextProfile)) updateState((s) => refreshSheets(s, nextProfile, null, { always: true }));
     const now = new Date().toISOString();
-    // The referral question is a plain message that comes once, right after the first report (J report), in every apply mode. The
+    // The referral question is a plain message that comes once, right after the first report after the pick (J report), in every apply mode. The
     // freelance question comes after a post review reports a freelance or contract offer (J work carries askFreelance). Neither is asked
     // at setup.
     updateState((s) => {
-      s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
+      // The first start record only: the first search stops at the pick (`J keep`), so only the jobs the person keeps are worked on.
+      s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true, pick: { status: 'pending', at: now } } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);

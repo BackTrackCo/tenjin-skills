@@ -1,4 +1,5 @@
-import { notifyLine, plannedJobs, stillLeft, tenjinHint } from './work.mjs';
+import { notifyLine, pickList, pickPending, plannedJobs, stillLeft, tenjinHint } from './work.mjs';
+import { jobLine } from './joblines.mjs';
 import { dmLink, emailConsentCurrent, handleIn, mailto, due as pendingEmails, emailState } from './email.mjs';
 import { graph } from './graph.mjs';
 import { confirmedEvents } from './events.mjs';
@@ -81,8 +82,23 @@ const loopLine = (state, profile, now) => {
 const yesLines = (j) => ((j.sheet && j.sheet.fields) || []).flatMap((f) => (f.tag === 'new_writing' ? [`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`] : f.tag === 'ack' ? [`  - ${f.src === 'legal' ? 'terms' : 'attestation'}, "${f.label}": ${f.value === 'checked' ? 'ticked' : f.value}`] : []));
 // The freelance question waits once a post review reported an offer; the report shows it, so the push does not repeat it.
 const FREELANCE_LINE = 'One question waits for your answer: whether to look for freelance and contract work too.';
-const freelanceWaits = (state, profile) => Boolean(state.freelanceOfferAt) && (profile || {}).freelance === undefined;
-function renderShort(state, overlay, { since, now, profile, moneyText = [], askReferral = false }) {
+// It waits while the first-run pick is pending, as the referral list does: the first answer is which jobs to keep.
+const freelanceWaits = (state, profile) => Boolean(state.freelanceOfferAt) && (profile || {}).freelance === undefined && !pickPending(state);
+// The first report while the pick is pending: the jobs to keep, one line each (`pick`, from pickList), in place of the count line and the plan.
+function pickLines(state, profile, overlay, pick) {
+  const rest = pickList(state, profile, overlay, Infinity).slice(pick.length);
+  const fits = rest.filter((j) => j.mark === 'fit').length;
+  const maybe = rest.length - fits;
+  const more = (k, mark, word) => `${k}${pick.some((j) => j.mark === mark) ? ' more' : ''} ${word}${k === 1 ? '' : 's'}`;
+  const tail = [fits && more(fits, 'fit', 'fit'), maybe && more(maybe, 'possible', 'possible one')].filter(Boolean);
+  return [
+    `Found ${pick.length} job${pick.length === 1 ? '' : 's'} I like for you:`,
+    ...pick.map((j, i) => `${i + 1}. ${jobLine(j)}${j.mark === 'possible' ? ` (possible: ${j.fitLine || 'one doubt'})` : ''}`),
+    ...(tail.length ? [`${tail.join(' and ')} ${rest.length === 1 ? 'is' : 'are'} in the Jobs tab on your board.`] : []),
+    'Which ones should I go after? Say "all", name them, or tap Keep on the board.',
+  ];
+}
+function renderShort(state, overlay, { since, now, profile, moneyText = [], askReferral = false, pick = [] }) {
   const jobs = Object.values(state.jobs);
   const L = [`# Job Search report, ${new Date(now).toISOString().slice(0, 10)}`, ''];
   if (profile.search && profile.search.role) {
@@ -96,7 +112,8 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
   const mine = jobs.filter((j) => !j.employerPosting && j.unresolved && !['skipped', 'closed'].includes(j.status));
   const best = [...new Set(mine.filter((j) => typeof j.fit === 'number').sort(byMarkThenScore).map((j) => j.company))].slice(0, 3);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob).length;
-  L.push(`${fresh.length} new job${fresh.length === 1 ? '' : 's'}; ${planned.length} planned to apply to${done.length ? `, ${done.length} submitted` : ''}; ${mine.length} for you to apply to yourself${best.length ? ` (best you can apply to yourself: ${best.join(', ')})` : ''}${leads ? `; ${leads} ${leads === 1 ? 'person' : 'people'} hiring` : ''}.`);
+  if (pick.length) L.push(...pickLines(state, profile, overlay, pick));
+  else L.push(`${fresh.length} new job${fresh.length === 1 ? '' : 's'}; ${planned.length} planned to apply to${done.length ? `, ${done.length} submitted` : ''}; ${mine.length} for you to apply to yourself${best.length ? ` (best you can apply to yourself: ${best.join(', ')})` : ''}${leads ? `; ${leads} ${leads === 1 ? 'person' : 'people'} hiring` : ''}.`);
   { // the jobs that wait for the check, and the paid searches of this period with their cost, from the real searches
     const b = checkBacklog(state);
     const waiting = Object.values(b).reduce((n, x) => n + x, 0) - b.noNumberSlice;
@@ -133,7 +150,7 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
       }
     }
   }
-  if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
+  if (referralListWaiting(profile) && !askReferral && !pickPending(state)) L.push('', REFERRAL_LIST_LINE);
   if (freelanceWaits(state, profile)) L.push('', FREELANCE_LINE);
   const held = state.held.filter((h) => PERSON_HELD.includes(h.reason));
   if (held.length) { L.push('', '## Needs you'); for (const h of held) L.push(`- ${h.reason.replace(/_/g, ' ')}${h.detail ? `: ${h.detail}` : ''}`); }
@@ -175,8 +192,8 @@ export function firstApplicationHosts(state) {
 
 // The report is rendered from state and the overlay, never written by the model.
 // askReferral: the referral question follows this report, so the line that says auto apply waits for it is left out.
-export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [], askReferral = false } = {}) {
-  if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText, askReferral });
+export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [], askReferral = false, pick = [] } = {}) {
+  if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText, askReferral, pick });
   const jobs = Object.values(state.jobs);
   const fresh = jobs.filter((j) => j.status === 'new' || j.status === 'reviewed').filter((j) => !since || Date.parse(j.firstSeen) >= Date.parse(since));
   fresh.sort(byMarkThenScore);
@@ -294,7 +311,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
       }
     }
   }
-  if (referralListWaiting(profile) && !askReferral) L.push('', REFERRAL_LIST_LINE);
+  if (referralListWaiting(profile) && !askReferral && !pickPending(state)) L.push('', REFERRAL_LIST_LINE);
   if (freelanceWaits(state, profile)) L.push('', FREELANCE_LINE);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob);
   if (leads.length) {

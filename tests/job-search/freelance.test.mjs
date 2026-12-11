@@ -46,6 +46,7 @@ test('optional freelance track: J ask freelance, J freelance set, and J start re
   const rec = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--no-limit', '--where', 'employer');
   assert.equal(rec.code, 0);
   assert.equal(rec.json.askFreelance, undefined, 'not asked at setup');
+  assert.equal(J('keep', '--none').code, 0, 'the first-run pick is answered: the later questions may come');
   // it comes after a post review reports an offer, and stays until the person answers
   const post = { url: 'https://news.ycombinator.com/item?id=1', status: 'new', source: 'hn', text: 'Hiring a contract backend engineer' };
   store.updateState((s) => { s.posts = [post]; });

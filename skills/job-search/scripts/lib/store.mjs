@@ -5,6 +5,7 @@ import { isYc } from './platforms.mjs';
 import { ensureDir, readJson, stateDir, writeJsonAtomic } from './paths.mjs';
 import { LATEST_NOTE } from './notes.mjs';
 import { checkMessage, recordOf } from './message.mjs';
+import { frequencyOf, periodStart } from './schedule.mjs';
 
 export const SCHEMA_VERSION = 1;
 // A job's version changes only on real news about it: new data, a re-verify result, a status change. The watcher and the
@@ -23,6 +24,24 @@ export const byMarkThenScore = (a, b) => markOrder(a) - markOrder(b) || (b.fit ?
 // filled, waiting for a yes) are not statuses: those jobs stay shortlisted, prepared or apply_ready.
 const CHECKED_STATUSES = ['reviewed', 'shortlisted', 'prepared', 'apply_ready', 'submitted', 'confirmed', 'interview', 'offer', 'stopped'];
 export const passedCheck = (j) => Boolean(j) && CHECKED_STATUSES.includes(j.status) && MARKS.includes(j.mark);
+// The first-run pick (`state.start.pick`, set by the first `J start record` only): the first search stops at the list, and only the
+// jobs the person keeps (`J keep`) are worked on. While the pick is pending every job waits for it. After it, a job the person could
+// see in it (checked at or before `doneAt`) and did not keep stays out; a job checked later follows the normal rules. With no pick (an
+// existing person) nothing waits. One predicate for every gate: the planned jobs, the shortlist, the page and contact work.
+export const pickPending = (state) => ((state.start || {}).pick || {}).status === 'pending';
+// A pending pick the person saw (`shownAt`) and did not answer before a new period began: the next committed round ends it with no answer
+// (`J work --commit`), and until then the search counts its jobs as left out, so that round's search is due.
+export const pickLapsed = (state, profile = {}, now = Date.now()) => {
+  const pick = (state.start || {}).pick || {};
+  return pick.status === 'pending' && Boolean(pick.shownAt) && periodStart(now, frequencyOf(profile)) > Date.parse(pick.shownAt);
+};
+export function awaitsKeep(state, job) {
+  const pick = (state.start || {}).pick;
+  if (!pick || !job || job.kept) return false;
+  if (pick.status === 'pending') return true;
+  const checked = Date.parse(job.checkedAt || '');
+  return Number.isFinite(checked) && checked <= Date.parse(pick.doneAt);
+}
 const CONTACT_TITLES_MAX = 4;
 
 export function emptyState() {
@@ -198,6 +217,9 @@ export function applyOp(state, op) {
       if (op.rev === undefined && reviewStale(job)) throw new Error(`rank of ${op.key} needs the rev that J review show gave with it: its posting changed since its last review`);
       job.reviewedHash = job.hash;
       delete job.reviewAgain;
+      // The time of the first check, kept through any later review: the first-run pick reads it to tell a job the person could see in
+      // the pick from one a later search found.
+      job.checkedAt ||= new Date().toISOString();
       break;
     case 'titles':
       // The contact lookup's titles for a job's own team: nothing else changes, so a review that is due stays due.
@@ -221,11 +243,13 @@ export function applyOp(state, op) {
     case 'transition': {
       const allowed = g.transitions[job.status] || [];
       if (!g.statuses.includes(op.to) || !allowed.includes(op.to)) throw new Error(`illegal transition ${job.status} -> ${op.to} for ${op.key}${job.status === 'new' ? '' : ': a job that is already reviewed or further gets a rank op and any warn op it needs, never a transition (mark it possible and name the reason in line)'}`);
+      if (op.to === 'shortlisted' && awaitsKeep(state, job)) throw new Error(`${job.company}, ${job.title} waits for the person to keep it (J keep ${op.key}); nothing is prepared before that`);
       job.status = op.to;
       bump(job);
       job.statusAt = op.at || new Date().toISOString();
-      // A fit job that enters a set of 10 gets its layoff search before it is prepared (a `layoff` op ends it).
-      if (op.to === 'shortlisted' && job.mark === 'fit' && !job.layoffCheckedAt) job.layoffDue = true;
+      // A fit job that enters a set of 10 gets its layoff search before it is prepared (a `layoff` op ends it). So does a possible job
+      // the person kept: their keep is the yes that references/review.md waits for.
+      if (op.to === 'shortlisted' && (job.mark === 'fit' || job.kept) && !job.layoffCheckedAt) job.layoffDue = true;
       if (op.to === 'submitted') { job.fillReady = null; job.submitNow = null; job.inFlight = null; }
       if (op.to === 'skipped') job.skipReason = String(op.reason || 'no reason given').slice(0, 160);
       if (op.to === 'submitted') {

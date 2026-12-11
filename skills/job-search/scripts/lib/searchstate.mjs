@@ -5,6 +5,7 @@ import { ruleValue } from './overlay.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 import { searchCostCents, toolCents } from './prices.mjs';
 import { sweepLimit } from './boardsearch.mjs';
+import { awaitsKeep, pickLapsed, pickPending } from './store.mjs';
 
 // The search state and its plain counts. The parent session plans each search round and sizes it from what the round needs; nothing
 // here plans, repeats or caps a search. Code counts, the model decides. The state lives in `state.search`:
@@ -92,7 +93,12 @@ export function checkBacklog(state) {
   return n;
 }
 // The fit jobs that wait for the person (checked, and not yet applied to).
-export const fitWaiting = (state) => Object.values(state.jobs).filter((j) => live(j) && j.mark === 'fit' && WAITING.includes(j.status)).length;
+// A fit job the first-run pick left out (not kept, once the pick is answered or lapsed) waits for nothing, so it does not count. While the
+// pick is open its jobs count, so the first search is sized as before.
+export const fitWaiting = (state, profile = {}, now = Date.now()) => {
+  const leftOut = !pickPending(state) || pickLapsed(state, profile, now);
+  return Object.values(state.jobs).filter((j) => live(j) && j.mark === 'fit' && WAITING.includes(j.status) && !(leftOut && awaitsKeep(state, j))).length;
+};
 // What waits for the check: new jobs that were not checked at their last text, and the posts of the post review.
 export const awaitingCheck = (state) => Object.values(state.jobs).filter(unchecked).length + (state.posts || []).filter((p) => p.status === 'new').length;
 
@@ -117,7 +123,7 @@ export function recommendedNumber(state, profile, now) {
 // references/search.md ("until new searches find nothing new"). A skipped question records nothing and keeps the recommended size.
 export function needOf(state, profile, overlay, now) {
   const set = periodLimit(overlay, { profile, now });
-  const waiting = fitWaiting(state);
+  const waiting = fitWaiting(state, profile, now);
   if ((set === null || set === undefined) && ruleValue(overlay, 'period_max') !== undefined && ruleValue(overlay, 'period_max') !== null) {
     return { number: null, sizeFrom: 'all', fitWaiting: waiting, need: Number.POSITIVE_INFINITY };
   }

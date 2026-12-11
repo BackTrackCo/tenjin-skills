@@ -1,6 +1,6 @@
 # Prepare
 
-Planned jobs (`exact` or `confirmed` employer posting, above any score floor, within `period_max`) are prepared automatically in every apply mode, in sets of 10, best first. A new job starts when one of the 10 is submitted, left, held, or waits on the person after they were asked. A Greenhouse job with only its standard fields (name, email, phone, resume) goes straight to `apply_ready`. `J work` emits `prepare_due` for a Pass 1 browser form read (systems other than Greenhouse), field mapping or new writing.
+Planned jobs (`exact` or `confirmed` employer posting, above any score floor, within `period_max`, and from the first search only the kept ones) are prepared automatically in every apply mode, in sets of 10, best first. A new job starts when one of the 10 is submitted, left, held, or waits on the person after they were asked. A Greenhouse job with only its standard fields (name, email, phone, resume) goes straight to `apply_ready`. `J work` emits `prepare_due` for a Pass 1 browser form read (systems other than Greenhouse), field mapping or new writing.
 
 ## Steps
 
