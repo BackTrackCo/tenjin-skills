@@ -1996,7 +1996,7 @@ const commands = {
         : '';
       const upkeepNow = updateBlock();
       upkeepChecked = true;
-      return out({ missing, tenjin, loop, ...(upkeepNow ? { upkeep: upkeepNow } : {}), next: missing[0] === 'resume' ? 'Hi! I find jobs that fit you, and I can fill out or send the applications too. Send me your resume as a file, a link or pasted text, and I\'ll set up your search.' : missing.length ? 'Do not stop mid-setup: ask only what the resume lacks (references/setup.md step 2), then J ask plan and J start record.' : afterStart + planNext, ...(missing.length ? { steps: SETUP_STEPS } : {}), ...(planLines ? { plan: planLines } : {}), start: st.start || null });
+      return out({ missing, tenjin, loop, ...(upkeepNow ? { upkeep: upkeepNow } : {}), next: missing[0] === 'resume' ? 'Hi! I find jobs that fit you, and I can fill out or send the applications too. Send me your resume as a file, a link or pasted text, and I\'ll set up your search.' : missing.length ? 'Do not stop mid-setup: ask only what the resume lacks (references/setup.md step 2), then J ask plan and J start record.' : `${afterStart}.${planNext}`, ...(missing.length ? { steps: SETUP_STEPS } : {}), ...(planLines ? { plan: planLines } : {}), start: st.start || null });
     }
     if (sub === 'later') {
       // When to offer more than the person picked, in their words; `done` once it was offered. Absent means never offer.
