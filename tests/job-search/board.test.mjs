@@ -1585,6 +1585,15 @@ test('after the pick Today asks the kept jobs’ form questions one at a time, l
   assert.equal([...pg.html().matchAll(/>Look and approve</g)].length, 2, 'the answered form waits for its yes');
 });
 
+test('after the pick one question that several kept forms ask is asked once, naming each form', async () => {
+  const a = asksFact(96, 'start_date', 'Earliest start date', { kept: true, fit: 95, company: 'Alpha' });
+  const b = asksFact(97, 'start_date', 'Start date', { kept: true, fit: 90, company: 'Beta' });
+  const pg = await openPage(stateOf([a, b], PICKED));
+  const html = unesc(pg.html());
+  assert.match(html, /<h2>One question<\/h2><span class="aside">1 of 1<\/span>/);
+  assert.match(html, /The forms of Alpha and Beta ask\./);
+});
+
 test('Applications and the plant come with the first application; before it the view is still there for a link to it', async () => {
   const plant = /<svg viewBox="0 0 108 124"/;
   const pg = await openPage(stateOf([readyJob(95)]));

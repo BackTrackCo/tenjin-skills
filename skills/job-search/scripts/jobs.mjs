@@ -1063,7 +1063,10 @@ const commands = {
         if (!job || !job.questions) throw new Error('no prepared sheet for that job');
         const sheet = buildSheet({ job, questions: job.questions, profile: next, answers: loadAnswers().entries, drafts: job.drafts || {} });
         job.sheet = { ...sheet, passed: false };
-        return checkJobSheet(job, null, next);
+        const res = checkJobSheet(job, null, next);
+        // The same fact on the other forms is filled now too, so no other form asks it again.
+        refreshSheets(s, next);
+        return res;
       });
       if (!r.ok) return out({ error: `the sheet is still not complete: ${r.problems.join('; ')}` }, 4);
       // The facts are saved and the sheet is complete. The approval comes in its own call after them, with the completed sheet:

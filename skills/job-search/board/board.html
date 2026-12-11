@@ -788,15 +788,17 @@ function pickView() {
     <div class="picks">${js.map(pickCard).join('')}</div>
     <div class="bar"><div class="acts"><button class="b pri" data-a="pickstart"${n ? '' : ' disabled'}>${n === 1 ? 'Start on this job' : n ? `Start on these ${num(n)}` : 'Start'}</button></div><p class="note">${n ? `${plural(n, 'job')} kept. The rest stay in your Jobs tab.` : 'Keep at least one job to start.'}</p></div>`;
 }
-// The kept jobs' form questions, one form at a time, in the order they first showed on this visit ("1 of N").
+// The kept jobs' form questions, one form at a time, in the order they first showed on this visit ("1 of N"). A form whose facts an
+// earlier form already asks is not a question of its own: one answer fills every form that asks it.
 function questionBlock() {
-  const live = V.asks.filter(inBlock);
-  for (const x of live) if (!S.qOrder.includes(x.id)) S.qOrder.push(x.id);
-  const it = live.filter((x) => !S.hidden[x.id]).sort((a, b) => S.qOrder.indexOf(a.id) - S.qOrder.indexOf(b.id))[0];
+  const live = V.asks.filter(inBlock), names = (x) => x.facts.map((f) => f.name);
+  const asked = new Set(live.filter((x) => S.qOrder.includes(x.id)).flatMap(names));
+  for (const x of live) if (!S.qOrder.includes(x.id) && !names(x).every((n) => asked.has(n))) { S.qOrder.push(x.id); names(x).forEach((n) => asked.add(n)); }
+  const it = live.filter((x) => S.qOrder.includes(x.id) && !S.hidden[x.id]).sort((a, b) => S.qOrder.indexOf(a.id) - S.qOrder.indexOf(b.id))[0];
   if (!it) return '';
-  const k = it.facts.length;
+  const k = it.facts.length, cos = [...new Set(live.filter((x) => names(x).some((n) => names(it).includes(n))).map((x) => x.company))];
   return `<section class="sec"><div class="sh"><h2>${k === 1 ? 'One question' : `${cap(word(k))} questions`}</h2><span class="aside">${num(S.qOrder.indexOf(it.id) + 1)} of ${num(S.qOrder.length)}</span></div>
-    <div class="card qa" data-row="${esc(it.id)}">${factInputs(it)}<p class="note">${esc(it.company)}’s form asks. I save each answer and use it on later forms too.</p>
+    <div class="card qa" data-row="${esc(it.id)}">${factInputs(it)}<p class="note">${cos.length > 1 ? `The forms of ${esc(cos.slice(0, -1).join(', '))} and ${esc(cos[cos.length - 1])} ask.` : `${esc(it.company)}’s form asks.`} I save each answer and use it on later forms too.</p>
     <div class="acts"><button class="b pri" data-a="qsave" data-k="${esc(it.key)}">Save</button><button class="b" data-a="qskip" data-k="${esc(it.key)}">Skip it</button></div>${chatNote(it)}</div></section>`;
 }
 // Where a kept job is: Kept, Answers, Your yes, Sent, from its stage. The step under way is in bold.

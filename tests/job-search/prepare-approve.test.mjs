@@ -191,3 +191,16 @@ test('the contacts offer is a question with 5 first, and only when there are pla
   assert.match(skill, /J report --all/);
   assert.match(skill, /when it includes a `Contacts:` line, ask `J ask contacts`/);
 });
+
+test('a fact saved with one form\'s approval fills the same fact on the other forms, so no other form asks it again', async () => {
+  const notice = { label: 'Notice period', required: true, type: 'input_text' };
+  const a = planned(11, { questions: [...plain, notice] });
+  const b = planned(12, { questions: [...plain, notice] });
+  const profile = reset([a, b]);
+  await prep.prepareInCode({ fetch: null, profile });
+  const open = (k) => (store.loadState().jobs[k].sheet.unanswered || []).map((u) => u.factKey);
+  assert.deepEqual([open(a.key), open(b.key)], [['notice_period'], ['notice_period']]);
+  assert.equal(J('approve', a.key, '--facts', '{"notice_period":"Two weeks"}').code, 0);
+  assert.deepEqual(open(b.key), [], 'the other form took the saved fact');
+  assert.equal(store.loadState().jobs[b.key].sheet.passed, true);
+});
