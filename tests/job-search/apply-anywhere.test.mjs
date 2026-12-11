@@ -132,19 +132,19 @@ test('B2: an item shown in the report leaves the notify set until its version ch
   const waiting = (n) => mkJob({ key: `https://boards.greenhouse.io/acme/jobs/${n}`, status: 'apply_ready', company: `Co${n}`, fit: 90, verifiedAt: new Date(NOW).toISOString(), sheet: { hash: 'h', passed: true, fields: [] }, v: 1 });
   const a = waiting(31);
   reset([a]);
-  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /1 application waits|1 application wait/);
+  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /Co31 is ready for your yes/);
   runJobs(home, ['report']);
   const s = store.loadState();
   assert.equal(work.notifyLine(s, empty, NOW).line, null, 'shown, so no push');
   store.updateState((st) => { st.jobs[a.key].hash = 'changed'; });
-  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /1 application/, 'a new version of the item pushes again');
+  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /Co31 is ready for your yes/, 'a new version of the item pushes again');
   runJobs(home, ['report']);
   store.updateState((st) => { st.jobs[a.key].sheet.hash = 'corrected'; });
-  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /1 application/, 'a corrected sheet asks for its new yes again');
+  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /Co31 is ready for your yes/, 'a corrected sheet asks for its new yes again');
   store.updateState((st) => { const b = waiting(32); st.jobs[b.key] = b; });
-  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /2 application/);
+  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /2 jobs are ready for your yes/);
   runJobs(home, ['shown', `yes:${a.key}`]);
-  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /1 application/, 'J shown leaves one item out');
+  assert.match(work.notifyLine(store.loadState(), empty, NOW).line, /Co32 is ready for your yes/, 'J shown leaves one item out');
 });
 
 // ---- B3: a rule asked as a question -------------------------------------------------------------------

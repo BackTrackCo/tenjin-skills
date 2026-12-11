@@ -132,7 +132,7 @@ test('in an auto mode a possible job, and a fit job under the bar need the perso
   store.updateState((s) => { apply.recordConsent(s, profile, ov.loadOverlay(), Date.now(), 'skip'); s.consent.dryRun = { records: [{ key: 'd' }], confirmedAt: new Date().toISOString(), rulesHash: ov.rulesHash(profile, ov.loadOverlay()) }; });
   // the report asks for a yes for the two, and not for the job that the gate takes
   const text = report.renderReport(store.loadState(), ov.loadOverlay(), { now: Date.now(), profile, short: true });
-  const need = text.split('## Need your yes')[1] || '';
+  const need = (text.split('Ready for your yes')[1] || '').split('\n\n')[0];
   assert.match(need, /Co70/); assert.match(need, /Co71/); assert.doesNotMatch(need, /Co72/);
   assert.match(text, /Co72[^\n]*applying next/);
   assert.doesNotMatch(text, /Co70[^\n]*applying next/);
@@ -286,7 +286,7 @@ test('a review_due job at apply_ready that no longer fits is marked possible wit
   assert.deepEqual([j.status, j.mark, j.fitLine], ['apply_ready', 'possible', 'level is one step above the person']);
   assert.equal(work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.some((i) => i.reason === 'review_due'), false);
   const text = report.renderReport(store.loadState(), ov.loadOverlay(), { now: Date.now(), profile, short: true });
-  const need = text.split('## Need your yes')[1] || '';
+  const need = (text.split('Ready for your yes')[1] || '').split('\n\n')[0];
   assert.match(need, /Co90/);
   assert.match(need, /level is one step above the person/, 'the report shows the doubt');
   batch.openBatch({ mode: 'unattended', uploadPath: null });

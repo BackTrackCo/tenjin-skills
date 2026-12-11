@@ -1,4 +1,4 @@
-import { notifyLine, pickList, pickPending, plannedJobs, stillLeft, tenjinHint } from './work.mjs';
+import { newJobs, notifyLine, pickList, pickPending, plainHeld, plainReason, plannedJobs, stillLeft, tenjinHint } from './work.mjs';
 import { jobLine } from './joblines.mjs';
 import { dmLink, emailConsentCurrent, handleIn, mailto, due as pendingEmails, emailState } from './email.mjs';
 import { graph } from './graph.mjs';
@@ -54,22 +54,22 @@ const REASON_WORDS = { new_job: 'new job', employer_page: 'employer page', searc
 export const itemWords = (reason, n) => { const w = REASON_WORDS[reason] || reason.replace(/_due$/, '').replace(/_/g, ' '); return `${n} ${w}${n > 1 ? (/(s|ch|sh|x)$/.test(w) ? 'es' : 's') : ''}`; };
 
 export const CONTACTS_LINE = 'Contacts: I can find someone to write to for the jobs above (a hiring manager, team lead or founder); messages are drafts you send.';
-export const ALL_LINE = 'That is the short report. `J report --all`, or ask for the full report, shows everything else.';
-const placeOf = (j) => [j.city, j.region].filter(Boolean).join(', ') || (j.remote ? 'remote' : '');
 const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 
-// The short report (the default): one count line, the jobs the skill plans to apply to, and only the questions and approvals
-// that need the person now. Everything else is behind `J report --all`.
+// The short report (the default): short lists of jobs, each under one plain header with its count, and only the questions and
+// approvals that need the person now. The skill's own state (the check's backlog, the loop, the warnings) is in `J report --all`.
 // A job a sweep closed is no longer waiting on the person. A yes is needed only when the mode asks for one: in fill-only and the auto
 // modes none is, and in "Just open the pages" nothing is submitted.
 const live = (j) => !graph().terminal.includes(j.status);
 // A job that waits for the person's referral needs no yes yet (referralHeld): it is listed as waiting for the referral.
 export const yesNeeded = (state, profile, j, overlay) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile || {})) && !referralHeld(j, profile || {}, overlay);
 // A filled form waits for the person's submit. "Submit it now" is the skill's submit, so a pending referral takes that offer away.
-const filledLine = (j, profile, overlay) => `- ${j.title}, ${j.company}: the form is filled in an open tab. Press submit in Chrome and tell me${referralHeld(j, profile, overlay, { submitNow: true }) ? '.' : ', or say "Submit it now" and I submit it.'}${referralNote(profile, j) ? ` (${referralNote(profile, j)})` : ''}`;
+const filledTail = (j, profile, overlay) => `the form is filled in an open tab. Press submit in Chrome and tell me${referralHeld(j, profile, overlay, { submitNow: true }) ? '.' : ', or say "Submit it now" and I submit it.'}${referralNote(profile, j) ? ` (${referralNote(profile, j)})` : ''}`;
+const filledLine = (j, profile, overlay) => `- ${j.title}, ${j.company}: ${filledTail(j, profile, overlay)}`;
 const mailLine = (state, profile, overlay, n) => (emailConsentCurrent(state, profile || {}, overlay)
   ? `${n} intro email draft${n > 1 ? 's' : ''} will be sent to the addresses the posters published (you gave consent for that).`
   : `${n} intro email draft${n > 1 ? 's' : ''} wait${n > 1 ? '' : 's'} for your yes (addresses the posters published; none goes without it).`);
+// the full report only: the person needs no word on the skill's own loop
 const loopLine = (state, profile, now) => {
   const ws = watcherStatus(state, now);
   if (ws.running) return 'Loop: running in the background (J watch).';
@@ -98,6 +98,8 @@ function pickLines(state, profile, overlay, pick) {
     'Which ones should I go after? Say "all", name them, or tap Keep on the board.',
   ];
 }
+// One job in a short list: its line, and why it is only possible.
+const possibleOf = (j) => (j.mark === 'possible' ? ` (possible: ${j.fitLine || 'one doubt'})` : '');
 function renderShort(state, overlay, { since, now, profile, moneyText = [], askReferral = false, pick = [] }) {
   const jobs = Object.values(state.jobs);
   const L = [`# Job Search report, ${new Date(now).toISOString().slice(0, 10)}`, ''];
@@ -106,74 +108,77 @@ function renderShort(state, overlay, { since, now, profile, moneyText = [], askR
     const fl = profile.freelance === 'only' ? ' (freelance and contract only)' : profile.freelance === 'also' ? ' (including freelance and contract work)' : '';
     L.push(`Searched for ${sr.role}${sr.place ? ` in ${sr.place}${sr.remote ? ' and remote' : ''}` : sr.remote ? ', remote' : ''}${fl}.`, '');
   }
-  const fresh = jobs.filter((j) => j.status === 'new' || j.status === 'reviewed').filter((j) => !since || Date.parse(j.firstSeen) >= Date.parse(since));
+  // A group: one plain header with its count, then the lines of each job.
+  const group = (title, list, lines) => { if (list.length) L.push('', `${title} (${list.length}):`, ...list.flatMap(lines)); };
   const planned = plannedJobs(state, profile, overlay, now);
   const done = jobs.filter((j) => ['submitted', 'confirmed', 'interview', 'offer'].includes(j.status));
   const mine = jobs.filter((j) => !j.employerPosting && j.unresolved && !['skipped', 'closed'].includes(j.status));
-  const best = [...new Set(mine.filter((j) => typeof j.fit === 'number').sort(byMarkThenScore).map((j) => j.company))].slice(0, 3);
   const leads = (state.leads || []).filter((l) => l.status === 'new' && !l.joinedJob).length;
-  if (pick.length) L.push(...pickLines(state, profile, overlay, pick));
-  else L.push(`${fresh.length} new job${fresh.length === 1 ? '' : 's'}; ${planned.length} planned to apply to${done.length ? `, ${done.length} submitted` : ''}; ${mine.length} for you to apply to yourself${best.length ? ` (best you can apply to yourself: ${best.join(', ')})` : ''}${leads ? `; ${leads} ${leads === 1 ? 'person' : 'people'} hiring` : ''}.`);
-  { // the jobs that wait for the check, and the paid searches of this period with their cost, from the real searches
-    const b = checkBacklog(state);
-    const waiting = Object.values(b).reduce((n, x) => n + x, 0) - b.noNumberSlice;
-    if (waiting || b.noNumberSlice) L.push(`${waiting} job${waiting === 1 ? '' : 's'} wait${waiting === 1 ? 's' : ''} for the check (${b.atLeast80} with a finder's number of 80 or more)${b.noNumberSlice ? `; ${b.noNumberSlice} more from the searches had no number and are read last` : ''}.`);
-    const since = periodStart(now, frequencyOf(profile || {}));
-    const paid = ((state.search || {}).history || []).filter((h) => h.paid && Date.parse(h.at) >= since);
-    if (paid.length) L.push(`${paid.length} paid search${paid.length === 1 ? '' : 'es'} in this period, about ${fmt(searchCostCents(paid))}.`);
-  }
-  const stateOf = (j) => (j.status === 'apply_ready' ? (referralHeld(j, profile || {}, overlay) ? 'waiting for your referral' : state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j, overlay) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : j.status === 'reviewed' ? 'waiting its turn' : 'being prepared');
-  if (planned.length || done.length) {
-    L.push('', `## Planned to apply to (${planned.length + done.length})`);
-    for (const j of planned) L.push(`- ${scoreOf(j)} | ${j.title}, ${j.company}${placeOf(j) ? `, ${placeOf(j)}` : ''}${j.salary ? ` | pay: ${j.salary}` : ''}${(j.warnings || []).length ? ` | warnings: ${j.warnings.join('; ')}` : ''} | ${stateOf(j)}`);
-    for (const j of done) L.push(`- ${scoreOf(j)} | ${j.title}, ${j.company} | ${j.status}`);
-  }
   const readyYes = jobs.filter((j) => ((j.status === 'apply_ready' && j.sheet) || (j.status === 'prepared' && j.awaitingApproval)) && j.employerPosting && live(j) && yesNeeded(state, profile, j, overlay)).sort(byMarkThenScore);
-  if (readyYes.length) {
-    L.push('', `## Need your yes (${readyYes.length})`);
-    for (const j of readyYes) {
-      L.push(`- ${j.company}, ${j.title}${j.mark === 'possible' && j.fitLine ? ` (possible: ${j.fitLine})` : ''}${j.awaitingApproval ? `: also needs ${(j.missingFacts || []).map((f) => f.replace(/_/g, ' ')).join(', ')}` : ''}`);
-      L.push(...yesLines(j));
-    }
-  }
   const filled = jobs.filter((j) => j.fillReady && live(j));
-  if (filled.length) { L.push('', `## Filled, waiting for your submit (${filled.length})`); for (const j of filled) L.push(filledLine(j, profile || {}, overlay)); }
   // A stored stop counts only with the reasons that still hold (parkReasons), as on the board.
   const stuck = jobs.filter((j) => parkedNow(j, profile, overlay) && live(j));
-  if (stuck.length) {
-    L.push('', '## Waiting on you');
-    for (const j of stuck) {
-      const why = parkReasons(j, profile, overlay);
-      L.push(`- ${j.company}, ${j.title}: ${why.join(', ')}`);
-      if (why.some((r) => WRITING_HOLDS.includes(r))) {
-        for (const f of ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing')) L.push(`  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`);
-      }
-    }
+  const shown = new Set([...readyYes, ...filled, ...stuck].map((j) => j.key));
+  const stateOf = (j) => (j.status === 'apply_ready' ? (referralHeld(j, profile || {}, overlay) ? 'waiting for your referral' : state.approvals[j.key] ? 'approved, applying next' : yesNeeded(state, profile, j, overlay) ? 'waiting for your yes' : ['fill_only', 'open_only'].includes(profile.applyMode) || j.fillOnly ? 'to be filled, not submitted' : 'applying next') : j.status === 'prepared' ? (j.awaitingApproval ? 'prepared, needs your answers' : 'prepared') : j.status === 'reviewed' ? 'waiting its turn' : 'being prepared');
+  if (pick.length) L.push(...pickLines(state, profile, overlay, pick));
+  else {
+    // Later rounds: the jobs the check kept since the last report, and the ones of them code picked to get ready.
+    const news = newJobs(state, since ? Date.parse(since) : null);
+    const inPlan = new Set(planned.map((j) => j.key));
+    const picked = news.filter((j) => inPlan.has(j.key) && !shown.has(j.key)); // a job that needs the person is in its own list
+    const day = (t) => new Date(t).toDateString() === new Date(now).toDateString();
+    const when = news.length && news.every((j) => day(Date.parse(j.checkedAt))) ? ' today' : !since ? '' : day(since) ? ' since the last report' : ` since ${new Date(since).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+    const which = picked.length === news.length ? (picked.length === 1 ? 'it' : 'them all') : `the ${picked.length === 1 ? 'best one' : `${picked.length} best`}`;
+    L.push(`${news.length || 'No'} new job${news.length === 1 ? '' : 's'}${when}.${picked.length ? ` I'm getting ${which} ready:` : ''}`);
+    // a picked job says its state when it is not simply being prepared (for example waiting its turn, or applying next)
+    const more = (j) => (stateOf(j) === 'being prepared' ? '' : `: ${stateOf(j)}`);
+    picked.forEach((j, i) => { shown.add(j.key); L.push(`${i + 1}. ${jobLine(j)}${more(j)}${possibleOf(j)}`); });
+    if (picked.length) L.push('Say if you don\'t want one.');
   }
+  group('Ready for your yes', readyYes, (j) => [`- ${jobLine(j)}${possibleOf(j)}${j.awaitingApproval ? `: also needs ${(j.missingFacts || []).map((f) => f.replace(/_/g, ' ')).join(', ')}` : ''}`, ...yesLines(j)]);
+  group('Filled, waiting for your submit', filled, (j) => [`- ${jobLine(j)}: ${filledTail(j, profile, overlay)}`]);
+  group('Waiting on you', stuck, (j) => {
+    const why = parkReasons(j, profile, overlay);
+    const drafts = why.some((r) => WRITING_HOLDS.includes(r)) ? ((j.sheet && j.sheet.fields) || []).filter((x) => x.tag === 'new_writing').map((f) => `  - draft for "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`) : [];
+    return [`- ${jobLine(j)}: ${[...new Set(why.map(plainReason))].join(', ')}`, ...drafts];
+  });
+  group('Getting ready', planned.filter((j) => !shown.has(j.key)), (j) => [`- ${jobLine(j)}: ${stateOf(j)}${possibleOf(j)}`]);
+  group('Submitted', done, (j) => [`- ${jobLine(j)}${j.status === 'submitted' ? '' : `: ${j.status}`}`]);
+  if (mine.length) {
+    const best = mine.filter((j) => typeof j.fit === 'number').sort(byMarkThenScore).filter((j, i, a) => a.findIndex((x) => x.company === j.company) === i).slice(0, 3);
+    L.push('', `You apply yourself (${mine.length})${best.length ? ', the best:' : '.'}`, ...best.map((j) => `- ${jobLine(j)}`));
+  }
+  if (leads) L.push('', `${leads} ${leads === 1 ? 'person is' : 'people are'} hiring directly; the full report has the posts.`);
   if (referralListWaiting(profile) && !askReferral && !pickPending(state)) L.push('', REFERRAL_LIST_LINE);
   if (freelanceWaits(state, profile)) L.push('', FREELANCE_LINE);
   const held = state.held.filter((h) => PERSON_HELD.includes(h.reason));
-  if (held.length) { L.push('', '## Needs you'); for (const h of held) L.push(`- ${h.reason.replace(/_/g, ' ')}${h.detail ? `: ${h.detail}` : ''}`); }
+  if (held.length) L.push('', 'Needs you:', ...held.map((h) => `- ${plainHeld(h.reason, h.detail)}`));
   const mail = pendingEmails(state);
   if (mail.length) L.push('', mailLine(state, profile, overlay, mail.length));
   const warm = Object.values(state.alsoWorked || {}).filter((x) => x.hints && x.hints.length);
   if (warm.length) {
-    L.push('', '## Also worked at (people you could ask; the skill never contacts them, and none counts as a referral unless you say so)');
+    L.push('', 'Also worked at (people you could ask; the skill never contacts them, and none counts as a referral unless you say so):');
     for (const x of warm) for (const h of x.hints) L.push(`- ${x.company}: ${h.name}, ${h.title || 'no title'}: also worked at ${h.pastCompany} (${h.basis}). ${h.url}`);
   }
   { const evs = confirmedEvents(state).sort((a, b) => String(a.event.start).localeCompare(String(b.event.start)));
-    if (evs.length) {
-      L.push('', `## Events by your target companies (${evs.length})`);
-      for (const x of evs) L.push(`- ${String(x.event.start || '').slice(0, 10)} | ${x.event.online ? 'online' : x.event.place || 'place not stated'} | ${x.matches[0].company} |${x.event.kind ? ` ${x.event.kind} |` : ''} ${x.event.url}`);
-    } }
+    group('Events by your target companies', evs, (x) => [`- ${String(x.event.start || '').slice(0, 10)} | ${x.event.online ? 'online' : x.event.place || 'place not stated'} | ${x.matches[0].company} |${x.event.kind ? ` ${x.event.kind} |` : ''} ${x.event.url}`]); }
   for (const u of state.uploadLines || []) L.push('', `Upload: ${u}.`);
   const consent = (state.consentLog || []).filter((c) => !c.acked);
-  if (consent.length) { L.push('', '## Consent changes (check that each one was yours)'); for (const c of consent) L.push(`- ${c.at.slice(0, 16).replace('T', ' ')}: ${c.what}.`); }
-  if (moneyText.length) L.push('', ...moneyText);
-  L.push('', loopLine(state, profile, now));
+  if (consent.length) { L.push('', 'Consent changes (check that each one was yours):'); for (const c of consent) L.push(`- ${c.at.slice(0, 16).replace('T', ' ')}: ${c.what}.`); }
   if (planned.length) L.push('', CONTACTS_LINE);
-  L.push('', ALL_LINE);
+  { // the paid searches of this period with their cost, from the real searches, then the money lines, last
+    const paid = ((state.search || {}).history || []).filter((h) => h.paid && Date.parse(h.at) >= periodStart(now, frequencyOf(profile || {})));
+    if (paid.length) L.push('', `${paid.length} paid search${paid.length === 1 ? '' : 'es'} in this period, about ${fmt(searchCostCents(paid))}.`);
+  }
+  if (moneyText.length) L.push('', ...moneyText);
   return L.join('\n');
+}
+
+// The line on the jobs that wait for the check, in the full report: the parent's backlog, not the person's.
+function checkLine(state) {
+  const b = checkBacklog(state);
+  const waiting = Object.values(b).reduce((n, x) => n + x, 0) - b.noNumberSlice;
+  return waiting || b.noNumberSlice ? `${waiting} job${waiting === 1 ? '' : 's'} wait${waiting === 1 ? 's' : ''} for the check (${b.atLeast80} with a finder's number of 80 or more)${b.noNumberSlice ? `; ${b.noNumberSlice} more from the searches had no number and are read last` : ''}.` : null;
 }
 
 // The first application on a host shows once in the full report, so a maintainer can look at a new site's terms. Never a check
@@ -216,6 +221,7 @@ export function renderReport(state, overlay, { since = null, now = Date.now(), p
   const ready = jobs.filter((j) => ['reviewed', 'shortlisted', 'prepared', 'apply_ready'].includes(j.status) && okEp(j));
   const waiting = jobs.filter((j) => j.status === 'new' && !j.unresolved);
   L.push('', `${ready.length} reviewed job${ready.length === 1 ? ' has' : 's have'} an employer posting ready to apply on (${[...new Set(ready.map((j) => j.board).filter(Boolean))].join(', ') || 'no board yet'}); ${waiting.length} new job${waiting.length === 1 ? ' still waits' : 's still wait'} for review.`);
+  if (checkLine(state)) L.push(checkLine(state));
   const dc = (state.lastSweep && state.lastSweep.dropCounts) || {};
   const sweepDrops = (state.lastSweep && state.lastSweep.dropped) || [];
   const ingestDrops = state.lastIngestDrops || [];

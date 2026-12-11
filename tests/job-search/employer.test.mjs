@@ -237,7 +237,7 @@ test('fill-only never submits, reaches fill_ready, and "I submitted it" makes th
   assert.ok(wl.items.some((i) => i.reason === 'fill_ready' && i.key === j.key));
   assert.equal(wl.items.some((i) => i.reason === 'apply_ready'), false);
   const n = work.notifyLine(s, empty, NOW);
-  assert.match(n.line, /1 filled, waiting for your submit/);
+  assert.match(n.line, /Globex is filled and waits for your submit/);
   s.notified = n.next;
   assert.equal(work.notifyLine(s, empty, NOW).line, null, 'one notification');
   assert.match(report.renderReport(s, empty, { now: NOW }), /## Filled, waiting for your submit \(1\)/);

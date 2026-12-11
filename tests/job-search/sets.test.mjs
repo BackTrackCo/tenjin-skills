@@ -122,7 +122,7 @@ test('the report says a planned job that waits for a slot is waiting its turn', 
   await run();
   const text = report.renderReport(store.loadState(), empty, { now: NOW, profile, short: true });
   assert.equal((text.match(/waiting its turn/g) || []).length, 2);
-  assert.equal((text.match(/being prepared/g) || []).length, 10);
+  assert.equal((text.match(/^\d+\. Co\d+, [^\n]*$/gm) || []).length, 12, 'the 10 being prepared and the 2 waiting, one list');
 });
 
 test('a job held for a referral frees its slot', async () => {

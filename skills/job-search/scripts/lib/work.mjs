@@ -167,8 +167,9 @@ export const itemStillLeft = (state, key, profile, now) => Boolean(state.leftIte
 // claims the items it prints. The watcher's wake set leaves claimed items out. A claim ends when the item's result is
 // ingested, when it is left, when the item is no longer due, or at the time limit. The limit is 20 minutes: a little longer
 // than the slowest claimed step, one browser application (a few minutes, up to about a quarter of an hour with slow pages),
-// so a step that is still running keeps its claim, while an agent that died holds its item for at most 20 minutes. An item
-// still open when its claim times out gets a version change, so it wakes the model once. An apply loop refreshes its claims.
+// so a step that is still running keeps its claim, while an agent that died holds its item for at most 20 minutes. A claim keeps
+// the item's version: an item that changed while claimed wakes the model when the claim times out, and an item that did not change
+// wakes nobody (settleClaims). An apply loop refreshes its claims.
 export const CLAIM_MS = 20 * 60000;
 const ckey = (i) => `${i.key}|${i.reason}`;
 export const claimActive = (state, item, now = Date.now()) => {
@@ -176,26 +177,24 @@ export const claimActive = (state, item, now = Date.now()) => {
   return Boolean(c && now - Date.parse(c.at) < CLAIM_MS);
 };
 export function claimItems(state, items, now = Date.now()) {
-  for (const i of items) if (!i.waitsForPerson) (state.claims ||= {})[ckey(i)] = { at: new Date(now).toISOString() };
+  for (const i of items) if (!i.waitsForPerson) (state.claims ||= {})[ckey(i)] = { at: new Date(now).toISOString(), v: i.v };
   // the claim of the plan item gives the period of the round that follows
   if (items.some((i) => i.reason === 'search_due' && i.title === 'Plan the search round')) { const se = (state.search ||= {}); const lastEnd = Math.max(0, ...((se.rounds || []).map((r) => Date.parse(r.at)))); if (!se.planClaimAt || Date.parse(se.planClaimAt) <= lastEnd) se.planClaimAt = new Date(now).toISOString(); } // the first claim after the last round stays until the round ends
 }
-// Drop claims for items that are no longer due, and end claims past the limit: an item still due then wakes once.
+// Drop claims for items that are no longer due, and end claims past the limit. Returns the items whose claim ended on the version
+// it was made at: nothing new came, so they wake nobody (the watcher counts them as sent). They still show in `J work` and come back
+// at the next wake of any kind or the person's next turn. An item that changed while claimed wakes the model.
 export function settleClaims(state, items, now = Date.now()) {
-  const due = new Set(items.map(ckey));
-  const base = Object.fromEntries(items.map((i) => [ckey(i), String(i.v || '').replace(/~\d+$/, '')]));
+  const due = new Map(items.map((i) => [ckey(i), i]));
+  const quiet = [];
   for (const [k, c] of Object.entries(state.claims || {})) {
-    if (!due.has(k)) { delete state.claims[k]; delete (state.claimBase || {})[k]; }
+    if (!due.has(k)) delete state.claims[k];
     else if (now - Date.parse(c.at) >= CLAIM_MS) {
       delete state.claims[k];
-      // An item still open wakes the model once when its claim times out. Timing out again with nothing new about the item wakes
-      // nobody: an item the model cannot progress does not come back every twenty minutes.
-      if ((state.claimBase || {})[k] !== base[k]) {
-        (state.claimEpochs ||= {})[k] = (state.claimEpochs[k] || 0) + 1;
-        (state.claimBase ||= {})[k] = base[k];
-      }
+      if (c.v === due.get(k).v) quiet.push(due.get(k));
     }
   }
+  return quiet;
 }
 // A round is open while any claimed item has not been handled: the session starts the watcher last, after it.
 export const roundOpen = (state, now = Date.now()) => Object.values(state.claims || {}).some((c) => now - Date.parse(c.at) < CLAIM_MS);
@@ -552,7 +551,6 @@ export function buildWorkList(state, overlay, now = Date.now(), profile = {}, op
   for (const i of items) {
     const job = state.jobs[i.key];
     i.v = i.rv ? i.rv : i.reason === 'email_due' ? sha(canonical(pendingEmails(state).map((c) => c.id))).slice(0, 10) : i.reason === 'need_due' ? (() => { const n = state.search.needPending.find((x) => `need:${x.kind}` === i.key); return `${n.round}:${n.at}`; })() : job ? itemVersion(job) : i.reason === 'search_due' ? `${state.routed.lastSearchAt}` : String(i.posts ? i.posts.length : 0);
-    { const ep = (state.claimEpochs || {})[ckey(i)]; if (ep) i.v = `${i.v}~${ep}`; } // a timed-out claim on a still-open item: one more wake
     i.waitsForPerson = waitsForPerson(state, profile, i, overlay);
   }
   for (const i of items) {
@@ -611,7 +609,8 @@ export function waitingSetRaw(state) {
   const mode = profile.applyMode; // a fill needs no yes, and nothing is submitted in fill_only or open_only
   const factGroups = collectFacts(state).flatMap(splitByOptions);
   const inFactGroup = new Set(factGroups.flatMap((g) => g.jobs.map((x) => x.key)));
-  if (factGroups.length) w[`facts:${factGroups.length}`] = sha(canonical(factGroups.map((g) => [g.id, g.jobs.map((x) => x.key)]))).slice(0, 10);
+  // The jobs that wait for answers, not the questions: one more question on a job that already waits is no new push.
+  if (inFactGroup.size) w[`facts:${inFactGroup.size}`] = sha(canonical([...inFactGroup].sort())).slice(0, 10);
   for (const j of Object.values(state.jobs)) {
     if (graph().terminal.includes(j.status)) continue;
     if (j.fillReady) w[`fill:${j.key}`] = `${j.fillReady.at}|${j.company}`;
@@ -629,19 +628,29 @@ export function waitingSetRaw(state) {
   for (const l of state.updateLines || []) w[`update:${sha(l).slice(0, 8)}`] = l;
   // Every consent change and writing approval is visible: one notification, and a line in the next report.
   for (const c of state.consentLog || []) if (!c.acked) w[`consent:${c.at}`] = c.what;
+  // The jobs the check kept today, since the last report: they ride on a push (notifyLine) and never make one.
+  if (!pickPending(state)) { const day = new Date(); day.setHours(0, 0, 0, 0); for (const j of newJobs(state, Math.max(day.getTime(), Date.parse(state.lastReportAt || '') || 0))) w[`new:${j.key}`] = 'new'; }
   return w;
 }
+// The jobs the check kept at or after `since` (a time; none: every one), best first, apart from the jobs left out at the first-run pick.
+// The later rounds' new-jobs line in the report and the push read it.
+export const newJobs = (state, since = null) => Object.values(state.jobs).filter((j) => passedCheck(j) && !awaitsKeep(state, j) && (!since || Date.parse(j.checkedAt || '') >= since)).sort(byMarkThenScore);
 
 // Every part of a push is a phrase a person understands, never an internal reason code.
 const STOP_PHRASE = { captcha: 'a bot check', login: 'a sign-in', email_code: 'an email code', assessment: 'an assessment', account: 'an account to create', upload_blocked: 'the resume could not be attached', needs_facts: 'a missing answer', unknown_field: 'a question it cannot answer', forbidden_field: 'a form asking for something it never fills', eeo_missing: 'a demographic question', fill_problem: 'a field that did not fill right', injection_suspected: 'text aimed at AI tools', writing_needs_yes: 'a written answer waiting for your yes', needs_resume_file: 'a resume file', form_changed: 'a form that changed', not_in_rules: 'outside your rules', referral_pending: 'a referral you are waiting for', referral_list_unanswered: 'your answer on which companies can refer you' };
 export const plainReason = (r) => STOP_PHRASE[r] || String(r).replace(/_/g, ' ');
 const HELD_PHRASE = { chrome_disconnected: 'Claude in Chrome lost its connection', no_chrome_tools: 'Claude in Chrome is not available in this session', stopped: 'a job stopped' };
 export const plainHeld = (reason, detail = '') => `${HELD_PHRASE[reason] || String(reason).replace(/_/g, ' ')}${detail ? ` (${String(detail).replace(/_/g, ' ')})` : ''}`;
+// The push names one job by its company and counts several, in short sentences: "OpenAI is ready for your yes. 4 new jobs today."
+// At most one push a day: after `J notify result sent|unknown` (`pushDay`), a later change that day is held (`quiet`, as in quiet
+// hours) and goes out with the next push, unless the report shows it first. Nothing skips this.
+export const pushDay = (t) => new Date(t).toDateString();
 export function notifyLine(state, overlay, now = Date.now(), { unattended = false } = {}) {
   const w = waitingSet(state);
   const fresh = Object.keys(w).filter((k) => state.notified[k] !== w[k]);
   if (!fresh.length) return { line: null, next: w };
   if (ruleValue(overlay, 'notify_off') !== undefined) return { line: null, next: w };
+  if (fresh.every((k) => k.startsWith('new:'))) return { line: null, next: state.notified }; // new jobs ride on a push, never make one
   const q = ruleValue(overlay, 'notify_quiet_hours');
   if (typeof q === 'string' && /^\d{1,2}-\d{1,2}$/.test(q)) {
     const [a, b] = q.split('-').map(Number);
@@ -649,8 +658,11 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
     const inQuiet = a <= b ? h >= a && h < b : h >= a || h < b;
     if (inQuiet) return { line: null, quiet: true, next: state.notified }; // keep unnotified, so it pushes after quiet hours
   }
-  const yes = fresh.filter((k) => k.startsWith('yes:')).length;
-  const filled = fresh.filter((k) => k.startsWith('fill:')).length;
+  if (state.pushDay === pushDay(now)) return { line: null, quiet: true, next: state.notified };
+  const jobOf = (k) => state.jobs[k.slice(k.indexOf(':') + 1)];
+  const who = (keys, one, many) => (keys.length === 1 && jobOf(keys[0]) ? `${jobOf(keys[0]).company} ${one}` : `${keys.length} jobs ${many}`);
+  const yes = fresh.filter((k) => k.startsWith('yes:'));
+  const filled = fresh.filter((k) => k.startsWith('fill:'));
   const mails = fresh.filter((k) => k.startsWith('email:'));
   const stops = fresh.filter((k) => k.startsWith('park:'));
   const held = fresh.filter((k) => k.startsWith('held:')).map((k) => { const [, r, ...d] = k.split(':'); return plainHeld(r, d.join(':')); });
@@ -660,14 +672,11 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
   const consents = fresh.filter((k) => k.startsWith('consent:'));
   const updates = fresh.filter((k) => k.startsWith('update:'));
   const parts = [];
-  if (filled) parts.push(`${filled} filled, waiting for your submit (fill ready)`);
-  if (yes) parts.push(`${yes} application${yes > 1 ? 's wait' : ' waits'} for your yes`);
+  if (filled.length) parts.push(who(filled, 'is filled and waits for your submit', 'are filled and wait for your submit'));
+  if (yes.length) parts.push(who(yes, 'is ready for your yes', 'are ready for your yes'));
   if (mails.length) parts.push(`${mails[0].slice(6)} intro email draft${mails[0].slice(6) === '1' ? '' : 's'} to ${emailConsentCurrent(state, readJson(path.join(stateDir(), 'profile.json'), {}), overlay) ? 'send' : 'approve'}`);
-  if (stops.length) {
-    const j = state.jobs[stops[0].slice(5)];
-    parts.push(`${stops.length} stop${stops.length > 1 ? 's need' : ' needs'} you${stops.length === 1 && j ? ` at ${j.company}` : ''} (${j && j.parked ? [...new Set(j.parked.reasons.map(plainReason))].join(', ') : 'a stop'})`);
-  }
-  if (questions.length) { const n = Number(questions[0].slice(6)); parts.push(`${n} question${n > 1 ? 's wait' : ' waits'} for your answers`); }
+  if (stops.length) parts.push(`${who(stops, 'needs you', 'need you')}: ${[...new Set(stops.flatMap((k) => ((jobOf(k) || {}).parked || { reasons: [] }).reasons).map(plainReason))].join(', ') || 'a stop'}`);
+  if (questions.length) { const n = Number(questions[0].slice(6)); parts.push(`${n} job${n > 1 ? 's need' : ' needs'} your answers`); }
   if (referrals.includes('referral:list')) parts.push('one question waits for your answer: which companies you can get a referral at, or none');
   if (fresh.includes('ask:freelance')) parts.push('one question waits for your answer: whether to look for freelance and contract work too');
   { const due = referrals.find((k) => k.startsWith('referral:due:')); if (due) { const d = Number(due.slice(13)); parts.push(`${d} referral follow-up${d > 1 ? 's are' : ' is'} due`); } }
@@ -675,7 +684,8 @@ export function notifyLine(state, overlay, now = Date.now(), { unattended = fals
   if (updates.length) parts.push(`${updates.length} update${updates.length > 1 ? 's' : ''} for the report`);
   if (consents.length) parts.push(`consent changed: ${[...new Set(consents.map((k) => w[k]))].join('; ')}`);
   if (held.length) parts.push(`needs you: ${[...new Set(held)].join('; ')}`);
-  let line = parts.join(', ').replace(/[*_`#\[\]]/g, '');
+  { const n = fresh.filter((k) => k.startsWith('new:')).length; if (n) parts.push(`${n} new job${n > 1 ? 's' : ''} today`); }
+  let line = parts.map((p) => `${p[0].toUpperCase()}${p.slice(1)}.`).join(' ').replace(/[*_`#\[\]]/g, '');
   if (line.length > 190) line = line.slice(0, 187) + '...';
   // In an unattended run nobody can answer the ask, so the Tenjin hint rides on the notification when it fits.
   const hint = unattended ? tenjinHint(state, 'daily_search') : null;
@@ -740,7 +750,8 @@ export function workList({ now = Date.now(), commit = false, unattended = false,
     // The freelance question comes once a post review reports an offer, not at setup, and stays until the person answers it.
     // It waits while the first-run pick is pending: the first answer the person gives is which jobs to keep.
     if (profile.freelance === undefined && state.freelanceOfferAt && !pickPending(state)) wl.askFreelance = ASK_FREELANCE;
-    const n = notifyLine(state, overlay, now, { unattended });
+    // In an attended turn the person is in the chat: no push. The report and `J shown` mark what they were shown.
+    const n = unattended ? notifyLine(state, overlay, now, { unattended }) : { line: null, next: state.notified };
     wl.notify = n.line;
     wl.notifyQuiet = Boolean(n.quiet);
     if (notes) { wl.notes = notes; wl.notesNext = NOTES_NEXT; }

@@ -107,9 +107,9 @@ test('no_chrome_tools: one reason, one notification, nothing submitted, not coun
   assert.deepEqual(s.held.filter((h) => h.reason === 'no_chrome_tools').map((h) => h.detail), ['Initech']);
   assert.equal(s.applications.length, 0);
   assert.equal(s.jobs[j.key].status, 'apply_ready');
-  const w1 = runJobs(home, ['work', '--commit']);
+  const w1 = runJobs(home, ['work', '--commit', '--unattended']);
   assert.match(w1.json.notify, /Claude in Chrome is not available in this session \(Initech\)/);
-  assert.equal(runJobs(home, ['work', '--commit']).json.notify, null, 'one notification');
+  assert.equal(runJobs(home, ['work', '--commit', '--unattended']).json.notify, null, 'one notification');
   assert.equal(store.loadState().batch, null, 'a Chrome stop closes the batch, attended too');
   open('attended');
   const next = runJobs(home, ['apply', 'next']);
