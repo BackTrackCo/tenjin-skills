@@ -119,6 +119,29 @@ svg .seedb{fill:var(--seed)}
 .step b{font-weight:600;display:block}
 .step span{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute);display:block}
 .step.wait b{color:var(--mute);font-weight:400}
+/* the first search's progress, the jobs to keep, and one line for each job with what it waits for */
+.prog{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:var(--s2)}
+.prog i{display:block;height:100%;background:var(--acc);border-radius:4px}
+.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:var(--s3);margin-top:var(--s5)}
+.pk{margin:0;padding:var(--s4);display:flex;flex-direction:column;gap:var(--s1)}
+.pk.kept{border-color:var(--ok)}.pk.skip{opacity:.55}
+.pk .m{display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--t2)}
+.pk .m b{color:var(--ink);font-weight:600}
+.pk h3{margin:0;font-size:var(--fs-title);line-height:var(--lh-title);font-weight:600}
+.pk .w{margin:0;color:var(--t2)}
+.pk .acts span{align-self:center;font-size:var(--fs-small);color:var(--mute)}
+.b.k{border-color:var(--ok);color:var(--ok);background:var(--oksoft);font-weight:600}
+.b.k svg{width:14px;height:14px;vertical-align:-2px;margin-right:4px}
+.ar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s1) var(--s4);align-items:center;padding:var(--s3) var(--s4)}
+.ar+.ar{border-top:1px solid var(--line)}
+.ar>span{font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.at{border:0;background:none;padding:0;text-align:left;cursor:pointer;color:inherit}
+.at b{font-weight:600}.at span{color:var(--t2)}.at:hover b{color:var(--acc)}
+.track{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.track i{width:8px;height:8px;border-radius:50%;background:var(--line-strong)}
+.track i.done{background:var(--ok)}.track i.now{background:var(--acc)}
+.track b{color:var(--ink);font-weight:600}
+.qa{padding:var(--s1) var(--s4) var(--s4)}
 
 /* job rows: title first, then a strong-fit badge, then the one reason */
 .job{display:block;width:100%;text-align:left;border:0;background:none;padding:var(--s3) 0;cursor:pointer;border-radius:8px}
@@ -175,7 +198,7 @@ select{min-height:40px}
 .apphead{display:grid;grid-template-columns:104px minmax(0,1fr);gap:var(--s4);align-items:center;padding-top:var(--s5)}
 .apphead svg{width:104px;height:120px;display:block}
 .apphead h1{margin:0;font:400 var(--fs-head)/var(--lh-head) var(--serif);text-wrap:pretty}
-.apphead p{margin:var(--s2) 0 0;font-size:var(--fs-small);line-height:var(--lh-small);color:var(--mute)}
+.apphead.nopic{display:block}
 details summary{cursor:pointer;list-style:none;color:var(--acc);font-weight:500;padding:var(--s1) 0;min-height:32px;display:flex;align-items:center}
 details summary::-webkit-details-marker{display:none}
 details summary:hover{text-decoration:underline}
@@ -229,7 +252,7 @@ body.onjob #toast .toast{bottom:auto;top:64px}
 #toast button:focus-visible{outline:2px solid var(--bg);outline-offset:1px}
 @media(prefers-reduced-motion:reduce){.pane *,.pane *::after{transition:none!important;animation:none!important}}
 /* a touch screen: every button and link is at least 44 px high */
-@media(pointer:coarse){.b,.chip,.seeall,.link,:is(.ans .top,.fld .lab) .link,details summary,button.wrow,#toast button,.seg button,.back,.snav button{min-height:44px}}
+@media(pointer:coarse){.b,.at,.chip,.seeall,.link,:is(.ans .top,.fld .lab) .link,details summary,button.wrow,#toast button,.seg button,.back,.snav button{min-height:44px}}
 
 
 /* v6: job rows sit in a card; each row is one button with a chevron, so it reads as something to open */
@@ -356,8 +379,6 @@ const W = {
   calmH: 'You’re all caught up.',
   calmP: 'Nothing needs your input right now. New items show up here.',
   apps: (n, from, ivCos, iv, wait) => (n ? `Your search so far: ${plural(n, 'application')} sent since ${from}${iv ? `, ${iv === 1 ? `an interview with ${ivCos[0]}` : iv <= 3 ? `interviews with ${both(ivCos)}` : plural(iv, 'interview')},` : ''} and ${plural(wait, 'application')} waiting to hear back.` : 'Your first applications will show up here.'),
-  picHint: 'Grows with each application',
-  emptyPic: 'Your first application grows the first leaf.',
   // n is the number of jobs: the names may be one company that starts with a digit, or "5 applications"
   sent: (n, cos, total) => `${both(cos)} ${n === 1 ? 'is' : 'are'} sent. Your total is now ${num(total)} applications.`,
   approved: (n, cos, running) => (running ? `Approved. ${both(cos)} ${n === 1 ? 'is' : 'are'} queued to send.` : `Approved. Tell Claude Code “continue my job search” to send ${n === 1 ? 'it' : 'them'}.`),
@@ -416,9 +437,9 @@ async function api(path, body) {
   return {http: r.status, data: j};
 }
 
-const S = {view:'today', job:null, from:'today', jobFilter:'all', jq:'', aq:'', notFor:false, open:null, showAll:false, expandFollow:false,
+const S = {view:'today', job:null, from:'today', jobFilter:null, jq:'', aq:'', notFor:false, open:null, showAll:false, expandFollow:false,
   editing:null, edits:{}, editFact:null, order:[], done:{}, step:{}, hidden:{}, watch:{}, celebrate:null, busy:false, autoNote:false, since:null,
-  jobShow:PAGE, more:{}, secOpen:{}};
+  jobShow:PAGE, more:{}, secOpen:{}, pick:{}, qOrder:[]};
 
 /* ---------- pictures: one mark for each application, at any count ---------- */
 function bz(P) {
@@ -503,6 +524,13 @@ const freshOf = (c) => c.fresh.filter((f) => !Object.hasOwn(editsOf(c), f.label)
 const warned = (c) => (c.warnings || []).length > 0;
 const split = (cards) => ({fresh: cards.filter((c) => c.fresh.length), opened: cards.filter((c) => !c.fresh.length && c.opened), warn: cards.filter((c) => !c.fresh.length && !c.opened && warned(c)), clean: cards.filter((c) => !c.fresh.length && !c.opened && !warned(c))});
 const warnLines = (c) => (c.warnings || []).map((w) => `<p class="d">${esc(w)}</p>`).join('');
+// The first run, for a person with a pick on record (`V.first`): Today follows the first search, then shows the jobs to keep once the
+// chat listed them, then the kept jobs until the first application goes out. A person with no pick never sees these.
+const keptJobs = () => V.jobs.filter((j) => j.kept && !['skipped','closed'].includes(j.status));
+const firstStep = () => { const f = V.first; if (!f) return null; if (f.pick === 'pending') return f.shown ? 'pick' : 'search'; return !V.apps.length && keptJobs().length ? 'after' : null; };
+const pickDone = () => Boolean(V.first && V.first.pick === 'done');
+// A kept job's form question is asked in the question block, not in the list of what needs the person.
+const inBlock = (x) => x.kind === 'fact' && x.facts.length > 0 && Boolean((jobOf(x.key) || {}).kept);
 
 function label(it) {
   const co = it.company;
@@ -557,7 +585,8 @@ function chatLabel(it) {
 // except a pause, which goes first.
 function queue() {
   if (!V) return [];
-  const live = V.asks.filter((x) => !S.hidden[x.id]);
+  const after = firstStep() === 'after';
+  const live = V.asks.filter((x) => !S.hidden[x.id] && !(after && inBlock(x)));
   for (const x of live) if (!S.order.includes(x.id)) { if (x.kind === 'paused') S.order.unshift(x.id); else S.order.push(x.id); } // a pause leads: nothing else moves until it clears
   let q = S.order.map((id) => live.find((x) => x.id === id) || (S.done[id] ? {id, done:S.done[id].result, doneWho:S.done[id].who} : null)).filter(Boolean);
   const fu = q.filter((x) => x.kind === 'follow' && !x.done && !S.step[x.id]);
@@ -573,7 +602,8 @@ function queue() {
 function nav() {
   const on = (v) => S.view === v || (S.view === 'job' && S.from === v);
   const t = (v, l, cls = '') => `<button class="${cls}${on(v) ? ' on' : ''}" data-go="${v}" data-label="${l}"${on(v) ? ' aria-current="page"' : ''}>${l}</button>`;
-  return `<nav class="nav" aria-label="Board">${t('today','Today')}${t('jobs','Jobs')}${t('apps','Applications')}${t('settings','Settings','end')}</nav>`;
+  // Applications joins the tabs with the first application; before it the view is still there for a link to it.
+  return `<nav class="nav" aria-label="Board">${t('today','Today')}${t('jobs','Jobs')}${V.apps.length ? t('apps','Applications') : ''}${t('settings','Settings','end')}</nav>`;
 }
 function statusLine() {
   const p = V.asks.find((x) => x.kind === 'paused');
@@ -614,36 +644,45 @@ function askButtons(it) {
   }
   return '';
 }
-function factBody(it) {
-  const inputs = it.facts.map((f, i) => `<div class="fld"><div class="lab"><span>${esc(f.label)}</span></div>${f.options.length
+const factInputs = (it) => it.facts.map((f) => `<div class="fld"><div class="lab"><span>${esc(f.label)}</span></div>${f.options.length
     ? `<select data-fact="${esc(f.name)}" aria-label="${esc(f.label)}"><option value="">Pick one</option>${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`
     : `<input class="in" data-fact="${esc(f.name)}" aria-label="${esc(f.label)}">`}</div>`).join('');
-  const chat = it.inChat.length ? `<p class="note">Claude Code asks you about ${esc(both(it.inChat))} in chat.</p>` : '';
-  return `${inputs}${it.facts.length ? `<div class="acts"><button class="b pri" data-a="facts" data-id="${esc(it.id)}">Save the answers</button><button class="b q" data-a="skipq" data-id="${esc(it.id)}">Not for me</button></div>` : ''}${chat}`;
+const chatNote = (it) => (it.inChat.length ? `<p class="note">Claude Code asks you about ${esc(both(it.inChat))} in chat.</p>` : '');
+function factBody(it) {
+  return `${factInputs(it)}${it.facts.length ? `<div class="acts"><button class="b pri" data-a="facts" data-id="${esc(it.id)}">Save the answers</button><button class="b q" data-a="skipq" data-id="${esc(it.id)}">Not for me</button></div>` : ''}${chatNote(it)}`;
+}
+// The answers in a form row's fields, every one filled: null when one is empty.
+function factValues(id) {
+  const vals = {}; let missing = false;
+  document.querySelectorAll(`[data-row="${CSS.escape(id)}"] [data-fact]`).forEach((x) => { const v = x.value.trim(); if (v) vals[x.dataset.fact] = v; else missing = true; });
+  return missing ? null : vals;
 }
 // Approval: an application with a new answer I wrote shows that answer in full and gets its own yes, and so does one whose page the person
-// opened or one with a warning. The rest use only saved answers, so one tap sends them.
+// opened or one with a warning. The rest use only saved answers, so one tap sends them. After the first-run pick, a card shown on its own
+// also lists the first answers it sends and takes a "Not for me".
 function approveBody(it) {
   const {fresh: fr, opened: op, warn: wr, clean: cl} = split(it.jobs);
   let h = '';
   SHOWN_CLEAN = cl;
   for (const c of [...fr.slice(0, 2), ...op, ...wr, ...cl]) SHOWN.set(c.key, c);
   const applied = (c) => (c.opened ? `<button class="b" data-a="appliedcard" data-k="${esc(c.key)}">I applied</button>` : '');
+  const sends = (c) => { const fs = V.first ? c.fields.filter((f) => f.src !== 'me') : []; return fs.length ? `${fs.slice(0, 3).map((a) => `<div class="ans"><div class="top"><span>${esc(a.label)}</span></div><div class="v">${esc(a.value)}</div></div>`).join('')}${fs.length > 3 ? `<p class="note">Plus ${plural(fs.length - 3, 'more answer')}. <button class="link" data-a="read" data-k="${esc(c.key)}">Show all</button></p>` : ''}` : ''; };
+  const no = (c) => (V.first ? `<button class="b q" data-a="skipcard" data-k="${esc(c.key)}">Not for me</button>` : '');
   for (const c of fr.slice(0, 2)) {
     const ed = editsOf(c);
     h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}<p>Includes ${c.fresh.length === 1 ? '1 new answer' : `${num(c.fresh.length)} new answers`} I wrote. Please read ${c.fresh.length === 1 ? 'it' : 'them'} before sending.</p>
-      ${c.fresh.map((a) => `<figure class="newans"><figcaption>${esc(a.label)}${Object.hasOwn(ed, a.label) ? ' · your words' : ''}</figcaption><blockquote>${esc(Object.hasOwn(ed, a.label) ? ed[a.label] : a.value)}</blockquote></figure>`).join('')}
-      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button>${applied(c)}<button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button></div></div>`;
+      ${c.fresh.map((a) => `<figure class="newans"><figcaption>${esc(a.label)}${Object.hasOwn(ed, a.label) ? ' · your words' : ''}</figcaption><blockquote>${esc(Object.hasOwn(ed, a.label) ? ed[a.label] : a.value)}</blockquote></figure>`).join('')}${sends(c)}
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button>${applied(c)}<button class="b" data-a="editnew" data-k="${esc(c.key)}">Edit</button>${no(c)}</div></div>`;
   }
-  for (const c of op) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}<p>You opened its page before. If you applied there, tell me, and I won’t send it.</p>
-      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Send</button>${applied(c)}<button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
-  for (const c of wr) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}
-      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button><button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button></div></div>`;
+  for (const c of op) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}<p>You opened its page before. If you applied there, tell me, and I won’t send it.</p>${sends(c)}
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Send</button>${applied(c)}<button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button>${no(c)}</div></div>`;
+  for (const c of wr) h += `<div class="ap"><p><b>${esc(c.company)}</b> · ${esc(c.title)}</p>${warnLines(c)}${sends(c)}
+      <div class="acts"><button class="b pri" data-a="sendone" data-k="${esc(c.key)}">Approve and send</button><button class="b q" data-a="read" data-k="${esc(c.key)}">Look first</button>${no(c)}</div></div>`;
   if (fr.length > 2) h += `<div class="ap"><p>${plural(fr.length - 2, 'more application')} with a new answer.</p><div class="acts"><button class="b" data-a="read" data-k="${esc(fr[2].key)}">Read them one by one</button></div></div>`;
   if (cl.length) {
     const cos = cl.map((c) => c.company), why = V.mode === 'auto' && cl.every((c) => c.mark === 'possible') ? 'Possible fits, so they wait for your yes.' : '';
-    h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p>${why ? `<p>${why}</p>` : ''}
-      <div class="acts"><button class="b${fr.length ? '' : ' pri'}" data-a="sendclean">${cl.length === 1 ? `Send ${esc(cos[0])}` : `Send these ${num(cl.length)}`}</button><button class="b q" data-a="read" data-k="${esc(cl[0].key)}">Look first</button></div></div>`;
+    h += `<div class="ap"><p><b>${esc(cl.length > 3 ? `${cos.slice(0, 2).join(', ')} and ${num(cl.length - 2)} more` : both(cos))}</b>${cl.length === 1 ? ` · ${esc(cl[0].title)}` : ''}</p>${why ? `<p>${why}</p>` : ''}${cl.length === 1 ? sends(cl[0]) : ''}
+      <div class="acts"><button class="b${fr.length ? '' : ' pri'}" data-a="sendclean">${cl.length === 1 ? `Send ${esc(cos[0])}` : `Send these ${num(cl.length)}`}</button><button class="b q" data-a="read" data-k="${esc(cl[0].key)}">Look first</button>${cl.length === 1 ? no(cl[0]) : ''}</div></div>`;
   }
   return h;
 }
@@ -661,11 +700,12 @@ function needsHead(q) {
   return `<div class="sh"><h2 id="nh-t"><i class="mk${left.length ? '' : ' good'}" aria-hidden="true"></i>${esc(text)}</h2></div>`;
 }
 function openId(q) { const left = q.filter((x) => !x.done); return left.some((x) => x.id === S.open) ? S.open : (left[0] || {}).id; }
+// Steps in a card, each with a dot that is done (ok), under way (now) or still to come (wait).
+const stepsHTML = (st) => `<div class="steps">${st.map(([c, b, x]) => `<div class="step ${c}"><span class="dot">${c === 'ok' ? '✓' : ''}</span><div><b>${esc(b)}</b><span>${esc(x)}</span></div></div>`).join('')}</div>`;
 function needs() {
   if (firstDay() && !V.asks.length) {
     const s = V.settings.search;
-    const st = [['ok', 'Got your resume', s ? `${s.role}${s.place ? ` · ${s.place}` : ''}` : ''], ['ok', 'Made your plan', `${MODES[V.mode].name} · ${V.settings.frequencyWords}`], [V.loop.running ? 'now' : 'wait', 'Looking for jobs', 'Job boards, Hacker News and company career pages'], ['wait', 'Your first jobs appear', 'Best first, with the reason each one fits']];
-    return `<div class="steps">${st.map(([c, b, x]) => `<div class="step ${c}"><span class="dot">${c === 'ok' ? '✓' : ''}</span><div><b>${esc(b)}</b><span>${esc(x)}</span></div></div>`).join('')}</div>`;
+    return stepsHTML([['ok', 'Got your resume', s ? `${s.role}${s.place ? ` · ${s.place}` : ''}` : ''], ['ok', 'Made your plan', `${MODES[V.mode].name} · ${V.settings.frequencyWords}`], [V.loop.running ? 'now' : 'wait', 'Looking for jobs', 'Job boards, Hacker News and company career pages'], ['wait', 'Your first jobs appear', 'Best first, with the reason each one fits']]);
   }
   const q = queue();
   if (!q.length) return `<div class="calm"><span class="ckc">${CHECK}</span><div><h2>${W.calmH}</h2><p>${W.calmP}</p></div></div>`;
@@ -699,12 +739,16 @@ function appStage(a) {
   if (STAGE[a.status] && a.status !== 'submitted') return {t:STAGE[a.status], ok:['interview','offer','confirmed'].includes(a.status)};
   return {t: a.via ? `You applied on ${a.via} · ${ago(a.at)}` : `Sent ${ago(a.at)}`};
 }
+// One job in one line (company, title, place) that opens the job, with what it waits for on the right and anything under it.
+const lineRow = (j, right = '', under = '') => `<div class="ar"><button class="at" data-job="${esc(j.key)}"><b>${esc(j.company)}</b> <span>· ${esc([j.title, j.place].filter(Boolean).join(' · '))}</span></button>${right}${under}</div>`;
+// After the first-run pick a new job is one line: a job being prepared is getting ready, and a job that waits for a keep has Keep.
+const newRow = (j) => { const st = stageLine(j); return lineRow(j, j.keep ? `<button class="b" data-a="keep1" data-k="${esc(j.key)}">Keep</button>` : j.stage === 'preparing' ? '<span>Getting ready</span>' : st ? `<span>${esc(st.t)}</span>` : ''); };
 function newJobsSection() {
   const js = newJobs();
   if (!js.length) return '';
   const top = Math.min(3, js.length);
   return `<section class="sec"><div class="sh"><h2>New jobs</h2>${js.length > top ? `<button class="link" data-go="jobs" data-jf="new">All ${num(js.length)} new jobs</button>` : ''}</div>
-    <p class="lead">${js.length > top ? `The ${word(top)} strongest.` : 'Strongest first.'}</p><div class="card jl">${js.slice(0, top).map(jobRow).join('')}</div><p class="note">${esc(MODES[V.mode].list)}</p></section>`;
+    <p class="lead">${js.length > top ? `The ${word(top)} strongest.` : 'Strongest first.'}</p><div class="card jl">${js.slice(0, top).map(V.first ? newRow : jobRow).join('')}</div><p class="note">${esc(MODES[V.mode].list)}</p></section>`;
 }
 function lookingFor() {
   const s = V.settings, row = (a, b) => `<div class="wrow"><span>${esc(a)}</span><span>${esc(b)}</span></div>`;
@@ -713,13 +757,71 @@ function lookingFor() {
     ${row('Role', s.search.role)}${row('Places', [s.search.place, s.search.remote ? 'remote' : ''].filter(Boolean).join(', or ') || 'Anywhere')}${s.watch.length ? row('Companies to watch', plural(s.watch.length, 'company')) : ''}${s.never.length ? row('Never apply to', both(s.never)) : ''}
     ${s.note ? `<p class="note">Your note: “${esc(s.note.split('. ').slice(0, 2).join('. ').replace(/\.$/, ''))}.”</p>` : ''}</section>`;
 }
+/* the first run: the search while it runs, the jobs to keep, then the kept jobs */
+const SOURCE = {boards:'Company job boards', hn:'Hacker News “Who is hiring?”', yc:'YC startups', sites:'Job sites'};
+function searchingView() {
+  const p = V.first.search, s = V.settings.search, n = p.sources.length;
+  const done = p.sources.filter((x) => x.state === 'done').length, at = p.sources.findIndex((x) => x.state !== 'done');
+  const pct = n ? Math.round(100 * (done + p.part) / n) : 100;
+  const plan = s ? `${cap(s.role)} roles${s.place ? ` in ${s.place}` : ''}. ${s.remote ? (s.place ? 'In person or remote.' : 'Remote.') : 'In person.'}` : '';
+  const step = at < 0 ? 'Checking the jobs I found' : `Step ${at + 1} of ${n}${p.minutesLeft ? ` · about ${plural(p.minutesLeft, 'minute')} left` : ''}`;
+  const fits = V.jobs.filter((j) => j.mark === 'fit' && !['skipped','closed'].includes(j.status));
+  const src = p.sources.map((x) => [{done:'ok', reading:'now'}[x.state] || 'wait', SOURCE[x.id], x.state === 'done' ? `${plural(x.found, 'job')} found` : x.state === 'reading' ? 'Reading now' : 'Next']);
+  return `<div class="hero"><div><h1>Finding your first jobs</h1>${plan ? `<p class="facts">${esc(plan)}</p>` : ''}</div></div>
+    <div class="cols"><div><section class="sec"><div class="sh"><span class="lead">${esc(step)}</span><span class="aside">${plural(p.found, 'job')} found</span></div>
+      <div class="prog" role="progressbar" aria-label="Search progress" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>${stepsHTML(src)}</section></div>
+    <div><section class="sec"><div class="sh"><h2>${num(fits.length)} good ${fits.length === 1 ? 'fit' : 'fits'} so far</h2></div><p class="lead">I’m still checking each one.</p>${fits.length ? `<div class="card jl">${fits.slice(0, 3).map((j) => lineRow(j)).join('')}</div>` : ''}
+      <p class="note">Nothing is sent. When the search ends, you pick which jobs I work on.</p></section></div></div>`;
+}
+// The jobs the chat listed, in its order. Keep and Not for me change only this page until Start.
+const pickJobs = () => V.first.list.filter((x) => jobOf(x.key)).map((x) => ({...jobOf(x.key), url: x.url}));
+function pickCard(j) {
+  const st = S.pick[j.key], P = (l, v, cls = '') => `<button class="b ${cls}" data-a="pick" data-k="${esc(j.key)}" data-v="${v}">${l}</button>`;
+  const btns = st === 'skip' ? `<span>Skipped.</span>${P('Undo', 'skip')}` : `${st === 'keep' ? P(`${CHECK}Kept`, 'keep', 'k') : P('Keep', 'keep', 'pri')}${P('Not for me', 'skip')}`;
+  return `<article class="card pk${st === 'keep' ? ' kept' : st === 'skip' ? ' skip' : ''}"><div class="m"><span><b>${esc(j.company)}</b>${j.place ? ` · ${esc(j.place)}` : ''}</span>${j.mark === 'fit' ? '<span class="badge ok">Strong fit</span>' : j.mark === 'possible' ? '<span class="tag">Possible</span>' : ''}</div>
+    <h3>${esc(j.title)}</h3>${j.fitLine ? `<p class="w">${esc(j.fitLine)}</p>` : ''}<p class="note">${esc(j.pay || 'Pay not posted')}${j.url ? ` · <a class="link" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">Open the posting ↗</a>` : ''}</p>
+    <div class="acts">${btns}</div></article>`;
+}
+function pickView() {
+  const js = pickJobs(), n = js.filter((j) => S.pick[j.key] === 'keep').length;
+  return `<div class="hero"><div><h1>${num(js.length)} ${js.length === 1 ? 'job' : 'jobs'} I like for you</h1><p class="facts">Keep the ones you want. I only work on the jobs you keep, and I ask you before I send anything.</p></div></div>
+    <div class="picks">${js.map(pickCard).join('')}</div>
+    <div class="bar"><div class="acts"><button class="b pri" data-a="pickstart"${n ? '' : ' disabled'}>${n === 1 ? 'Start on this job' : n ? `Start on these ${num(n)}` : 'Start'}</button></div><p class="note">${n ? `${plural(n, 'job')} kept. The rest stay in your Jobs tab.` : 'Keep at least one job to start.'}</p></div>`;
+}
+// The kept jobs' form questions, one form at a time, in the order they first showed on this visit ("1 of N").
+function questionBlock() {
+  const live = V.asks.filter(inBlock);
+  for (const x of live) if (!S.qOrder.includes(x.id)) S.qOrder.push(x.id);
+  const it = live.filter((x) => !S.hidden[x.id]).sort((a, b) => S.qOrder.indexOf(a.id) - S.qOrder.indexOf(b.id))[0];
+  if (!it) return '';
+  const k = it.facts.length;
+  return `<section class="sec"><div class="sh"><h2>${k === 1 ? 'One question' : `${cap(word(k))} questions`}</h2><span class="aside">${num(S.qOrder.indexOf(it.id) + 1)} of ${num(S.qOrder.length)}</span></div>
+    <div class="card qa" data-row="${esc(it.id)}">${factInputs(it)}<p class="note">${esc(it.company)}’s form asks. I save each answer and use it on later forms too.</p>
+    <div class="acts"><button class="b pri" data-a="qsave" data-k="${esc(it.key)}">Save</button><button class="b" data-a="qskip" data-k="${esc(it.key)}">Skip it</button></div>${chatNote(it)}</div></section>`;
+}
+// Where a kept job is: Kept, Answers, Your yes, Sent, from its stage. The step under way is in bold.
+const TRACK = ['Kept', 'Answers', 'Your yes', 'Sent'];
+function track(j) {
+  const done = SENT_ST.includes(j.stage) ? 4 : [...GOING, 'filled'].includes(j.stage) ? 3 : j.stage === 'waiting' ? 2 : 1;
+  return `<div class="track">${TRACK.map((l, i) => `<i class="${i < done ? 'done' : i === done ? 'now' : ''}" aria-hidden="true"></i>${i === done ? `<b>${l}</b>` : l}`).join('')}</div>`;
+}
+const appRow = (j) => { const st = stageLine(j); return lineRow(j, j.stage === 'waiting' ? `<button class="b pri" data-job="${esc(j.key)}">Look and approve</button>` : `<span>${esc(st ? st.t : 'Getting ready')}</span>`, track(j)); };
+function afterPickView() {
+  const ks = keptJobs(), more = V.jobs.filter((j) => j.keep).length;
+  return `<div class="hero"><div><h1>${esc(W.hello())}</h1><p class="facts">${plural(ks.length, 'application')} in progress. Nothing is sent without your yes.</p>${statusLine()}</div></div>
+    <div class="cols"><div>${questionBlock()}${queue().length ? needs() : ''}</div><div><section class="sec"><div class="sh"><h2>Your applications</h2></div><div class="card jl">${ks.map(appRow).join('')}</div>
+      ${more ? `<p class="note">${plural(more, 'more job')} ${more === 1 ? 'is' : 'are'} in your <button class="link" data-go="jobs">Jobs tab</button>. ${more === 1 ? 'Keep it' : 'Keep any of them'} to add it here.</p>` : ''}</section></div></div>`;
+}
 function today() {
+  const fs = firstStep();
+  if (fs) return {search:searchingView, pick:pickView, after:afterPickView}[fs]();
   const n = sentCount(), iv = ivApps().length;
   const facts = firstDay() ? (V.loop.running ? W.firstSub : W.firstTell) : W.facts(sinceSent() >= 20 ? 0 : sinceSent(), newJobs().length, strong(newJobs()).length);
   // The first run with no loop says once what to do, in its own line, with no status line under it.
   const status = firstDay() && !V.loop.running && !paused() ? '' : statusLine();
+  // The plant grows from the first application; before it there is none.
   const h = `<div class="hero"><div><h1>${esc(heroTitle())}</h1>${facts ? `<p class="facts">${esc(facts)}</p>` : ''}${status}</div>
-    <button class="pic" data-go="apps" aria-label="See all applications">${picture(n, sinceSent(), iv)}<small>${n ? `<span>${num(n)} sent</span>${iv ? `<span>${plural(iv, 'interview')}</span>` : ''}` : W.picHint}</small></button></div>`;
+    ${n ? `<button class="pic" data-go="apps" aria-label="See all applications">${picture(n, sinceSent(), iv)}<small><span>${num(n)} sent</span>${iv ? `<span>${plural(iv, 'interview')}</span>` : ''}</small></button>` : ''}</div>`;
   return h + `<div class="cols"><div>${needs()}</div><div>${firstDay() ? lookingFor() : newJobsSection()}</div></div>`;
 }
 function answers(fields, {copy = false, editable = false, edits: ed = {}} = {}) {
@@ -794,9 +896,10 @@ function jobView() {
   else if (skippable) {
     // The person applies themselves: "I applied" stays here once the page was opened, the site shown or the form filled, whatever
     // they said on Today and in whatever mode is chosen now.
-    const mine = d.filled || (d.site ? d.siteShown : d.opened);
-    const btns = `${d.site ? `<button class="b${mine ? '' : ' pri'}" data-a="siteshowjob">Open on ${esc(d.site)}</button>` : ''}${mine ? '<button class="b pri" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>`;
-    h += `<div class="bar"><div class="acts">${btns}</div><p class="note">${d.site ? 'I don’t fill job sites. Copy the answers above.' : d.filled ? 'Check the form in Chrome and press Submit there. Then tell me here.' : mine ? 'You opened its page. Tell me, and I’ll add it to your list.' : esc(MODES[V.mode].job)}</p></div>`;
+    // A job the first-run pick left out waits for the person's keep; after the pick they keep it here (during it, on Today).
+    const mine = d.filled || (d.site ? d.siteShown : d.opened), keep = d.keep && pickDone();
+    const btns = `${keep ? `<button class="b pri" data-a="keep1" data-k="${esc(d.key)}">Keep</button>` : ''}${d.site ? `<button class="b${mine || keep ? '' : ' pri'}" data-a="siteshowjob">Open on ${esc(d.site)}</button>` : ''}${mine ? '<button class="b pri" data-a="appliedjob">I applied</button>' : ''}<button class="b q" data-a="notfor">Not for me</button>`;
+    h += `<div class="bar"><div class="acts">${btns}</div><p class="note">${d.site ? 'I don’t fill job sites. Copy the answers above.' : d.filled ? 'Check the form in Chrome and press Submit there. Then tell me here.' : mine ? 'You opened its page. Tell me, and I’ll add it to your list.' : d.keep ? 'I work on it only if you keep it.' : esc(MODES[V.mode].job)}</p></div>`;
   }
   return `<div class="col">${h}</div>`;
 }
@@ -817,15 +920,17 @@ function libEntries(f) {
   return [...new Map([...going, ...open, ...applied, ...unchecked, ...skipped, ...V.jobs].map((j) => [j.key, j])).values()];
 }
 const entryText = (j) => [j.title, j.company, j.place].join(' ').toLowerCase();
+// Jobs opens on the strong fits while there is one, else on every job; the person's own pick of a list stays.
+const jobFilter = () => S.jobFilter || (libEntries('fit').length ? 'fit' : 'all');
 function libList() {
-  const all = libEntries(S.jobFilter), q = S.jq.trim().toLowerCase(), hits = q ? all.filter((j) => entryText(j).includes(q)) : all, n = S.jobShow;
+  const all = libEntries(jobFilter()), q = S.jq.trim().toLowerCase(), hits = q ? all.filter((j) => entryText(j).includes(q)) : all, n = S.jobShow;
   if (!hits.length) return `<p class="empty">${q ? `Nothing matches “${esc(S.jq.trim())}”.` : 'None here.'}</p>`;
   return `<div class="card jl">${hits.slice(0, n).map(jobRow).join('')}</div>${hits.length > n ? `<p class="note">Showing ${num(n)} of ${num(hits.length)}.</p><button class="seeall" data-a="morejobs">Show ${num(Math.min(PAGE, hits.length - n))} more</button>` : ''}`;
 }
 function jobsView() {
   if (!V.jobs.length) return `<div class="col"><p class="empty" style="margin-top:22px">Your first jobs show up here when the search ends, best first.</p></div>`;
   return `<div class="col"><input class="srch" id="jq" type="search" placeholder="Search by job or company" aria-label="Search jobs" value="${esc(S.jq)}">
-    <div class="chips">${Object.keys(LIB).map((k) => `<button class="chip ${S.jobFilter === k ? 'on' : ''}" data-filter="${k}">${LIB[k]} ${num(libEntries(k).length)}</button>`).join('')}</div>
+    <div class="chips">${Object.keys(LIB).map((k) => `<button class="chip ${jobFilter() === k ? 'on' : ''}" data-filter="${k}">${LIB[k]} ${num(libEntries(k).length)}</button>`).join('')}</div>
     <div id="jlist">${libList()}</div><p class="note">${esc(MODES[V.mode].list)}</p></div>`;
 }
 function appSections() {
@@ -850,7 +955,7 @@ function appSections() {
 function appsView() {
   const n = sentCount(), iv = ivApps(), wait = V.apps.filter((a) => ['submitted','confirmed'].includes(a.status)).length;
   const from = n ? day(V.apps[V.apps.length - 1].at) : '';
-  let h = `<div class="apphead">${picture(n, sinceSent(), iv.length)}<div><h1>${esc(W.apps(n, from, iv.map((a) => a.company), iv.length, wait))}</h1>${n ? '' : `<p>${W.emptyPic}</p>`}</div></div>`;
+  let h = `<div class="apphead${n ? '' : ' nopic'}">${n ? picture(n, sinceSent(), iv.length) : ''}<div><h1>${esc(W.apps(n, from, iv.map((a) => a.company), iv.length, wait))}</h1></div></div>`;
   if (V.apps.length > 20) h += `<input class="srch" id="aq" type="search" placeholder="Search your applications" aria-label="Search applications" value="${esc(S.aq)}">`;
   return `<div class="col">${h}<div id="alist">${appSections()}</div></div>`;
 }
@@ -1070,6 +1175,26 @@ document.addEventListener('click', async (e) => {
   }
   if (d.freq) { if (await act({action:'frequency', value:d.freq})) { toast('Saved. It applies from the next round.'); await reload(); render(true); } return; }
   const a = d.a; if (!a) return;
+  // The first run's own buttons: a pick that stays on the page until Start, a kept job's form question, and Keep after the pick.
+  if (a === 'pick') { S.pick[d.k] = S.pick[d.k] === d.v ? undefined : d.v; return render(true); }
+  if (a === 'pickstart') {
+    const js = pickJobs(), keys = js.filter((j) => S.pick[j.key] === 'keep').map((j) => j.key), skips = js.filter((j) => S.pick[j.key] === 'skip');
+    if (!keys.length || !await act({action:'keep', keys})) return;
+    S.pick = {};
+    for (const j of skips) if (!await act({action:'skip', key:j.key})) return;
+    await api('/api/act', {action:'poke'}).catch(() => null); // as after a yes: a running watcher starts on the kept jobs now
+    toast(`Kept ${keys.length === 1 ? jobOf(keys[0]).company : plural(keys.length, 'job')}. I’ll get ${keys.length === 1 ? 'it' : 'them'} ready, and I ask you before I send anything.`);
+    await reload(); return render(true);
+  }
+  if (a === 'qsave' || a === 'qskip') {
+    const x = V.asks.find((y) => y.kind === 'fact' && y.key === d.k); if (!x) return render(true);
+    if (a === 'qskip') { S.hidden[x.id] = true; return render(true); }
+    const vals = factValues(x.id); if (!vals) return toast('Answer each question first.');
+    if (await act({action:'facts', key:x.key, facts:vals})) { toast(W.fact); await reload(); render(true); }
+    return;
+  }
+  if (a === 'keep1') { const co = (jobOf(d.k) || {}).company || ''; if (await act({action:'keep', keys:[d.k]})) { await api('/api/act', {action:'poke'}).catch(() => null); toast(`Kept ${co}. I’ll get it ready.`); await reload(); if (S.view === 'job') await loadJob(d.k); render(true); } return; }
+  if (a === 'skipcard') { await skipJob(d.k, null, null); return; }
   const q = queue(), it = q.find((x) => x.id === d.id && !x.done);
   // A row a later view removed (answered in chat, changed) has nothing left to act on: the page draws the newest view instead.
   if (d.id && !it) return render(true);
@@ -1110,9 +1235,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'retry') { if (await act({action:'retry', key:it.key})) await settle(it.id, it.company, 'Trying again next round', 'Okay. I’ll try again in the next round.'); return; }
   if (a === 'skipq') return skipJob(it.key, null, it.id);
   if (a === 'facts') {
-    const vals = {}; let missing = false;
-    document.querySelectorAll(`[data-row="${CSS.escape(it.id)}"] [data-fact]`).forEach((x) => { const v = x.value.trim(); if (v) vals[x.dataset.fact] = v; else missing = true; });
-    if (missing) return toast('Answer each question first.');
+    const vals = factValues(it.id); if (!vals) return toast('Answer each question first.');
     if (await act({action:'facts', key:it.key, facts:vals})) await settle(it.id, it.company, 'Answered', W.fact);
     return;
   }

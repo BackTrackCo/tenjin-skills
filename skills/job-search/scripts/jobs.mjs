@@ -2456,13 +2456,15 @@ const commands = {
         only = [...r.added.map((b) => b.board), ...r.already.map((b) => b.board)].map((id) => have.find((x) => `${x.ats}:${x.token}` === id)).filter(Boolean);
         if (!only.length) return out({ error: 'no board was found for the names in the --only file', noBoard }, 2);
       }
-      // The search gets its id when the first batch is stored, so a sweep that stops over the limit leaves no entry.
+      // The search gets its id when the first batch is stored, so a sweep that stops over the limit leaves no entry. The entry has the
+      // count of boards selected from its start, so the board can show how far the sweep got while it reads.
       let sid = null;
-      const idOf = () => (sid ||= updateState((st) => startSearch(st, { kind: 'sweep', input: { words: wordsObj, ...(onlyNames ? { only: onlyNames } : {}) } })));
+      let selected = null;
+      const idOf = () => (sid ||= updateState((st) => startSearch(st, { kind: 'sweep', input: { words: wordsObj, ...(onlyNames ? { only: onlyNames } : {}) }, ...(selected === null ? {} : { selected }) })));
       // each batch of boards is stored when it is read, so a stopped command keeps the jobs that it already read
       // Before the reads: how many boards the words select and about how long the reads take (a line on stderr, then the same in the JSON).
       // A board read for the same words in this period is not read again: a repeated sweep reads only the boards that failed before.
-      const p = await runBoxSweep({ state: loadState(), profile: prof, overlay: loadOverlay(), words: wordsObj, fetch, only, pastLimit: flags['past-limit'] === true, skipReadSince: only ? null : periodStart(Date.now(), frequencyOf(prof)), onSelected: (e) => process.stderr.write(`boards sweep: ${e.boards} boards selected, about ${e.minutes[0]} to ${e.minutes[1]} minutes of reads\n`), onBatch: (part) => { const id = idOf(); added += updateState((st) => persistBox(st, { ...part, foundBy: id })).length; } });
+      const p = await runBoxSweep({ state: loadState(), profile: prof, overlay: loadOverlay(), words: wordsObj, fetch, only, pastLimit: flags['past-limit'] === true, skipReadSince: only ? null : periodStart(Date.now(), frequencyOf(prof)), onSelected: (e) => { selected = e.boards; process.stderr.write(`boards sweep: ${e.boards} boards selected, about ${e.minutes[0]} to ${e.minutes[1]} minutes of reads\n`); }, onBatch: (part) => { const id = idOf(); added += updateState((st) => persistBox(st, { ...part, foundBy: id })).length; } });
       if (p.stopped) return out({ stopped: p.stopped, selected: p.estimate.boards, estimateMinutes: p.estimate.minutes, read: 0, ...(p.line ? { line: p.line } : {}) }, 4);
       if (sid) updateState((st) => finishSearch(st, sid, { found: p.jobs.length, new: added, boardsRead: p.boardsRead, selected: p.estimate.boards, unread: p.unread.length, skipped: p.skipped || 0 }));
       const keys = p.jobs.map((j) => normalizeUrl(j.url));

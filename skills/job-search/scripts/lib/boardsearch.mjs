@@ -415,8 +415,12 @@ export function persistBox(state, part) {
     const have = list.find((x) => boardId(x) === boardId(b));
     if (have) { if (ok) { have.lastRead = part.at; have.lastWordsKey = wordsKey(part.words); } } else list.push({ name: b.name, ats: b.ats, token: b.token, region: b.region || 'us', from: b.from, lastRead: ok ? part.at : null, ...(ok ? { lastWordsKey: wordsKey(part.words) } : {}) });
   }
+  const read = part.entries.filter((e) => e.ok).length;
   const prev = state.search.lastBox && state.search.lastBox.at === part.at ? state.search.lastBox : { at: part.at, words: part.words, boardsRead: 0, kept: 0, added: 0 };
-  state.search.lastBox = { ...prev, boardsRead: prev.boardsRead + part.entries.filter((e) => e.ok).length, kept: prev.kept + part.jobs.length, added: prev.added + added.length };
+  state.search.lastBox = { ...prev, boardsRead: prev.boardsRead + read, kept: prev.kept + part.jobs.length, added: prev.added + added.length };
+  // The sweep's own entry counts the boards read so far, so the board shows how far a sweep that still reads got.
+  const entry = part.foundBy && (state.search.history || []).find((h) => h.id === part.foundBy);
+  if (entry) entry.boardsRead = (entry.boardsRead || 0) + read;
   return added;
 }
 

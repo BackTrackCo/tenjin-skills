@@ -55,9 +55,10 @@ export function dropSearch(state, id) {
   // the id is never used again: seq stays
 }
 export const lastRoundAt = (state) => searchOf(state).rounds.reduce((m, r) => Math.max(m, Date.parse(r.at)), 0) || null;
+// `endAt`: when the search ended. The board shows a source as still reading while one of its searches has none.
 export function finishSearch(state, id, patch) {
   const e = searchOf(state).history.find((x) => x.id === id);
-  if (e) Object.assign(e, patch);
+  if (e) Object.assign(e, patch, { endAt: new Date().toISOString() });
   return e || null;
 }
 

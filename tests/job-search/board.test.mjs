@@ -18,6 +18,8 @@ const { answersFile, loadAnswers } = await import(`${S}answers.mjs`);
 const ap = await import(`${S}apply.mjs`);
 const work = await import(`${S}work.mjs`);
 const referral = await import(`${S}referral.mjs`);
+const ss = await import(`${S}searchstate.mjs`);
+const bs = await import(`${S}boardsearch.mjs`);
 
 const J = (...a) => runJobs(home, a);
 const DAY = 86400000;
@@ -613,7 +615,7 @@ function buttonIn(html, text) {
   }
   return null;
 }
-async function openPage(state, profile = { applyMode: 'attended', ...LISTED }, { act = () => ({ code: 0, result: {} }) } = {}) {
+async function openPage(state, profile = { applyMode: 'attended', ...LISTED }, { act = () => ({ code: 0, result: {} }), since = null } = {}) {
   const html = fs.readFileSync(board.PAGE, 'utf8');
   const src = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
   const els = {};
@@ -626,7 +628,7 @@ async function openPage(state, profile = { applyMode: 'attended', ...LISTED }, {
       pg.polls++;
       if (pg.fail > 0) { pg.fail--; throw new TypeError('Failed to fetch'); }
       if (pg.code !== 200) return reply(pg.code, { error: 'the board link is out of date: run J board again' });
-      const view = board.boardView({ state: pg.state, profile: pg.profile, overlay: NO_RULES, prefs: {} });
+      const view = board.boardView({ state: pg.state, profile: pg.profile, overlay: NO_RULES, prefs: {}, since });
       const tag = JSON.stringify(view);
       return (opts.headers || {})['if-none-match'] === tag ? reply(304, {}, tag) : reply(200, view, tag);
     }
@@ -848,7 +850,7 @@ test('Jobs "All" holds every saved job, and the list pages past its first 40', a
   const closed = Array.from({ length: 44 }, (_, i) => mkJob({ key: `https://boards.greenhouse.io/old${i}/jobs/${i}`, company: `Old${i}`, status: 'closed', statusAt: ago(DAY) }));
   const pg = await openPage(stateOf([readyJob(37), ...closed]));
   await pg.click({ go: 'jobs' });
-  assert.ok(pg.button('All 45'));
+  await pg.press('All 45'); // Jobs opens on the strong fits while there is one
   const rows = () => (pg.html().match(/class="jr"/g) || []).length;
   assert.equal(rows(), 40);
   await pg.press('Show 5 more');
@@ -1133,6 +1135,7 @@ test('a job with no sheet yet shows no answers, no step under way and no "What I
     assert.deepEqual([d.fields, d.hash], [[], null], `${j.status}: no answers before a sheet`);
     const pg = await openPage(st, profile);
     await pg.click({ go: 'jobs' });
+    await pg.click({ filter: 'all' }); // Jobs opens on the strong fits, and the job not checked yet is not one
     const row = pg.html().split(`data-job="${j.key}">`)[1].split('</button>')[0];
     assert.equal((/<span class="st[^"]*">([^<]*)</.exec(row) || [])[1] || null, rowLine, `${j.status}: the row's line`);
     await pg.click({ job: j.key });
@@ -1486,4 +1489,155 @@ test('a planned job that waits for its place in the set of 10 says "Waiting its 
   const pg = await openPage(st, profile);
   await pg.click({ job: wait.key });
   assert.deepEqual(stepsOf(pg).slice(1, 3), [['Waiting its turn', 'now'], ['Preparing answers', 'todo']]);
+});
+
+// ---- the first run: the first search, the pick, and the kept jobs until the first application -----------------------------------
+const T0 = ago(2 * 3600000);
+const pickAt = (over = {}) => ({ start: { firstAt: T0, pick: { status: 'pending', at: T0, ...over } } });
+const PICKED = { start: { firstAt: T0, pick: { status: 'done', at: T0, doneAt: ago(3600000), how: 'picked' } } };
+const SEARCHER = { applyMode: 'attended', ...LISTED, search: { role: 'ML engineer', place: 'Seattle', remote: false } };
+// A job the first search found and the check kept, checked an hour and a half ago (before the pick ended).
+const found = (i, by, over = {}) => mkJob({ key: `https://boards.greenhouse.io/f${i}/jobs/${i}`, company: `Found${i}`, title: `Engineer ${i}`, city: 'Seattle', status: 'reviewed', fit: 90 - i, foundBy: by, checkedAt: ago(5400000), ...over });
+const sourceLines = (html) => [...html.matchAll(/<div class="step [^"]*"><span class="dot">[^<]*<\/span><div><b>([^<]*)<\/b><span>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]);
+
+test('while the first search runs, Today shows how far it got from what the searches store, and never the line to continue', async () => {
+  const st = stateOf([], pickAt());
+  const sweep = ss.startSearch(st, { kind: 'sweep', input: {}, selected: 400 });
+  bs.persistBox(st, { at: ago(0), words: bs.parseWords({ title: ['engineer'] }), jobs: [], entries: Array.from({ length: 100 }, (_, i) => ({ b: { name: `B${i}`, ats: 'greenhouse', token: `b${i}` }, ok: true })), foundBy: sweep });
+  let html = unesc((await openPage(st, SEARCHER)).html());
+  assert.match(html, /<h1>Finding your first jobs<\/h1><p class="facts">ML engineer roles in Seattle\. In person\.<\/p>/);
+  assert.match(html, /Step 1 of 4 · about 2 minutes left/, 'the time left from the sweep’s own estimate: 300 boards to read');
+  assert.match(html, /aria-valuenow="6"/, 'a quarter of the first of four sources');
+  assert.doesNotMatch(html, /continue my job search/, 'no loop runs yet');
+  // The sweep ends with its jobs, and Hacker News starts.
+  for (const j of [found(1, sweep), found(2, sweep), found(3, sweep, { mark: 'possible', fitLine: 'level one step off' })]) st.jobs[j.key] = j;
+  ss.finishSearch(st, sweep, { found: 3, new: 3 });
+  ss.startSearch(st, { kind: 'hn', input: {} });
+  html = unesc((await openPage(st, SEARCHER)).html());
+  assert.match(html, /Step 2 of 4<\/span>/, 'no time left: only the sweep has an estimate');
+  assert.deepEqual(sourceLines(html), [['Company job boards', '3 jobs found'], ['Hacker News “Who is hiring?”', 'Reading now'], ['YC startups', 'Next'], ['Job sites', 'Next']]);
+  assert.match(html, /<h2>2 good fits so far<\/h2>/);
+  assert.deepEqual([...html.matchAll(/<button class="at" data-job="[^"]*"><b>([^<]*)<\/b>/g)].map((m) => m[1]), ['Found1', 'Found2']);
+  assert.match(html, /Nothing is sent\. When the search ends, you pick which jobs I work on\./);
+  // The round ended: a source that never ran is left out, and a search left open counts as read.
+  st.search.rounds.push({ at: ago(0) });
+  html = unesc((await openPage(st, SEARCHER)).html());
+  assert.match(html, /Checking the jobs I found/);
+  assert.deepEqual(sourceLines(html).map((x) => x[0]), ['Company job boards', 'Hacker News “Who is hiring?”']);
+});
+
+test('the pick shows the jobs the chat listed, in its order; Keep and Not for me stay on the page until Start, which keeps and then skips', async () => {
+  const js = [found(1, 's1'), found(2, 's1'), found(3, 's1', { mark: 'possible', fitLine: 'level one step off' })];
+  const pg = await openPage(stateOf(js, pickAt({ shownAt: ago(60000), shown: [js[2].key, js[0].key, js[1].key] })), SEARCHER);
+  assert.deepEqual([...pg.html().matchAll(/<article class="card pk"><div class="m"><span><b>([^<]*)<\/b>/g)].map((m) => m[1]), ['Found3', 'Found1', 'Found2'], 'the chat’s order');
+  assert.match(pg.html(), /<h1>3 jobs I like for you<\/h1>/);
+  assert.match(pg.html(), /<span class="tag">Possible<\/span><\/div>\s*<h3>Engineer 3<\/h3><p class="w">level one step off<\/p>/, 'a possible job names its doubt');
+  assert.equal(pg.button('Start').disabled, true, 'nothing kept: Start waits');
+  await pg.click({ a: 'pick', k: js[2].key, v: 'keep' });
+  await pg.click({ a: 'pick', k: js[0].key, v: 'keep' });
+  await pg.click({ a: 'pick', k: js[1].key, v: 'skip' });
+  await pg.click({ a: 'pick', k: js[1].key, v: 'skip' }); // Undo
+  assert.doesNotMatch(pg.html(), /Skipped\./);
+  await pg.click({ a: 'pick', k: js[1].key, v: 'skip' });
+  assert.deepEqual(pg.sent, [], 'Keep and Not for me change only the page');
+  assert.match(pg.html(), /<span>Skipped\.<\/span>/);
+  assert.match(pg.html(), /2 jobs kept\. The rest stay in your Jobs tab\./);
+  await pg.press('Start on these 2');
+  assert.deepEqual(pg.sent, [{ action: 'keep', keys: [js[2].key, js[0].key] }, { action: 'skip', key: js[1].key }, { action: 'poke' }], 'one poke after the whole click');
+});
+
+test('the board’s keep runs J keep: the job is kept and the pick ends', async () => {
+  const j = found(5, 's1');
+  store.updateState((s) => { Object.assign(s, stateOf([j], pickAt())); });
+  const r = await real({ action: 'keep', keys: [j.key] });
+  assert.equal(r.code, 0, JSON.stringify(r.json));
+  const s = store.loadState();
+  assert.deepEqual([s.jobs[j.key].kept, s.start.pick.status], [true, 'done']);
+  assert.equal((await real({ action: 'keep', keys: ['https://not.a.saved/job'] })).code, 2, 'a key the state does not hold never reaches the skill');
+});
+
+// A prepared form that asks one fact the profile lacks.
+const asksFact = (i, name, label, over = {}) => readyJob(i, { status: 'prepared', awaitingApproval: true, missingFacts: [name], sheet: { hash: `h${i}`, passed: false, fields: [EMAIL_FIELD], unanswered: [{ label, factKey: name }] }, ...over });
+
+test('after the pick Today asks the kept jobs’ form questions one at a time, leaves other questions in the list, and shows each kept job’s steps', async () => {
+  const a = asksFact(91, 'notice_period', 'Notice period', { kept: true, fit: 95 });
+  const b = asksFact(92, 'salary_expectation', 'Pay range', { kept: true, fit: 90 });
+  const other = asksFact(93, 'start_date', 'Start date', { fit: 85 }); // found after the pick: not kept, and not waiting for a keep
+  const ready = readyJob(94, { kept: true, fit: 84 });
+  const left = found(6, 's1'); // in the pick and not kept
+  const st = stateOf([a, b, other, ready, left], PICKED);
+  const act = (body) => { if (body.action === 'facts') Object.assign(st.jobs[body.key], { status: 'apply_ready', awaitingApproval: false, missingFacts: [], sheet: { hash: 'h92b', passed: true, fields: [EMAIL_FIELD] } }); return { code: 0, result: {} }; };
+  const pg = await openPage(st, undefined, { act });
+  const html = () => unesc(pg.html());
+  assert.match(html(), /<p class="facts">3 applications in progress\. Nothing is sent without your yes\.<\/p>/);
+  assert.match(html(), /<h2>One question<\/h2><span class="aside">1 of 2<\/span>[^]*data-fact="notice_period"/);
+  assert.deepEqual([...pg.html().matchAll(/class="nr[^"]*" data-row="([^"]*)"/g)].map((m) => m[1]), ['approve', `fact:${other.key}`], 'the other job’s question stays in the list');
+  const tracks = Object.fromEntries([...pg.html().matchAll(/data-job="([^"]*)"><b>[^]*?<div class="track">(.*?)<\/div>/g)].map((m) => [m[1], /<b>([^<]*)<\/b>/.exec(m[2])[1]]));
+  assert.deepEqual(tracks, { [a.key]: 'Answers', [b.key]: 'Answers', [ready.key]: 'Your yes' });
+  assert.ok(buttonIn(pg.html(), 'Look and approve').data.job === ready.key);
+  assert.match(html(), /1 more job is in your <button class="link" data-go="jobs">Jobs tab<\/button>\. Keep it to add it here\./);
+  await pg.press('Skip it');
+  assert.match(html(), /<span class="aside">2 of 2<\/span>[^]*data-fact="salary_expectation"/);
+  pg.document.querySelectorAll = (q) => (q.includes(`fact:${b.key}`) ? [{ value: '$180K', dataset: { fact: 'salary_expectation' } }] : []);
+  await pg.press('Save');
+  assert.deepEqual(pg.sent, [{ action: 'facts', key: b.key, facts: { salary_expectation: '$180K' } }]);
+  assert.doesNotMatch(pg.html(), /One question/, 'the skipped one stays hidden on this visit');
+  assert.equal([...pg.html().matchAll(/>Look and approve</g)].length, 2, 'the answered form waits for its yes');
+});
+
+test('Applications and the plant come with the first application; before it the view is still there for a link to it', async () => {
+  const plant = /<svg viewBox="0 0 108 124"/;
+  const pg = await openPage(stateOf([readyJob(95)]));
+  assert.doesNotMatch(pg.html(), /data-go="apps"/, 'no tab and no plant to open it');
+  assert.doesNotMatch(pg.html(), plant);
+  await pg.click({ go: 'apps' });
+  assert.match(pg.html(), /Your first applications will show up here\./);
+  assert.doesNotMatch(pg.html(), plant);
+  const sent = readyJob(96, { status: 'submitted', statusAt: ago(DAY) });
+  const after = await openPage(stateOf([sent], { applications: [{ key: sent.key, companyKey: 'co96|software engineer', at: ago(DAY) }] }));
+  assert.match(after.html(), /data-go="apps" data-label="Applications"/);
+  assert.match(after.html(), /<button class="pic" data-go="apps"[^>]*>(?:(?!<\/button>)[^])*<svg viewBox="0 0 108 124"/);
+});
+
+test('Jobs opens on the strong fits while there is one, else on every job, and a list the person picks stays', async () => {
+  const maybe = readyJob(98, { mark: 'possible' });
+  const pg = await openPage(stateOf([readyJob(97), maybe]));
+  await pg.click({ go: 'jobs' });
+  assert.match(pg.html(), /<button class="chip on" data-filter="fit">/);
+  assert.equal((pg.html().match(/class="jr"/g) || []).length, 1);
+  await pg.click({ filter: 'all' });
+  await pg.click({ go: 'today' });
+  await pg.click({ go: 'jobs' });
+  assert.match(pg.html(), /<button class="chip on" data-filter="all">/, 'the person’s own pick stays');
+  const none = await openPage(stateOf([maybe]));
+  await none.click({ go: 'jobs' });
+  assert.match(none.html(), /<button class="chip on" data-filter="all">/);
+});
+
+test('after the first application New jobs has Keep only for a job that waits for a keep, and a ready card lists its answers with a Not for me', async () => {
+  const left = found(7, 's1'); // in the pick and not kept
+  const prep = found(8, 's1', { status: 'shortlisted', kept: true });
+  const later = found(9, 's9', { checkedAt: ago(60000) }); // checked after the pick: worked on as for anyone
+  const fields = [EMAIL_FIELD, { label: 'Notice period', value: '2 weeks', tag: 'answer' }, { label: 'Work authorization', value: 'Yes', tag: 'fact' }, { label: 'Pay range', value: '$180K', tag: 'fact' }];
+  const ready = readyJob(99, { kept: true, sheet: { hash: 'h99', passed: true, fields } });
+  const sent = readyJob(100, { status: 'submitted', statusAt: ago(DAY) });
+  const st = stateOf([left, prep, later, ready, sent], { ...PICKED, applications: [{ key: sent.key, companyKey: 'co100|software engineer', at: ago(DAY) }] });
+  const pg = await openPage(st, undefined, { since: ago(DAY) });
+  const rows = Object.fromEntries([...pg.html().matchAll(/<div class="ar"><button class="at" data-job="([^"]*)">(?:(?!<\/button>)[^])*<\/button>((?:(?!<div class="ar">)[^])*?)<\/div>/g)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(rows, { [left.key]: `<button class="b" data-a="keep1" data-k="${left.key}">Keep</button>`, [prep.key]: '<span>Getting ready</span>', [later.key]: '<span>Waiting its turn</span>' });
+  assert.match(unesc(pg.html()), /<span>Notice period<\/span><\/div><div class="v">2 weeks<\/div>[^]*Plus 1 more answer\./);
+  await pg.click(buttonIn(pg.html(), 'Not for me').data);
+  await pg.click({ a: 'keep1', k: left.key });
+  assert.deepEqual(pg.sent, [{ action: 'skip', key: ready.key }, { action: 'keep', keys: [left.key] }, { action: 'poke' }]);
+});
+
+test('a person with no pick sees the board as before: no first-run screens, no Keep, and the ready card as it was', async () => {
+  assert.equal(board.boardView({ state: stateOf([]), profile: { applyMode: 'attended' }, overlay: NO_RULES, prefs: {} }).first, null);
+  const first = await openPage(stateOf([]), { applyMode: 'attended' });
+  assert.ok(first.html().includes('Looking for jobs'), 'the first visit shows its steps');
+  const ready = readyJob(101, { sheet: { hash: 'h101', passed: true, fields: [EMAIL_FIELD, { label: 'Notice period', value: '2 weeks', tag: 'answer' }] } });
+  const pg = await openPage(stateOf([ready, found(10, 's1')]), undefined, { since: ago(DAY) });
+  const html = unesc(pg.html());
+  for (const t of ['Finding your first jobs', 'jobs I like for you', 'in progress. Nothing is sent', 'One question', 'data-a="keep1"', 'data-a="skipcard"', 'class="ar"', 'class="ans"']) assert.ok(!html.includes(t), t);
+  assert.match(html, /<button class="jr" data-job="https:\/\/boards\.greenhouse\.io\/f10\/jobs\/10">/, 'New jobs keeps its full rows');
 });
