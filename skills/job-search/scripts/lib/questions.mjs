@@ -100,13 +100,19 @@ const positionsWords = (rule) => {
 const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;
 // The person's name as setup saved it from the resume (the first_name and last_name facts); empty until then.
 const nameOf = (profile = {}) => [(profile.facts || {}).first_name, (profile.facts || {}).last_name].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+// Remote as the person said it: true takes remote jobs too, false is in person or hybrid only, and unset shows no line.
+const workLine = (profile = {}) => {
+  const r = [(profile.search || {}).remote, profile.remote];
+  return r.includes(true) ? ['Work: in person, hybrid or remote'] : r.includes(false) ? ['Work: in person or hybrid'] : [];
+};
 export function planFacts(profile = {}, overlay = { rules: [] }) {
   const s = profile.search || {};
   const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
   const rec = graph().search.recommended;
   return [
     ...(nameOf(profile) ? [`Name: ${nameOf(profile)}`] : []),
-    `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
+    `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}`,
+    ...workLine(profile),
     'Applying: I ask you before each submit',
     `Searching: ${intervalWords(PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
     positionsRuleOf(overlay) ? `New jobs: ${positionsWords(positionsRuleOf(overlay))} (from your setup)` : `New jobs: ${rec.first} jobs now, then up to ${rec.perRound} in each round`,
@@ -130,7 +136,8 @@ export function savedPlanFacts(profile = {}, overlay = { rules: [] }) {
   const rule = positionsRuleOf(overlay);
   return [
     ...(nameOf(profile) ? [`Name: ${nameOf(profile)}`] : []),
-    `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}${s.remote === true || profile.remote === true ? ', remote too' : ''}`,
+    `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}`,
+    ...workLine(profile),
     `Applying: ${MODE_WORDS[profile.applyMode] || MODE_WORDS.attended}`,
     `Searching: ${intervalWords(profile.frequency || PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
     rule ? `New jobs: ${positionsWords(rule)}` : `New jobs: ${rec.first} jobs now, then up to ${rec.perRound} in each round`,

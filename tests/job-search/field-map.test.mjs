@@ -84,7 +84,7 @@ test('prepare: a sheet with unmapped fields waits for the round\'s writer, which
   const j = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/91', status: 'shortlisted', questions: qs, fieldMap: { 'first name': { source: 'first_name' } } });
   store.updateState((s) => { Object.assign(s, store.emptyState()); s.jobs[j.key] = j; });
   noReferrals();
-  J('profile', 'set', JSON.stringify(profile));
+  J('profile', 'set', JSON.stringify({ ...profile, facts: { ...profile.facts, work_status: 'Fine in Canada.' } })); // saved at setup: the writer waits without it
   const r = await prep.prepareInCode({ fetch: null, profile });
   assert.deepEqual(r.needsWriting, [j.key]);
   assert.deepEqual(work.buildWorkList(store.loadState(), empty, Date.now(), profile).items.filter((i) => i.key === j.key).map((i) => i.reason), ['prepare_due']);

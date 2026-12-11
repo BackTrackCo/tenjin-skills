@@ -49,7 +49,8 @@ const serve = (table) => { const calls = []; const f = async (url) => { calls.pu
 test('J start status asks for the resume itself, in any form, never "the path"', () => {
   reset();
   const r = J('start', 'status').json;
-  assert.equal(r.next, "Job Search is set up and watching, and this is the first run, so I need one thing to start: can you share your resume? Drop the file here, paste a link, or paste the text. I'll take your role, location and remote preference from it, then show one plan for you to confirm or change, and run the first search.");
+  for (const form of [/resume/, /file/, /link/, /text/]) assert.match(r.next, form, 'the resume in any form');
+  assert.doesNotMatch(r.next, /watching/, 'the loop does not run before setup ends');
   assert.doesNotMatch(JSON.stringify(r), /path|waiting for your resume|step 1/i);
 });
 

@@ -54,6 +54,21 @@ export const FACT_KEYS = ['first_name', 'last_name', 'full_name', 'email', 'phon
 export const SOURCES = [...FACT_KEYS, 'resume', 'referral', 'heard_about', 'work', ...ACK_KINDS, 'sensitive', 'none'];
 // Greenhouse's own field names for its standard fields (the questions API's fields[].name) name the fact exactly.
 const GREENHOUSE_FIELDS = { first_name: 'first_name', last_name: 'last_name', email: 'email', phone: 'phone', resume: 'resume' };
+// Whole labels that name one contact fact, after normLabel. A field with one of them, no options and the fact in the profile takes that fact
+// after Greenhouse's names and before the writer's map, so the person is never asked for a fact they gave. Only the whole label counts:
+// "Referrer's email", "LinkedIn or Homepage" or "Phone Number/WhatsApp Number" go to the writer. A work question never goes here: its answer
+// depends on the job's place.
+const FIXED_LABELS = Object.fromEntries(Object.entries({
+  full_name: ['name', 'full name', 'legal name', 'full legal name'],
+  first_name: ['first name', 'legal first name', 'given name'],
+  last_name: ['last name', 'legal last name', 'surname', 'family name'],
+  email: ['email', 'email address', 'e mail'],
+  phone: ['phone', 'phone number', 'mobile', 'mobile number', 'mobile phone'],
+  linkedin: ['linkedin', 'linkedin profile', 'linkedin url', 'linkedin profile url'],
+  github: ['github', 'github url', 'github profile'],
+  website: ['website', 'personal website'],
+  location: ['location', 'current location', 'where are you currently located'],
+}).flatMap(([key, labels]) => labels.map((l) => [l, key])));
 export const isFile = (q) => /file/i.test(String(q.type || ''));
 const same = (a, b) => String(a).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim() === String(b).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -145,6 +160,9 @@ export const TAGS = ['fact', 'upload', 'answer', 'record', 'ack', 'new_writing']
 export function buildSheet({ job, questions, profile, answers = [], drafts = {}, overlay = loadOverlay() }) {
   // A contact fact the profile lacks and the saved resume holds exactly once is used as saved (the same value `J fact set` would store).
   const facts = { ...(profile.facts || {}), ...missingFromResume(profile) }; // a saved fact is never in missingFromResume, so it wins
+  // A form's full name is the first and last name the person gave, when they saved no full name of their own.
+  const names = [facts.first_name, facts.last_name].map((x) => String(x ?? '').trim());
+  if (!String(facts.full_name ?? '').trim() && names.every(Boolean)) facts.full_name = names.join(' ');
   const fields = [];
   const unanswered = [];
   const forbidden = [];
@@ -154,7 +172,9 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
   const preparing = !job.mappedAt && ['new', 'reviewed', 'shortlisted'].includes(job.status);
   const ctx = mapContext(job, profile);
   for (const q of questions) {
-    const m = sourceOf(job, q);
+    // Greenhouse's own field name first, then the fixed labels (only with the fact in hand), then the writer's map.
+    const fixed = !(q.ghField && GREENHOUSE_FIELDS[q.ghField]) && !isFile(q) && !(q.options || []).filter(Boolean).length && FIXED_LABELS[normLabel(q.label)];
+    const m = fixed && String(facts[fixed] ?? '').trim() ? { source: fixed } : sourceOf(job, q);
     if (FORBIDDEN.test(q.label)) {
       if (q.required) forbidden.push(q.label);
       continue;

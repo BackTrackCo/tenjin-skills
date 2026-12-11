@@ -41,7 +41,7 @@ export const personalIn = (text, personal) => {
 };
 
 // The contact facts that the saved resume text holds exactly once, found by pattern and never guessed: an email, a phone number, a LinkedIn
-// profile link and a GitHub profile link. A fact with two or more different candidates is left out, so the person is still asked for it.
+// profile link or handle and a GitHub profile link. A fact with two or more different candidates is left out, so the person is still asked for it.
 // The name is not read here: it is a semantic read that the agent does from the resume text (`J resume show`). A website is not read either.
 export function resumeFacts(profile) {
   const text = String((profile && profile.resumeText) || '');
@@ -55,7 +55,8 @@ export function resumeFacts(profile) {
   const phone = only(phones);
   if (phone) out.phone = phone;
   const handles = (re) => [...text.matchAll(re)].map((m) => ({ key: m[1].toLowerCase(), value: m[1] }));
-  const li = only(handles(/linkedin\.com\/in\/([A-Za-z0-9_%-]{5,})(?=\/?(?:[\s)\],;|?#.!:]|$))/gi));
+  // A profile link, or a handle with no link written as "LinkedIn: <handle>" between line ends or separators ("| LinkedIn: pat-example |").
+  const li = only([...handles(/linkedin\.com\/in\/([A-Za-z0-9_%-]{5,})(?=\/?(?:[\s)\],;|?#.!:]|$))/gi), ...handles(/(?:^|[|,;•·])[ \t]*LinkedIn:[ \t]*([A-Za-z0-9_-]{3,100})[ \t]*(?=$|[|,;•·])/gim)]);
   if (li) out.linkedin = `https://www.linkedin.com/in/${li}`;
   const gh = only(handles(/github\.com\/([A-Za-z0-9_-]{5,})(?=\/?(?:[\s)\],;|?#.!:]|$))/gi));
   if (gh) out.github = `https://github.com/${gh}`;
