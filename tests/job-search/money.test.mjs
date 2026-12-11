@@ -1366,6 +1366,30 @@ test('the fund sentence names the balance and what it buys, then the amount; an 
   assert.equal(info('missing', null).amountLine, `You add $${target} once; nothing renews.`, 'a missing Tenjin has no balance to count');
 });
 
+test('a ready Tenjin whose balance lasts a month is covered below the target; under a month or at $0 it still funds', async () => {
+  const prof = { frequency: 'daily' };
+  const info = (status, balanceCents, features = ['sources', 'contacts']) => money.installInfo({ profile: prof, overlay: empty, features, status, balanceCents, now: NOW });
+  const target = money.fundAmount(prof, empty, ['sources', 'contacts'], NOW);
+  const pricing = await import('../../skills/job-search/scripts/lib/prices.mjs');
+  const month = ['sources', 'contacts'].reduce((n, f) => n + (pricing.featureMonths(prof, pricing.withContacts(empty), NOW)[f] || 0), 0);
+  assert.ok(month > 0 && month < target * 100, `month ${month}, target ${target}`);
+  const lasts = Math.ceil(month) + 1; // just over a month, under the target
+  assert.ok(lasts < target * 100);
+  const a = info('ready', lasts);
+  assert.equal(a.covered, true);
+  assert.equal(a.command, null);
+  assert.match(a.amountLine, /^Your Tenjin balance is \$\d+\.\d\d\. At about \$\d+\.\d\d a month, that lasts about /);
+  assert.doesNotMatch(a.amountLine, /add|renews/);
+  const under = info('ready', Math.floor(month) - 1);
+  assert.equal(under.covered, false);
+  assert.equal(under.command, `tenjin fund ${under.amount}`);
+  const zero = info('ready', 0);
+  assert.equal(zero.covered, false);
+  assert.match(zero.command, /^tenjin fund \d+$/);
+  assert.equal(info('unfunded', 0).covered, false, 'only a ready Tenjin is covered this way');
+  assert.equal(info('ready', target * 100).amountLine, 'Nothing to add now.');
+});
+
 test('the runway ask names the balance and asks for the difference', () => {
   const s = store.emptyState();
   s.tenjin = { status: 'ready', balanceCents: 40 };

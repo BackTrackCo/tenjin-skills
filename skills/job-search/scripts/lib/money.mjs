@@ -288,14 +288,16 @@ export function installInfo({ profile = {}, overlay = { rules: [] }, features = 
   const known = status === 'missing' ? null : status === 'unfunded' && !Number.isFinite(balanceCents) ? 0 : balanceCents; // an unfunded Tenjin holds nothing
   const top = topUp(target, known);
   const amount = top.add;
-  const covered = status === 'ready' && top.covered;
   const monthSum = features.reduce((n, f) => n + (featureMonths(profile, features.includes('contacts') ? withContacts(overlay) : overlay, now)[f] || 0), 0);
+  // A ready Tenjin is covered when its balance reaches the target, or when it is above $0 and lasts at least a month of the picked features.
+  const lastsMonth = status === 'ready' && known > 0 && known >= monthSum;
+  const covered = status === 'ready' && (top.covered || lastsMonth);
   const command = covered ? null : missing ? installCommand(amount, budget === null ? 1 : budget, platform) : outdated ? `${refreshCommand(platform)} && tenjin fund ${amount}` : `tenjin fund ${amount}`;
   return {
     say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : covered ? 'Your Tenjin balance already covers this' : 'I will add funds to your Tenjin balance',
     amount,
     target,
-    amountLine: covered ? 'Nothing to add now.' : fundSentence({ top, balanceCents: known, monthCents: monthSum, status }),
+    amountLine: covered ? (top.covered ? 'Nothing to add now.' : `Your Tenjin balance is ${dollars(known)}.${monthSum > 0 ? ` At about ${dollars(monthSum)} a month, that lasts ${runwayWords((known / (monthSum / 30)) / 30)}.` : ''}`) : fundSentence({ top, balanceCents: known, monthCents: monthSum, status }),
     needsInstall,
     covered,
     command,
