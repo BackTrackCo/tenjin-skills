@@ -204,19 +204,16 @@ function writerFlags(flags) {
 // The work a round asks of its writer: the sheets that need writing (their free-text fields and unmapped fields), the new leads, and the
 // contacts that can be messaged. One place, so the prompt and the check of the result read the same work.
 function roundWork(st, profile) {
-  const all = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).map((j) => {
+  const sheets = Object.values(st.jobs).filter((j) => j.status === 'shortlisted' && j.needsWriting && j.sheet && j.questions).map((j) => {
     const want = new Set(writableFields(j.sheet).map((u) => u.label));
     const unmapped = new Set(j.sheet.unmapped || []);
     return { job: j, fields: j.questions.filter((q) => want.has(q.label)), map: j.questions.filter((q) => unmapped.has(q.label)), mapContext: mapContext(j, profile), context: companyContextFor(st, j) };
   }).filter((x) => x.fields.length || x.map.length);
-  // The writer answers a work question in the call that maps it, from the person's work_status words. Code cannot tell a work question
-  // before the writer maps it, so while no work_status is saved, every sheet the writer still has to map waits (workHeld).
-  const sheets = String(((profile || {}).facts || {}).work_status || '').trim() ? all : all.filter((x) => !x.map.length);
   // Every message ends with the person's first name, so no message is written before it is known.
   const named = hasFirstName(profile);
   const leads = named ? (st.leads || []).filter((l) => l.status === 'new' && !l.intro) : [];
   const intros = named ? Object.values(st.jobs).filter(passedCheck).map((j) => ({ job: j, contacts: (st.contacts[j.key] || []).filter((c) => c.channel && !c.intro) })).filter((x) => x.contacts.length) : [];
-  return { sheets, leads, intros, workHeld: all.length - sheets.length };
+  return { sheets, leads, intros };
 }
 // A contact fact that a form needs, that the profile lacks and that the saved resume holds exactly once (an email, a phone number, a LinkedIn or
 // a GitHub profile link, found by pattern) is saved as the fact, as J fact set would, and the person is told in one line, as a statement.
@@ -227,7 +224,6 @@ function takeResumeFacts(profile) {
 const hasFirstName = (profile) => Boolean(String(((profile || {}).facts || {}).first_name || '').trim());
 const STYLE_NEXT = 'make one Agent call on model opus with the prompt that J writing style prompt prints, write its answer to a file, run J writing style save --file <file> (a refusal names its reason: call again), then say the summary back to the person in one line; only in an attended turn';
 const NAME_NEXT = 'the first name is missing: it is the upkeep item `name` of J start status. Read the name from the saved resume (J resume show) and save it with J fact set first_name <name> (ask the person only when the resume has none), then run this command again; messages wait for it, sheets do not';
-const WORK_NEXT = 'the sheets the writer still has to map wait for where the person can work: in an attended turn, ask "Where can you work without a visa, and where would you need sponsorship?" once, save their words with J fact set work_status "<their words>", then run this command again; a woken turn asks nothing';
 // The messages wait when the first name is missing and there are some that would be written.
 const namePending = (st, profile) => !hasFirstName(profile) && ((st.leads || []).some((l) => l.status === 'new' && !l.intro) || Object.values(st.jobs).filter(passedCheck).some((j) => (st.contacts[j.key] || []).some((c) => c.channel && !c.intro)));
 // What a round result leaves out of the work its part asked for. The part is `--part <n>` (the order of `parts` in J write-prompt --round); with no
@@ -1343,17 +1339,14 @@ const commands = {
       // One writer call per round: the sheets that need writing, the new leads and the contacts that can be messaged.
       const st = loadState();
       const profile = readProfile();
-      const { sheets, workHeld } = roundWork(st, profile);
+      const { sheets } = roundWork(st, profile);
       // The context a mapped choice rests on is kept as it was shown, so the result is checked against what the writer saw.
       if (sheets.some((x) => x.map.length)) updateState((s) => { for (const x of sheets) if (x.map.length && s.jobs[x.job.key]) s.jobs[x.job.key].mapContext = x.mapContext; });
       const { leads, intros } = roundWork(st, profile);
       const waits = namePending(st, profile);
-      const outN = (o) => {
-        const also = [waits && o.writer && NAME_NEXT, workHeld && WORK_NEXT].filter(Boolean);
-        return emit(also.length ? { ...o, ...(workHeld ? { workHeld } : {}), next: [o.next, ...also].filter(Boolean).join('. Also: ') } : o);
-      };
+      const outN = (o) => emit(waits && o.writer ? { ...o, next: o.next ? `${o.next}. Also: ${NAME_NEXT}` : NAME_NEXT } : o);
       try {
-        if (waits && !sheets.length) return outN({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
+        if (waits && !sheets.length) return emit({ nothing: true, note: 'the messages wait for the first name of the person', next: NAME_NEXT });
         const req = buildRoundRequest({ sheets, leads, intros, profile });
         // Writing off: today's Opus call. Writing on with Tenjin ready: the Tenjin subagent tool's `neon` door, in parts that each fit 80% of the per-call
         // limit, with the same prompt and the same JSON result; Opus is the fallback for any part that does not come back written.

@@ -16,8 +16,7 @@ const prices = await import(`${S}prices.mjs`);
 const writing = await import(`${S}writing.mjs`);
 const prep = await import(`${S}prepare.mjs`);
 const J = (...a) => runJobs(home, a);
-// work_status is saved at setup: without it, a sheet the writer still has to map waits.
-const profile = { facts: { first_name: 'Ada', email: 'ada@example.test', work_status: 'Fine in Germany.' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', frequency: 'daily', search: { role: 'engineer', place: 'Berlin' } };
+const profile = { facts: { first_name: 'Ada', email: 'ada@example.test' }, eeoText: 'Decline every voluntary demographic question (test placeholder).', frequency: 'daily', search: { role: 'engineer', place: 'Berlin' } };
 const text = (label, extra = {}) => ({ label, required: true, type: 'input_text', ...extra });
 const QS = [text('First name'), text('Why this team?', { type: 'textarea', maxLength: 300 })];
 
@@ -686,7 +685,7 @@ test('with no first name saved, the Neon parts and the gap check leave out the s
   store.updateState((s) => { s.leads = [{ url: 'hn:777', key: 'hn:777', source: 'hn', channel: 'email', author: 'poster', handle: null, email: 'jobs@acme.test', emailFromPost: true, employer: 'Acme', role: 'PM', place: '', excerpt: 'Acme hires.', postText: 'Acme hires.', status: 'new', intro: null, joinedJob: null }]; });
   const withName = J('write-prompt', '--round').json;
   assert.equal(withName.parts[0].counts.leads, 1);
-  J('profile', 'set', JSON.stringify({ ...profile, facts: { email: 'ada@example.test', work_status: profile.facts.work_status } }));
+  J('profile', 'set', JSON.stringify({ ...profile, facts: { email: 'ada@example.test' } }));
   const noName = J('write-prompt', '--round').json;
   assert.deepEqual([noName.parts[0].counts.sheets, noName.parts[0].counts.leads], [1, 0]);
   assert.match(noName.next, /first name/);

@@ -109,30 +109,6 @@ const sponsorField = (j) => (jobNow(j).sheet.fields || []).find((f) => f.label =
 const TORONTO = { city: 'Toronto', region: 'ON', country: 'CA' };
 const NEW_YORK = { city: 'New York', region: 'NY', country: 'US' };
 
-test('the writer waits for where the person can work: a sheet it still has to map holds until work_status is saved; other writing goes on', async () => {
-  reset();
-  const unmapped = await shortlisted(1, 'Maple Placeholder', TORONTO);
-  assert.deepEqual(jobNow(unmapped).sheet.unmapped, [SPONSOR], 'the sponsorship field waits for the writer; the email is a fixed label');
-  const held = J('write-prompt', '--round').json;
-  assert.equal(held.nothing, true, 'no writer call carries the sheet');
-  assert.equal(held.workHeld, 1);
-  assert.match(held.next, /J fact set work_status/);
-  // a sheet already mapped, with only free text to write, does not wait
-  const why = text('Why this team?', { type: 'textarea' });
-  const mapped = mkJob({ key: 'https://boards.greenhouse.io/co2/jobs/2', status: 'shortlisted', company: 'Hudson Placeholder', questions: [why], fieldMap: { 'why this team': { source: 'none' } }, mappedAt: '2026-12-01T00:00:00Z', ...NEW_YORK });
-  store.updateState((s) => { s.jobs[mapped.key] = mapped; });
-  await prep.prepareInCode({ fetch: null, profile: profileNow() });
-  const part = J('write-prompt', '--round').json;
-  assert.equal(part.writer, 'opus');
-  assert.deepEqual(roundData(part).map((x) => x.job), [mapped.key]);
-  assert.equal(part.workHeld, 1);
-  // the person's words, saved once: every sheet goes to the writer
-  assert.equal(J('fact', 'set', 'work_status', 'Canadian citizen, I need TN to work in the US').code, 0);
-  const all = J('write-prompt', '--round').json;
-  assert.deepEqual(roundData(all).map((x) => x.job).sort(), [unmapped.key, mapped.key].sort());
-  assert.equal(all.workHeld, undefined);
-});
-
 test('a Toronto job and a US job each get their own work question in the writer\'s prompt, with their own place', async () => {
   reset({ work_status: 'Canadian citizen, I need TN to work in the US' });
   const ca = await shortlisted(11, 'Maple Placeholder', TORONTO);
