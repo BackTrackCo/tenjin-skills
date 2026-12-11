@@ -74,7 +74,7 @@ test('the referral question comes right after the first report, once, in every m
     assert.equal(J('ask', 'approve').json.referral, undefined);
     const first = J('report').stdout;
     assert.ok(first.includes(ref.REFERRAL_QUESTION), `${applyMode}: the first report asks it`);
-    assert.doesNotMatch(first, /Auto apply waits for one answer/, 'asked once, not also as the waiting line');
+    assert.doesNotMatch(first, /Sending on my own waits for one answer/, 'asked once, not also as the waiting line');
     assert.ok(store.loadState().start.referralAskedAt, 'recorded');
     assert.ok(!J('report').stdout.includes(ref.REFERRAL_QUESTION), `${applyMode}: once`);
   }
@@ -99,7 +99,7 @@ test('auto apply is blocked until the list is answered: no handout, no may-submi
   assert.equal(work.waitsForPerson(store.loadState(), profile, items[0], empty), true, 'it never wakes the model');
   assert.match(items[0].gate, /J referral list set/);
   assert.match(work.notifyLine(store.loadState(), empty, Date.now()).line, /which companies you can get a referral at/);
-  assert.match(require_report(), /Auto apply waits for one answer: which companies can you get a referral at, or none\?/);
+  assert.match(require_report(), /Sending on my own waits for one answer: which companies can you get a referral at, or none\?/);
   J('batch', 'open', '--unattended');
   store.updateState((s) => { s.jobs[a.key].inFlight = { mode: 'unattended', submit: true, sheetHash: 'h2', at: new Date().toISOString() }; });
   assert.equal(J('may-submit', a.key, 'h2').json.why, 'referral_list_unanswered');

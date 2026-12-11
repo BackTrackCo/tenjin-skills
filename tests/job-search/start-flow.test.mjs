@@ -21,7 +21,7 @@ const ghBoard = (name, jobs) => ({ jobs: jobs.map((j) => ({ id: j.id, title: j.t
 // ---- hints -------------------------------------------------
 test('code computes the hint at its moments from the Tenjin state; nothing stops', () => {
   const s = store.emptyState();
-  s.start = { moneyEligible: true }; // a new install: the money choice is due
+  s.start = { moneyEligible: true }; // a new install: the paid extras question is due
   const profile = { search: { role: 'engineer', place: 'Berlin' } };
   const search = () => work.buildWorkList(s, empty, NOW, profile).items.find((i) => i.reason === 'search_due');
   for (const status of ['missing', 'unfunded']) {
@@ -45,7 +45,7 @@ test('code computes the hint at its moments from the Tenjin state; nothing stops
   for (const m of ['employer_posting', 'contacts']) assert.ok(work.tenjinHint({ tenjin: { status: 'missing' } }, m).line.startsWith('With Tenjin, I can'), m);
 });
 
-test('the money choice is asked once for a new install, never in an unattended run, and a recorded answer ends it', () => {
+test('the paid extras question is asked once for a new install, never in an unattended run, and a recorded answer ends it', () => {
   reset();
   store.updateState((s) => { s.tenjin.status = 'missing'; s.start = { moneyEligible: true }; s.lease = { holder: 'sess1', heartbeat: new Date().toISOString() }; });
   const due = (o) => work.askDue(store.loadState(), o);

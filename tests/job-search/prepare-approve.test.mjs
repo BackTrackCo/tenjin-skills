@@ -147,8 +147,8 @@ test('in an auto mode nobody is asked: a missing fact holds the job as needs_fac
   assert.notEqual(held.awaitingApproval, true);
 });
 
-test('the mode description says it prepares, shows and waits for the yes; the fill and the submit are one pass after it; nothing offers to prepare', () => {
-  assert.equal(qs.startQuestions().questions[0].options[0].description, 'I prepare each application, show it, and submit only after your yes.');
+test('the mode description says it fills, shows and waits for the yes; the fill and the submit are one pass after it; nothing offers to prepare', () => {
+  assert.equal(qs.startQuestions().questions[0].options[0].description, 'I fill each application, show it to you, and send it only after your yes.');
   const apply = fs.readFileSync(path.join(SKILL, 'references', 'apply.md'), 'utf8');
   assert.match(apply, /one browser pass after the yes/);
   assert.match(apply, /read-back against the sheet hash/);

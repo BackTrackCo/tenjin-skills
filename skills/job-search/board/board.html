@@ -404,10 +404,10 @@ const sendLine = (stage) => (stage === 'sending' ? 'Sending' : stage === 'fill' 
 const REASONS = [['work','The work'],['level','The level'],['place','The place'],['pay','The pay'],['company','The company'],['closed','It’s closed'],['notjob','Not a real job']];
 const REASON_SAID = {work:'the work', level:'the level', place:'the place', pay:'the pay', company:'the company', closed:'it’s closed', 'not a job':'not a real job'};
 const MODES = {
-  ask:  {key:'attended', name:'Ask me before each send', help:'I prepare each application and send it after your yes.', list:'I prepare these and ask you before I send any.', job:'I’ll ask you before I send this one.'},
-  fill: {key:'fill_only', name:'Fill the form, I press Submit', help:'I fill the form in Chrome and stop there.', list:'I fill these in Chrome. You check each one and press Submit.', job:'I’ll fill it in Chrome. You press Submit.'},
-  open: {key:'open_only', name:'Open the page, I apply myself', help:'I open the page and show the answers to copy.', list:'I open these for you with the answers ready to copy.', job:'I’ll open it for you with the answers ready.'},
-  auto: {key:null, name:'Send on my own, by my rules', help:'Only strong fits that match your rules.', list:'I send strong fits that match your rules. The others wait for your yes.', job:'It goes out on its own only if it matches your rules.'},
+  ask:  {key:'attended', name:'Fill and send after your yes', help:'I fill each application and send it after your yes.', list:'I prepare these and ask you before I send any.', job:'I’ll ask you before I send this one.'},
+  fill: {key:'fill_only', name:'Fill them, you press submit', help:'I fill the form in Chrome and stop there.', list:'I fill these in Chrome. You check each one and press Submit.', job:'I’ll fill it in Chrome. You press Submit.'},
+  open: {key:'open_only', name:'Find the jobs', help:'I find the jobs and show the answers to copy.', list:'I open these for you with the answers ready to copy.', job:'I’ll open it for you with the answers ready.'},
+  auto: {key:null, name:'Send on my own', help:'Only strong fits that match your rules.', list:'I send strong fits that match your rules. The others wait for your yes.', job:'It goes out on its own only if it matches your rules.'},
 };
 // Where an answer came from, when the person needs to know: an earlier form's answer, or a new one to check. A saved fact needs no line.
 const SRC = {you:'your answer from an earlier form', me:'I wrote this · check it'};

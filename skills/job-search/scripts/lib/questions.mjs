@@ -6,7 +6,7 @@
 // usually hold the answer: a typed answer (a place, a phone, pay, an address, a name) is a plain question, `{plain}`, with the
 // guess in its text. Never in an unattended turn: nobody can answer there.
 import { graph } from './graph.mjs';
-import { dollars, fmt, monthlyEstimate, planOverlay } from './prices.mjs';
+import { fmt } from './prices.mjs';
 import { intervalWords } from './schedule.mjs';
 import { REFERRAL_QUESTION } from './referral.mjs';
 import { ackOf, isWork } from './sheet.mjs';
@@ -56,11 +56,11 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
   return {
     questions: [
       chromeQ('Apply mode', 'How should applications go out?', [
-        { label: 'Ask me each time (Recommended)', description: 'I prepare each application, show it, and submit only after your yes.' },
-        { label: 'Auto apply', description: 'I submit without asking, from your resume and answers you gave or approved before; the next question says how new answers are handled.' },
-        { label: 'Fill only, I submit', description: 'I fill each application form and stop before submit; you check it and press submit.' },
-        { label: 'Just open the pages', description: 'I prepare each application and open its page in your browser; you fill and submit it.' },
-      ], { chromeOff, needs: ['Ask me each time', 'Auto apply', 'Fill only'] }),
+        { label: 'Fill and send after your yes (Recommended)', description: 'I fill each application, show it to you, and send it only after your yes.' },
+        { label: 'Send on my own', description: 'I send without asking, by your rules; the next question says how new answers are handled.' },
+        { label: 'Fill them, you press submit', description: 'I fill each form in your browser and stop; you check it and press submit.' },
+        { label: 'Find the jobs', description: 'I find the jobs and give you the answers to copy; you apply yourself.' },
+      ], { chromeOff, needs: ['Fill and send', 'Send on my own', 'Fill them'] }),
       q('Search', 'How often should I search for jobs? Any interval works, for example every 3 hours.', [
         { label: 'Every day (Recommended)', description: 'One search a day. With Tenjin your session plans it and short helper runs do it, which uses some Claude usage, plus the router\'s price for each paid search; without it, one Haiku run (usage not measured yet).' },
         { label: 'Every few hours', description: 'A search every 3 hours, or the hours you name. Each search is a round with its own number of new jobs, so a shorter interval costs more Claude usage and more paid searches.' },
@@ -83,11 +83,21 @@ export function startQuestions({ chromeOff = false, rc = 'unknown', pushSent = f
   };
 }
 
-// The plan, in one question: the plan read from the resume and the first note in one block, with each option's month. "Looks good"
-// records the defaults, "As many as possible" records no number, and "Change something" asks only the question for that part
-// (`J ask plan --part mode|frequency|positions|where`, from startQuestions above).
+// What the skill can do, after the resume and the preferences: a plain message, never a question-tool call. The person picks a level in
+// their own words, `modes` maps the answer to `J start record --mode`, and `record` is the command. A part is changed later with its own
+// question (`J ask plan --part mode|frequency|positions|where`, from startQuestions above).
 export const PLAN_DEFAULTS = { mode: 'attended', frequency: 'daily', catchUp: 20, perRound: 5, where: 'employer' };
-// What a stored positions rule says in words, for the plan block (an imported or earlier rule is shown, never replaced by the default).
+const PLAN_MESSAGE = `Got it. Here's what I can do:
+- find the jobs that fit and show them to you
+- fill out the forms in your browser, and you press submit
+- fill them out, show you, and send each one after your yes
+- send them on my own
+
+What would you like?
+
+For the first round, I'd suggest I just show you the best jobs. You pick, we tune the search, and then I get going on the ones you keep. If you want me to fill or send from the very start, just say so.`;
+const PLAN_MODES = { 'find the jobs': 'open_only', 'fill them, you press submit': 'fill_only', 'fill and send after your yes': 'attended', 'send on my own': 'auto: ask J ask auto next' };
+// What a stored positions rule says in words, for the saved plan (an imported or earlier rule is shown, never replaced by the default).
 const positionsWords = (rule) => {
   const v = rule && rule.value;
   if (v === 'none') return 'as many as possible, with no number set';
@@ -98,6 +108,15 @@ const positionsWords = (rule) => {
   return `up to ${v} in each round`;
 };
 const positionsRuleOf = (overlay) => (overlay && overlay.rules || []).find((r) => r.effect === 'period_max') || null;
+export function planQuestion({ overlay = { rules: [] }, chromeOff = false } = {}) {
+  // A positions rule brought over from the person's setup stays: the record sets no number over it.
+  const positions = positionsRuleOf(overlay) ? '' : ` --catch-up ${PLAN_DEFAULTS.catchUp} --per-round ${PLAN_DEFAULTS.perRound}`;
+  return {
+    message: chromeOff ? `${PLAN_MESSAGE}\nClaude in Chrome is off in this session; filling and sending need it.` : PLAN_MESSAGE,
+    modes: PLAN_MODES,
+    record: `J start record --mode <mode> --frequency ${PLAN_DEFAULTS.frequency}${positions} --where ${PLAN_DEFAULTS.where} [--no-pick] [--later "<when to offer more, in their words>"] --words "<their words>"`,
+  };
+}
 // The person's name as setup saved it from the resume (the first_name and last_name facts); empty until then.
 const nameOf = (profile = {}) => [(profile.facts || {}).first_name, (profile.facts || {}).last_name].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
 // Remote as the person said it: true takes remote jobs too, false is in person or hybrid only, and unset shows no line.
@@ -105,28 +124,14 @@ const workLine = (profile = {}) => {
   const r = [(profile.search || {}).remote, profile.remote];
   return r.includes(true) ? ['Work: in person, hybrid or remote'] : r.includes(false) ? ['Work: in person or hybrid'] : [];
 };
-export function planFacts(profile = {}, overlay = { rules: [] }) {
-  const s = profile.search || {};
-  const places = (profile.places && profile.places.length ? profile.places : s.place ? [s.place] : []).join(', ');
-  const rec = graph().search.recommended;
-  return [
-    ...(nameOf(profile) ? [`Name: ${nameOf(profile)}`] : []),
-    `Jobs: ${s.role || 'your role'}${places ? ` in ${places}` : ''}`,
-    ...workLine(profile),
-    'Applying: I ask you before each submit',
-    `Searching: ${intervalWords(PLAN_DEFAULTS.frequency).replace('once a day', 'every day')}`,
-    positionsRuleOf(overlay) ? `New jobs: ${positionsWords(positionsRuleOf(overlay))} (from your setup)` : `New jobs: ${rec.first} jobs now, then up to ${rec.perRound} in each round`,
-    'Where: on the employer\'s own site',
-  ];
-}
-// The saved plan in the same lines, from what the person's setup recorded (the apply mode, the frequency, the positions rule and where to apply),
+// The saved plan in lines, from what the person's setup recorded (the apply mode, the frequency, the positions rule and where to apply),
 // never the defaults. Shown at the start of a session as information; it asks nothing.
 const MODE_WORDS = {
-  attended: 'I ask you before each submit',
-  auto_no_new: 'I submit without asking, from your resume and answers you gave or approved',
-  auto_write: 'I submit without asking, and write answers to new questions from your resume',
-  fill_only: 'I fill each form and stop before submit; you press submit',
-  open_only: 'I open each application page; you fill and submit',
+  attended: 'I fill each application and send it after your yes',
+  auto_no_new: 'I send on my own, and ask you about new answers',
+  auto_write: 'I send on my own, and write new answers too',
+  fill_only: 'I fill each form; you press submit',
+  open_only: 'I find the jobs; you apply yourself',
 };
 const WHERE_WORDS = { employer: "on the employer's own site", site: 'on the job site, where I give you the answers and you apply', ask: 'I ask which one for each job on a job site' };
 export function savedPlanFacts(profile = {}, overlay = { rules: [] }) {
@@ -144,26 +149,6 @@ export function savedPlanFacts(profile = {}, overlay = { rules: [] }) {
     `Where: ${WHERE_WORDS[(profile.apply || {}).where] || WHERE_WORDS.employer}`,
   ];
 }
-export function planQuestion({ profile = {}, overlay = { rules: [] }, note = '', chromeOff = false } = {}) {
-  const asProfile = { ...profile, frequency: PLAN_DEFAULTS.frequency };
-  const kept = positionsRuleOf(overlay); // a positions rule that came from the person's setup stays under "Looks good"
-  const estimate = (kind) => monthlyEstimate(asProfile, kind === 'rec' && kept ? overlay : { ...overlay, rules: [...(overlay.rules || []).filter((r) => r.effect !== 'period_max'), ...planOverlay(kind).rules] });
-  const month = (kind) => `About ${dollars(estimate(kind).cents)} a month with Tenjin; nothing without it.`;
-  const block = [...planFacts(profile, overlay), '', note && note.trim() ? `Your first note (the check reads it with each job):\n${note.trim()}` : 'Your first note: not written yet.'].join('\n');
-  const ownText = `Here is the plan I read from your resume. One answer confirms it and the note, or corrects them.\n\n${[...planFacts(profile, overlay), '', 'Your first note: not written yet.'].join('\n')}`;
-  const out = {
-    questions: [chromeQ('Your plan', `Here is the plan I read from your resume. One answer confirms it and the note, or corrects them.\n\n${block}`, [
-      { label: 'Looks good (Recommended)', description: `Use this plan and this note. ${month('rec')}`, },
-      { label: 'As many as possible', description: `Every job that fits, in every round, with no number set. ${month('all')}` },
-      { label: 'Change something', description: 'Change the apply mode, how often I search, how many jobs, or where to apply. I ask only about that part.' },
-    ], { chromeOff, needs: ['Looks good', 'As many as possible'] })],
-    plan: planFacts(profile, overlay),
-    months: { recommended: estimate('rec'), all: estimate('all') },
-    record: { looksGood: kept ? 'J start record --mode attended --frequency daily --where employer --words "<their words>"' : `J start record --mode attended --frequency daily --catch-up ${PLAN_DEFAULTS.catchUp} --per-round ${PLAN_DEFAULTS.perRound} --where employer --words "<their words>"`, asManyAsPossible: 'J start record --mode attended --frequency daily --no-limit --where employer --words "<their words>"' },
-  };
-  Object.defineProperty(out.questions[0], 'guardText', { value: ownText, enumerable: false });
-  return out;
-}
 export function planPartQuestion(part, opts = {}) {
   const idx = { mode: 0, frequency: 1, positions: 2, where: 3 }[part];
   if (idx === undefined) return null;
@@ -171,12 +156,12 @@ export function planPartQuestion(part, opts = {}) {
   return { questions: [all.questions[idx]] };
 }
 
-// After "Auto apply": how new answers are handled. Asked in the auto follow-up call, with the rules and consents.
+// After "Send on my own": how new answers are handled. Asked in the auto follow-up call, with the rules and consents.
 export function autoModeQuestion({ chromeOff = false } = {}) {
-  return { questions: [chromeQ('Auto mode', 'How should new answers be handled in auto apply?', [
-    { label: 'Auto apply, approve new answers', description: 'Uses your resume and answers you gave or approved before. When a form has a new question, the answer is drafted and that job waits for your yes.' },
-    { label: 'Fully auto apply', description: 'Also submits the answers drafted for new questions, and agrees to privacy notices and terms (arbitration too), without showing them to you first.' },
-  ], { chromeOff, needs: ['Auto apply', 'Fully auto'] })] };
+  return { questions: [chromeQ('New answers', 'When a form asks something new, should I write the answer and send it, or check it with you first?', [
+    { label: 'Check it with me first (Recommended)', description: 'I use your resume and answers you gave or approved. A new answer is drafted and that job waits for your yes.' },
+    { label: 'Write it and send', description: 'I also send the answers I draft for new questions, and agree to privacy notices and terms (arbitration too), without showing them to you first.' },
+  ], { chromeOff, needs: ['Check it with me', 'Write it and send'] })] };
 }
 
 // Optional freelance/contract search track: same search settings and cadence, finding only (never auto-applies on ban-risk marketplaces).
@@ -419,8 +404,7 @@ export function validateAsk(p) {
     const at = `question ${i}`;
     if (!x.header || x.header.length > 12) bad.push(`${at}: a short header (12 characters at most)`);
     if (!x.question) bad.push(`${at}: no question text`);
-    // The guard reads the plan's own words: a note the person wrote (kept in guardText's absence from it) is theirs, never the skill's.
-    if (NAMES_OTHER.test(String(x.guardText !== undefined ? x.guardText : x.question || ''))) bad.push(`${at}: the question text names the free-text option`);
+    if (NAMES_OTHER.test(String(x.question || ''))) bad.push(`${at}: the question text names the free-text option`);
     if (!Array.isArray(x.options) || x.options.length < 2 || x.options.length > 4) bad.push(`${at}: 2 to 4 options`);
     else {
       for (const o of x.options) {

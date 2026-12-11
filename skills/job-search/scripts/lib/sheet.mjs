@@ -34,7 +34,7 @@ const attestAsked = (job, profile, overlay) => isFillOnly({ ...job, submitNow: n
 // takes the form's own agreeing option. Both only after the same yes. `decline` is the form's other option ("No"), if any. Null for any
 // other field, which the person answers.
 const AGREE = /^(yes|i agree|agree|i accept|accept|i acknowledge|acknowledged?|i consent|consent|confirmed?|i confirm|i understand)\b/i;
-// Fully auto apply agrees to privacy notices and terms for the person; the mode's own description says so.
+// "Write it and send" (auto_write) agrees to privacy notices and terms for the person; the mode's own description says so.
 export const autoAgrees = (profile = {}) => profile.applyMode === 'auto_write';
 export function ackOf(q) {
   if (/check|boolean|bool/i.test(q.type || 'checkbox')) return { value: 'checked', decline: null };
@@ -195,7 +195,7 @@ export function buildSheet({ job, questions, profile, answers = [], drafts = {},
       const kind = ackKindOf(m, q);
       const { value: yes, decline } = ackOf(q);
       src = kind;
-      // Fully auto (auto_write) agrees to legal terms too, under the person's choice of that mode; every other mode asks them.
+      // "Write it and send" (auto_write) agrees to legal terms too, under the person's choice of that mode; every other mode asks them.
       const needsAsk = (kind === 'legal' && !autoAgrees(profile)) || attestAsked(job, profile, overlay);
       if (!needsAsk || (job.acks || {})[nl]) {
         value = yes;

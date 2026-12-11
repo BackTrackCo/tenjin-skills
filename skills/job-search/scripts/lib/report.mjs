@@ -59,7 +59,7 @@ const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 // The short report (the default): short lists of jobs, each under one plain header with its count, and only the questions and
 // approvals that need the person now. The skill's own state (the check's backlog, the loop, the warnings) is in `J report --all`.
 // A job a sweep closed is no longer waiting on the person. A yes is needed only when the mode asks for one: in fill-only and the auto
-// modes none is, and in "Just open the pages" nothing is submitted.
+// modes none is, and in "Find the jobs" nothing is submitted.
 const live = (j) => !graph().terminal.includes(j.status);
 // A job that waits for the person's referral needs no yes yet (referralHeld): it is listed as waiting for the referral.
 export const yesNeeded = (state, profile, j, overlay) => !state.approvals[j.key] && !j.fillOnly && !['fill_only', 'open_only'].includes((profile || {}).applyMode) && (!String((profile || {}).applyMode || '').startsWith('auto') || unattendedNeedsYes(j, profile || {})) && !referralHeld(j, profile || {}, overlay);
@@ -78,7 +78,7 @@ const loopLine = (state, profile, now) => {
 };
 
 // Under a sheet that waits for a yes: its new written answers, and each box the same yes ticks (an attestation, "the information is
-// true", or terms that fully auto agrees to), so a yes for many sheets at once never covers one the person did not see.
+// true", or terms that "Write it and send" agrees to), so a yes for many sheets at once never covers one the person did not see.
 const yesLines = (j) => ((j.sheet && j.sheet.fields) || []).flatMap((f) => (f.tag === 'new_writing' ? [`  - new answer, "${f.label}": ${String(f.value).replace(/\n/g, ' ')}`] : f.tag === 'ack' ? [`  - ${f.src === 'legal' ? 'terms' : 'attestation'}, "${f.label}": ${f.value === 'checked' ? 'ticked' : f.value}`] : []));
 // The freelance question waits once a post review reported an offer; the report shows it, so the push does not repeat it.
 const FREELANCE_LINE = 'One question waits for your answer: whether to look for freelance and contract work too.';
@@ -196,7 +196,7 @@ export function firstApplicationHosts(state) {
 }
 
 // The report is rendered from state and the overlay, never written by the model.
-// askReferral: the referral question follows this report, so the line that says auto apply waits for it is left out.
+// askReferral: the referral question follows this report, so the line that says sending on my own waits for it is left out.
 export function renderReport(state, overlay, { since = null, now = Date.now(), profile = null, short = false, moneyLines: moneyText = [], askReferral = false, pick = [] } = {}) {
   if (short) return renderShort(state, overlay, { since, now, profile: profile || {}, moneyText, askReferral, pick });
   const jobs = Object.values(state.jobs);

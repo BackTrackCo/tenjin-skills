@@ -972,11 +972,11 @@ test('Settings: the three ways the board can set are radios; sending on its own 
   const pg = await openPage(stateOf([]), { applyMode: 'attended' });
   await pg.click({ go: 'settings' });
   assert.deepEqual(radios(pg), ['ask:true', 'fill:false', 'open:false'], 'no radio the page cannot set');
-  assert.match(pg.html(), /<span>Send on my own, by my rules<\/span><\/div><div class="val">Off<\/div><div class="src">To turn it on, ask Claude Code\./);
+  assert.match(pg.html(), /<span>Send on my own<\/span><\/div><div class="val">Off<\/div><div class="src">To turn it on, ask Claude Code\./);
   const auto = await openPage(stateOf([]), { applyMode: 'auto_no_new', unattended: { roles: ['engineer'], places: ['Berlin'], minScore: 90, hosts: ['*'] } });
   await auto.click({ go: 'settings' });
   assert.deepEqual(radios(auto), ['ask:false', 'fill:false', 'open:false'], 'each radio switches away from it');
-  assert.match(auto.html(), /<span>Send on my own, by my rules<\/span><\/div><div class="val">On<\/div>/);
+  assert.match(auto.html(), /<span>Send on my own<\/span><\/div><div class="val">On<\/div>/);
 });
 
 test('"Open the page" goes on to the job, where its answers are ready to copy', async () => {
@@ -996,7 +996,7 @@ test('a page the person opened keeps "I applied" in its job, whatever they said 
   assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
 });
 
-test('a page the person opened keeps "I applied" in its job after a switch to "Ask me before each send"', async () => {
+test('a page the person opened keeps "I applied" in its job after a switch to "Fill and send after your yes"', async () => {
   const j = readyJob(63, { openedAt: ago(0) });
   const pg = await openPage(stateOf([j]), { applyMode: 'open_only' });
   await pg.press('Not yet');
@@ -1008,7 +1008,7 @@ test('a page the person opened keeps "I applied" in its job after a switch to "A
   assert.deepEqual(pg.sent, [{ action: 'submitted', key: j.key }]);
 });
 
-test('Today offers "I applied" beside Send for a page the person opened before a switch to "Ask me before each send", and a group send leaves it out', async () => {
+test('Today offers "I applied" beside Send for a page the person opened before a switch to "Fill and send after your yes", and a group send leaves it out', async () => {
   const [opened, other] = [readyJob(71, { openedAt: ago(DAY), fit: 95 }), readyJob(72, { fit: 85 })];
   const pg = await openPage(stateOf([opened, other]), { applyMode: 'attended' });
   await pg.press('Send Co72');
