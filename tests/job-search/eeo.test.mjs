@@ -114,35 +114,43 @@ test('decline_all is gone: J profile set refuses the old field, and the code and
   reset();
   const r = J('profile', 'set', JSON.stringify({ eeo: 'decline_all' }));
   assert.equal(r.code, 2);
-  assert.match(r.json.error, /eeo is an old field/);
+  assert.match(r.json.error, /old field.*eeo/);
   assert.equal(J('profile', 'set', JSON.stringify({ eeo: { answers: { gender: 'x' } } })).code, 2);
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   for (const f of walk(ROOT).filter((x) => /\.(md|mjs)$/.test(x))) {
     const t = fs.readFileSync(f, 'utf8');
     // the one place that names the old value is the converter that reads it
-    if (f.endsWith(path.join('lib', 'profile.mjs'))) continue;
+    if (f.endsWith(path.join('lib', 'profile.mjs')) || f.endsWith(path.join('lib', 'upkeep.mjs'))) continue;
     assert.doesNotMatch(t, /decline_all/, f);
   }
 });
 
-test('an old saved EEO shape is never converted: any command but J profile is refused with the field named, and J profile removes it', () => {
+test('an old decline_all is kept as the current EEO text; an answers object is kept as text and an empty value is dropped; free words become a list item', () => {
   reset({ eeo: 'decline_all' });
-  const r = J('work');
-  assert.equal(r.code, 2);
-  assert.match(r.json.error, /old field/);
-  assert.match(r.json.error, /eeo \(/, 'the field is named');
-  assert.equal(J('arm').code, 2);
-  const old = J('profile', 'get').json;
-  assert.equal(old.eeo, 'decline_all', 'nothing was converted');
-  assert.equal(old.eeoText, undefined);
-  assert.equal(J('profile', 'set', JSON.stringify({ frequency: 'weekly' })).code, 2, 'the old field is still refused');
-  assert.equal(J('profile', 'set', JSON.stringify({ eeo: null })).code, 0);
-  const after = J('profile', 'get').json;
-  assert.equal(after.eeo, undefined);
-  assert.equal(after.eeoText, undefined, 'removed, not converted');
-  assert.equal(J('work').code, 0);
+  const r = J('start', 'status');
+  assert.notEqual(r.code, 2, 'the skill runs');
+  assert.match(r.json.upkeep.did.join(' '), /I kept your choice to decline EEO questions in the current format\./);
+  const p2 = J('profile', 'get').json;
+  assert.equal(p2.eeo, undefined);
+  assert.equal(p2.eeoText, 'Decline to answer every voluntary self-identification (EEO) question.');
+  assert.equal(eeoTextOf(p2), p2.eeoText);
+  assert.equal(J('start', 'status').json.upkeep, undefined, 'not listed again');
+  reset();
+  J('eeo', 'set', 'Decline to answer every voluntary self-identification (EEO) question.');
+  assert.equal(J('profile', 'get').json.eeoText, p2.eeoText, 'equal to a person\'s own J eeo set of those words');
+  // a job held for eeo_missing is resumed once the text exists
+  reset({ eeo: 'decline_all' });
+  const job = mkJob({ status: 'prepared' });
+  store.updateState((s) => { s.jobs[job.key] = { ...job, parked: { reasons: ['eeo_missing'] } }; });
+  J('start', 'status');
+  assert.ok(!store.loadState().jobs[job.key].parked, 'eeo_missing is no longer raised');
   reset({ eeo: { answers: { gender: 'placeholder' } } });
-  assert.match(J('work').json.error, /eeo \(/);
+  J('start', 'status');
+  assert.equal(J('profile', 'get').json.eeo, undefined);
+  assert.equal(J('profile', 'get').json.eeoText, 'gender: placeholder', 'an answers object is kept as text');
+  reset({ eeo: 'I would rather not say' });
+  const item = J('start', 'status').json.upkeep.todo.find((t) => t.id === 'old_profile_eeo');
+  assert.match(item.do, /I would rather not say.*J eeo set/);
   assert.equal(eeoTextOf({ eeo: 'decline_all' }), null, 'the reader reads only eeoText');
   assert.equal(eeoTextOf({ eeoText: ' my words ' }), 'my words');
 });

@@ -201,14 +201,14 @@ test('the sweep reads every listed board, no cap; a board with no role job never
   assert.doesNotMatch(report.renderReport(store.loadState(), empty, { now: later, profile: { search: profile.search } }), /Watched boards checked/);
 });
 
-test('old automatic state is refused with the field named; no tip, no question asks for watched companies', () => {
+test('old automatic state is cleaned by upkeep and the skill runs; no tip, no question asks for watched companies', () => {
   reset();
   const file = path.join(process.env.HOME, '.tenjin-skills', 'job-search', 'state.json');
   const st = JSON.parse(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ ...st, found: [], removedBoards: ['x'] }));
-  const r = runJobs(home, ['report', '--all']);
-  assert.equal(r.code, 2);
-  assert.match(r.json.error, /state\.json has old fields the skill no longer reads: found \(.*\); removedBoards/);
+  assert.equal(runJobs(home, ['report', '--all']).code, 0, 'the skill runs with the old fields in place');
+  assert.equal(runJobs(home, ['start', 'status']).code, 0);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).found, undefined, 'the dead field is gone');
   fs.writeFileSync(file, JSON.stringify(st));
   assert.doesNotMatch(runJobs(home, ['report', '--all']).stdout, /Tip: you can paste/);
   const all = fs.readdirSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references')).map((f) => fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'skills', 'job-search', 'references', f), 'utf8')).join('\n');

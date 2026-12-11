@@ -1,4 +1,5 @@
 import { graph } from './graph.mjs';
+import { installerHasNoRouter } from './tenjin.mjs';
 import { dollars, fmt, monthlyEstimate, searchCostCents, contactsCents, featureMonths, featureDays, withContacts, WEEKLY_CONTACTS, writerJobCents } from './prices.mjs';
 import { needOf } from './searchstate.mjs';
 import { ruleValue } from './overlay.mjs';
@@ -146,6 +147,23 @@ export function fundAmount(profile, overlay, features, now = Date.now()) {
   const sum = features.reduce((n, f) => n + (months[f] || 0), 0);
   return Math.max(MIN_FUND, Math.ceil(Math.round(sum * AMOUNT_MONTHS * 10) / 10 / 100));
 }
+// What a fund ask adds. `target` is fundAmount (about 3 months of the picked features, never below $5). With a known balance below the target the
+// ask is for the difference, in whole dollars and never below $5; a balance at or above the target adds nothing; an unknown balance adds the target.
+export function topUp(target, balanceCents) {
+  if (!Number.isFinite(balanceCents)) return { target, add: target, known: false, covered: false };
+  if (balanceCents >= target * 100) return { target, add: 0, known: true, covered: true };
+  return { target, add: Math.max(MIN_FUND, Math.ceil(target - balanceCents / 100)), known: true, covered: false };
+}
+// The sentence of a fund ask: the balance and what it buys, then the amount to add. An unreadable balance says so and does not pretend.
+// `monthCents` is the picked features' month; with none the "lasts" part is left out.
+export function fundSentence({ top, balanceCents, monthCents: month, status }) {
+  const tail = `add $${top.add} once; nothing renews.`;
+  if (status === 'missing' || status === 'outdated') return `You add $${top.add} once; nothing renews.`;
+  if (!top.known) return `I could not read your Tenjin balance, so this amount does not count what is already in it. You add $${top.add} once; nothing renews.`;
+  if (!(balanceCents > 0)) return `You add $${top.add} once; nothing renews.`; // nothing in it: no balance to count
+  const lasts = month > 0 ? ` At about ${dollars(month)} a month, that lasts ${runwayWords((balanceCents / (month / 30)) / 30)}.` : '';
+  return `Your Tenjin balance is ${dollars(balanceCents)}.${lasts} To make it last about ${AMOUNT_MONTHS} months, ${tail}`;
+}
 // The install Job Search runs sets two limits sized from the picked features: $1 a call, and a daily budget of about 2 times the busiest
 // day of those features (whole dollars, at least 1), shared by all Tenjin use on the machine. The person sees no limit; they see the month
 // and the runway. A pick of none sets nothing.
@@ -162,7 +180,9 @@ export const INSTALLER = {
   win32: (args) => `& ([scriptblock]::Create((irm https://tenjin.sh/install.ps1))) ${args}`,
 };
 const installer = (args, platform = process.platform) => (platform === 'win32' ? INSTALLER.win32 : INSTALLER.sh)(args);
-export const installCommand = (usd, budgetUsd, platform = process.platform) => installer(`--max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}`, platform);
+// A fresh install by a CLI release that has it also carries `--no-router` (writes `router.enabled false`: the hooks' offers stop, the request tool
+// keeps working). A refresh takes no such flag and changes no setting.
+export const installCommand = (usd, budgetUsd, platform = process.platform, noRouter = installerHasNoRouter()) => installer(`--max-auto-spend ${MAX_AUTO_SPEND} --session-budget ${budgetUsd} --fund ${usd}${noRouter ? ' --no-router' : ''}`, platform);
 // --yes only answers the spend question: a refresh writes no limit
 export const refreshCommand = (platform = process.platform) => installer('--refresh --yes', platform);
 export const budgetCommand = (budgetUsd) => `tenjin config set sessionBudget ${budgetUsd}`;
@@ -261,20 +281,28 @@ export function installInfo({ profile = {}, overlay = { rules: [] }, features = 
   const missing = status === 'missing';
   const outdated = status === 'outdated';
   const needsInstall = missing || outdated;
-  const amount = fundAmount(profile, overlay, features, now);
+  const target = fundAmount(profile, overlay, features, now);
   const budget = missing ? budgetFor(profile, overlay, budgetFeatures, now) : null; // only a fresh install sets limits, so only it has a budget of its own
-  // A person whose Tenjin is ready keeps it as it is: no install, and a fund step only when the balance is below the amount.
-  const covered = status === 'ready' && Number.isFinite(balanceCents) && balanceCents >= amount * 100;
+  // A person whose Tenjin is ready keeps it as it is: no install, and a fund step only for what the balance lacks (the difference, never below $5).
+  // A missing Tenjin has no balance to count.
+  const known = status === 'missing' ? null : status === 'unfunded' && !Number.isFinite(balanceCents) ? 0 : balanceCents; // an unfunded Tenjin holds nothing
+  const top = topUp(target, known);
+  const amount = top.add;
+  const monthSum = features.reduce((n, f) => n + (featureMonths(profile, features.includes('contacts') ? withContacts(overlay) : overlay, now)[f] || 0), 0);
+  // A ready Tenjin is covered when its balance reaches the target, or when it is above $0 and lasts at least a month of the picked features.
+  const lastsMonth = status === 'ready' && known > 0 && known >= monthSum;
+  const covered = status === 'ready' && (top.covered || lastsMonth);
   const command = covered ? null : missing ? installCommand(amount, budget === null ? 1 : budget, platform) : outdated ? `${refreshCommand(platform)} && tenjin fund ${amount}` : `tenjin fund ${amount}`;
   return {
     say: needsInstall ? 'I will run the Tenjin installer from tenjin.sh' : covered ? 'Your Tenjin balance already covers this' : 'I will add funds to your Tenjin balance',
-    amount,
-    amountLine: covered ? 'Nothing to add now.' : `You add $${amount} once; nothing renews.`,
+    amount: covered ? 0 : amount, // a covered balance adds nothing
+    target,
+    amountLine: covered ? `Your Tenjin balance is ${dollars(known)}.${monthSum > 0 ? ` At about ${dollars(monthSum)} a month, that lasts ${runwayWords((known / (monthSum / 30)) / 30)}.` : ''}` : fundSentence({ top, balanceCents: known, monthCents: monthSum, status }),
     needsInstall,
     covered,
     command,
     steps: covered ? 'Say the sentence above. Run no command: Tenjin and its balance stay as they are.' : needsInstall
-      ? 'Say the sentence above and the amount line, then run the command with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J tenjin. Never in a woken turn.'
+      ? 'Say the sentence above and the amount line, then run the command with your own Bash call in this attended turn: the command is the installer from tenjin.sh with its flags, so it is the whole install. Run no separate installer and no second `tenjin install`. ' + (outdated ? AFTER_REFRESH : AFTER_INSTALL) + ' Then J tenjin' + '' + '. Never in a woken turn.'
       : 'Say the sentence above and the amount line, run the command (the browser opens the Pay step), then J tenjin. Name no limit unless the person asks or a limit stops a call.',
     budget,
   };
@@ -376,8 +404,10 @@ export function runwayAsk(state, profile, overlay, now, { attended = true } = {}
   const m = moneyOf(state);
   if (r.days >= RUNWAY_DAYS || m.runwayLow) return null;
   const running = runningFeatures(state);
-  const amount = fundAmount(profile, overlay, running.length ? running : ['sources'], now);
-  return { kind: 'runway', days: r.days, amount, question: { questions: [{ header: 'Tenjin', question: `Your Tenjin balance lasts about ${r.days} more day${r.days === 1 ? '' : 's'} at this pace. Add $${amount} once?`, multiSelect: false, options: [
+  // The target is 3 months at the pace the runway measured, never below the minimum, so the amount asked lasts about that long at this pace.
+  const target = Math.max(MIN_FUND, Math.ceil((AMOUNT_MONTHS * r.monthCents) / 100));
+  const amount = topUp(target, r.balanceCents).add;
+  return { kind: 'runway', days: r.days, amount, question: { questions: [{ header: 'Tenjin', question: `Your Tenjin balance is ${dollars(r.balanceCents)} and lasts about ${r.days} more day${r.days === 1 ? '' : 's'} at this pace. Add $${amount} once so that it lasts about ${AMOUNT_MONTHS} months?`, multiSelect: false, options: [
     { label: `Add $${amount} once (Recommended)`, description: 'You add the money once; nothing renews.' },
     { label: 'Not now', description: 'I ask this once while your balance is low.' },
   ] }] } };

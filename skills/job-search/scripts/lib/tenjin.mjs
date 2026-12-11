@@ -5,6 +5,12 @@ import { spawnSync } from 'node:child_process';
 
 // The lowest Tenjin this skill was tested on: the latest release when v0 was written.
 export const TESTED_VERSION = '0.1.0-alpha.35';
+// The first CLI release whose installer takes `--no-router` (the install then writes `router.enabled false`: the hooks' offers stop, the request
+// tool keeps working). Only a fresh install by this skill carries it: an update or a refresh changes no setting.
+// JOB_SEARCH_HOOKS_ONLY_FROM_TEST lets a test pin the gate with a value; it is read nowhere else.
+export const HOOKS_ONLY_FROM = '0.1.0-alpha.38';
+export const hooksOnlyFrom = () => (process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST ? process.env.JOB_SEARCH_HOOKS_ONLY_FROM_TEST : HOOKS_ONLY_FROM);
+export const installerHasNoRouter = (gate = hooksOnlyFrom()) => gate !== null;
 
 export function parseVersion(v) {
   const m = /(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z]+)\.?(\d+))?/.exec(String(v));

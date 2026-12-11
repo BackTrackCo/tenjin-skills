@@ -10,8 +10,7 @@ const num = (v) => typeof v === 'number' && Number.isFinite(v);
 // choice: `eeoText`.
 export const eeoTextOf = (p) => (p && typeof p === 'object' && typeof p.eeoText === 'string' && p.eeoText.trim() ? p.eeoText.trim() : null);
 
-// A field from an older version of the skill. Until v0 ships there are no converters or shims: a profile that holds one is refused
-// with an error that names the field, and the person (or the model) removes it. `J profile set '{"<field>": null}'` removes it.
+// A field from an older version: upkeep (lib/upkeep.mjs) converts or removes it, and `J profile` refuses a write that saves it again.
 const OLD_FIELDS = {
   eeo: 'the voluntary demographic answers are the person\'s own text now (eeoText); set it with J eeo set',
   careerOps: 'that compatibility feature no longer exists',
@@ -31,7 +30,6 @@ export const oldFieldError = (list) => {
 export function validateProfile(p) {
   const bad = [];
   const need = (ok, msg) => ok || bad.push(msg);
-  for (const o of oldFields(p)) bad.push(`${o.field} is an old field: ${o.why}`);
   if (!p || typeof p !== 'object' || Array.isArray(p)) return ['the profile must be a JSON object'];
   const has = (k) => p[k] !== undefined;
   if (has('places')) need(strList(p.places), 'places must be a list of strings, for example ["San Francisco"]');

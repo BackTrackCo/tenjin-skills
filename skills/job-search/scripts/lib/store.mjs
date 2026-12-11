@@ -278,30 +278,6 @@ export function applyOp(state, op) {
   }
 }
 
-// Fields an older version of the skill wrote to state.json. There is no converter: a state that holds one is refused with its
-// name, and the person (or the model) removes it from state.json. The watch list is the profile's `watch` list, kept only on the
-// person's own request.
-const OLD_STATE_FIELDS = {
-  found: 'boards are no longer added by the skill; the watch list is profile.watch, from the person\'s own request (J watch add)',
-  removedBoards: 'it only guarded the automatic adds, which are gone',
-  watchTipShown: 'the skill no longer suggests a watch list',
-  dropLines: 'boards no longer drop by themselves',
-  uploads: 'the uploads folder grant is gone; the file is copied into the working folder just before an upload',
-};
-// Fields on a job record from the LinkedIn-only option: the job-site option keeps siteLinks, siteShownAt and siteAskedV.
-const OLD_JOB_FIELDS = { linkedinUrl: 'now siteLinks, one link per job site', linkedinShownAt: 'now siteShownAt', linkedinAskedV: 'now siteAskedV' };
-export function oldStateFields(raw) {
-  if (!raw || typeof raw !== 'object') return [];
-  const list = Object.keys(OLD_STATE_FIELDS).filter((k) => raw[k] !== undefined).map((k) => ({ field: k, why: OLD_STATE_FIELDS[k] }));
-  const jobs = Object.values(raw.jobs || {});
-  for (const [k, why] of Object.entries(OLD_JOB_FIELDS)) if (jobs.some((j) => j && j[k] !== undefined)) list.push({ field: `jobs.*.${k}`, why });
-  if (jobs.some((j) => j && j.applyVia === 'linkedin')) list.push({ field: 'jobs.*.applyVia', why: 'the "linkedin" value is now "site"' });
-  return list;
-}
-export const oldStateError = (list) => `state.json has ${list.length > 1 ? 'old fields' : 'an old field'} the skill no longer reads: ${list.map((o) => `${o.field} (${o.why})`).join('; ')}. Remove ${list.length > 1 ? 'them' : 'it'} from state.json, then run the command again.`;
-export function readOldStateFields() {
-  return oldStateFields(readJson(stateFile(), null));
-}
 
 export function normLabel(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

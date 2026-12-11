@@ -117,7 +117,7 @@ test('rules consolidate per decision with history instead of appending stale dup
   assert.equal(acme.history[0].words, 'skip Acme');
 });
 
-test('an old rule is told once in plain words in J rules, the report and review show, and J rules remove still works', async () => {
+test('an old rule is told in J rules, not in the report or review (upkeep lists it), and J rules remove still works', async () => {
   const home = tmpHome();
   const store = await import('../../skills/job-search/scripts/lib/store.mjs');
   const report = await import('../../skills/job-search/scripts/lib/report.mjs');
@@ -129,11 +129,12 @@ test('an old rule is told once in plain words in J rules, the report and review 
   assert.match(r.json.notice, /no clearance jobs/);
   const job = mkJob({ key: 'https://boards.greenhouse.io/acme/jobs/1' });
   store.updateState((st) => { st.jobs[job.key] = job; });
-  assert.match(JSON.parse(fs.readFileSync(runJobs(home, ['review', 'show', job.key]).json.file, 'utf8')).oldRules, /no clearance jobs/);
+  assert.equal(JSON.parse(fs.readFileSync(runJobs(home, ['review', 'show', job.key]).json.file, 'utf8')).oldRules, undefined);
+  assert.ok(runJobs(home, ['start', 'status']).json.upkeep.todo.some((t) => t.id === 'old_rules'));
   const overlay = ov.loadOverlay();
   for (const short of [true, false]) {
     const text = report.renderReport(store.loadState(), overlay, { now: Date.parse('2026-12-01T00:00:00Z'), profile: {}, short });
-    assert.match(text, /Old rules the skill no longer applies/, `short=${short}`);
+    assert.doesNotMatch(text, /Old rules/, `short=${short}`);
     assert.doesNotMatch(text, /exclude_term|\(no clearance jobs\) id r1/);
   }
   assert.equal(runJobs(home, ['rules', 'remove', 'r1']).json.removed, 1);
