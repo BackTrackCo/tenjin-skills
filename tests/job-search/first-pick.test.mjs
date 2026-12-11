@@ -14,6 +14,7 @@ const S = '../../skills/job-search/scripts/lib/';
 const store = await import(`${S}store.mjs`);
 const prep = await import(`${S}prepare.mjs`);
 const work = await import(`${S}work.mjs`);
+const ss = await import(`${S}searchstate.mjs`);
 const lines = await import(`${S}joblines.mjs`);
 const { REFERRAL_QUESTION } = await import(`${S}referral.mjs`);
 
@@ -25,12 +26,12 @@ const plain = [{ label: 'First name', required: true, type: 'input_text' }, { la
 const key = (n) => `https://boards.greenhouse.io/acme/jobs/${n}`;
 // A job the first search found and the check kept: reviewed, with an exact employer posting, ready to be prepared in code.
 const checked = (n, over = {}) => mkJob({ key: key(n), status: 'reviewed', mark: 'fit', fit: 90 - n, company: `Co${n}`, title: `Engineer ${n}`, questions: plain, layoffCheckedAt: '2026-12-01T00:00:00Z', checkedAt: '2026-12-01T00:00:00Z', ...over });
-// A new person: the first `J start record` opens the pick. `first: false` is a person who started before it existed.
-function fresh(jobs = [], { first = true, profile = PROFILE } = {}) {
+// A new person: the first `J start record` opens the pick (none with `--no-pick` in `record`). `first: false` is a person who started before it existed.
+function fresh(jobs = [], { first = true, profile = PROFILE, record = [] } = {}) {
   for (const f of ['rules.json', 'profile.json', 'board-server.json']) fs.rmSync(path.join(dir(), f), { force: true });
   store.updateState((s) => { Object.assign(s, store.emptyState()); for (const j of jobs) s.jobs[j.key] = j; });
   J('profile', 'set', JSON.stringify(profile));
-  if (first) assert.equal(J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--where', 'employer').code, 0);
+  if (first) assert.equal(J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--where', 'employer', ...record).code, 0);
   else store.updateState((s) => { s.start = { firstAt: '2026-11-01T00:00:00.000Z', positionsAt: '2026-11-01T00:00:00.000Z' }; });
   return profile;
 }
@@ -45,6 +46,41 @@ test('the first start record opens the pick, a second one does not, and a person
   assert.equal(store.loadState().start.pick.status, 'done', 'a second start record leaves the pick as it is');
   fresh([], { first: false });
   assert.equal(store.loadState().start.pick, undefined);
+});
+
+test('--no-pick: the first start record opens no pick, and the first search\'s jobs are worked on with no J keep', async () => {
+  const profile = fresh([checked(1), checked(2)], { record: ['--no-pick'] });
+  assert.equal(store.loadState().start.pick, undefined);
+  assert.equal(store.loadState().start.moneyEligible, true, 'the paid extras question is still due');
+  assert.deepEqual(work.plannedJobs(store.loadState(), profile, empty).map((j) => j.key), [key(1), key(2)]);
+  await prep.prepareInCode({ fetch: null, profile });
+  assert.deepEqual(worked(), [key(1), key(2)], 'prepared as in every later round');
+  assert.ok(!J('report').stdout.split('\n').some((l) => /^\d+\. Co/.test(l)), 'no pick list in the report');
+});
+
+test('--later saves when to offer more; J report hands it to the agent after the pick and a finished round, until J start later done', () => {
+  const laterOf = () => { const m = J('report').stdout.match(/^later \(for you, not the person\): (.*)$/m); return m ? JSON.parse(m[1]) : null; };
+  const endRound = () => store.updateState((s) => { ss.endRound(s, {}); });
+  fresh([checked(1)], { record: ['--no-pick', '--later', 'after the first round'] });
+  assert.equal(store.loadState().start.later.words, 'after the first round');
+  assert.equal(laterOf(), null, 'no round has finished yet');
+  endRound();
+  store.updateState((s) => { s.jobs[key(1)].status = 'submitted'; });
+  assert.deepEqual(laterOf(), { words: 'after the first round', mode: 'attended', rounds: 1, sent: 1 });
+  assert.equal(J('start', 'later', 'done').code, 0);
+  assert.equal(laterOf(), null, 'offered: not again');
+  J('start', 'later', 'after a few applications');
+  assert.equal(laterOf().words, 'after a few applications', 'new words bring it back');
+  // a pending pick comes first
+  fresh([checked(1)], { record: ['--later', 'after the first round'] });
+  endRound();
+  assert.equal(laterOf(), null);
+  J('keep', '--none');
+  assert.equal(laterOf().rounds, 1);
+  // no --later: never
+  fresh([checked(1)], { record: ['--no-pick'] });
+  endRound();
+  assert.equal(laterOf(), null);
 });
 
 test('a pending pick blocks the shortlist: through J work, through prepareInCode as the watcher calls it, and in the transition op', async () => {
@@ -187,7 +223,7 @@ test('a pick that was shown and not answered ends when the next period\'s search
   assert.deepEqual(work.plannedJobs(store.loadState(), profile, empty, NOW), [], 'the first run\'s jobs stay out unless kept');
 });
 
-test('the first committed round opens the board once; with the board turned off it opens none', async () => {
+test('the first committed round opens the board once, with a pick or none; with the board turned off, or for a person with search history, it opens none', async () => {
   const exec = promisify(execFile);
   const { JOB_SEARCH_BOARD, ...rest } = process.env;
   const env = { ...rest, HOME: home, TENJIN_SKILLS_DIR: process.env.TENJIN_SKILLS_DIR, PATH: '/usr/bin:/bin', NODE_OPTIONS: OFFLINE };
@@ -213,6 +249,18 @@ test('the first committed round opens the board once; with the board turned off 
     fs.writeFileSync(record, JSON.stringify({ port, token, pid: process.pid, at: new Date().toISOString() }));
     assert.equal((await work1({ JOB_SEARCH_BOARD: 'off' })).board, undefined);
     assert.equal(store.loadState().start.boardOpenedAt, undefined);
+
+    // no pick: the first search opens it too
+    fresh([], { record: ['--no-pick'] });
+    fs.writeFileSync(record, JSON.stringify({ port, token, pid: process.pid, at: new Date().toISOString() }));
+    assert.equal((await work1()).board.open, true);
+    // a person who set up before has search history: their board does not open by itself
+    fresh([], { first: false });
+    store.updateState((s) => { ss.startSearch(s, { kind: 'sweep', input: {}, now: Date.parse('2026-11-01T00:00:00Z') }); });
+    fs.writeFileSync(record, JSON.stringify({ port, token, pid: process.pid, at: new Date().toISOString() }));
+    const old = await work1();
+    assert.ok(old.items.some((i) => i.reason === 'search_due'), 'control: a search is handed out');
+    assert.equal(old.board, undefined);
   } finally {
     server.close();
     const pid = started();

@@ -6,8 +6,8 @@ In an attended turn, every choice question goes through Claude Code's AskUserQue
 
 - Short option labels with one-line descriptions; default first labelled `"(Recommended)"` or `"(from your resume)"`; the number-of-positions question has no marker and its first option is the default. No question or option text names the tool's own free-text option; code refuses one that does.
 - Group questions for one moment into one call: 1 to 4 questions, 2 to 4 options each.
-- **Start flow:** ask for the resume in a plain message (`J start status` `next`), then what it lacks (setup.md step 2). For `ask: "linkedin_install"`, use the printed `question` and follow references/setup.md. Then one `J ask plan` call (`--part` asks one part), then the `/rc` reminder if printed. Auto modes follow with `J ask auto`.
-- **Later, each at its moment:** the referral list comes once, right after the first report after the pick (Referrals below). The freelance question comes once, after a post review finds a freelance or contract offer: from then on `J work` carries `askFreelance` (`J ask freelance`, then `J freelance set off|also|only`) until the person answers. The writing sample question comes once, when `J write-prompt` carries `askWritingSample`: follow it, then follow the `next` of `J writing sample add`. A woken turn asks nothing.
+- **Start flow:** ask for the resume in a plain message (`J start status` `next`), then what it lacks (setup.md step 2). For `ask: "linkedin_install"`, use the printed `question` and follow references/setup.md. Then `J ask plan`, a plain message (`--part` asks one part as a choice), then the `/rc` reminder if printed. "Send on my own" follows with `J ask auto`.
+- **Later, each at its moment:** the referral list comes once, right after the first report after the pick, if any (Referrals below). When `J report` prints `later`, judge from the person's words and the counts whether now is the time they named; if so, offer the next level in one plain line after the report, in an attended turn only, then `J start later done` (a new time they name: `J start later "<their words>"`). Never offer it without `later`. The freelance question comes once, after a post review finds a freelance or contract offer: from then on `J work` carries `askFreelance` (`J ask freelance`, then `J freelance set off|also|only`) until the person answers. The writing sample question comes once, when `J write-prompt` carries `askWritingSample`: follow it, then follow the `next` of `J writing sample add`. A woken turn asks nothing.
 - **Other choice calls:** `J ask approve` / `J ask approve-pick` (groups of 12), `J ask resume`, `J ask money`, `J ask optional-writing`, `J ask writing-sample`, `J ask yes`, `J ask contacts`, `J ask follow_up`, `J ask email` (over 16 drafts: groups of 16 via `--group <n>`), and `J ask acknowledge` (legal terms with text and link).
 
 ## When to use plain text vs choices
@@ -20,7 +20,7 @@ In an attended turn, every choice question goes through Claude Code's AskUserQue
 ## Tenjin hints and asks
 
 - Say a `hint` line once, as printed; never quote prices yourself.
-- The money choice, every later Tenjin ask and the install on a yes follow references/setup.md, "Money" (`install.steps`): ask each with the question tool exactly as printed, and name no seller or model. A woken turn never asks: the report carries one line.
+- The paid extras question, every later Tenjin ask and the install on a yes follow references/setup.md, "Paid extras" (`install.steps`): ask each with the question tool exactly as printed, and name no seller or model. A woken turn never asks: the report carries one line.
 
 ## Referrals
 

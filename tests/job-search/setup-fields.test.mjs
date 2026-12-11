@@ -69,7 +69,7 @@ test('a resume line "LinkedIn: <handle>" gives the LinkedIn link; nothing else t
 });
 
 test('the plan shows remote as the person said it: in person or hybrid only, remote too, or no line when nobody said', () => {
-  const plan = (search, extra = {}) => qs.planFacts({ search: { role: 'ML engineer', ...search }, places: ['San Francisco Bay Area', 'Toronto'], ...extra });
+  const plan = (search, extra = {}) => qs.savedPlanFacts({ search: { role: 'ML engineer', ...search }, places: ['San Francisco Bay Area', 'Toronto'], ...extra });
   const work = (lines) => lines.filter((l) => /^Work:/.test(l));
   const inPerson = work(plan({ remote: false }));
   const remote = work(plan({ remote: true }));
@@ -79,9 +79,6 @@ test('the plan shows remote as the person said it: in person or hybrid only, rem
   assert.match(remote[0], /remote/i);
   assert.deepEqual(work(plan({})), [], 'not said: no line');
   assert.deepEqual(work(plan({}, { remote: false })), inPerson, 'the profile\'s own remote counts too');
-  // the plan question carries the line, and so does the saved plan shown at a later start
-  assert.ok(qs.planQuestion({ profile: { search: { role: 'ML engineer', remote: false } } }).questions[0].question.includes(inPerson[0]));
-  assert.ok(qs.savedPlanFacts({ search: { role: 'ML engineer', remote: false } }).includes(inPerson[0]));
 });
 
 // ---- where the person can work: saved once, then the writer answers each job for its own place -------------------------------------

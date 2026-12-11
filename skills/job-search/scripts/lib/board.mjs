@@ -129,7 +129,7 @@ export function asksOf(state, profile, now = Date.now(), overlay = loadOverlay()
       if (offered || j.parked) { later.where.push({ id: `where:${j.key}`, kind: 'where', ...base, site: siteOf(j) }); continue; }
       if (!needsFacts(j)) continue;
     }
-    // A page the person applies on themselves ("Open the page, I apply myself", or a form the skill must not fill) needs no saved fact:
+    // A page the person applies on themselves ("Find the jobs", or a form the skill must not fill) needs no saved fact:
     // they complete the form there, so its Open comes first, as in the work list.
     if (path !== 'site' && needsFacts(j) && !(OPEN.includes(j.status) && openUrlOf(j, profile))) { later.fact.push(factItem(j, base)); continue; }
     if (isReady(state, profile, j, overlay) && path === 'employer') {

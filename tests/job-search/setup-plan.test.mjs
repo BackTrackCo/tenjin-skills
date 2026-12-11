@@ -116,13 +116,13 @@ test('the number counts for each round, with an hourly, a daily and a weekly int
   assert.throws(() => ov.addRule({ effect: 'period_max', value: { catchUp: null, perRound: 'many' }, words: 'x' }));
 });
 
-test('the positions question and the plan say "each round", never "a day"', () => {
+test('the positions question and the saved plan say "each round", never "a day"', () => {
   const pq = q.startQuestions().questions[2];
   assert.match(pq.question, /each round/);
   assert.doesNotMatch(JSON.stringify(pq), /\d+ daily|a day|per day/);
-  const plan = q.planQuestion({ profile, overlay: empty, note: '' });
+  const plan = q.savedPlanFacts(profile, empty);
   assert.match(JSON.stringify(plan), /up to 5 in each round/);
-  assert.doesNotMatch(JSON.stringify(plan.questions), /a day\b/);
+  assert.doesNotMatch(JSON.stringify(plan), /a day\b/);
 });
 
 // ---- the month estimate -------------------------------------------------------------------
@@ -147,7 +147,7 @@ test('monthlyEstimate follows the prices in graph.json, the interval and the num
   assert.equal(weekly.rounds, 4);
   assert.ok(hourly.cents > g.cents && g.cents > weekly.cents, 'more rounds in the month cost more');
   assert.ok(prices.monthlyEstimate({ frequency: 'daily' }, rule(30), NOW).cents > prices.monthlyEstimate({ frequency: 'daily' }, rule(5), NOW).cents);
-  assert.ok(prices.monthlyEstimate({ frequency: 'daily' }, prices.planOverlay('all'), NOW).cents > g.cents);
+  assert.ok(prices.monthlyEstimate({ frequency: 'daily' }, rule('none'), NOW).cents > g.cents);
   // contacts for every fit job and events add to the month
   const withContacts = prices.monthlyEstimate({ frequency: 'daily', events: true }, { rules: [{ effect: 'contact_count', value: 'all' }] }, NOW);
   assert.ok(withContacts.parts.contacts > g.parts.contacts && withContacts.parts.events > 0);
@@ -155,32 +155,21 @@ test('monthlyEstimate follows the prices in graph.json, the interval and the num
 });
 
 // ---- J ask plan -----------------------------------------------------------------------------
-test('J ask plan: one question with the plan, the note and each option\'s month; Change something asks one part', () => {
+test('J ask plan prints what the skill can do as a plain message, a map of the levels and the record; --part still asks one part', () => {
   for (const x of ov.loadOverlay().rules) J('rules', 'remove', x.id); // a rule kept from an earlier test would be the person's own
   J('profile', 'set', JSON.stringify(profile));
   const r = J('ask', 'plan');
   assert.equal(r.code, 0, r.stdout);
-  assert.deepEqual(q.validateAsk(r.json), []);
-  const [x] = r.json.questions;
-  assert.deepEqual(x.options.map((o) => o.label), ['Looks good (Recommended)', 'As many as possible', 'Change something']);
-  for (const o of x.options.slice(0, 2)) assert.match(o.description, /\$\d+\.\d\d a month with Tenjin/);
-  assert.match(x.question, /backend engineer in Berlin/);
-  assert.match(x.question, /I ask you before each submit/);
-  assert.match(x.question, /Your first note/);
-  assert.ok(r.json.months.all.cents > r.json.months.recommended.cents);
+  assert.equal(r.json.questions, undefined, 'not a question-tool payload');
+  assert.match(r.json.message, /What would you like\?/);
+  assert.deepEqual(Object.values(r.json.modes).map((m) => m.split(':')[0]), ['open_only', 'fill_only', 'attended', 'auto']);
+  assert.match(r.json.record, /--catch-up 20 --per-round 5/);
   for (const part of ['mode', 'frequency', 'positions', 'where']) {
     const p = J('ask', 'plan', '--part', part);
     assert.equal(p.json.questions.length, 1);
     assert.deepEqual(q.validateAsk(p.json), []);
   }
   assert.equal(J('ask', 'plan', '--part', 'nonsense').code, 2);
-});
-
-test('J ask plan shows the note', async () => {
-  const fs = await import('node:fs');
-  fs.writeFileSync(`${home}/note.txt`, 'I want backend roles in Berlin and I skip jobs that need German.');
-  assert.equal(J('prefs', 'set', '--file', `${home}/note.txt`).code, 0);
-  assert.match(J('ask', 'plan').json.questions[0].question, /I skip jobs that need German/);
 });
 
 test('busiestDay and the daily budget: a small daily plan, "As many as possible" and an hourly interval, in whole dollars of at least 1', () => {
@@ -191,9 +180,9 @@ test('busiestDay and the daily budget: a small daily plan, "As many as possible"
   const budget = prices.dailyBudgetUsd({ frequency: 'daily' }, empty, NOW);
   assert.ok(Number.isInteger(budget) && budget >= 1);
   assert.equal(budget, Math.max(1, Math.ceil((2 * daily.cents) / 100)));
-  const all = prices.busiestDay({ frequency: 'daily' }, prices.planOverlay('all'), NOW);
+  const all = prices.busiestDay({ frequency: 'daily' }, rule('none'), NOW);
   assert.ok(all.cents >= daily.cents, 'as many as possible is never a smaller day');
-  assert.ok(prices.dailyBudgetUsd({ frequency: 'daily' }, prices.planOverlay('all'), NOW) >= budget);
+  assert.ok(prices.dailyBudgetUsd({ frequency: 'daily' }, rule('none'), NOW) >= budget);
   const hourly = prices.busiestDay({ frequency: 'every_60m' }, empty, NOW);
   assert.equal(hourly.rounds, 24);
   assert.ok(hourly.cents > daily.cents);
@@ -227,13 +216,6 @@ test('an imported applied job is skipped on every path: no open page and no prep
   }
 });
 
-test('a first note that says "other" does not break the plan question', () => {
-  const p = q.planQuestion({ profile: { search: { role: 'engineer', place: 'Berlin' } }, overlay: empty, note: 'Roles in Berlin and other German cities; skip agencies.' });
-  assert.deepEqual(q.validateAsk(p), []);
-  assert.match(p.questions[0].question, /other German cities/, 'the note is still shown');
-  assert.equal(JSON.stringify(p).includes('guardText'), false, 'the guard text is not printed');
-});
-
 test('Hacker News and YC are due once a round, not on every tick, at an interval of 3 hours', () => {
   const prof = { search: { role: 'software engineer', ycRole: 'software-engineer' }, frequency: 'every_180m' };
   const last = new Date(NOW - 60000).toISOString();
@@ -262,19 +244,16 @@ test('two jobs with the same resume name stage in their own folders and never sh
   assert.equal(fsx.readFileSync(two.path, 'utf8'), 'for job two', 'the other job keeps its copy');
 });
 
-test('"Looks good" keeps a positions rule from the setup, and the plan shows it', () => {
-  const overlay = { rules: [{ id: 'p', effect: 'period_max', value: { catchUp: 20, perRound: 4 }, words: 'from my old loop', date: '2026-12-01' }], lessons: [] };
-  const p = q.planQuestion({ profile: { search: { role: 'engineer', place: 'Berlin' } }, overlay, note: '' });
-  assert.ok(p.plan.some((l) => /20 jobs now, then up to 4 in each round \(from your setup\)/.test(l)));
-  assert.doesNotMatch(p.record.looksGood, /--catch-up|--per-round/);
-  const rec = J('start', 'record', '--mode', 'attended', '--frequency', 'daily', '--catch-up', '20', '--per-round', '4', '--where', 'employer');
-  assert.equal(rec.code, 0);
-  const cmd = p.record.looksGood.replace(/^J /, '').replace(/"<their words>"/, '"fine"').split(' ');
-  const r = J(...cmd.map((x) => x.replace(/^"|"$/g, '')));
+test('J ask plan keeps a positions rule from the setup: its record sets no number, and running it leaves the rule as it was', () => {
+  for (const x of ov.loadOverlay().rules) J('rules', 'remove', x.id);
+  ov.addRule({ effect: 'period_max', value: { catchUp: 20, perRound: 4 }, words: 'from my old loop' }); // as the import writes it
+  assert.equal(ov.loadOverlay().rules.find((x) => x.effect === 'period_max').value.perRound, 4, 'control: the imported rule is there');
+  const { record } = J('ask', 'plan').json;
+  assert.doesNotMatch(record, /--catch-up|--per-round/);
+  const cmd = record.replace(/^J /, '').replace(/ \[[^\]]*\]/g, '').replace('<mode>', 'attended').replace(/"<their words>"/, 'fine').split(' ');
+  const r = J(...cmd);
   assert.equal(r.code, 0, r.stdout);
-  assert.deepEqual(ov.loadOverlay().rules.find((x) => x.effect === 'period_max').value.perRound, 4, 'the imported rule is still there');
-  const without = q.planQuestion({ profile: { search: { role: 'engineer' } }, overlay: empty, note: '' });
-  assert.match(without.record.looksGood, /--catch-up 20 --per-round 5/);
+  assert.deepEqual(ov.loadOverlay().rules.filter((x) => x.effect === 'period_max').map((x) => x.value.perRound), [4], 'the imported rule is still the only one');
 });
 
 test('round windows are as long as the stated interval: three times a week is 56 hours, every 10 hours is 10', () => {
@@ -294,29 +273,19 @@ test('the month model counts the measured 9 paid searches for a round of 10', ()
   assert.match(g.prices.month.paidSearches.basis, /9 for a need of 10/);
 });
 
-test('with Chrome off, the plan question notes Chrome for the attended options', () => {
-  const p = q.planQuestion({ profile: {}, overlay: empty, note: '', chromeOff: true });
-  assert.match(p.questions[0].question, /Chrome/);
-});
-
-test('months.recommended uses a kept setup rule, as the "Looks good" option does', () => {
-  const overlay = { rules: [{ id: 'p', effect: 'period_max', value: 5, words: 'from my old loop', date: '2026-12-01' }], lessons: [] };
-  const p = q.planQuestion({ profile: { search: { role: 'engineer', place: 'Berlin' } }, overlay, note: '' });
-  const cents = prices.monthlyEstimate({ search: { role: 'engineer', place: 'Berlin' } }, overlay).cents;
-  assert.equal(p.months.recommended.cents, cents);
-  const label = p.questions[0].options[0].description || p.questions[0].options[0].label || '';
-  assert.ok(p.months.recommended.cents < prices.monthlyEstimate({ search: {} }, empty).cents, 'a rule of 5 costs less than the recommended 50 and 10');
-  assert.ok(label === '' || label.includes(prices.dollars(cents)), 'the option and the payload agree');
+test('with Chrome off, J ask plan says that filling and sending need it; with Chrome on it says nothing of Chrome', () => {
+  assert.match(q.planQuestion({ overlay: empty, chromeOff: true }).message, /Claude in Chrome is off/);
+  assert.doesNotMatch(q.planQuestion({ overlay: empty }).message, /Chrome/);
 });
 
 test('busiestDay and monthlyEstimate share one model of the first round: the same first-round size, a day is never more than the month', () => {
-  for (const [o, f] of [[empty, 'daily'], [prices.planOverlay('all'), 'daily'], [rule(5), 'every_60m'], [prices.planOverlay('all'), 'every_60m']]) {
+  for (const [o, f] of [[empty, 'daily'], [rule('none'), 'daily'], [rule(5), 'every_60m'], [rule('none'), 'every_60m']]) {
     const day = prices.busiestDay({ frequency: f }, o, NOW);
     const m = prices.monthlyEstimate({ frequency: f }, o, NOW);
     assert.ok(day.jobs <= m.jobs && day.cents <= m.cents, `${f}: a day is part of the month`);
   }
   // one round per day and one per month: both cost exactly the first round, whatever the plan
-  for (const o of [empty, prices.planOverlay('all')]) {
+  for (const o of [empty, rule('none')]) {
     const day = prices.busiestDay({ frequency: 'daily' }, o, NOW);
     const oneRound = prices.monthlyEstimate({ frequency: 'every_43200m' }, o, NOW);
     assert.equal(oneRound.rounds, 1);
@@ -327,16 +296,15 @@ test('busiestDay and monthlyEstimate share one model of the first round: the sam
 
 test('a legacy positions rule with perDay shows its number in the plan, not "undefined"', () => {
   const overlay = { rules: [{ id: 'p', effect: 'period_max', value: { catchUp: 50, perDay: 7 }, words: 'old', date: '2026-11-01' }], lessons: [] };
-  const lines = q.planFacts({ search: { role: 'engineer', place: 'Berlin' } }, overlay).join('\n');
+  const lines = q.savedPlanFacts({ search: { role: 'engineer', place: 'Berlin' } }, overlay).join('\n');
   assert.match(lines, /50 jobs now, then up to 7 in each round/);
   assert.doesNotMatch(lines, /undefined/);
 });
 
-test('the plan block shows the name that setup saved from the resume, and no name line before it', () => {
+test('the saved plan shows the name that setup saved from the resume, and no name line before it', () => {
   const withName = { ...profile, facts: { first_name: 'Ada', last_name: 'Lovelace' } };
-  assert.match(q.planQuestion({ profile: withName }).questions[0].question, /Name: Ada Lovelace/);
-  assert.equal(q.planFacts(withName)[0], 'Name: Ada Lovelace');
-  assert.doesNotMatch(q.planQuestion({ profile }).questions[0].question, /Name:/);
+  assert.equal(q.savedPlanFacts(withName)[0], 'Name: Ada Lovelace');
+  assert.doesNotMatch(q.savedPlanFacts(profile).join('\n'), /Name:/);
 });
 
 // ---- the saved plan is shown at the start, as information ------------------------------------------------------------
@@ -345,7 +313,8 @@ test('start status with a saved plan prints the plan lines from what was saved, 
   assert.equal(J('start', 'record', '--mode', 'fill_only', '--frequency', 'weekly', '--catch-up', '40', '--per-round', '10', '--where', 'site').code, 0);
   const r = J('start', 'status').json;
   assert.deepEqual(r.missing, []);
-  assert.ok(r.plan.includes('Applying: I fill each form and stop before submit; you press submit'), 'the saved mode, not the default');
+  assert.equal(r.steps, undefined, 'no setup task list once setup is done');
+  assert.ok(r.plan.includes('Applying: I fill each form; you press submit'), 'the saved mode, not the default');
   assert.ok(r.plan.some((l) => /^Searching: .*week/.test(l)), 'the saved frequency, not the default');
   assert.ok(r.plan.some((l) => /^New jobs: 40 jobs now, then up to 10 in each round/.test(l)), 'the saved number');
   assert.ok(r.plan.some((l) => /^Where: on the job site/.test(l)));
@@ -362,4 +331,13 @@ test('start status with no saved plan prints no plan lines', () => {
   const r = J('start', 'status').json;
   assert.ok(r.missing.includes('start_questions'));
   assert.equal(r.plan, undefined);
+  assert.equal(r.steps.length, 4, 'the setup task list while setup is not finished');
+});
+
+test('J start record says the plan back in one line, built from the frequency, the mode and where to apply', () => {
+  const say = (...a) => J('start', 'record', ...a).json.say;
+  assert.match(say('--mode', 'attended', '--every', '3 hours', '--where', 'site'), /^I'll check for new jobs every 3 hours and give you the answers to apply on the job site\./);
+  assert.match(say('--mode', 'fill_only', '--frequency', 'daily', '--where', 'employer'), /every day and fill the forms on each company's own site\./);
+  assert.match(say('--mode', 'auto_no_new', '--frequency', 'weekly', '--where', 'ask'), /once a week and ask you where to apply/);
+  assert.doesNotMatch(say('--mode', 'open_only', '--frequency', 'weekly', '--where', 'site'), / and /, 'finding only: nothing about applying');
 });

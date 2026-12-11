@@ -49,7 +49,7 @@ export const delayDays = (overlay) => { const v = Number(ruleValue(overlay || { 
 export const referralListAnswered = (profile) => Boolean(profile && profile.referralList && profile.referralList.answeredAt);
 // An auto mode with the list unanswered waits for the person, with no time limit; the other modes never wait on it.
 export const referralListWaiting = (profile) => String((profile && profile.applyMode) || '').startsWith('auto') && !referralListAnswered(profile);
-export const REFERRAL_LIST_LINE = 'Auto apply waits for one answer: which companies can you get a referral at, or none?';
+export const REFERRAL_LIST_LINE = 'Sending on my own waits for one answer: which companies can you get a referral at, or none?';
 
 // The plain question right after the first report, in every apply mode: no options, a normal message.
 export const REFERRAL_QUESTION = 'Which companies can you get a referral at? List each one, with the name of the person who can refer you if you like, for example: Company A (their name); Company B. Say none if there are none. You can add or remove one any time by telling me.';
@@ -137,5 +137,5 @@ export const followUpQuestion = (company) => ({ questions: [{ header: 'Referral'
   { label: 'Apply without it', description: 'Apply under your apply mode with no referral.' },
 ] }] });
 
-// A pending referral shown beside a job the person submits or opens themselves (fill-only, just open the pages, a job site): it never blocks.
+// A pending referral shown beside a job the person submits or opens themselves (fill-only, "Find the jobs", a job site): it never blocks.
 export const referralNote = (profile, job) => { const r = mayBeRecordOf(profile, job.company); return r && r.status === 'pending' ? `referral pending at ${r.company || job.company}${r.referrer ? `: ${r.referrer}` : ''}` : null; };

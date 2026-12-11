@@ -677,7 +677,7 @@ test('the missing steps tell the agent not to ask the funding question again and
   assert.match(outdated, /do not relay or follow the funding step the refresh returns/);
 });
 
-test('the $10 option in setup order: money choice with no jobs, then the first search and review, then the weekly picks through the work list', async () => {
+test('the $10 option in setup order: the paid extras question with no jobs, then the first search and review, then the weekly picks through the work list', async () => {
   const work = await import(`${S}work.mjs`);
   reset({ ...eligible, tenjin: { status: 'missing' } });
   J('profile', 'set', JSON.stringify({ search: { role: 'backend engineer', place: 'Berlin' }, frequency: 'daily' }));
@@ -767,7 +767,7 @@ test('fundAmount: 3 months of the picked features rounded up to a whole dollar, 
   assert.equal(money.fundAmount({ frequency: 'weekly' }, small, ['sources', 'contacts'], NOW), 5);
   // the rule holds over many plans: at least 3 months, and no whole dollar over it that the floor does not explain
   for (const freq of ['every_60m', 'twice_daily', 'daily', 'weekly']) {
-    for (const ov of [empty, prices.planOverlay('all')]) {
+    for (const ov of [empty, { rules: [{ effect: 'period_max', value: 'none' }] }]) {
       for (const list of picks) {
         const cents = Math.round(list.reduce((n, f) => n + prices.featureMonths({ frequency: freq }, list.includes('contacts') ? prices.withContacts(ov) : ov, NOW)[f], 0) * 30) / 10;
         const usd = money.fundAmount({ frequency: freq }, ov, list, NOW);

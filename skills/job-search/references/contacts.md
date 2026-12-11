@@ -1,6 +1,6 @@
 # Contacts: hiring managers, intros and email
 
-When the person asks for hiring managers, run `J contacts request [key...]`. If it asks for a count, ask how many jobs with `J ask contacts`. If they want none, stop there. Otherwise save the answer with `J contacts count <n|all> --words "<their words>"` ("Every job that passed review" is `all`; no answer is 5) and run the request again. Later requests reuse the saved count. When the person asks to stop finding hiring managers, `J contacts count 0` ends the weekly picks (the 5 best jobs, from the money choice or `J contacts on`).
+When the person asks for hiring managers, run `J contacts request [key...]`. If it asks for a count, ask how many jobs with `J ask contacts`. If they want none, stop there. Otherwise save the answer with `J contacts count <n|all> --words "<their words>"` ("Every job that passed review" is `all`; no answer is 5) and run the request again. Later requests reuse the saved count. When the person asks to stop finding hiring managers, `J contacts count 0` ends the weekly picks (the 5 best jobs, from the paid extras question or `J contacts on`).
 
 ## Finding contacts
 

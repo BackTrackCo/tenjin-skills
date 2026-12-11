@@ -65,7 +65,7 @@ export function openPage(url, { spawn = spawnSync, platform = process.platform, 
   return second.status === 0 ? { ok: true, browser: 'default', line: FALLBACK_LINE } : { ok: false, why: `the open command failed (${second.status ?? 'not found'})` };
 }
 
-// The page to open for a job: its employer posting in "Just open the pages"; in every stronger mode only the fallback, a job
+// The page to open for a job: its employer posting in "Find the jobs"; in every stronger mode only the fallback, a job
 // the skill must not or cannot fill (its application on a deny-listed host, or a stop at a login or a bot check).
 export function openUrlOf(job, profile = {}) {
   if (profile.applyMode === 'open_only') return job.employerPosting && job.sheet ? job.employerPosting.url : job.otherSystem ? job.otherSystem.url : null;

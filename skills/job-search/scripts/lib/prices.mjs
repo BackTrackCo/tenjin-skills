@@ -76,8 +76,6 @@ const roundCents = (jobs) => {
   const forJobs = jobs === null ? m.allJobsPerDay.value : jobs;
   return { searches, searchCents: searches * searchAvgCents(), pageCents: forJobs * m.applicationPageShare.value * price('careers_page'), jobs: forJobs };
 };
-// The overlay of a plan the person has not chosen yet ("recommended" and "all"), so the options of the plan question show their month.
-export const planOverlay = (kind) => ({ rules: kind === 'all' ? [{ effect: 'period_max', value: 'none' }] : [] });
 
 // One model of a plan, shared by the month and the busiest day: the cost of its first round (the person's catch-up, the recommended first
 // size when no number was set, or at least that size when there is no number at all) and of each later round, with the people and events

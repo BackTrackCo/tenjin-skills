@@ -6,7 +6,7 @@ import { ruleValue } from './overlay.mjs';
 import { writingWeek } from './store.mjs';
 import { frequencyOf, periodStart } from './schedule.mjs';
 
-// Money: the one money choice at setup, the asks on the free path, the report lines and the runway. One tested place decides every
+// Money: the paid extras question at setup, the asks on the free path, the report lines and the runway. One tested place decides every
 // money ask and every money line, from the ask ledger in `state.money`. Nothing here installs or funds anything: the install is a
 // command the parent runs in an attended turn after the person's yes, and no function in scripts/ starts it.
 //
@@ -322,7 +322,7 @@ export function moneyQuestion({ profile = {}, overlay = { rules: [] }, status, v
     { label: 'Better writing', description: `Your application answers and intros, written by a better writing model with your own writing rules. More of your Claude plan stays free. ${month('writing')}` },
   ];
   return {
-    questions: [{ header: 'Tenjin', question: `${update}${ADDITIONS} ${PICK_NONE_SENTENCE}${needsInstallNow ? installerText : ''}`, multiSelect: true, options }],
+    questions: [{ header: 'Paid extras', question: `${update}${ADDITIONS} ${PICK_NONE_SENTENCE}${needsInstallNow ? installerText : ''}`, multiSelect: true, options }],
     record: 'J money pick <features>: the IDs of the picked features comma separated (sources, contacts, writing); an empty answer, "none" or "free" typed in Other is `J money pick none`',
   };
 }
@@ -389,7 +389,7 @@ export function freePathQuestion({ line, month, status, feature = 'sources', amo
 }
 // The one list of the features that run. Dispatch, the month line, the runway, the top-up ask and the budget ask all read it. A saved choice wins
 // (a pick, J sources on|off, another feature switch); with no choice at all nothing paid runs, whatever the state of Tenjin or the weekly plan,
-// until the person answers the money question.
+// until the person answers the paid extras question.
 export function runningFeatures(state) {
   if (hasChoice(state)) {
     const f = featuresOf(state);

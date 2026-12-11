@@ -66,6 +66,16 @@ function loopStatus(st, missing = [], now = Date.now()) {
   if (missing.length) return { running: false, state: 'setup_incomplete', why: ws.why, detail: `Loop is not running yet (setup still needs ${missing.join(', ')}).` };
   return { running: false, state: 'stopped', why: ws.why, detail: 'Loop is not running yet (no background watcher active; start J watch in Claude Code, or run manual rounds / set up a recurring schedule).' };
 }
+// A job that went out, whatever the employer did since (the board counts sent jobs the same way).
+const SENT_STATUSES = ['submitted', 'confirmed', 'interview', 'offer', 'rejected', 'withdrawn'];
+// The setup task list, named word for word while setup is not finished.
+const SETUP_STEPS = ['Read your resume', 'Your preferences', 'Find your first jobs', 'You pick the jobs'];
+// The line said after the paid extras answer: the saved plan in words.
+const WHERE_SAY = { employer: " and apply on each company's own site", site: ' and give you the answers to apply on the job site', ask: ' and ask you where to apply when a job is also on a job site' };
+function planSay(mode, frequency, where) {
+  const tail = mode === 'open_only' ? '' : mode === 'fill_only' && where === 'employer' ? " and fill the forms on each company's own site" : WHERE_SAY[where] || '';
+  return `I'll check for new jobs ${intervalWords(frequency).replace('once a day', 'every day')}${tail}. You can change any of this anytime.`;
+}
 
 // The sheets waiting for the person's yes, best fit first: the report lists them one line each, by the same test (yesNeeded), so
 // "Approve all listed" covers only what the report showed. A job that waits for the person's referral is not one of them.
@@ -507,7 +517,7 @@ const commands = {
     const readyNext = paidSourcesReady(stNow)
       ? 'Tenjin is funded and ready, with paid job sources on. Plan the search round (J search facts); J contacts route runs the contact searches (Bash `run_in_background: true`, with the turn\'s Agent calls started at once). Do not offer a free-only search first.'
       : !hasChoice(stNow)
-        ? 'Tenjin is funded and ready, with no feature pick yet. Make the money choice once (J ask money, then J money pick <features>) before paid features run; until then the free search runs (J search plan and J work).'
+        ? 'Tenjin is funded and ready, with no feature pick yet. Ask the paid extras question once (J ask money, then J money pick <features>) before paid features run; until then the free search runs (J search plan and J work).'
         : 'Tenjin is funded and ready, and paid job sources are off. Run free search (J search plan and J work); J contacts route runs requested contact searches (Bash `run_in_background: true`, with the turn\'s Agent calls started at once).';
     return out({
       ...r,
@@ -520,7 +530,7 @@ const commands = {
   },
 
 
-  // The money choice and its ledger. `J ask money` is the one question at setup (and the runway ask); `J money pick` records the picked features.
+  // The paid extras question and its ledger. `J ask money` is the one question at setup (and the runway ask); `J money pick` records the picked features.
   // Nothing here installs or funds anything: the parent runs the install command it prints, in an attended turn, after the pick.
   async money([sub, ...words], flags = {}) {
     if (sub === 'pick') {
@@ -775,12 +785,13 @@ const commands = {
       });
     }
     // The first run opens the board by itself, once: the committed round that hands out the first search starts it while the pick is
-    // pending, so the person watches the jobs come in and keeps them there. JOB_SEARCH_BOARD=off: no board, as for the report.
+    // pending, or before any search ran (a setup with no pick), so the person watches the jobs come in. A person who set up before
+    // this has search history, so their board does not open. JOB_SEARCH_BOARD=off: no board, as for the report.
     let board = null;
     const st = loadState();
-    if (flags.commit === true && wl.items.some((i) => i.reason === 'search_due') && pickPending(st) && !st.start.boardOpenedAt && process.env.JOB_SEARCH_BOARD !== 'off') {
+    if (flags.commit === true && wl.items.some((i) => i.reason === 'search_due') && (pickPending(st) || !searchOf(st).history.length) && !(st.start || {}).boardOpenedAt && process.env.JOB_SEARCH_BOARD !== 'off') {
       try { board = await ensureBoard(fileURLToPath(import.meta.url)); } catch {}
-      if (board) updateState((s) => { s.start.boardOpenedAt = new Date().toISOString(); });
+      if (board) updateState((s) => { s.start = { ...(s.start || {}), boardOpenedAt: new Date().toISOString() }; });
     }
     const printed = { ...(board ? { board: { url: board.url, open: true, next: 'open this link in the Browser pane now and give it to the person; without the Browser pane run J board --open with run_in_background' } } : {}), ...gatesOnce(wl) };
     return out(flags.commit === true ? { ...printed, then: 'start J watch last, with run_in_background, after every item is handed out or done' } : printed);
@@ -837,7 +848,7 @@ const commands = {
           const NAME_FIRST = nameGap ? 'The name is missing: read it from the saved resume first (J resume show), save it with J fact set first_name <name> and J fact set last_name <name>, tell the person in one line which name you use, and ask for the name only when the resume has none. Then: ' : '';
           return { ...r, held: 'needs_facts', ...(asks ? { ask: asks, next: NAME_FIRST + 'ask these first, save the answers (J answer add, J agree), rebuild the sheet from the live form (J sheet build <key> --questions <live file>) and check it again; nothing is filled before the sheet is complete' } : { next: 'nobody is asked in this turn: the job holds with one notification' }) };
         }
-        // A live field the sheet answers itself (an agreement fully auto accepts or the person agreed to, a saved EEO answer) joins the
+        // A live field the sheet answers itself (an agreement auto_write accepts or the person agreed to, a saved EEO answer) joins the
         // sheet and changes its hash. The handout moves to the checked sheet, so the browser fills those fields too and the last check
         // reads the same hash. A yes covers only the sheet the person saw: the old yes is dropped, so the job is asked again.
         if (r.ok && job.sheet.hash !== before) {
@@ -1484,6 +1495,12 @@ const commands = {
     // The referral question comes once, right after the first report after the first-run pick, in every apply mode, while the list is unanswered.
     const askReferral = !referralListAnswered(readProfile()) && !(s.start && s.start.referralAskedAt) && !pickPending(s);
     const base = { since: s.lastReportAt, profile: readProfile(), moneyLines: [...money.lines, ...writerLines], askReferral };
+    // When the person said when to do more than they picked: after the pick (or with none) and a finished round, the agent judges
+    // from their words and the counts whether that time has come (references/questions.md). Until `J start later done`.
+    const laterSaved = (s.start || {}).later;
+    const later = laterSaved && !laterSaved.doneAt && !pickPending(s) && searchOf(s).rounds.length
+      ? { words: laterSaved.words, mode: readProfile().applyMode || 'attended', rounds: searchOf(s).rounds.length, sent: Object.values(s.jobs).filter((j) => SENT_STATUSES.includes(j.status)).length }
+      : null;
     const full = renderReport(s, loadOverlay(), base);
     // While the first-run pick is pending, the short report lists the jobs to keep and asks which; the full report is as it was.
     const pick = !all && pickPending(s) ? pickList(s, readProfile(), loadOverlay()) : [];
@@ -1518,6 +1535,7 @@ const commands = {
     if (board) process.stdout.write(`\nYour board: ${board.url}\n`);
     if (notes) process.stdout.write(`\n${notes}\n`);
     if (askReferral) process.stdout.write(`\n${qs.referralQuestion().plain}\n`);
+    if (later) process.stdout.write(`\nlater (for you, not the person): ${JSON.stringify(later)}\n`);
     if (all) flushHints(text); else takeHints(); // the short report carries no hint line: nothing is recorded as shown
     // The reply ends with one line on what Tenjin adds. It is not part of the report file. No price.
     if (!findTenjin()) process.stdout.write('\nTenjin is not installed. With it I can also add more job-board listings and find people to write to. Ask me to set it up.\n');
@@ -1949,9 +1967,9 @@ const commands = {
     return out({ error: 'search facts | paid --file <file> | mark --file <file> | jobs --search <id> | input <id> | round --done | plan | done <need kind>' }, 2);
   },
 
-  // The start: the resume (a file, a link or the text), then one question-tool call (apply mode, search frequency,
-  // positions), then the `/rc` reminder line. Remote Control is not a question.
-  async start([sub], flags) {
+  // The start: the resume (a file, a link or the text), the preferences the resume lacks, then what the skill can do (`J ask plan`,
+  // a plain message) and `J start record`, then the `/rc` reminder line. Remote Control is not a question.
+  async start([sub, ...rest], flags) {
     const profile = readProfile();
     const st = loadState();
     if (sub === 'status' || !sub) {
@@ -1961,12 +1979,12 @@ const commands = {
       const tenjin = (st.tenjin || {}).status || 'unknown';
       const loop = loopStatus(st, missing);
       const afterStart = paidSourcesReady(st)
-        ? 'plan the search round (J search facts) and the report (Tenjin is funded and paid sources are on; do not offer a free-only search first), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
+        ? 'plan the search round (J search facts) and the report (Tenjin is funded and paid sources are on; do not offer a free-only search first), start J watch last (or state manual / schedule loop status in Codex)'
         : tenjin === 'ready' && hasChoice(st)
-          ? 'run the free search (J search plan) and the report (paid job sources are off), start J watch last (or state manual / schedule loop status in Codex), and tell the person whether the loop is running'
+          ? 'run the free search (J search plan) and the report (paid job sources are off), start J watch last (or state manual / schedule loop status in Codex)'
           : ['ready', 'missing', 'outdated', 'unfunded'].includes(tenjin)
-            ? 'before any search, make the money choice once (J ask money, then J money pick <features>), then run the search (J search facts if paid sources are on, else J search plan) and the report, and tell the person whether the loop is running'
-            : 'run J tenjin, make the money choice once if unanswered, then plan the search round (J search facts) if ready with paid sources on (else run free search via J search plan) and the report, and tell the person whether the loop is running';
+            ? 'before any search, ask the paid extras question once (J ask money, then J money pick <features>), then run the search (J search facts if paid sources are on, else J search plan) and the report'
+            : 'run J tenjin, ask the paid extras question once if unanswered, then plan the search round (J search facts) if ready with paid sources on (else run free search via J search plan) and the report';
       // A saved plan is shown once at the start of a session, as information: no question, no wait. The lines come from what setup recorded.
       const unattendedNow = flags.unattended === true || (batch.isActive() && batch.batchMode() === 'unattended');
       const showPlan = !missing.length;
@@ -1978,9 +1996,20 @@ const commands = {
         : '';
       const upkeepNow = updateBlock();
       upkeepChecked = true;
-      return out({ missing, tenjin, loop, ...(upkeepNow ? { upkeep: upkeepNow } : {}), next: missing[0] === 'resume' ? 'Send me your resume as a file, a link or pasted text. I\'ll read it and set up your search.' : missing.length ? 'Do not stop mid-setup: run J ask plan, then J start record, and tell the person the loop is not running yet until setup finishes.' : afterStart + planNext, ...(planLines ? { plan: planLines } : {}), start: st.start || null });
+      return out({ missing, tenjin, loop, ...(upkeepNow ? { upkeep: upkeepNow } : {}), next: missing[0] === 'resume' ? 'Hi! I find jobs that fit you, and I can fill out or send the applications too. Send me your resume as a file, a link or pasted text, and I\'ll set up your search.' : missing.length ? 'Do not stop mid-setup: ask only what the resume lacks (references/setup.md step 2), then J ask plan and J start record.' : afterStart + planNext, ...(missing.length ? { steps: SETUP_STEPS } : {}), ...(planLines ? { plan: planLines } : {}), start: st.start || null });
     }
-    if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-round n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--words text]' }, 2);
+    if (sub === 'later') {
+      // When to offer more than the person picked, in their words; `done` once it was offered. Absent means never offer.
+      const words = rest.join(' ').trim();
+      if (!words) return out({ error: 'start later "<when to offer more, in their words>" | done' }, 2);
+      if (words === 'done' && !(st.start || {}).later) return out({ error: 'no later offer is saved: nothing to mark done' }, 2);
+      return out(updateState((s) => {
+        s.start = { ...(s.start || {}), later: words === 'done' ? { ...s.start.later, doneAt: new Date().toISOString() } : { words, at: new Date().toISOString() } };
+        return { later: s.start.later };
+      }));
+    }
+    if (sub !== 'record') return out({ error: 'start status | record --mode m --frequency f --catch-up n --per-round n|none (or --positions n|none|skip, or --no-limit) --where employer|site|ask [--no-pick] [--later "<words>"] [--words text] | later "<words>"|done' }, 2);
+    if (flags.later === true || (flags.later !== undefined && !String(flags.later).trim())) return out({ error: '--later "<when to offer more, in their words>"' }, 2);
     if (flags.where !== undefined && !['employer', 'site', 'ask'].includes(flags.where)) return out({ error: 'where must be employer, site or ask' }, 2);
     if (!['attended', 'auto_no_new', 'auto_write', 'fill_only', 'open_only'].includes(flags.mode || 'attended')) return out({ error: 'mode must be attended, auto_no_new, auto_write, fill_only or open_only' }, 2);
     // The cadence is any interval the person names (daily, twice_daily, weekly, or for example "every 3 hours"), stored as an interval.
@@ -2019,14 +2048,16 @@ const commands = {
     // at setup.
     updateState((s) => {
       // The first start record only: the first search stops at the pick (`J keep`), so only the jobs the person keeps are worked on.
-      s.start = { ...(s.start || {}), ...(!(s.start || {}).firstAt && !(s.start || {}).positionsAt ? { moneyEligible: true, pick: { status: 'pending', at: now } } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now };
+      // With --no-pick (the person wants to fill or send from the start) there is no pick: the first search is worked on as every later one.
+      const first = !(s.start || {}).firstAt && !(s.start || {}).positionsAt;
+      s.start = { ...(s.start || {}), ...(first ? { moneyEligible: true, ...(flags['no-pick'] === true ? {} : { pick: { status: 'pending', at: now } }) } : {}), firstAt: (s.start || {}).firstAt || (s.start || {}).positionsAt || now, modeAt: now, frequencyAt: now, positionsAt: now, whereAt: now, ...(flags.later !== undefined ? { later: { words: String(flags.later).trim(), at: now } } : {}) };
     });
     const stAfter = loadState();
     const loop = loopStatus(stAfter, []);
     const next = ['attended', 'fill_only', 'open_only'].includes(mode)
       ? `Do not stop after recording start choices: run the first search and J report, then start J watch last (or state manual / schedule loop status in Codex).`
       : `Do not stop after recording start choices: show the unattended rules back for consent, run the first search and J report, then start J watch last (or state manual / schedule loop status in Codex).`;
-    return out({ ...budgetNote(), recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for Fully auto apply)' });
+    return out({ ...budgetNote(), recorded: { mode, frequency, positions, where, ...(nextProfile.freelance !== undefined ? { freelance: nextProfile.freelance } : {}) }, reminder: qs.rcReminder({ rc: st.rc || 'unknown', pushSent: st.pushSent === true, settings: pushSettings() }), say: planSay(mode, frequency, where), loop, next, note: ['attended', 'fill_only', 'open_only'].includes(mode) ? 'no consent is needed for this mode' : 'an auto mode also needs the unattended rules shown back, a clear yes, then consent record (and consent record writing for auto_write)' });
   },
   // The payload for Claude Code's question tool, so the questions are asked as choices, never as a list in prose.
   async ask([kind], flags) {
@@ -2078,9 +2109,11 @@ const commands = {
     if (kind === 'plan') {
       if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
       const chromeOff = loadState().chrome === 'off';
-      const p = flags.part !== undefined ? qs.planPartQuestion(String(flags.part), { chromeOff, rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }) : qs.planQuestion({ profile: readProfile(), overlay: loadOverlay(), note: loadPrefs().note || '', chromeOff });
+      // With no part: what the skill can do, a plain message the agent says as printed (not a question-tool call).
+      if (flags.part === undefined) return out(qs.planQuestion({ overlay: loadOverlay(), chromeOff }));
+      const p = qs.planPartQuestion(String(flags.part), { chromeOff, rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() });
       if (!p) return out({ error: 'ask plan [--part mode|frequency|positions|where]' }, 2);
-      const months = flags.part !== undefined ? partMonths(String(flags.part), loadState(), readProfile(), loadOverlay(), Date.now()) : null;
+      const months = partMonths(String(flags.part), loadState(), readProfile(), loadOverlay(), Date.now());
       if (months) p.questions[0].options.forEach((o, i) => { if (months[i] !== undefined) o.description = `${o.description} About ${dollars(months[i])} a month with Tenjin.`; });
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
@@ -2100,7 +2133,7 @@ const commands = {
         if (r) p = { ...r.question, kind: 'runway', record: 'J tenjin ask-done yes|no --kind runway' };
         else { const la = limitAskNow(); if (la) p = { ...la.question, kind: 'limit', commands: la.commands, record: 'J tenjin ask-done yes|no --kind limit' }; }
       }
-      if (!p) return out({ asked: false, why: (st.tenjin || {}).status === 'ready' ? 'Tenjin is ready and its runway is long enough' : 'the money choice was made, or this is not a new install' });
+      if (!p) return out({ asked: false, why: (st.tenjin || {}).status === 'ready' ? 'Tenjin is ready and its runway is long enough' : 'the paid extras question was answered, or this is not a new install' });
       const bad = qs.validateAsk(p);
       return bad.length ? out({ error: bad.join('; ') }, 2) : out(p);
     }

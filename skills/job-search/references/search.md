@@ -74,7 +74,7 @@ The free search runs a sweep as its first step (section 3); a slice runs one whe
 
 **Board sweep first:** the free search starts with `J boards sweep --words <file>` (section "Company boards by words"). Write the words file from the item's `query`: the role and its title variants in `title`, the city in `place`, `remote` and `countries` when the person can work remote. It is free and reads only public board APIs. Skip it in the freelance `only` mode. Then run the web searches below. The sweep and the web searches store jobs with no finder's number, which the check takes only with a count: then run `J work --commit --check <n> --groups` with the item's `check` as n (none: the number of jobs they added) and start the check wave. The count takes the highest-ranked jobs that wait for review, old or new: jobs with a finder's number come before the jobs these searches added.
 
-**Ask first:** in an attended turn, `J search plan`, `J work` (`employer_page`) and `J leave contacts:<key> --reason none_found` can carry an `ask: "money"` object (`kind`, `next`) before anything else. Follow its `next`; references/setup.md ("Money") has the rules. After a "Not now", run the free path. An unattended turn never asks and runs the free path.
+**Ask first:** in an attended turn, `J search plan`, `J work` (`employer_page`) and `J leave contacts:<key> --reason none_found` can carry an `ask: "money"` object (`kind`, `next`) before anything else. Follow its `next`; references/setup.md ("Paid extras") has the rules. After a "Not now", run the free path. An unattended turn never asks and runs the free path.
 
 Run one Agent `model: "haiku"` step with the exact queries from `J search plan` and pass raw results to `J ingest <file>`:
 
