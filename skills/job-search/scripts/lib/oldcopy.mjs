@@ -68,24 +68,42 @@ export function findOldCopies({ home, configDir, xdg, cwd, moveRoot }) {
   return found;
 }
 
-// The time of the last real try: `move.json` (the move's try, written by the branch copy) or `old-copy.json` (`J old-copy tried`), in the state folder.
+// The time of the last real try: `move.json` (the move's try, written by the branch copy) or `old-copy.json` (the plugin's try), in the state folder.
 export function lastTry(stateDir) {
   const times = ['move.json', 'old-copy.json'].map((f) => Date.parse((readJsonFile(path.join(stateDir, f)) || {}).triedAt)).filter(Number.isFinite);
   return times.length ? Math.max(...times) : null;
 }
 export const moveRoot = (stateDir) => { const m = readJsonFile(path.join(stateDir, 'move.json')); return m && typeof m.root === 'string' ? m.root : null; };
 
-// What is due: the old copies whose lock can be saved, none within an hour of a try. Listing writes nothing; only `markTried` starts the hour.
+// The rest after a try that did not finish the step: 1 hour after the first try, 1 day after the second, 7 days after the third and later. A try
+// is counted in `tries` of the file that holds it (`move.json` for the move, `old-copy.json` here), so a person is not asked, or shown a
+// permission prompt, at every start.
+export const DAY = 24 * HOUR;
+export const restMs = (tries) => (tries >= 3 ? 7 * DAY : tries === 2 ? DAY : HOUR);
+// When the rest after the last try ends; null when there was no try.
+export function restUntil(stateDir) {
+  const ends = ['move.json', 'old-copy.json'].map((f) => {
+    const m = readJsonFile(path.join(stateDir, f)) || {};
+    const t = Date.parse(m.triedAt);
+    return Number.isFinite(t) ? t + restMs(Number.isFinite(m.tries) ? m.tries : 1) : null;
+  }).filter((x) => x !== null);
+  return ends.length ? Math.max(...ends) : null;
+}
+export const inRest = (stateDir, now = Date.now()) => { const u = restUntil(stateDir); return u !== null && now < u; };
+
+const oldCopyTries = (stateDir) => { const n = (readJsonFile(path.join(stateDir, 'old-copy.json')) || {}).tries; return Number.isFinite(n) ? n : 0; };
+
+// What is due: the old copies whose lock can be saved, none within the rest after a try. Listing writes nothing; only `markTried` starts a rest.
 export function oldCopiesDue({ stateDir, home, configDir, xdg, cwd, now = Date.now() }) {
-  const t = lastTry(stateDir);
-  if (t !== null && now - t < HOUR) return [];
+  if (inRest(stateDir, now)) return [];
   return findOldCopies({ home, configDir, xdg, cwd, moveRoot: moveRoot(stateDir) }).filter((c) => c.writable);
 }
 
+// A try: the time and one more in `tries`. The rest that follows is `restMs(tries)`.
 export function markTried(stateDir, now = Date.now()) {
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const file = path.join(stateDir, 'old-copy.json');
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ triedAt: new Date(now).toISOString() }, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify({ triedAt: new Date(now).toISOString(), tries: oldCopyTries(stateDir) + 1 }, null, 2));
   fs.renameSync(tmp, file);
 }

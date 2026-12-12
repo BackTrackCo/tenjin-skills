@@ -11,7 +11,6 @@ import { ROOT, SKILL, runJobs, tmpHome } from './helpers/env.mjs';
 
 const MOVE = await import('../../skills/job-search/scripts/lib/move.mjs');
 const OC = await import('../../skills/job-search/scripts/lib/oldcopy.mjs');
-const AU = await import('../../skills/job-search/scripts/lib/autoupdate.mjs');
 const store = await import('../../skills/job-search/scripts/lib/store.mjs');
 const { MOVE_WORDS, MOVED_LINE } = MOVE;
 const OFFLINE = `--import=${new URL('./helpers/offline.mjs', import.meta.url).href}`;
@@ -347,8 +346,7 @@ test('the plugin check: missing unless the plugin is enabled in the old install\
     }
     w.setList([w.entryOf()]);
     r = status();
-    assert.deepEqual(r.json.move, { plugin: 'installed', autoUpdate: r.json.move.autoUpdate, remove: OC.removalCommand(scope, w.root) }, scope);
-    assert.ok(r.json.move.autoUpdate.startsWith("node '") && r.json.move.autoUpdate.endsWith(`autoupdate.mjs' enable '${path.join(w.home, '.claude')}'`), scope);
+    assert.deepEqual(r.json.move, { plugin: 'installed', remove: OC.removalCommand(scope, w.root) }, scope);
     assert.ok(Date.parse(w.moveJson().confirmedAt) > 0, 'the confirmation is in move.json');
     assert.equal(w.moveJson().root, scope === 'project' ? w.root : undefined);
     // the project call ran in its own folder
@@ -447,70 +445,51 @@ test('a failed install (the eververb catalog is already registered from another 
   assert.match(MOVE_WORDS, /When the install printed an error, put its message in that line, word for word\./);
 });
 
-test('a yes also turns on updates, as its own command after the install; Not now writes nothing; an entry the person set is left alone', () => {
-  const w = world();
-  w.makeState();
-  const settings = path.join(w.home, '.claude', 'settings.json');
-  put(settings, JSON.stringify({ theme: 'dark' }));
-  const item = w.J(['work']).json.items[0];
-  const words = MOVE.MOVE_WORDS;
-  assert.match(words, /move\.autoUpdate/);
-  assert.match(words, /as printed, in its own Bash call, with no other command added; it turns on updates for the plugin/);
-  w.J(['move', 'tried']);
-  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { theme: 'dark' }, 'nothing is written before the install is confirmed');
-  w.setList([w.entryOf()]);
-  const m = w.J(['start', 'status']).json.move;
-  assert.equal(m.plugin, 'installed');
-  assert.doesNotMatch(m.autoUpdate, /&&|;|\|/);
-  const r = w.sh(m.autoUpdate.replace(/^node /, `${process.execPath} `));
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /updates on/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { theme: 'dark', extraKnownMarketplaces: { eververb: { source: { source: 'github', repo: 'BackTrackCo/eververb' }, autoUpdate: true } } });
-  assert.equal(w.J(['start', 'status']).json.move.autoUpdate, undefined, 'once on, no command is printed');
-  // Not now: nothing is written
-  const n = world();
-  n.makeState();
-  n.J(['move', 'declined']);
-  assert.equal(fs.existsSync(path.join(n.home, '.claude', 'settings.json')), false);
-  // an entry the person turned off stays off
-  const o = world();
-  o.makeState();
-  const off = JSON.stringify({ extraKnownMarketplaces: { eververb: { source: { source: 'github', repo: 'BackTrackCo/eververb' }, autoUpdate: false } } });
-  put(path.join(o.home, '.claude', 'settings.json'), off);
-  o.J(['move', 'tried']);
-  o.setList([o.entryOf()]);
-  assert.equal(o.J(['start', 'status']).json.move.autoUpdate, undefined);
-  assert.equal(fs.readFileSync(path.join(o.home, '.claude', 'settings.json'), 'utf8'), off);
-});
+const listed = (w) => w.J(['work']).json.items.filter((i) => i.reason === 'move_due').length;
+const setMove = (w, patch) => put(path.join(w.stateDir, 'move.json'), JSON.stringify(patch));
 
-test('a move.autoUpdate that fails (settings that do not parse) leaves the settings alone, prints the manual way, and the removal still follows', () => {
+test('the switch question has no update words, and the switch writes no autoUpdate and no setting', async () => {
   const w = world();
   w.makeState();
-  const settings = path.join(w.home, '.claude', 'settings.json');
-  const bad = '{ "theme": ';
-  put(settings, bad);
+  const q = w.J(['ask', 'move']).json.questions[0];
+  assert.equal(q.question, 'Job Search moved to a new home and now installs as a Claude Code plugin. May I switch this install to the plugin and remove the old copy? Your resume, applications and writing rules stay where they are.');
+  assert.doesNotMatch(JSON.stringify(q), /update/i);
+  assert.doesNotMatch(MOVE_WORDS, /autoUpdate|updates/);
+  const { NOTES } = await import('../../skills/job-search/scripts/lib/notes.mjs');
+  assert.doesNotMatch(JSON.stringify(NOTES[4]), /updates/);
   w.J(['move', 'tried']);
   w.setList([w.entryOf()]);
-  const m = w.J(['start', 'status']).json.move;
-  assert.equal(m.plugin, 'installed', 'move.plugin decides, not the exit code');
-  const r = w.sh(m.autoUpdate.replace(/^node /, `${process.execPath} `));
-  assert.equal(r.status, 3);
-  assert.match(r.stdout, /Marketplaces tab/);
-  assert.equal(fs.readFileSync(settings, 'utf8'), bad);
-  assert.match(MOVE_WORDS, /If it did not exit 0, add the line it printed to your final line\./);
-  assert.doesNotMatch(MOVE_WORDS, /or a command was blocked, refused or failed/);
-  assert.equal(w.sh(m.remove).status, 0);
-  assert.equal(fs.existsSync(path.join(w.real)), false, 'the old copy is removed');
+  const st = w.J(['start', 'status']).json.move;
+  assert.deepEqual(st, { plugin: 'installed', remove: OC.removalCommand('global') });
+  assert.equal(fs.existsSync(path.join(w.home, '.claude', 'settings.json')), false, 'no settings file is written');
+  assert.equal(fs.existsSync(path.join(w.real, 'scripts', 'lib', 'autoupdate.mjs')), false, 'the branch carries no update writer');
 });
 
-test('the entry that the install writes (the same source, no autoUpdate, other keys kept) gets autoUpdate: true; the repo is compared in any case and the person\'s own spelling stays', () => {
+test('a recorded switch yes with the plugin installed does not list the switch question again; a hand install, or an install that failed, still asks', () => {
   const w = world();
   w.makeState();
-  const settings = path.join(w.home, '.claude', 'settings.json');
-  put(settings, JSON.stringify({ extraKnownMarketplaces: { eververb: { source: { source: 'github', repo: 'backtrackco/EVERVERB' }, note: 'kept' } }, enabledPlugins: { 'everjobs@eververb': true } }));
-  const r = w.sh(AU.enableCommand(path.join(w.home, '.claude')).replace(/^node /, `${process.execPath} `));
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { extraKnownMarketplaces: { eververb: { source: { source: 'github', repo: 'backtrackco/EVERVERB' }, note: 'kept', autoUpdate: true } }, enabledPlugins: { 'everjobs@eververb': true } });
+  assert.equal(listed(w), 1, 'asked first');
+  w.J(['move', 'tried']);
+  const ago = (h, extra = {}) => setMove(w, { triedAt: new Date(Date.now() - h * 3600000).toISOString(), tries: 1, scope: 'global', ...extra });
+  ago(3);
+  assert.equal(listed(w), 1, 'a recorded yes with no plugin (the install failed) asks again after the rest');
+  w.setList([w.entryOf()]);
+  assert.equal(listed(w), 0, 'a recorded yes with the plugin installed: not asked again (the plugin asks about the old copy)');
+  assert.equal(w.J(['start', 'status']).json.upkeep, undefined, 'and no upkeep item for it either');
+  fs.rmSync(path.join(w.stateDir, 'move.json'));
+  assert.equal(listed(w), 1, 'a plugin installed by hand, with no recorded yes, is asked');
+});
+
+test('the rest after a recorded try of the switch is 1 hour, then 1 day, then 7 days', () => {
+  const w = world();
+  w.makeState();
+  const at = (tries, h) => { setMove(w, { triedAt: new Date(Date.now() - h * 3600000).toISOString(), tries, scope: 'global' }); return listed(w); };
+  assert.deepEqual([at(1, 0.9), at(1, 1.1)], [0, 1]);
+  assert.deepEqual([at(2, 23), at(2, 25)], [0, 1]);
+  assert.deepEqual([at(3, 6 * 24), at(3, 8 * 24)], [0, 1]);
+  // `J move tried` counts the try
+  w.J(['move', 'tried']);
+  assert.equal(w.moveJson().tries, 4);
 });
 
 test('the watcher stops with the moved line once the plugin is confirmed, and with its files gone it stops the same way without throwing', () => {
@@ -569,7 +548,7 @@ test('the question comes first: J ask move is one yes-or-not-now question with n
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.json.questions.length, 1);
   assert.deepEqual(r.json.questions[0].options.map((o) => o.label), ['Yes, switch now', 'Not now']);
-  assert.match(r.json.questions[0].question, /May I switch this install to the plugin, turn on updates for it, and remove the old copy\?/);
+  assert.match(r.json.questions[0].question, /May I switch this install to the plugin and remove the old copy\?/);
   assert.doesNotMatch(r.stdout, /claude|npx|plugin install|\//);
   assert.equal(w.J(['ask', 'move', '--unattended']).code, 4);
   // the words order the steps: ask, then (yes) tried, install, status, removal; a no is recorded before anything runs

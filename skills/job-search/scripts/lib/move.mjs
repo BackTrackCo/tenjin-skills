@@ -9,13 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
-import { PLUGIN_ID, SOURCE, check as autoUpdateCheck, configDirOf, enableCommand } from './autoupdate.mjs';
-import { HOUR, OLD_NAME, lastTry, oldCopyIn, removalCommand, shellQuote } from './oldcopy.mjs';
+import { HOUR, OLD_NAME, inRest, lastTry, oldCopyIn, removalCommand, shellQuote } from './oldcopy.mjs';
 
 export const PLUGIN = 'everjobs';
-// The catalog's repo and the plugin id come from autoupdate.mjs, the one place that names them.
-export const MARKETPLACE_SOURCE = SOURCE.repo;
-export { PLUGIN_ID };
+// The eververb catalog (Claude Code calls it a marketplace) and the plugin id from it.
+export const MARKETPLACE_SOURCE = 'BackTrackCo/eververb';
+export const PLUGIN_ID = 'everjobs@eververb';
 // The first Claude Code version with `--marketplace` on `claude plugin install`.
 export const MIN_CLAUDE = [2, 1, 292];
 // The plugin scope that matches the old install's scope. A project install stays in its project (local scope: `<root>/.claude/settings.local.json`, which
@@ -34,7 +33,6 @@ export const MOVE_WORDS = [
   'Run J move tried. If `install` is set, run it as printed, in its own Bash call, with no other command added.',
   'Then run J start status and read `move`.',
   'If `move.plugin` is "missing", say one line: the switch did not finish and I will try again later, then go on. When the install printed an error, put its message in that line, word for word.',
-  'If it is "installed" and `move.autoUpdate` is set, run it first as printed, in its own Bash call, with no other command added; it turns on updates for the plugin. If it did not exit 0, add the line it printed to your final line.',
   'If it is "installed", run `move.remove` as printed, in its own Bash call, with no other command added.',
   'When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `/everjobs-start`.',
   'If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `/everjobs-start`; the old copy is still here and I remove it there later.',
@@ -118,7 +116,7 @@ export function markMoveTried({ dir = stateDir(), now = Date.now(), skillDir = S
   const where = scopeOf(skillDir, { home, configDir });
   if (where.scope === 'unknown') return null;
   const { root: _drop, scope: _scope, triedAt: _t, declinedAt: _d, ...keep } = readMove(dir);
-  const m = { ...keep, triedAt: new Date(now).toISOString(), scope: where.scope, ...(where.root ? { root: where.root } : {}) };
+  const m = { ...keep, triedAt: new Date(now).toISOString(), tries: (Number.isFinite(readMove(dir).tries) ? readMove(dir).tries : 0) + 1, scope: where.scope, ...(where.root ? { root: where.root } : {}) };
   writeMove(dir, m);
   return m;
 }
@@ -136,19 +134,21 @@ export const confirmedAt = (dir = stateDir()) => { const t = Date.parse(readMove
 export const moved = (dir = stateDir()) => confirmedAt(dir) !== null;
 
 // The item, when the move is due in this run; null otherwise. `attended` is the caller's word that the person's own message started the turn
-// (not an unattended run: no `--unattended`, no open unattended batch, not the local board; the item's own words skip a wake, a background task and a compaction resume). Every check must hold: the scope is known; no try in the last hour; no Not now in the last 7 days; the
+// (not an unattended run: no `--unattended`, no open unattended batch, not the local board; the item's own words skip a wake, a background task and a compaction resume). Every check must hold: the scope is known; no try in the last hour; no Not now in the last 7 days; no recorded yes with the plugin already installed; the
 // lock of the install's own scope tracks this copy from the branch and can be saved; Claude Code can run the install.
 export function moveItem({ attended = false, now = Date.now(), dir = stateDir(), skillDir = SKILL_DIR, env = process.env, home = os.homedir() } = {}) {
   if (!attended) return null;
   const where = scopeOf(skillDir, { home, configDir: env.CLAUDE_CONFIG_DIR });
   if (where.scope === 'unknown') return null;
-  const t = lastTry(dir);
-  if (t !== null && now - t < HOUR) return null;
+  if (inRest(dir, now)) return null;
   if (declinedRecently(dir, now)) return null;
   const copy = oldCopyIn(where.scope, { home, configDir: env.CLAUDE_CONFIG_DIR, xdg: env.XDG_STATE_HOME, root: where.root });
   if (!copy || copy.via !== 'lock' || !copy.writable) return null; // a copy the lock does not track from the branch is never removed
   if (!claudeOk({ env })) return null;
   const have = pluginState(where, { env });
+  // The person's yes to the switch is recorded (`triedAt`, written only by `J move tried` after the yes) and the plugin is in place: the switch is not asked
+  // again. What is left (the old copy) is the plugin's own question.
+  if (have.installed && Number.isFinite(Date.parse(readMove(dir).triedAt))) return null;
   return { id: 'move', do: MOVE_WORDS, ...(have.installed ? {} : { install: installCommand(where.scope, where.root) }) };
 }
 
@@ -161,9 +161,7 @@ export function moveStatus({ now = Date.now(), dir = stateDir(), skillDir = SKIL
   if (t === null || now - t >= HOUR) return null;
   if (!pluginState(where, { env }).installed) return { plugin: 'missing' };
   if (!moved(dir)) writeMove(dir, { ...readMove(dir), confirmedAt: new Date(now).toISOString() });
-  // The settings write for updates runs as its own command, after the install; it writes nothing when updates are already on or were turned off.
-  const cfg = configDirOf(env);
-  return { plugin: 'installed', ...(autoUpdateCheck({ configDir: cfg }).due ? { autoUpdate: enableCommand(cfg) } : {}), remove: removalCommand(where.scope, where.root) };
+  return { plugin: 'installed', remove: removalCommand(where.scope, where.root) };
 }
 
 // The one question before the switch: a yes, or not now. No command in it.
@@ -171,10 +169,10 @@ export function moveQuestion() {
   return {
     questions: [{
       header: 'Plugin',
-      question: 'Job Search moved to a new home and now installs as a Claude Code plugin. May I switch this install to the plugin, turn on updates for it, and remove the old copy? Your resume, applications and writing rules stay where they are.',
+      question: 'Job Search moved to a new home and now installs as a Claude Code plugin. May I switch this install to the plugin and remove the old copy? Your resume, applications and writing rules stay where they are.',
       multiSelect: false,
       options: [
-        { label: 'Yes, switch now', description: 'I install the plugin and turn on its updates, then remove the old copy; the next Claude Code session loads only the plugin.' },
+        { label: 'Yes, switch now', description: 'I install the plugin, then remove the old copy; the next Claude Code session loads only the plugin.' },
         { label: 'Not now', description: `I go on with the current install and ask again in ${MOVE_DECLINE_DAYS} days.` },
       ],
     }],
