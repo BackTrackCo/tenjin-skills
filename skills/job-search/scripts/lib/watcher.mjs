@@ -18,6 +18,7 @@ import { notesText, notesUnseen } from './notes.mjs';
 import { stampChanged, upkeep } from './upkeep.mjs';
 import { hnDue, runHn } from './hn.mjs';
 import { ycDue, runYc } from './yc.mjs';
+import { MOVED_LINE, moved } from './move.mjs';
 
 const DAY = 86400000;
 
@@ -26,14 +27,20 @@ export const readProfile = () => readJson(path.join(stateDir(), 'profile.json'),
 // The hash of the code the watcher runs (lib/paths.mjs), one function for the watcher's restart and for upkeep's update stamp.
 export const watcherCodeHash = codeHash;
 
+// The old copy is done: the plugin was confirmed (`J start status` wrote it to move.json), or this copy's own files are gone (the removal ran). The
+// watcher of the old session stops with one line, and never throws on a hash read of files that are no longer there.
+const movedAway = () => { try { return moved() || !fs.existsSync(path.join(SKILL_DIR, 'scripts', 'jobs.mjs')); } catch { return true; } };
+const safeHash = () => { try { return watcherCodeHash(); } catch { return null; } };
+
 // One tick: heartbeat, sweep when due, compaction, then say something only if work is due.
 // Returns the lines to print. A quiet tick returns none.
 export async function tick(ctx) {
   const { holder, now = Date.now(), fetchImpl, firstTick = false, seen = { sig: null }, startHash } = ctx;
   void ctx.routerClient;
   const lines = [];
+  if (movedAway()) { try { releaseLease(holder); } catch {} return { lines: [MOVED_LINE], stop: true }; }
   if (!heartbeat(holder, now)) return { lines: ['lease lost: run /job-search again to re-arm'], stop: true };
-  if (startHash && startHash !== watcherCodeHash()) return { lines: [`restart: the watcher code changed, start J watch again`], stop: true };
+  if (startHash && startHash !== safeHash()) return { lines: [`restart: the watcher code changed, start J watch again`], stop: true };
   const profile = readProfile();
   const state = loadState();
   if ((profile.watch || []).length && sweepDue(state, now, { hour: profile.sweepHour, firstTick, frequency: frequencyOf(profile) })) {
@@ -131,6 +138,7 @@ export async function tick(ctx) {
 // because of time, and it keeps ticking with no output on a quiet state. A restarted watcher reads the stored fingerprint, so
 // it does not exit again for the same due set. A second watcher exits at once when another holds the lease.
 export async function runWatcher({ holder = Math.random().toString(36).slice(2, 10), pid = process.pid, fetchImpl, write = (l) => process.stdout.write(`${l}\n`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tickMs = Number(process.env.JOB_SEARCH_TICK_MS) || TICK_MS, maxTicks = Infinity, ctx = {}, clock = () => Date.now(), timer = (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); }, tickImpl = tick } = {}) {
+  if (movedAway()) { write(MOVED_LINE); return { exit: 0, reason: 'moved' }; }
   // Code holds the restart rule: the watcher starts only as the last step of the turn. While any actionable due item is
   // unclaimed, it refuses with one line naming them, so a watcher started in the middle of a round cannot see the round's
   // own new items as new work.

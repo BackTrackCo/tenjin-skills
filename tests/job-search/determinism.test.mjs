@@ -87,7 +87,14 @@ test('no script starts claude: the orchestrator and the Monitor stay, and no mod
   const files = [path.join(dir, 'scripts', 'jobs.mjs'), ...fs.readdirSync(path.join(dir, 'scripts', 'lib'), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => path.join(dir, 'scripts', 'lib', f))];
   for (const f of files) {
     const t = fs.readFileSync(f, 'utf8');
-    assert.doesNotMatch(t, /spawn(Sync)?\([^)]*['"`]claude['"`]/, path.basename(f));
+    if (path.basename(f) === 'move.mjs') {
+      // The one exception: the move reads Claude Code's version and its plugin list, which start no model. Both go through one function, and its
+      // only callers pass exactly these two argument lists.
+      assert.equal((t.match(/spawn(Sync)?\(/g) || []).length, 1, 'move.mjs has one spawn, inside claude()');
+      assert.match(t, /function claude\(args, [^)]*\) \{\n\s+try \{\n\s+const r = spawnSync\('claude', args,/);
+      const callers = [...t.matchAll(/\bclaude\((\[[^\]]*\])/g)].map((m) => m[1]).sort();
+      assert.deepEqual(callers, ["['--version']", "['plugin', 'list', '--json']"], 'the only claude calls of move.mjs');
+    } else assert.doesNotMatch(t, /spawn(Sync)?\([^)]*['"`]claude['"`]/, path.basename(f));
     assert.doesNotMatch(t, /exec(Sync|File)?\([^)]*claude/, path.basename(f));
     assert.doesNotMatch(t, /claude\s+-p\b|--print|headless/i, path.basename(f));
   }
