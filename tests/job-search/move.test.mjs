@@ -98,7 +98,7 @@ function world({ scope = 'global', layout = 'copy', rootName = 'proj', checkout 
   w.setList = (entries) => fs.writeFileSync(w.list, JSON.stringify(entries));
   w.entryOf = (over = {}) => {
     const installPath = path.join(home, 'plugin-cache', 'everjobs');
-    put(path.join(installPath, 'skills', 'start', 'SKILL.md'), 'x');
+    put(path.join(installPath, 'skills', 'start-everjobs', 'SKILL.md'), 'x');
     return { id: 'everjobs@eververb', version: 'f6ea1390e4aa', scope: scope === 'project' ? 'local' : 'user', enabled: true, installPath, ...(w.root ? { projectPath: w.root } : {}), ...over };
   };
   w.item = (extra = {}) => MOVE.moveItem({ attended: true, dir: w.stateDir, skillDir: w.real, env: w.env(extra.env), home, ...extra.args });
@@ -491,8 +491,8 @@ test('the question comes first: J ask move is one yes-or-not-now question with n
   const at = (t) => MOVE_WORDS.indexOf(t);
   assert.ok(at('J ask move') >= 0 && at('J ask move') < at('J move declined') && at('J move declined') < at('J move tried') && at('J move tried') < at('J start status') && at('J start status') < at('`move.remove`'));
   // the lines the agent says: the switched line only after an exit 0, the still-here line when blocked
-  assert.match(MOVE_WORDS, /When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `\/everjobs:start`\./);
-  assert.match(MOVE_WORDS, /If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `\/everjobs:start`; the old copy is still here/);
+  assert.match(MOVE_WORDS, /When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `\/start-everjobs`\./);
+  assert.match(MOVE_WORDS, /If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `\/start-everjobs`; the old copy is still here/);
   assert.match(MOVE_WORDS, /by itself and never chained to another command/);
 });
 
@@ -543,7 +543,7 @@ test('note 5: a person who saw note 4 sees it once; note 4 is unchanged; a fresh
   assert.equal(NOTES[3].lines[0], 'When I ask you to add money, I now show your balance and ask only for what you need on top of it.');
   assert.equal(NOTES[4].lines.length, 1);
   assert.match(NOTES[4].lines[0], /^Job Search moved to its own repository, BackTrackCo\/everjobs, and now installs as a Claude Code plugin; new versions come only from there\./);
-  assert.match(NOTES[4].lines[0], /I will ask once to switch this install to the plugin; after that, start a new Claude Code session and run `\/everjobs:start`\./);
+  assert.match(NOTES[4].lines[0], /I will ask once to switch this install to the plugin; after that, start a new Claude Code session and run `\/start-everjobs`\./);
   assert.doesNotMatch(NOTES[4].lines[0], /claude plugin|npx/);
   assert.equal(NOTES[4].lines[0].includes(String.fromCharCode(0x2014)), false);
   const w = world({ checkout: true });
