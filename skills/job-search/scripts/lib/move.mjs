@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
+import { check as autoUpdateCheck, configDirOf, enableCommand } from './autoupdate.mjs';
 import { HOUR, OLD_NAME, lastTry, oldCopyIn, removalCommand, shellQuote } from './oldcopy.mjs';
 
 export const PLUGIN = 'everjobs';
@@ -32,6 +33,7 @@ export const MOVE_WORDS = [
   'Run J move tried. If `install` is set, run it with your own Bash call, by itself and never chained to another command.',
   'Then run J start status and read `move`.',
   'If `move.plugin` is "missing", or a command was blocked, refused or failed, say one line: the switch did not finish and I will try again later, then go on. When a command printed an error, put its message in that line, word for word.',
+  'If it is "installed" and `move.autoUpdate` is set, run it first with your own Bash call, by itself and never chained to another command; it turns on updates for the plugin. If it did not exit 0, add the line it printed to your final line.',
   'If it is "installed", run `move.remove` with your own Bash call, by itself and never chained to another command.',
   'When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `/everjobs-start`.',
   'If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `/everjobs-start`; the old copy is still here and I remove it there later.',
@@ -158,7 +160,9 @@ export function moveStatus({ now = Date.now(), dir = stateDir(), skillDir = SKIL
   if (t === null || now - t >= HOUR) return null;
   if (!pluginState(where, { env }).installed) return { plugin: 'missing' };
   if (!moved(dir)) writeMove(dir, { ...readMove(dir), confirmedAt: new Date(now).toISOString() });
-  return { plugin: 'installed', remove: removalCommand(where.scope, where.root) };
+  // The settings write for updates runs as its own command, after the install; it writes nothing when updates are already on or were turned off.
+  const cfg = configDirOf(env);
+  return { plugin: 'installed', ...(autoUpdateCheck({ configDir: cfg }).due ? { autoUpdate: enableCommand(cfg) } : {}), remove: removalCommand(where.scope, where.root) };
 }
 
 // The one question before the switch: a yes, or not now. No command in it.
@@ -166,10 +170,10 @@ export function moveQuestion() {
   return {
     questions: [{
       header: 'Plugin',
-      question: 'Job Search moved to a new home and now installs as a Claude Code plugin. May I switch this install to the plugin and remove the old copy? Your resume, applications and writing rules stay where they are.',
+      question: 'Job Search moved to a new home and now installs as a Claude Code plugin. May I switch this install to the plugin, turn on updates for it, and remove the old copy? Your resume, applications and writing rules stay where they are.',
       multiSelect: false,
       options: [
-        { label: 'Yes, switch now', description: 'I install the plugin, then remove the old copy; the next Claude Code session loads only the plugin.' },
+        { label: 'Yes, switch now', description: 'I install the plugin and turn on its updates, then remove the old copy; the next Claude Code session loads only the plugin.' },
         { label: 'Not now', description: `I go on with the current install and ask again in ${MOVE_DECLINE_DAYS} days.` },
       ],
     }],
