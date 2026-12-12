@@ -1,0 +1,99 @@
+{
+ "_note": "Trimmed copies of the public board answers read on 2026-12-05: vendor demo boards, a board of paid studies and a recruiting agency. Texts are cut.",
+ "lever:leverdemo-8": [
+  {
+   "id": "d1df8559-76bb-4c89-ae0b-c9ab0f2a6846",
+   "text": "Senior Software Engineer",
+   "categories": {
+    "department": "Engineering",
+    "location": "Toronto, ON",
+    "team": "Web Development",
+    "allLocations": [
+     "Toronto, ON"
+    ]
+   },
+   "country": "CA",
+   "workplaceType": "unspecified",
+   "createdAt": 1608049319550,
+   "descriptionPlain": "________This is an example!________\n\nPLEASE READ: these jobs are testing jobs of Lever's testing environment - please do not apply for this job.\n\nLever was founded ten years ago to tackle the most strategic challenge that companies face: how to recruit and hire top talent. We’re building the next generation of hiring software that companies like Netflix, Yelp, Cirque du Soleil, Shopify, and Spotif",
+   "lists": [],
+   "additionalPlain": "THE LEVER STORY\nLever builds modern recruiting software for teams to source, interview, and hire top talent. Our team strives to set a new bar for enterprise software with modern, well-designed, real-"
+  }
+ ],
+ "lever:leverdemo": [
+  {
+   "id": "d3afdff4-3005-4d29-a548-3b106436eabe",
+   "text": "Senior Sales Engineer",
+   "categories": {
+    "department": "Sales",
+    "location": "Toronto, Ontario",
+    "team": "Sales Engineering",
+    "allLocations": [
+     "Toronto, Ontario"
+    ]
+   },
+   "country": "CA",
+   "workplaceType": "onsite",
+   "createdAt": 1499363737955,
+   "descriptionPlain": "Lever is looking for an experienced Solutions Engineer to join our growing go-to-market team. In this role, you’ll work directly with sales, product, and customer success to help establish a clear fit for the Sisu platform within our customers’ analytics and business intelligence workflows. In addition to helping bring new customers to the platform, you’ll lead the technical pre-sales relationship",
+   "lists": [],
+   "additionalPlain": "Best of luck! \n"
+  }
+ ],
+ "greenhouse:olympicagency": {
+  "jobs": [
+   {
+    "id": 4754922004,
+    "title": "DEMO JOB - Design Director",
+    "company_name": "Olympic Agency",
+    "location": {
+     "name": "alabama"
+    },
+    "updated_at": "2026-04-10T12:45:20-04:00",
+    "first_published": "2024-10-23T13:55:04-04:00",
+    "offices": [
+     {
+      "name": "Toronto"
+     }
+    ],
+    "content": "&lt;div class=&quot;content-intro&quot;&gt;&lt;h3 class=&quot;careers__details__label heading--s&quot;&gt;About the position&lt;/h3&gt;\n&lt;div class=&quot;careers__details__content redactor__content&quot;&gt;\n&lt;div class=&quot;content-intro&quot;&gt;\n&lt;p&gt;We believe in the power of hiring. Because the potential for people to do something outstanding has everything to do with being in the right role, on the right team, at the right time. That’s where Greenhouse comes in – from recruiting to on-boarding, we make software to help every company be great at hiring.&lt;/p&gt;\n&lt;/div&gt;\n&lt"
+   }
+  ]
+ },
+ "greenhouse:prolificacademicltd": {
+  "jobs": [
+   {
+    "id": 5015977101,
+    "title": "Accountant - Research Participants - United Kingdom",
+    "company_name": "Prolific Academic Ltd",
+    "location": {
+     "name": "Remote; United Kingdom"
+    },
+    "updated_at": "2026-11-03T11:20:01-05:00",
+    "first_published": "2026-10-19T11:44:01-04:00",
+    "offices": [
+     {
+      "name": "Prolific Expert Network"
+     }
+    ],
+    "content": "&lt;div class=&quot;flex max-w-full flex-col grow&quot;&gt;\n&lt;div class=&quot;min-h-8 text-message relative flex w-full flex-col items-end gap-2 text-start break-words whitespace-normal [.text-message+&amp;amp;]:mt-1&quot; data-message-author-role=&quot;assistant&quot; data-message-id=&quot;f299b106-f5ab-4bce-90c8-cf18e84f4803&quot; data-message-model-slug=&quot;gpt-5-2-thinking&quot;&gt;\n&lt;div class=&quot;flex w-full flex-col gap-1 empty:hidden first:pt-[1px]&quot;&gt;\n&lt;div class=&quot;markdown prose dark:prose-invert w-full break-words dark markdown-new-styling&quot;&gt;\n&lt;h2 style="
+   }
+  ]
+ },
+ "ashby:hirehire": {
+  "jobs": [
+   {
+    "id": "75bfa48f-6464-4146-85df-4141a6464f54",
+    "title": "Senior Staff Product Designer - AI | Deel",
+    "location": "Europe",
+    "secondaryLocations": [],
+    "workplaceType": "Remote",
+    "isRemote": true,
+    "isListed": true,
+    "employmentType": "FullTime",
+    "publishedAt": "2026-10-19T16:24:37.499+00:00",
+    "descriptionPlain": "Role: Senior Staff Product Designer, AI | Deel\nCompany: Deel\nLocation: Fully remote\nJob type: Full-time\n\n\n\nAbout Deel\nDeel is an all-in-one payroll and HR platform for global teams. It covers HRIS, payroll, compliance, benefits and equipment for every type of worker in 150+ countries. About 7,000 people work there, across more than 100 countries and 74 languages. Deel reached $1B in annual revenue in just over five years and is valued at $17.3B. It’s pre-IPO, and AI is at the centre of where it’s heading next.\n\nAbout the role\nYou’ll lead design for Deel’s AI products: Deel AI, Akai, chat inter"
+   }
+  ]
+ }
+}

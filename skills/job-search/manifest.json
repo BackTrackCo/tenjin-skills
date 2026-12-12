@@ -1,0 +1,7 @@
+{
+  "name": "job-search",
+  "version": "0.1.0",
+  "minTenjin": "0.1.0-alpha.35",
+  "writing": "writing-v0.1.0",
+  "change": "First release."
+}

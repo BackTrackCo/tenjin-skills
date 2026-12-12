@@ -1,0 +1,14 @@
+{
+  "need": "web_search",
+  "query": { "role": "software engineer", "place": "Berlin", "remote": false, "since": "2026-11-16" },
+  "status": "fulfilled",
+  "fullResultPath": "/tmp/example-web.json",
+  "raw": [
+    {
+      "query": "site:x.com hiring software engineer Berlin",
+      "results": [
+        { "url": "https://x.com/acme/status/1", "title": "We are hiring", "snippet": "We are hiring a software engineer in Berlin. Apply at jobs.example.test", "author": "acme" }
+      ]
+    }
+  ]
+}
