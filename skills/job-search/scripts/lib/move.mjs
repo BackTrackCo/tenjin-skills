@@ -1,6 +1,6 @@
 // The move of Job Search to the everjobs plugin (BackTrackCo/everjobs). This file exists only on the tenjin-skills branch: everjobs has the lock reader
 // and the removal command (oldcopy.mjs, the same file in both copies) but never this move. Code decides when the move is due and builds the exact
-// commands; the agent runs them with its own Bash calls, so Claude Code's own prompts are where the person can refuse. The person is never shown a command.
+// commands; the agent runs them with its own Bash calls. The person answers `J ask move` first, and Claude Code's own prompts are a second place to refuse. The person is never shown a command.
 //
 //   install first, remove second: the removal command is printed only after `claude plugin list --json` shows the plugin enabled in the old
 //   install's own scope with its skill file on disk. The exit codes of the two commands say nothing about that.
@@ -9,12 +9,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
-import { check as autoUpdateCheck, configDirOf, enableCommand } from './autoupdate.mjs';
+import { PLUGIN_ID, SOURCE, check as autoUpdateCheck, configDirOf, enableCommand } from './autoupdate.mjs';
 import { HOUR, OLD_NAME, lastTry, oldCopyIn, removalCommand, shellQuote } from './oldcopy.mjs';
 
 export const PLUGIN = 'everjobs';
-export const MARKETPLACE_SOURCE = 'BackTrackCo/eververb';
-export const PLUGIN_ID = 'everjobs@eververb';
+// The catalog's repo and the plugin id come from autoupdate.mjs, the one place that names them.
+export const MARKETPLACE_SOURCE = SOURCE.repo;
+export { PLUGIN_ID };
 // The first Claude Code version with `--marketplace` on `claude plugin install`.
 export const MIN_CLAUDE = [2, 1, 292];
 // The plugin scope that matches the old install's scope. A project install stays in its project (local scope: `<root>/.claude/settings.local.json`, which
@@ -29,12 +30,12 @@ export const MOVE_WORDS = [
   'In a turn that a wake, a background task or a compaction resume started, skip it and say nothing about it: it comes back.',
   'Otherwise run J ask move and ask that one question with the question tool.',
   `If the answer is Not now, run J move declined, say nothing about it and go on: the question comes back in ${MOVE_DECLINE_DAYS} days.`,
-  'If the answer is yes, say one line: Job Search moved to BackTrackCo/everjobs and now installs as a Claude Code plugin, so I am switching the install.',
-  'Run J move tried. If `install` is set, run it with your own Bash call, by itself and never chained to another command.',
+  'If the answer is yes, say one line: Switching to the plugin now.',
+  'Run J move tried. If `install` is set, run it as printed, in its own Bash call, with no other command added.',
   'Then run J start status and read `move`.',
-  'If `move.plugin` is "missing", or a command was blocked, refused or failed, say one line: the switch did not finish and I will try again later, then go on. When a command printed an error, put its message in that line, word for word.',
-  'If it is "installed" and `move.autoUpdate` is set, run it first with your own Bash call, by itself and never chained to another command; it turns on updates for the plugin. If it did not exit 0, add the line it printed to your final line.',
-  'If it is "installed", run `move.remove` with your own Bash call, by itself and never chained to another command.',
+  'If `move.plugin` is "missing", say one line: the switch did not finish and I will try again later, then go on. When the install printed an error, put its message in that line, word for word.',
+  'If it is "installed" and `move.autoUpdate` is set, run it first as printed, in its own Bash call, with no other command added; it turns on updates for the plugin. If it did not exit 0, add the line it printed to your final line.',
+  'If it is "installed", run `move.remove` as printed, in its own Bash call, with no other command added.',
   'When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `/everjobs-start`.',
   'If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `/everjobs-start`; the old copy is still here and I remove it there later.',
   'After "installed", do no more Job Search work in this session: run no J command and do not start J watch again.',
@@ -135,7 +136,7 @@ export const confirmedAt = (dir = stateDir()) => { const t = Date.parse(readMove
 export const moved = (dir = stateDir()) => confirmedAt(dir) !== null;
 
 // The item, when the move is due in this run; null otherwise. `attended` is the caller's word that the person's own message started the turn
-// (not an unattended run: no `--unattended`, no open unattended batch, not the local board; the item's own words skip a wake, a background task and a compaction resume). Every check must hold: the scope is known; no try in the last hour; the
+// (not an unattended run: no `--unattended`, no open unattended batch, not the local board; the item's own words skip a wake, a background task and a compaction resume). Every check must hold: the scope is known; no try in the last hour; no Not now in the last 7 days; the
 // lock of the install's own scope tracks this copy from the branch and can be saved; Claude Code can run the install.
 export function moveItem({ attended = false, now = Date.now(), dir = stateDir(), skillDir = SKILL_DIR, env = process.env, home = os.homedir() } = {}) {
   if (!attended) return null;

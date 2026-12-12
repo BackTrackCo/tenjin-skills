@@ -39,17 +39,14 @@ export function isEververbInstall(configDir, scriptDir) {
   return entries.some((e) => e && typeof e.installPath === 'string' && (here === real(e.installPath) || here.startsWith(real(e.installPath) + path.sep)));
 }
 
-// Whether to ask. `due` is true only when updates are off and nobody chose that. Reasons for false: dev (not everjobs@eververb), on (the
+// Whether to ask, from the two files already read. `due` is true only when updates are off and nobody chose that. Reasons for false: on (the
 // settings entry), off (the person turned it off), other-source (the entry names another source), known-on (known_marketplaces.json).
 // `manual` is true when settings.json does not parse: ask is fine, but the file is never touched.
-export function check({ configDir = configDirOf(), scriptDir } = {}) {
-  if (scriptDir !== undefined && !isEververbInstall(configDir, scriptDir)) return { due: false, why: 'dev' };
-  const settings = readJson(settingsPath(configDir));
+function decide(settings, known) {
   if (settings === undefined) return { due: true, manual: true, why: 'unparsable' };
-  const known = readJson(knownPath(configDir));
   const entry = settings && settings.extraKnownMarketplaces && settings.extraKnownMarketplaces[CATALOG];
   if (entry !== undefined && entry !== null) {
-    if (!entry || typeof entry !== 'object' || !sameSource(entry.source)) return { due: false, why: 'other-source' };
+    if (typeof entry !== 'object' || !sameSource(entry.source)) return { due: false, why: 'other-source' };
     if (entry.autoUpdate === true) return { due: false, why: 'on' };
     if (entry.autoUpdate === false) return { due: false, why: 'off' };
   }
@@ -57,21 +54,31 @@ export function check({ configDir = configDirOf(), scriptDir } = {}) {
   return { due: true, manual: false, why: 'due' };
 }
 
-// Merge the entry into settings.json: every other key stays, 2-space indent, a temp file then a rename. Does what `check` allows and nothing else.
+// `scriptDir`, when given, must be inside the install path of everjobs@eververb: a dev install (everjobs@everjobs-dev) or a --plugin-dir run is `dev`.
+export function check({ configDir = configDirOf(), scriptDir } = {}) {
+  if (scriptDir !== undefined && !isEververbInstall(configDir, scriptDir)) return { due: false, why: 'dev' };
+  return decide(readJson(settingsPath(configDir)), readJson(knownPath(configDir)));
+}
+
+// Merge the entry into settings.json: every other key stays, and so do the entry's own keys and its source as the person wrote it; 2-space indent,
+// the file's mode, a temp file then a rename. settings.json is read once, and what was read is what is checked and what is written.
 export function enable({ configDir = configDirOf() } = {}) {
-  const c = check({ configDir });
+  const file = settingsPath(configDir);
+  const settings = readJson(file);
+  const c = decide(settings, readJson(knownPath(configDir)));
   if (c.manual) return { ok: false, manual: true, why: c.why };
   if (!c.due) return { ok: false, why: c.why };
-  const file = settingsPath(configDir);
-  const settings = readJson(file) || {};
-  const all = settings.extraKnownMarketplaces && typeof settings.extraKnownMarketplaces === 'object' ? settings.extraKnownMarketplaces : {};
+  const base = settings || {};
+  const all = base.extraKnownMarketplaces && typeof base.extraKnownMarketplaces === 'object' ? base.extraKnownMarketplaces : {};
   const old = all[CATALOG] && typeof all[CATALOG] === 'object' ? all[CATALOG] : {};
-  const next = { ...settings, extraKnownMarketplaces: { ...all, [CATALOG]: { ...old, source: { ...SOURCE }, autoUpdate: true } } };
-  const target = fs.existsSync(file) ? real(file) : file;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const next = { ...base, extraKnownMarketplaces: { ...all, [CATALOG]: { ...old, source: old.source || { ...SOURCE }, autoUpdate: true } } };
+  const exists = settings !== null;
+  const target = exists ? real(file) : file;
   const tmp = `${target}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, exists ? { mode: fs.statSync(target).mode & 0o777 } : undefined);
+    if (exists) fs.chmodSync(tmp, fs.statSync(target).mode & 0o777);
     fs.renameSync(tmp, target);
   } catch (e) {
     try { fs.rmSync(tmp, { force: true }); } catch {}

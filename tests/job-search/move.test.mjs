@@ -444,7 +444,7 @@ test('a failed install (the eververb catalog is already registered from another 
   assert.deepEqual(r.json.move, { plugin: 'missing' });
   assert.doesNotMatch(r.stdout, REMOVAL);
   w.intact();
-  assert.match(MOVE_WORDS, /When a command printed an error, put its message in that line, word for word\./);
+  assert.match(MOVE_WORDS, /When the install printed an error, put its message in that line, word for word\./);
 });
 
 test('a yes also turns on updates, as its own command after the install; Not now writes nothing; an entry the person set is left alone', () => {
@@ -455,7 +455,7 @@ test('a yes also turns on updates, as its own command after the install; Not now
   const item = w.J(['work']).json.items[0];
   const words = MOVE.MOVE_WORDS;
   assert.match(words, /move\.autoUpdate/);
-  assert.match(words, /by itself and never chained to another command; it turns on updates for the plugin/);
+  assert.match(words, /as printed, in its own Bash call, with no other command added; it turns on updates for the plugin/);
   w.J(['move', 'tried']);
   assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { theme: 'dark' }, 'nothing is written before the install is confirmed');
   w.setList([w.entryOf()]);
@@ -483,14 +483,34 @@ test('a yes also turns on updates, as its own command after the install; Not now
   assert.equal(fs.readFileSync(path.join(o.home, '.claude', 'settings.json'), 'utf8'), off);
 });
 
-test('the entry that the install writes (the same source, no autoUpdate, other keys kept) gets autoUpdate: true; the repo is compared in any case', () => {
+test('a move.autoUpdate that fails (settings that do not parse) leaves the settings alone, prints the manual way, and the removal still follows', () => {
+  const w = world();
+  w.makeState();
+  const settings = path.join(w.home, '.claude', 'settings.json');
+  const bad = '{ "theme": ';
+  put(settings, bad);
+  w.J(['move', 'tried']);
+  w.setList([w.entryOf()]);
+  const m = w.J(['start', 'status']).json.move;
+  assert.equal(m.plugin, 'installed', 'move.plugin decides, not the exit code');
+  const r = w.sh(m.autoUpdate.replace(/^node /, `${process.execPath} `));
+  assert.equal(r.status, 3);
+  assert.match(r.stdout, /Marketplaces tab/);
+  assert.equal(fs.readFileSync(settings, 'utf8'), bad);
+  assert.match(MOVE_WORDS, /If it did not exit 0, add the line it printed to your final line\./);
+  assert.doesNotMatch(MOVE_WORDS, /or a command was blocked, refused or failed/);
+  assert.equal(w.sh(m.remove).status, 0);
+  assert.equal(fs.existsSync(path.join(w.real)), false, 'the old copy is removed');
+});
+
+test('the entry that the install writes (the same source, no autoUpdate, other keys kept) gets autoUpdate: true; the repo is compared in any case and the person\'s own spelling stays', () => {
   const w = world();
   w.makeState();
   const settings = path.join(w.home, '.claude', 'settings.json');
   put(settings, JSON.stringify({ extraKnownMarketplaces: { eververb: { source: { source: 'github', repo: 'backtrackco/EVERVERB' }, note: 'kept' } }, enabledPlugins: { 'everjobs@eververb': true } }));
   const r = w.sh(AU.enableCommand(path.join(w.home, '.claude')).replace(/^node /, `${process.execPath} `));
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { extraKnownMarketplaces: { eververb: { source: { source: 'github', repo: 'BackTrackCo/eververb' }, note: 'kept', autoUpdate: true } }, enabledPlugins: { 'everjobs@eververb': true } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { extraKnownMarketplaces: { eververb: { source: { source: 'github', repo: 'backtrackco/EVERVERB' }, note: 'kept', autoUpdate: true } }, enabledPlugins: { 'everjobs@eververb': true } });
 });
 
 test('the watcher stops with the moved line once the plugin is confirmed, and with its files gone it stops the same way without throwing', () => {
@@ -558,7 +578,7 @@ test('the question comes first: J ask move is one yes-or-not-now question with n
   // the lines the agent says: the switched line only after an exit 0, the still-here line when blocked
   assert.match(MOVE_WORDS, /When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `\/everjobs-start`\./);
   assert.match(MOVE_WORDS, /If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `\/everjobs-start`; the old copy is still here/);
-  assert.match(MOVE_WORDS, /by itself and never chained to another command/);
+  assert.match(MOVE_WORDS, /as printed, in its own Bash call, with no other command added/);
 });
 
 test('a no: `J move declined` records it, the item and the question stay away for 7 days, and a yes clears it', () => {
@@ -608,7 +628,7 @@ test('note 5: a person who saw note 4 sees it once; note 4 is unchanged; a fresh
   assert.equal(NOTES[3].lines[0], 'When I ask you to add money, I now show your balance and ask only for what you need on top of it.');
   assert.equal(NOTES[4].lines.length, 1);
   assert.match(NOTES[4].lines[0], /^Job Search moved to its own repository, BackTrackCo\/everjobs, and now installs as a Claude Code plugin; new versions come only from there\./);
-  assert.match(NOTES[4].lines[0], /I will ask once to switch this install to the plugin; after that, start a new Claude Code session and run `\/everjobs-start`\./);
+  assert.match(NOTES[4].lines[0], /I will ask before I switch this install to the plugin; after that, start a new Claude Code session and run `\/everjobs-start`\./);
   assert.doesNotMatch(NOTES[4].lines[0], /claude plugin|npx/);
   assert.equal(NOTES[4].lines[0].includes(String.fromCharCode(0x2014)), false);
   const w = world({ checkout: true });
