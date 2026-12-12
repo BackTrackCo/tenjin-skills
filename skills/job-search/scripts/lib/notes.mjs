@@ -24,6 +24,9 @@ export const NOTES = [
     'You can now use your resume as a writing sample, so the writer matches its words and tone.',
     'Long searches and lookups now run in the background while we talk.',
   ] },
+  { id: 5, lines: [
+    'Job Search moved to its own repository, BackTrackCo/everjobs, and now installs as a Claude Code plugin; new versions come only from there. I will ask once to switch this install to the plugin; after that, start a new Claude Code session and run `/everjobs-start`. Your resume, applications and writing rules stay where they are.',
+  ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
 export const NOTES_NEXT = 'Say this list in the chat first, as printed, then run J notes seen.';

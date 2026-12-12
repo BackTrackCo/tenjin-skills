@@ -21,6 +21,7 @@ import { collectFacts, splitByOptions } from './facts.mjs';
 import { referralListWaiting, referralWaiting } from './referral.mjs';
 import { candidateEvents, eventsDue, pendingEventPages, unseenEvents } from './events.mjs';
 import { NOTES_NEXT, notesText, notesUnseen } from './notes.mjs';
+import { MOVE_WORDS } from './move.mjs';
 import path from 'node:path';
 
 export const POST_BATCH = 100;
@@ -54,6 +55,8 @@ const GATES = {
   site_applied: 'A job-site page was opened: ask once, `J ask applied --key <key>`, then `J site applied <key> yes|not_yet`, or to skip the job `J approve <key> --withdraw --skip "<reason>"`. Applied is recorded only on the person\'s word.',
   apply_ready: 'Attended: show the sheet, wait for a yes. Never submit without it.',
   follow_up_due: 'Ask the person for the status. Do not contact the employer.',
+  // Never built by `workList` (the watcher reads that): `J work` adds it for an attended turn. The same words are the upkeep entry `move` (lib/move.mjs).
+  move_due: MOVE_WORDS,
 };
 const PERSON_HELD = ['chrome_disconnected', 'no_chrome_tools', 'stopped'];
 // The printed work list names each item's gate by its id and holds each gate's text once in `gates`: a list of 20 reviews
