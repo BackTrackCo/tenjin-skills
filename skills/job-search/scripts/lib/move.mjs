@@ -111,7 +111,7 @@ function writeMove(dir, m) {
   fs.renameSync(tmp, moveFile(dir));
 }
 
-// The agent is about to run the install: the hour of rest before the item shows again starts now (a real try, never a listing).
+// The agent is about to run the install: the rest before the item shows again (1 hour, then 1 day, then 7 days) starts now (a real try, never a listing).
 export function markMoveTried({ dir = stateDir(), now = Date.now(), skillDir = SKILL_DIR, home = os.homedir(), configDir = process.env.CLAUDE_CONFIG_DIR } = {}) {
   const where = scopeOf(skillDir, { home, configDir });
   if (where.scope === 'unknown') return null;
@@ -134,7 +134,7 @@ export const confirmedAt = (dir = stateDir()) => { const t = Date.parse(readMove
 export const moved = (dir = stateDir()) => confirmedAt(dir) !== null;
 
 // The item, when the move is due in this run; null otherwise. `attended` is the caller's word that the person's own message started the turn
-// (not an unattended run: no `--unattended`, no open unattended batch, not the local board; the item's own words skip a wake, a background task and a compaction resume). Every check must hold: the scope is known; no try in the last hour; no Not now in the last 7 days; no recorded yes with the plugin already installed; the
+// (not an unattended run: no `--unattended`, no open unattended batch, not the local board; the item's own words skip a wake, a background task and a compaction resume). Every check must hold: the scope is known; not in the rest after a try (1 hour, then 1 day, then 7 days); no Not now in the last 7 days; no recorded yes with the plugin already installed; the
 // lock of the install's own scope tracks this copy from the branch and can be saved; Claude Code can run the install.
 export function moveItem({ attended = false, now = Date.now(), dir = stateDir(), skillDir = SKILL_DIR, env = process.env, home = os.homedir() } = {}) {
   if (!attended) return null;
