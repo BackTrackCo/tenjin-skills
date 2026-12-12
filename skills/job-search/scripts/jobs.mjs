@@ -53,7 +53,7 @@ import { routeContacts, routeEvents, routeWarmPaths, routedRounds } from './lib/
 import { runPaid, validatePaidFile } from './lib/paid.mjs';
 import { givenResumeText, personalOf, missingFromResume, takeResumeFacts as personalTake } from './lib/personal.mjs';
 import { stampChanged, updateBlock } from './lib/upkeep.mjs';
-import { MOVE_WORDS, markMoveTried, moveItem, moveQuestion, moveStatus, moved } from './lib/move.mjs';
+import { MOVE_WORDS, markMoveDeclined, markMoveTried, moveItem, moveQuestion, moveStatus, moved } from './lib/move.mjs';
 import { dropSearch, endRound, finishSearch, markFinder, searchFacts, searchOf, startSearch } from './lib/searchstate.mjs';
 import { resumeHeld } from './lib/held.mjs';
 import { DEFAULT_BUDGET_MS, cleanWords, runHn } from './lib/hn.mjs';
@@ -2096,6 +2096,7 @@ const commands = {
     const make = { approve: () => { const rows = readySheets(loadState()); updateState((st) => { st.shownApprove = { at: new Date().toISOString(), sheets: Object.fromEntries(rows.map((r) => [r.key, st.jobs[r.key].sheet.hash])) }; }); return qs.approveListQuestion(rows.length, { chromeOff: loadState().chrome === 'off' }); }, start: () => qs.startQuestions({ chromeOff: loadState().chrome === 'off', rc: loadState().rc || 'unknown', pushSent: loadState().pushSent === true, settings: pushSettings() }), auto: () => qs.autoModeQuestion({ chromeOff: loadState().chrome === 'off' }), freelance: () => qs.freelanceQuestion(), place: () => qs.placeQuestion(arg), role: () => qs.roleQuestion(arg), acknowledge: () => qs.acknowledgeQuestion(arg), follow_up_detail: () => qs.followUpDetail(arg), resume: () => qs.resumeChoiceQuestion(arg), follow_up: () => qs.followUpQuestion(arg), contacts: () => withEventsQuestion(qs.contactsCountQuestion(), readProfile()), 'optional-writing': () => qs.optionalWritingQuestion(), 'writing-sample': () => qs.writingSampleQuestion(readProfile()), fact: () => qs.factQuestion(arg), yes: () => qs.sheetYesQuestion(arg), email: () => qs.emailBatchQuestion(em.addBatchPeek(loadState()), flags.group === undefined ? null : Number(flags.group)), 'email-mode': () => qs.emailModeQuestion(), move: () => moveQuestion() }[kind];
     if (!make) return out({ error: 'ask plan [--part mode|frequency|positions|where] | start | auto | freelance | place --json {guess,remote} | role --json {guess} | acknowledge --json {company,text,link} | follow_up --json {company,title} | follow_up_detail --json {company} | resume --json {header,question,guess,next} | money | contacts | optional-writing | writing-sample | facts | referral | fact --json {label,options} | yes --json {company,title} | applied --key <job> | email | email-mode | move | approve | approve-pick | approval --key <job>' }, 2);
     if (batch.isActive() && batch.batchMode() === 'unattended') return out({ error: 'no questions in an unattended turn: nobody can answer; hold the job and notify' }, 4);
+    if (kind === 'move' && !attendedTurn(flags)) return out({ error: 'no questions in an unattended turn: nobody can answer' }, 4);
     const p = make();
     if (p.plain) return out(p);
     // a question whose options change a cost input shows each option's month when paid features run
@@ -2645,8 +2646,9 @@ const commands = {
 
   // The agent is about to run the install of the move: the hour of rest before the item shows again starts now (a real try, never a listing).
   async move([sub], flags) {
-    if (sub !== 'tried') return out({ error: 'move tried' }, 2);
-    if (!attendedTurn(flags)) return out({ error: 'move tried is recorded by the parent in an attended turn only' }, 4);
+    if (sub !== 'tried' && sub !== 'declined') return out({ error: 'move tried | declined' }, 2);
+    if (!attendedTurn(flags)) return out({ error: `move ${sub} is recorded by the parent in an attended turn only` }, 4);
+    if (sub === 'declined') { markMoveDeclined(); return out({ recorded: true, declined: true }); }
     const m = markMoveTried();
     return out(m ? { recorded: true, scope: m.scope } : { recorded: false, why: 'this install is not in a place the move handles' });
   },

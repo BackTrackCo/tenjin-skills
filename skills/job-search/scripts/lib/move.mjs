@@ -22,18 +22,21 @@ export const PLUGIN_SCOPE = { global: 'user', project: 'local' };
 
 // The one text of the move, said to the agent, never to the person. It is the gate text of the work item `move_due` and the `do` of the upkeep entry
 // `move`: both channels print these words, so an agent with only an old SKILL.md has the whole task.
+export const MOVE_DECLINE_DAYS = 7;
 export const MOVE_WORDS = [
   'Act on this only in a turn that the person\'s own message started; the turn where they asked you to run `npx skills update` counts.',
   'In a turn that a wake, a background task or a compaction resume started, skip it and say nothing about it: it comes back.',
-  'Otherwise say one line: Job Search moved to BackTrackCo/everjobs and now installs as a Claude Code plugin, so I am switching the install.',
-  'Run J move tried. If `install` is set, run it with your own Bash call. Then run J start status and read `move`.',
-  'If `move.plugin` is "missing", say one line: the switch did not finish and I will try again later, then go on.',
-  'If it is "installed", run `move.remove` with your own Bash call, then say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session to load it.',
-  'If the person refused the removal, say instead: The plugin is installed; start a new Claude Code session; I remove the old copy there later.',
+  'Otherwise run J ask move and ask that one question with the question tool.',
+  `If the answer is Not now, run J move declined, say nothing about it and go on: the question comes back in ${MOVE_DECLINE_DAYS} days.`,
+  'If the answer is yes, say one line: Job Search moved to BackTrackCo/everjobs and now installs as a Claude Code plugin, so I am switching the install.',
+  'Run J move tried. If `install` is set, run it with your own Bash call, by itself and never chained to another command.',
+  'Then run J start status and read `move`.',
+  'If `move.plugin` is "missing", or a command was blocked, refused or failed, say one line: the switch did not finish and I will try again later, then go on.',
+  'If it is "installed", run `move.remove` with your own Bash call, by itself and never chained to another command.',
+  'When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session to load it.',
+  'If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session; the old copy is still here and I remove it there later.',
   'After "installed", do no more Job Search work in this session: run no J command and do not start J watch again.',
   'Never show a command to the person.',
-  'If Claude Code auto mode blocks a command, run J ask move, ask that one question, and on a yes run that command once more.',
-  'If the person refuses a command at its prompt, go on: this comes back later.',
 ].join(' ');
 
 // The line the old session's watcher stops with, once the plugin is confirmed or the old copy's files are gone.
@@ -111,11 +114,19 @@ function writeMove(dir, m) {
 export function markMoveTried({ dir = stateDir(), now = Date.now(), skillDir = SKILL_DIR, home = os.homedir(), configDir = process.env.CLAUDE_CONFIG_DIR } = {}) {
   const where = scopeOf(skillDir, { home, configDir });
   if (where.scope === 'unknown') return null;
-  const { root: _drop, scope: _scope, triedAt: _t, ...keep } = readMove(dir);
+  const { root: _drop, scope: _scope, triedAt: _t, declinedAt: _d, ...keep } = readMove(dir);
   const m = { ...keep, triedAt: new Date(now).toISOString(), scope: where.scope, ...(where.root ? { root: where.root } : {}) };
   writeMove(dir, m);
   return m;
 }
+
+// The person said Not now: the question stays away for 7 days. Kept in move.json beside the try (a yes clears it).
+export function markMoveDeclined({ dir = stateDir(), now = Date.now() } = {}) {
+  const m = { ...readMove(dir), declinedAt: new Date(now).toISOString() };
+  writeMove(dir, m);
+  return m;
+}
+const declinedRecently = (dir, now) => { const t = Date.parse(readMove(dir).declinedAt); return Number.isFinite(t) && now - t < MOVE_DECLINE_DAYS * 86400000; };
 
 export const confirmedAt = (dir = stateDir()) => { const t = Date.parse(readMove(dir).confirmedAt); return Number.isFinite(t) ? t : null; };
 // The plugin is in place: the old session's watcher stops on this.
@@ -130,6 +141,7 @@ export function moveItem({ attended = false, now = Date.now(), dir = stateDir(),
   if (where.scope === 'unknown') return null;
   const t = lastTry(dir);
   if (t !== null && now - t < HOUR) return null;
+  if (declinedRecently(dir, now)) return null;
   const copy = oldCopyIn(where.scope, { home, configDir: env.CLAUDE_CONFIG_DIR, xdg: env.XDG_STATE_HOME, root: where.root });
   if (!copy || copy.via !== 'lock' || !copy.writable) return null; // a copy the lock does not track from the branch is never removed
   if (!claudeOk({ env })) return null;
@@ -149,16 +161,16 @@ export function moveStatus({ now = Date.now(), dir = stateDir(), skillDir = SKIL
   return { plugin: 'installed', remove: removalCommand(where.scope, where.root) };
 }
 
-// The question when Claude Code auto mode blocks one of the commands: no command in it, one yes.
+// The one question before the switch: a yes, or not now. No command in it.
 export function moveQuestion() {
   return {
     questions: [{
       header: 'Plugin',
-      question: 'Claude Code blocked a step of the switch. Job Search moved to a new home and now installs as a Claude Code plugin. May I finish the switch? Your resume, applications and writing rules stay where they are.',
+      question: 'Job Search moved to a new home and now installs as a Claude Code plugin. May I switch this install to the plugin and remove the old copy? Your resume, applications and writing rules stay where they are.',
       multiSelect: false,
       options: [
-        { label: 'Yes, finish the switch', description: 'I run the blocked step once more.' },
-        { label: 'Not now', description: 'I go on with the current install and try again later.' },
+        { label: 'Yes, switch now', description: 'I install the plugin, then remove the old copy; the next Claude Code session loads only the plugin.' },
+        { label: 'Not now', description: `I go on with the current install and ask again in ${MOVE_DECLINE_DAYS} days.` },
       ],
     }],
   };

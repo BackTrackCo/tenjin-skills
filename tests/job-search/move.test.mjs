@@ -466,7 +466,7 @@ test('after the plugin is confirmed, the old copy no longer prints watcher "stop
 });
 
 test('the gate text alone names every step, with no command and no em dash', () => {
-  for (const part of ['the person\'s own message started', 'npx skills update', 'wake, a background task or a compaction resume', 'J move tried', '`install`', 'J start status', '`move`', '`move.plugin`', '"missing"', '"installed"', '`move.remove`', 'J ask move', 'new Claude Code session', 'Never show a command to the person', 'do not start J watch again']) {
+  for (const part of ['the person\'s own message started', 'npx skills update', 'wake, a background task or a compaction resume', 'J ask move', 'J move declined', 'J move tried', '`install`', 'J start status', '`move`', '`move.plugin`', '"missing"', '"installed"', '`move.remove`', 'new Claude Code session', 'exited 0', 'blocked, refused or failed', 'Never show a command to the person', 'do not start J watch again']) {
     assert.ok(MOVE_WORDS.includes(part), part);
   }
   assert.doesNotMatch(MOVE_WORDS, /claude plugin install|npx skills remove/);
@@ -477,16 +477,50 @@ test('the gate text alone names every step, with no command and no em dash', () 
   assert.equal(r.J(['work']).json.gates.move_due, MOVE_WORDS);
 });
 
-test('`J ask move` is one yes-or-not-now question with no command; an unattended turn is refused', () => {
+test('the question comes first: J ask move is one yes-or-not-now question with no command, and it is refused in an unattended run', () => {
   const w = world();
   w.makeState();
   const r = w.J(['ask', 'move']);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.json.questions.length, 1);
-  assert.equal(r.json.questions[0].options.length, 2);
+  assert.deepEqual(r.json.questions[0].options.map((o) => o.label), ['Yes, switch now', 'Not now']);
+  assert.match(r.json.questions[0].question, /May I switch this install to the plugin and remove the old copy\?/);
   assert.doesNotMatch(r.stdout, /claude|npx|plugin install|\//);
-  w.J(['batch', 'open', '--unattended']);
-  assert.equal(w.J(['ask', 'move']).code, 4);
+  assert.equal(w.J(['ask', 'move', '--unattended']).code, 4);
+  // the words order the steps: ask, then (yes) tried, install, status, removal; a no is recorded before anything runs
+  const at = (t) => MOVE_WORDS.indexOf(t);
+  assert.ok(at('J ask move') >= 0 && at('J ask move') < at('J move declined') && at('J move declined') < at('J move tried') && at('J move tried') < at('J start status') && at('J start status') < at('`move.remove`'));
+  // the lines the agent says: the switched line only after an exit 0, the still-here line when blocked
+  assert.match(MOVE_WORDS, /When it ran and exited 0, say: Switched to the plugin/);
+  assert.match(MOVE_WORDS, /If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session; the old copy is still here/);
+  assert.match(MOVE_WORDS, /by itself and never chained to another command/);
+});
+
+test('a no: `J move declined` records it, the item and the question stay away for 7 days, and a yes clears it', () => {
+  const w = world();
+  w.makeState();
+  assert.equal(w.J(['work']).json.items[0].reason, 'move_due');
+  const r = w.J(['move', 'declined']);
+  assert.deepEqual([r.code, r.json.recorded, r.json.declined], [0, true, true]);
+  assert.equal(w.J(['move', 'declined', '--unattended']).code, 4);
+  assert.ok(Date.parse(w.moveJson().declinedAt) > 0);
+  assert.equal(w.moveJson().triedAt, undefined, 'a no is not a try');
+  assert.doesNotMatch(w.J(['work']).stdout, /move_due/);
+  const day = 86400000;
+  const setDeclined = (ago) => put(path.join(w.stateDir, 'move.json'), JSON.stringify({ declinedAt: new Date(Date.now() - ago).toISOString() }));
+  setDeclined(6 * day);
+  assert.equal(w.item(), null, 'day 6');
+  setDeclined(8 * day);
+  assert.ok(w.item(), 'day 8');
+  // a yes after a no records the try and clears the decline
+  w.J(['move', 'tried']);
+  assert.equal(w.moveJson().declinedAt, undefined);
+  assert.ok(w.moveJson().triedAt);
+  // a fresh state's first J tenjin carries the question too, and a no there is also kept
+  const f = world();
+  assert.ok(f.J(['tenjin']).json.upkeep.todo[0].do.includes('J ask move'));
+  f.J(['move', 'declined']);
+  assert.doesNotMatch(f.J(['work']).stdout, /move_due/);
 });
 
 test('run from a repo checkout (scope unknown), no output has a move', () => {
