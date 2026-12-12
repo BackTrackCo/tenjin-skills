@@ -25,7 +25,7 @@ export const NOTES = [
     'Long searches and lookups now run in the background while we talk.',
   ] },
   { id: 5, lines: [
-    'Job Search moved to its own repository, BackTrackCo/everjobs, and now installs as a Claude Code plugin; new versions come only from there. I will ask once to switch this install to the plugin; after that, start a new Claude Code session and run `/start-everjobs`. Your resume, applications and writing rules stay where they are.',
+    'Job Search moved to its own repository, BackTrackCo/everjobs, and now installs as a Claude Code plugin; new versions come only from there. I will ask once to switch this install to the plugin; after that, start a new Claude Code session and run `/everjobs-start`. Your resume, applications and writing rules stay where they are.',
   ] },
 ];
 export const LATEST_NOTE = NOTES[NOTES.length - 1].id;
