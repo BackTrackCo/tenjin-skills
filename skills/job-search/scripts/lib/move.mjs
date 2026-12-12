@@ -33,8 +33,8 @@ export const MOVE_WORDS = [
   'Then run J start status and read `move`.',
   'If `move.plugin` is "missing", or a command was blocked, refused or failed, say one line: the switch did not finish and I will try again later, then go on.',
   'If it is "installed", run `move.remove` with your own Bash call, by itself and never chained to another command.',
-  'When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session to load it.',
-  'If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session; the old copy is still here and I remove it there later.',
+  'When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `/everjobs:start`.',
+  'If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `/everjobs:start`; the old copy is still here and I remove it there later.',
   'After "installed", do no more Job Search work in this session: run no J command and do not start J watch again.',
   'Never show a command to the person.',
 ].join(' ');
