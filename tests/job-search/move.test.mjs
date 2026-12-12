@@ -31,6 +31,7 @@ if (E.FAKE_LOG) fs.appendFileSync(E.FAKE_LOG, JSON.stringify({ bin: 'claude', ar
 if (a[0] === '--version') { if (E.FAKE_VERSION === 'none') process.exit(1); console.log((E.FAKE_VERSION || '2.1.345') + ' (Claude Code)'); }
 else if (a[0] === 'plugin' && a[1] === 'list') process.stdout.write(E.FAKE_LIST && fs.existsSync(E.FAKE_LIST) ? fs.readFileSync(E.FAKE_LIST, 'utf8') : '[]');
 else if (a[0] === 'plugin' && a[1] === 'install') {
+  if (E.FAKE_INSTALL_FAIL) { console.error(E.FAKE_INSTALL_FAIL); process.exit(1); }
   if (E.FAKE_AFTER_INSTALL && fs.existsSync(E.FAKE_AFTER_INSTALL)) fs.copyFileSync(E.FAKE_AFTER_INSTALL, E.FAKE_LIST);
   console.log('{}');
 } else process.exit(9);
@@ -135,9 +136,9 @@ test('scopeOf: each row of the scope table, symlink and copy modes, CLAUDE_CONFI
 });
 
 test('the install and removal strings, for each scope; a project folder with a space and a quote is shell-quoted; no agent flag, never `writing`', () => {
-  assert.equal(MOVE.installCommand('global'), 'claude plugin install everjobs --marketplace BackTrackCo/everjobs --scope user --json');
-  assert.equal(MOVE.installCommand('project', '/work/app'), "cd '/work/app' && claude plugin install everjobs --marketplace BackTrackCo/everjobs --scope local --json");
-  assert.equal(MOVE.installCommand('project', "/work/it's a app"), "cd '/work/it'\\''s a app' && claude plugin install everjobs --marketplace BackTrackCo/everjobs --scope local --json");
+  assert.equal(MOVE.installCommand('global'), 'claude plugin install everjobs --marketplace BackTrackCo/eververb --scope user --json');
+  assert.equal(MOVE.installCommand('project', '/work/app'), "cd '/work/app' && claude plugin install everjobs --marketplace BackTrackCo/eververb --scope local --json");
+  assert.equal(MOVE.installCommand('project', "/work/it's a app"), "cd '/work/it'\\''s a app' && claude plugin install everjobs --marketplace BackTrackCo/eververb --scope local --json");
   assert.equal(MOVE.installCommand('unknown'), null);
   assert.equal(OC.removalCommand('global'), 'npx skills remove job-search -g -y');
   assert.equal(OC.removalCommand('project', "/work/it's a app"), "cd '/work/it'\\''s a app' && npx skills remove job-search -y");
@@ -416,7 +417,7 @@ for (const scope of ['global', 'project']) {
     const installs = calls.filter((c) => c.bin === 'claude' && c.args[1] === 'install');
     assert.ok(installs.length >= 5);
     for (const c of installs) {
-      assert.deepEqual(c.args.slice(0, 7), ['plugin', 'install', 'everjobs', '--marketplace', 'BackTrackCo/everjobs', '--scope', scope === 'global' ? 'user' : 'local']);
+      assert.deepEqual(c.args.slice(0, 7), ['plugin', 'install', 'everjobs', '--marketplace', 'BackTrackCo/eververb', '--scope', scope === 'global' ? 'user' : 'local']);
       assert.equal(c.cwd, w.root || w.home);
     }
     // the only claude calls that code itself makes are the version and the plugin list
@@ -427,6 +428,22 @@ for (const scope of ['global', 'project']) {
     assert.equal(npx[0].cwd, w.root || w.home);
   });
 }
+
+test('a failed install (the eververb catalog is already registered from another source) keeps the old copy; the words put the CLI error in the line the person hears', () => {
+  const w = world();
+  w.makeState();
+  const item = w.J(['work']).json.items[0];
+  assert.match(item.install, /--marketplace BackTrackCo\/eververb /);
+  w.J(['move', 'tried']);
+  const inst = spawnSync('/bin/sh', ['-c', item.install], { encoding: 'utf8', cwd: w.home, env: w.env({ FAKE_INSTALL_FAIL: 'error: marketplace eververb is already registered from another source' }) });
+  assert.equal(inst.status, 1);
+  assert.match(inst.stderr, /already registered from another source/);
+  const r = w.J(['start', 'status']);
+  assert.deepEqual(r.json.move, { plugin: 'missing' });
+  assert.doesNotMatch(r.stdout, REMOVAL);
+  w.intact();
+  assert.match(MOVE_WORDS, /When a command printed an error, put its message in that line, word for word\./);
+});
 
 test('the watcher stops with the moved line once the plugin is confirmed, and with its files gone it stops the same way without throwing', () => {
   const w = world();

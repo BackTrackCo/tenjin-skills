@@ -12,7 +12,7 @@ import { SKILL_DIR, readJson, stateDir } from './paths.mjs';
 import { HOUR, OLD_NAME, lastTry, oldCopyIn, removalCommand, shellQuote } from './oldcopy.mjs';
 
 export const PLUGIN = 'everjobs';
-export const MARKETPLACE_SOURCE = 'BackTrackCo/everjobs';
+export const MARKETPLACE_SOURCE = 'BackTrackCo/eververb';
 export const PLUGIN_ID = 'everjobs@eververb';
 // The first Claude Code version with `--marketplace` on `claude plugin install`.
 export const MIN_CLAUDE = [2, 1, 292];
@@ -31,7 +31,7 @@ export const MOVE_WORDS = [
   'If the answer is yes, say one line: Job Search moved to BackTrackCo/everjobs and now installs as a Claude Code plugin, so I am switching the install.',
   'Run J move tried. If `install` is set, run it with your own Bash call, by itself and never chained to another command.',
   'Then run J start status and read `move`.',
-  'If `move.plugin` is "missing", or a command was blocked, refused or failed, say one line: the switch did not finish and I will try again later, then go on.',
+  'If `move.plugin` is "missing", or a command was blocked, refused or failed, say one line: the switch did not finish and I will try again later, then go on. When a command printed an error, put its message in that line, word for word.',
   'If it is "installed", run `move.remove` with your own Bash call, by itself and never chained to another command.',
   'When it ran and exited 0, say: Switched to the plugin; your resume, applications and writing rules stay; start a new Claude Code session and run `/everjobs-start`.',
   'If it was blocked, refused or failed, say instead: The plugin is installed; start a new Claude Code session and run `/everjobs-start`; the old copy is still here and I remove it there later.',
