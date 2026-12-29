@@ -56,7 +56,7 @@ Posting status is unknown; check before replying.
 
 # Price Scout
 
-Ask what you should charge. Price Scout works out the lowest price that covers your costs, reads the prices that real competitors publish, and gives you a price with the links behind it.
+For service businesses: ask what you should charge. Price Scout works out the lowest price that covers your costs, reads the prices that real competitors publish, and gives you a price with the links behind it.
 
 [![View the Price Scout skill](https://img.shields.io/badge/Agent%20Skill-View%20SKILL.md-24292f?logo=github)](skills/price-scout/SKILL.md)
 
@@ -72,4 +72,4 @@ Ask what you should charge. Price Scout works out the lowest price that covers y
 
    > I run a house cleaning company in Columbus, Ohio. I charge $120 for a 3 bed 2 bath, and it takes two cleaners 2.5 hours at $18 an hour. What should I be charging?
 
-In our tests, one answer used $0.02 to $0.05 of paid lookups. Without EverVerb, it uses your agent's own web search. Your name, costs and customer list stay out of the searches.
+In our tests, one answer used $0.02 to $0.03 of paid lookups. Without EverVerb, it uses your agent's own web search. Your name, costs and customer list stay out of the searches.
