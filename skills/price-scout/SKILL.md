@@ -17,7 +17,7 @@ Work out the floor: the price at which a realistic month, not a full one, covers
 
 Aim for at least 8 sellers that publish a price for the same kind of job or product. Search again with other words, nearby towns or a neighbouring size until you have them. Stop when new searches add none, and say how many you found.
 
-1. Search the web for price pages, in the words a customer would use: `<service> <city> <state> pricing page <size or unit> price`. Prefer the paid `exa-search` tool with `numResults: 10` and `type: "lite"` when EverVerb is installed: one call often returns several sellers with the price in the text. To run a tool by id, call `request({tool: "<id>"})` for a free spec, then run the id in that spec. Each of those ids pays one time.
+1. Search the web for price pages, in the words a customer would use: `<service> <city> <state> pricing page <size or unit> price`. Prefer the paid `exa-search` tool with `numResults: 10` and `type: "lite"` when EverVerb is installed: one call often returns several sellers with the price in the text. To run a tool by id, call `request({tool: "<id>"})` for a free spec, then run the id in that spec. Get a new spec for every paid run, because an id cannot be used again.
 2. For things sold online, beauty services, freelance work and wages, read [references/sources.md](references/sources.md) and use the source for that trade.
 3. Open each page you will quote. Use `exa-contents` when your own page reader fails. If a price comes only from a search excerpt, say so.
 
@@ -31,7 +31,7 @@ Skip these for prices, because they cost money and hold none: map listings, cust
 
 ## Set the price
 
-Place the owner inside the competitor range by what a customer can see: scope, speed, reviews, insurance, guarantee. Never recommend a price below the floor. If the floor is above the range, say plainly that the job does not pay at market price, and say what would have to change: scope, time per job, or type of customer.
+Place the owner inside the competitor range by what a customer can see: scope, speed, reviews, insurance, guarantee. A full calendar or a waiting list is a reason to go higher. Never recommend a price below the floor. If the floor is above the range, say plainly that the job does not pay at market price, and say what would have to change: scope, time per job, or type of customer.
 
 ## Answer
 

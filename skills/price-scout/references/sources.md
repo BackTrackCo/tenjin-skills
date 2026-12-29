@@ -35,11 +35,11 @@ Etsy often refuses a page read, and a failed paid read still costs money. Quote 
 
 ## Hair, barbers, nails, skin
 
-Booksy listings with each service, its price and its minutes, 20 businesses a call, $0.002:
+Booksy listings with the first three services of each business, their prices and minutes, 20 businesses a call, $0.002. Often only a few rows show the service you need, so use this to add to a web search, not to replace it:
 
 `https://api.companyrecords-api.workers.dev/api/b2b/booksy?category=<category>&regionId=<id>&limit=20`
 
-This is a GET: leave out `-d`. Categories include `hair-salon`, `barber-shop`, `nail-salon`, `skin-care`, `massage`, `brows-lashes`. The region id is the number in a Booksy address for the city, such as `130224` in `booksy.com/en-us/s/hair-salon/130224_downtown` (Austin). Find it with one `exa-search` for the trade and city, with `includeDomains: ["booksy.com"]`. Without a region the results cover the whole country, so do not use them as local prices. Drop businesses of another trade. Pet and home services have few listings in most cities, so search the web for those.
+This is a GET: leave out `-d`. Categories include `hair-salon`, `barber-shop`, `nail-salon`, `skin-care`, `massage`, `brows-lashes`. The region id is the number in a Booksy address for a city or neighborhood, such as `130224` in `booksy.com/en-us/s/hair-salon/130224_downtown` (Austin). Find it with one `exa-search` for the trade and city, with `includeDomains: ["booksy.com"]`. Without a region the results cover the whole country, so do not use them as local prices. Drop businesses of another trade. Pet and home services have few listings in most cities, so search the web for those.
 
 ## Freelance and professional work
 
