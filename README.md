@@ -53,3 +53,23 @@ action.
 Reviewed only the supplied post and all nine captured comments.
 Posting status is unknown; check before replying.
 ```
+
+# Price Scout
+
+Ask what you should charge. Price Scout works out the lowest price that covers your costs, reads the prices that real competitors publish, and gives you a price with the links behind it.
+
+[![View the Price Scout skill](https://img.shields.io/badge/Agent%20Skill-View%20SKILL.md-24292f?logo=github)](skills/price-scout/SKILL.md)
+
+1. **Set up EverVerb** (optional, for the paid lookups). Paste this into Claude Code: `Install EverVerb from eververb.com`
+2. **Install Price Scout** from your project directory.
+
+   ```sh
+   npx skills add BackTrackCo/tenjin-skills \
+     --skill price-scout -a claude-code
+   ```
+
+3. **Try it** in a fresh session.
+
+   > I run a house cleaning company in Columbus, Ohio. I charge $120 for a 3 bed 2 bath, and it takes two cleaners 2.5 hours at $18 an hour. What should I be charging?
+
+In our tests, one answer used $0.02 to $0.05 of paid lookups. Without EverVerb, it uses your agent's own web search. Your name, costs and customer list stay out of the searches.
