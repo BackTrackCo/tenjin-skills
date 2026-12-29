@@ -23,8 +23,16 @@ Compare the income that their own numbers give with their pay goal. If the two a
 
 Aim for at least 8 sellers that publish a price for the same kind of job. Search again with other words, nearby towns or a neighbouring size until you have them. Stop when new searches add none, and say how many you found.
 
-1. **Price pages.** Search in the words a customer would use: `<service> <city> <state or province> pricing page <size or unit> price`. Prefer the paid `exa-search` tool with `numResults: 10` and `type: "lite"`: one call often returns several sellers with the price in the text.
-2. **Local businesses.** For work done in one area, get 20 nearby businesses with website, rating, review count and coordinates for about $0.001. Put the street address or postal code in `location`: with only a city, the results spread over the whole city. If the owner works from home, use the postal code or the nearest crossing. The rows are at `data.body.output.data.items` in the saved file. If `eververb` is not found, use `tenjin` with the same words:
+1. **Price pages.** Search in the words a customer would use: `<service> <city> <state or province> pricing page <size or unit> price`. Prefer Exa with the full page text, $0.004 for 10 pages. Save it to a file, because it can hold 90,000 characters, and take out the lines with a price by script. If `eververb` is not found, use `tenjin` with the same words:
+
+   ```sh
+   eververb pay https://api.exa.ai/search \
+     -d '{"query":"house cleaning Columbus Ohio pricing page 3 bed 2 bath price","type":"lite","numResults":10,"contents":{"text":true}}' \
+     --max-price 0.01 --yes --print-body > search1.json
+   ```
+
+   The pages are at `data.body.results`. The `exa-search` tool id does the same search with short excerpts, which miss some prices.
+2. **Local businesses.** For work done in one area, get 20 nearby businesses with website, rating, review count and coordinates for about $0.001. Put the street address or postal code in `location`: with only a city, the results spread over the whole city. If the owner works from home, use the postal code or the nearest crossing. The rows are at `data.body.output.data.items` in the saved file.
 
    ```sh
    eververb pay https://api.getanyapi.com/v1/run/maps.search \
@@ -38,12 +46,12 @@ Aim for at least 8 sellers that publish a price for the same kind of job. Search
 
 Keep a price only when you can answer all four: who, for what size or unit, how often or how many, and seen when. Then check:
 
-- **Place.** Many town names repeat. Check the state on the page.
+- **Place.** Many town names repeat. Check the state on the page, or on the home or contact page if the price page does not name it.
 - **Kind of price.** Keep "from" prices, first-visit prices, repeat-customer prices, sale prices and hourly rates apart. Compare like with like.
 - **What is in the price.** Note if sales tax and outside charges (court or permit fees, parts, materials) are in it. Compare with the same things in or out, in one currency.
 - **Kind of seller.** A franchise counts one time, by its local page. Cost guides, lead sites, national services with a page for every town, businesses that are not open yet, and demo or template sites do not count.
 
-Do not pay for review text or company profiles. They hold no prices for small local firms.
+Do not pay for review text: it holds no prices. Company profiles hold no prices either, but for law, accounting and similar firms they show which sellers are the owner's size. See [references/client-types.md](references/client-types.md).
 
 ### Paid tools
 
@@ -61,9 +69,9 @@ First choose one position in the market for the whole business. For each row, fi
 | One | halfway from the middle to the upper price |
 | Two or more | the upper price |
 
-A clear strength is 10 or more years of experience, a rating above most nearby sellers with many reviews, a full calendar, or a scope that others do not include. Name the ones you counted. Compare staff rates with the same role, and put support staff and staff with under 5 years at the middle. If today's price is already above the position, keep it, unless the owner loses work on price. Round to a price a customer would expect, such as the nearest $5. If a rise is more than 25%, say so and offer it in two steps.
+A clear strength is 10 or more years of experience, a rating above most nearby sellers with many reviews, a full calendar, or a scope that others do not include. Name the ones you counted. Compare staff rates with the same role, and put support staff and staff with under 5 years at the middle. If today's price is already above the position, keep it, unless the owner loses work on price. Round to a price a customer would expect, such as the nearest $5. If a rise is more than 25%, say so and offer it in two steps, with the first step at or above the floor.
 
-When fewer than 5 sellers publish a price for a row, price it as its hours at the new rates. If that is above the highest published price for the wider job, bill the row by the hour or cut its scope, and say so. Never recommend a price below the floor. If the floor is above the range, say plainly that the job does not pay at market price, and say what would have to change: scope, time per job, or type of customer.
+When fewer than 5 sellers publish a price for a row, price it as its hours at the new rates. With no hourly rate to use, take the middle of the sellers you have and say how few they are. If the hours price is above the highest published price for the wider job, bill the row by the hour or cut its scope, and say so. Never recommend a price below the floor. If the floor is above the range, say plainly that the job does not pay at market price, and say what would have to change: scope, time per job, or type of customer.
 
 ## Answer
 

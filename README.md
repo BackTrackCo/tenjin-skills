@@ -74,4 +74,4 @@ For service businesses: ask what you should charge. Price Scout works out the lo
 
 You can also give it a table, pasted or as a CSV or spreadsheet, with a row for each type of customer and what you charge now. It can split broad rows into the types that change the work, such as children, property or urgency. You get the same rows back with competitor prices, your lowest price, a new price and the change in income.
 
-In our tests, one answer used $0.02 to $0.03 of paid lookups. Without EverVerb, it uses your agent's own web search. Give your street address or postal code to compare with sellers near you. The address goes only to the map search. Your name, costs and customer list stay out of all searches.
+In our tests, one answer used $0.02 to $0.10 of paid lookups. Without EverVerb, it uses your agent's own web search. Give your street address or postal code to compare with sellers near you. The address goes only to the map search. Your name, costs and customer list stay out of all searches.
