@@ -72,4 +72,6 @@ For service businesses: ask what you should charge. Price Scout works out the lo
 
    > I run a house cleaning company in Columbus, Ohio. I charge $120 for a 3 bed 2 bath, and it takes two cleaners 2.5 hours at $18 an hour. What should I be charging?
 
+You can also give it a table, pasted or as a CSV or spreadsheet, with a row for each type of customer and what you charge now. You get the same rows back with competitor prices, your lowest price, a new price and the change in income.
+
 In our tests, one answer used $0.02 to $0.03 of paid lookups. Without EverVerb, it uses your agent's own web search. Your name, costs and customer list stay out of the searches.
