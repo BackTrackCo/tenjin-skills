@@ -1,96 +1,89 @@
 ---
 name: price-scout
-description: Work out what a small service business should charge its customers, from the owner's own costs and the prices that real local competitors publish. Use when an owner or freelancer who sells a service (cleaning, grooming, repairs, hair, bookkeeping, lessons, design) asks what to charge, whether a rate is too low or too high, how to raise rates, or what others charge for the same job. Not for pricing physical products.
+description: Work out what a small service business should charge its customers, from the prices that real competitors near it publish and the owner's own costs. Use when the owner of a business that customers come to (law firm, accountant, clinic, salon, studio, lessons) asks what to charge, whether a rate is too low or too high, how to raise rates, or what others charge for the same job. Not for trades that drive to the customer, such as plumbing or house cleaning, and not for physical products.
 ---
 
 # Scout prices
 
-Give the owner one price they can use today, the competitor prices behind it, and the lowest price that still pays them.
+Give the owner one price for each service that they can use today, with the local prices behind it.
 
-## Get the owner's side
+## 1. The owner's side
 
-You need: the service and its size or unit, the exact place (street address or postal code, and how far customers travel or the owner drives), today's price, how many a month, the cost of one job, the total hours it takes (all workers, with travel and admin), and what the owner wants to earn. Read their website or price list first if they have one. They can also give a table, pasted or as a file (CSV, spreadsheet), with a row for each type of customer or service. Take the numbers from it, and say in one line how you read any column that is not clear. Ask for what is missing in one message. If they do not know a number, use a stated assumption and carry on.
+Ask in one message for what is missing. If they do not know a number, assume one and say so.
 
-The best evidence is their own records: for the last 10 or so jobs of each type, the hours worked, the amount billed and the amount paid. Ask for it, and use it in place of estimates.
+- Each service: what is included, the size in the unit that the trade prices by (rooms, transactions a month), today's price, jobs a month, and the hours of each worker.
+- The street address or postal code.
+- Monthly costs with staff pay, and what they want to take home.
+- Years of experience, rating, and how full the calendar is.
 
-**Types of customer.** One price often covers jobs with very different hours. Split a row when the work differs by a quarter or more, or when the owner asks for more detail. Split by what changes the work, risk or urgency, not by who the person is. The hours and volumes of the new rows must average back to the owner's row. For law, accounting and other professional firms, read [references/client-types.md](references/client-types.md). Do not set a price by age, sex, family status, origin, disability or another ground that the law protects. If the owner asks for one, use the thing it stands for (a pension to divide, not age 60), and tell them why.
+A table with one row for each type of customer or service is the best form. Keep their rows. To split a broad row, or for a law or accounting firm, read [references/client-types.md](references/client-types.md).
 
-Work out the floor: the price at which a realistic month, not a full one, covers all costs, fees, payroll or self-employment tax, and the pay the owner said they want. If customers pay on the day (cleaning, hair, grooming), count all of it as paid and use a slower month's number of jobs. If customers get a bill later (law, accounting), assume that 80% is paid, unless the owner gives a better number. For several sizes or services, work out a floor for each from its own hours and direct costs, share the common costs by hours, and say how you shared them. If people bill at different rates, weight each hour by today's rate. If they did not give a pay goal, leave pay out of the floor and show what the price leaves them each month and per hour instead. An invented salary must not decide the price.
+## 2. What others charge
 
-Compare the income that their own numbers give with their pay goal. If the two are far apart, say so near the top, because a wrong cost, unpaid bills or lost hours can matter more than the price.
+One run costs at most $0.10, paid to AnyAPI (map) and Exa (web pages). Get one yes from the owner, then run this in their folder:
 
-## Find what others charge
+```sh
+python3 <this skill>/scripts/nearby_prices.py \
+  --near "1 S High St, Columbus, OH 43215" --near "German Village, Columbus, OH" --near "Short North, Columbus, OH" \
+  --query "hair salon" --query "hair colorist" --query "balayage" --query "haircut" \
+  --market "hair salon Columbus Ohio price list balayage" --market "women's haircut Columbus Ohio price" \
+  --row "women.*cut|haircut" --row "balayage|highlights" --row "blowout|blow dry"
+```
 
-Aim for at least 8 sellers that publish a price for the same kind of job. Search again with other words, nearby towns or a neighbouring size until you have them. Stop when new searches add none, and say how many you found.
+- `--near`: the exact address, then the two neighbourhoods next to it.
+- `--query`: four to six names for the trade and its services, as a customer types them in a map.
+- `--market`: a web search for each row that brings in the most money.
+- `--row`: one for each row of their table, with the words that sellers use for it, not words for the whole trade. For a commission or a percentage, add `--percent`.
 
-1. **Nearby businesses.** For work done in one area, start here with this exact call, because other map tools leave out the website: up to 20 businesses with website, rating, review count and coordinates for about $0.001. Put the street address or postal code in `location`. With only a city, the results spread over the whole city, so say that in the answer. One map search is enough. If the owner works from home, use the postal code or the nearest crossing. The rows are at `data.body.output.data.items` in the saved file. If `eververb` is not found, use `tenjin` with the same words:
+`nearby.txt` has one group for each row, with the sellers nearest first. Read all of it, one row at a time. Open the page of each market seller that you count, and check its place and its price of today. If a row has fewer than 5 sellers, run the script again with only `--market` and `--row`, in other words. Look also for a legal limit or a price list from a professional body. A legal limit comes before every rule below.
 
-   ```sh
-   eververb pay https://api.getanyapi.com/v1/run/maps.search \
-     -d '{"query":"house cleaning service","location":"1 S High St, Columbus, OH 43215","limit":20}' \
-     --max-price 0.01 --yes --print-body > places.json
-   ```
+Without EverVerb, or if the owner says no, use your own web search. It is slower and gives no distances.
 
-2. **Prices on their websites.** Search only those sites, with the full page text, $0.004 a call. Put 7 domains in each call, run up to 3 calls at a time, and leave out shared sites (Facebook, Yelp, booking platforms) and national chains, whose pages for other cities fill the results:
+## 3. Which prices count
 
-   ```sh
-   eververb pay https://api.exa.ai/search \
-     -d '{"query":"house cleaning pricing 3 bed 2 bath price","type":"lite","numResults":10,"includeDomains":["example.com","example.org"],"contents":{"text":true}}' \
-     --max-price 0.01 --yes --print-body > sites1.json
-   ```
+Go through every seller of a row, also after you have five. Count each one that does the same job for the same kind of customer, near enough to compete.
 
-   The pages are at `data.body.results`. One file can hold 180,000 characters, so take out the lines with a price by script. Many businesses publish no price. A chain can return a page for another city, and a blog post about usual costs is not the seller's own price: drop both.
-3. **The rest of the market.** Run the same call without `includeDomains`, in the words a customer would use: `<service> <city> <state or province> pricing page <size or unit> price`. For work done online, start here. Set the area by how customers choose: a short trip for hair or grooming, the drive area for work at the customer's home, the whole city for a lawyer or accountant. If too few nearby sellers publish a price, go wider and say so. Keep the rating and review count of each seller you quote.
-4. **Open each page you will quote.** The full page text from Exa counts as opened. For another page, use `exa-contents` when your own page reader fails. If a price comes only from a search excerpt, say so.
+- **Same job.** Same size and scope: for 5 employees, the price for 5, not the smallest plan. A plan with another main service in it is another job. Add a listed extra that the owner's job includes. Leave out a seller with no size if 3 others state one.
+- **Same kind of seller.** Leave out a seller that gives the customer a part of the work, only fills in forms, or sells itself as the cheap choice. A low price or the word "affordable" is not enough.
+- **Its own price, now.** Not a cost guide, a government fee, a discount, or a post more than two years old. Compare with sales tax and outside fees left out.
+- **A range** counts at its middle, or at its low end if the row is a simple job or the top is more than double. **A "from" price** counts as it is, with a mark.
+- **An hourly rate** is for one person: use the one with the nearest years of experience. From one range for all staff, take the low end for under 5 years and the middle for more. Leave the range out if the top is more than double the low end.
 
-Keep a price only when you can answer all four: who, for what size or unit, how often or how many, and seen when. Then check:
+## 4. The price
 
-- **Place.** Many town names repeat. Check the state on the page, or on the home or contact page if the price page does not name it.
-- **Kind of price.** Keep "from" prices, first-visit prices, repeat-customer prices, sale prices and hourly rates apart. Compare like with like: if a seller lists the owner's frequency, use that price and not the one-time price.
-- **What is in the price.** Note if sales tax and outside charges (court or permit fees, parts, materials) are in it. Compare with the same things in or out, in one currency.
-- **Kind of seller.** A franchise counts one time, by its local page. Cost guides, lead sites, national services with a page for every town, businesses that are not open yet, and demo or template sites do not count.
+Put every seller that counts in `prices.csv` (`row,seller,km,price,link,note`), with one line for the owner in each row: seller `me`, today's price (empty for a new business), and the jobs a year in `note`. Work billed by the hour gets one row for each person, such as `Clerk, hourly`, with the hours a year in `note`. Then run:
 
-Do not pay for review text or company profiles. They hold no prices.
+```sh
+python3 <this skill>/scripts/price_rows.py prices.csv
+```
 
-### Paid tools
+It gives the middle price near the owner, the upper price, the price halfway, and a table of the nearest sellers with links. For each row:
 
-- **Tool ids** such as `exa-search`: call the EverVerb `request` tool with `{tool: "<id>"}` for a free spec, then run the id in that spec. Get a new spec for every paid run, because an id cannot be used again. If a tool id is unknown, call `request({browse: "<what you need>"})`.
-- **URLs**: the calls above go straight to the seller. `--yes` records that the owner agreed, so ask one time before the first URL call: name the sellers, the price of each call and the total.
-- If the owner says no, or EverVerb is not installed, do the same work with web search and your page reader.
+1. **New price**: the middle, or today's price if that is higher. With one clear strength, halfway. With two, the upper price. A strength is a rating above most, a full calendar, work that others do not include, or 10 or more years of experience of the person who does most of the hours. For an hourly rate, that is the person of the rate.
+2. Say which middle it used, and show the other if it is 10% or more away.
+3. With fewer than 3 sellers, say so, and use halfway between their middle and the hours of the job at the new hourly rates.
+4. If a price is below the job cost (pay, materials and fees of that job), say that the job does not pay.
+5. Round as a customer expects. If the whole bill rises more than 25%, customers with a repeat service pay the first step now and the rest at the next renewal. For more than 50%, new customers also start there, until five of them accept.
 
-## Set the price
+Then add up a month at the new prices, less the costs, and compare it with what the owner wants to take home. Say this near the top. If it is too low, say by how much, and what closes the gap: more paid hours can matter more than the price. If it is already enough, a rise is a choice. The owner's costs do not raise a price, because customers do not pay for them.
 
-First choose one position in the market for the whole business. For each row, find the middle price (the median) and the upper price (three of four sellers are at or below it). When a seller publishes a range, use its middle.
+## 5. The answer
 
-| Clear strengths | Price at |
-|---|---|
-| None known | the middle |
-| One | halfway from the middle to the upper price |
-| Two or more | the upper price |
+Start with a table: their rows, today's price, the middle with the sellers behind it ("5 nearest" or "all 12"), the new price, the change, and the change in income a month. Then, in at most 500 words for an owner with no finance training:
 
-A clear strength is 10 or more years of experience, a rating above most nearby sellers with many reviews, a full calendar, or a scope that others do not include. Name the ones you counted. Compare staff rates with the same role, and put support staff and staff with under 5 years at the middle. If today's price is already above the position, keep it, unless the owner loses work on price. Round to a price a customer would expect, such as the nearest $5. If a rise is more than 25%, say so and offer it in two steps, with the first step at or above the floor.
+- the table of the nearest sellers that the script wrote, with the links
+- what the month leaves, against what they want
+- how to use the prices: the date, a short message to customers, and how many customers they can lose before they earn less than today
+- the sales tax rule, any outside fee that they pass on, and any legal limit on the price. Look them up, with changes already announced
+- what you assumed or could not confirm
 
-When fewer than 5 sellers publish a price for a row, price it as its hours at the new rates. With no hourly rate to use, take the middle of the sellers you have and say how few they are. If the hours price is above the highest published price for the wider job, bill the row by the hour or cut its scope, and say so. Never recommend a price below the floor. If the floor is above the range, say plainly that the job does not pay at market price, and say what would have to change: scope, time per job, or type of customer.
+End with the date, what the lookups cost, and where `prices.csv` is.
 
-## Answer
-
-Lead with the price for each thing they asked about. If they gave a table, or asked about three or more types of customer or service, lead with a table:
-
-- Keep their rows, names, order and numbers. Put new rows under the row they split, and give that row the average. Add these columns: low, middle, upper and high competitor price, how many sellers that is, floor, new price, change in percent, and change in income a month at today's volume. For an hourly row, give the rates and the typical bill for its hours, and use the bill for the floor, change and income. Add a total row for the income.
-- Give every row a price. If you found no competitor price for a row, write "none found" there and say what the new price rests on.
-- Calculate the columns with a script, not by hand. If they gave a file, also save the result as a new file of the same type beside it. Do not change their file. In the message, show only the columns the owner needs to decide, and point to the file for the rest. Save every competitor price you counted, with its row, link and date, in a second file, or list them under the table.
-
-Then:
-
-- **What others charge**: a table of up to 8 of the closest sellers, with link, what is included, price, kind of price, rating with review count, and distance or neighbourhood when you have them. If nearby sellers charge differently from the rest of the city, say so. Give the middle price of the rows that compare directly, and how many those are. Put the rest in one sentence.
-- **Your floor**: the sum in a few lines, with each assumption marked, how full a month you assumed, and what happens in a slower month.
-- **How to use it**: for a business with customers, the new price for them, the date, a short message to send, and how many customers they can lose before they are worse off. If today's price loses money, say that each customer kept at that price costs them. For a new business, the first review date and the sign that says raise it.
-- **Check**: anything you could not confirm. Look up the sales tax on this service where the owner works, and any official fee they pass on, with changes already announced for the coming months. If the service is taxed, say so near the price and send them to an accountant.
-
-Write for someone with no finance training, in about 500 words plus the tables. End with the date the prices were read and what the paid lookups cost.
+To check again later, read the pages of the same sellers. A new search finds other sellers, so the price moves when the market did not.
 
 ## Limits
 
-- Search only with the service, the place and the size. The address goes only to the map search. Keep the owner's name, costs, income and customer list out of every query.
-- Use published prices only. Do not contact a competitor, pose as a customer, or suggest agreeing on prices with one.
-- Send nothing to customers and change no listing. The owner does that.
+- The address goes only to the map search of the script. Do not look it up anywhere else, also not to measure a distance. The owner's name, costs, income and customers go in no search.
+- Use published prices. Do not contact a competitor, pose as a customer, or suggest agreeing on prices.
+- Do not set a price by age, sex, family status, origin or disability. Use the work that comes with it.
+- Send nothing to customers and change no listing.

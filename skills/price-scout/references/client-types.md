@@ -1,39 +1,40 @@
-# Types of customer for professional firms
+# Types of customer
 
-Use these to split a table. Pick the two or three that change the hours most, and keep the result to about 15 new rows. Do not make a row for every combination.
+Split a row by what changes the hours, not by who the customer is. Pick the one or two that change them most:
 
-Few firms publish prices at this level. Give the simple type the position price, or today's price if that is higher. Price the others from their hours at the new rates. Mark hours that you assumed, and give the owner a short list of the ones to check.
+- **Size**: rooms, people, accounts, documents, hours of an event
+- **Condition**: ready and in order, normal, or neglected
+- **How often**: one time, repeat, or a plan
+- **Speed and place**: short notice, evening or weekend, at the customer's place, online
+- **Scope and risk**: full job or one step, agreed or in dispute, who pays
 
-## What changes the work, for any professional firm
-
-- **How settled it is**: agreed, being negotiated, in dispute.
-- **Size and records**: number of accounts, properties or documents, and how complete the papers are.
-- **Other side**: none, with a professional, or acting alone.
-- **Speed**: normal or urgent.
-- **Scope**: the full job, one step only, or a review.
-- **Who pays**: the client, an insurer, or a public plan with a fixed rate.
-- **New or returning client.**
+Few businesses publish prices for each type. Keep the average of the new rows at the price of the owner's row, share it by hours, and mark the hours that you assumed.
 
 ## Family law
 
-| Split | Usual types | Why the hours change |
-|---|---|---|
-| Stage | joint or uncontested, agreed terms to write up, negotiated, in court, trial | The largest difference |
-| Children | none or adults, parenting agreed, parenting disputed | Schedules, support, reports |
-| Property | none, home, pension, business or company shares, property abroad | Disclosure and valuation |
-| Income | salary, self-employed or company owner | Work to find the true income |
-| Support for a spouse | none or waived, claimed | Length of marriage matters here |
-| Conflict and safety | low, high, urgent motion | Court time and short notice |
-| Other side | has a lawyer, acts alone | More letters and explanation |
-| Scope | full service, limited scope, independent legal advice only | Hours have a limit |
-
-**Age.** Firms talk about "grey divorce" and young couples, but age does not make the work. Use what comes with it:
-
-| The owner says | Use |
+| Split | Usual types |
 |---|---|
-| Over 50, long marriage | pension to divide, support for a spouse, adult children, wills to change |
-| 30s and 40s | parenting and child support, home with a mortgage |
-| Young, short marriage | no children, little property |
-| Second marriage | marriage agreement with earlier children or property |
+| Stage (changes the most) | joint or uncontested, terms agreed, negotiated, in court, trial |
+| Children | none, parenting agreed, parenting disputed |
+| Property | none, home, pension, business, property abroad |
+| Income | salary, self-employed or company owner |
+| Support for a spouse | none, claimed |
+| Conflict | low, high, urgent motion |
+| Scope | full service, one step, independent legal advice only |
 
-Outside experts (business valuator, pension actuary, appraiser) are a separate cost to the client. Keep them out of the fee and name them.
+If the owner names an age group, use what comes with it: a pension, support and adult children after a long marriage, or parenting and a mortgage for a younger family.
+
+**Check the hourly rates** against court decisions about legal costs, which give each lawyer's rate and years, and say if it is reasonable. Add a `--market` search such as "family court costs decision Ontario 2026 lawyer clerk hourly rate reasonable". If a recent decision calls such a rate too high, use the highest rate that a recent decision accepted for that kind of worker, and say so.
+
+## Accounting and bookkeeping
+
+| Split | Usual types |
+|---|---|
+| Records (changes the most) | ready to file, receipts to sort, years behind |
+| Personal return | employment only, self-employed, rental, investments or foreign income |
+| Company return | inactive, small and active, several companies |
+| Statements | compilation, review, audit |
+| Bookkeeping | transactions a month: up to 50, 51 to 150, more |
+| Payroll | number of employees, and how often they are paid |
+
+Bookkeeping is priced by transactions, not hours. If the owner does not know the number, give a price for each of the three sizes.
