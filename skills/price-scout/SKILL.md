@@ -23,16 +23,7 @@ Compare the income that their own numbers give with their pay goal. If the two a
 
 Aim for at least 8 sellers that publish a price for the same kind of job. Search again with other words, nearby towns or a neighbouring size until you have them. Stop when new searches add none, and say how many you found.
 
-1. **Price pages.** Search in the words a customer would use: `<service> <city> <state or province> pricing page <size or unit> price`. Prefer Exa with the full page text, $0.004 for 10 pages. Save it to a file, because it can hold 90,000 characters, and take out the lines with a price by script. If `eververb` is not found, use `tenjin` with the same words:
-
-   ```sh
-   eververb pay https://api.exa.ai/search \
-     -d '{"query":"house cleaning Columbus Ohio pricing page 3 bed 2 bath price","type":"lite","numResults":10,"contents":{"text":true}}' \
-     --max-price 0.01 --yes --print-body > search1.json
-   ```
-
-   The pages are at `data.body.results`. The `exa-search` tool id does the same search with short excerpts, which miss some prices.
-2. **Local businesses.** For work done in one area, get 20 nearby businesses with website, rating, review count and coordinates for about $0.001. Put the street address or postal code in `location`: with only a city, the results spread over the whole city. If the owner works from home, use the postal code or the nearest crossing. The rows are at `data.body.output.data.items` in the saved file.
+1. **Nearby businesses.** For work done in one area, start here with this exact call, because other map tools leave out the website: up to 20 businesses with website, rating, review count and coordinates for about $0.001. Put the street address or postal code in `location`. With only a city, the results spread over the whole city, so say that in the answer. One map search is enough. If the owner works from home, use the postal code or the nearest crossing. The rows are at `data.body.output.data.items` in the saved file. If `eververb` is not found, use `tenjin` with the same words:
 
    ```sh
    eververb pay https://api.getanyapi.com/v1/run/maps.search \
@@ -40,23 +31,31 @@ Aim for at least 8 sellers that publish a price for the same kind of job. Search
      --max-price 0.01 --yes --print-body > places.json
    ```
 
-   Read the websites that step 1 did not find, in parallel, and look for a price, rates or services page. Many publish no price. Set the area by how customers choose: a short trip for hair or grooming, the drive area for work at the customer's home, the whole city for a lawyer or accountant. If too few nearby sellers publish a price, go wider and say so. Keep the rating and review count of each seller you quote.
-3. **Hair and beauty, freelance work, wages.** Read [references/sources.md](references/sources.md).
-4. **Open each page you will quote.** Use `exa-contents` when your own page reader fails. If a price comes only from a search excerpt, say so.
+2. **Prices on their websites.** Search only those sites, with the full page text, $0.004 a call. Put 7 domains in each call, run up to 3 calls at a time, and leave out shared sites (Facebook, Yelp, booking platforms) and national chains, whose pages for other cities fill the results:
+
+   ```sh
+   eververb pay https://api.exa.ai/search \
+     -d '{"query":"house cleaning pricing 3 bed 2 bath price","type":"lite","numResults":10,"includeDomains":["example.com","example.org"],"contents":{"text":true}}' \
+     --max-price 0.01 --yes --print-body > sites1.json
+   ```
+
+   The pages are at `data.body.results`. One file can hold 180,000 characters, so take out the lines with a price by script. Many businesses publish no price. A chain can return a page for another city, and a blog post about usual costs is not the seller's own price: drop both.
+3. **The rest of the market.** Run the same call without `includeDomains`, in the words a customer would use: `<service> <city> <state or province> pricing page <size or unit> price`. For work done online, start here. Set the area by how customers choose: a short trip for hair or grooming, the drive area for work at the customer's home, the whole city for a lawyer or accountant. If too few nearby sellers publish a price, go wider and say so. Keep the rating and review count of each seller you quote.
+4. **Open each page you will quote.** The full page text from Exa counts as opened. For another page, use `exa-contents` when your own page reader fails. If a price comes only from a search excerpt, say so.
 
 Keep a price only when you can answer all four: who, for what size or unit, how often or how many, and seen when. Then check:
 
 - **Place.** Many town names repeat. Check the state on the page, or on the home or contact page if the price page does not name it.
-- **Kind of price.** Keep "from" prices, first-visit prices, repeat-customer prices, sale prices and hourly rates apart. Compare like with like.
+- **Kind of price.** Keep "from" prices, first-visit prices, repeat-customer prices, sale prices and hourly rates apart. Compare like with like: if a seller lists the owner's frequency, use that price and not the one-time price.
 - **What is in the price.** Note if sales tax and outside charges (court or permit fees, parts, materials) are in it. Compare with the same things in or out, in one currency.
 - **Kind of seller.** A franchise counts one time, by its local page. Cost guides, lead sites, national services with a page for every town, businesses that are not open yet, and demo or template sites do not count.
 
-Do not pay for review text: it holds no prices. Company profiles hold no prices either, but for law, accounting and similar firms they show which sellers are the owner's size. See [references/client-types.md](references/client-types.md).
+Do not pay for review text or company profiles. They hold no prices.
 
 ### Paid tools
 
 - **Tool ids** such as `exa-search`: call the EverVerb `request` tool with `{tool: "<id>"}` for a free spec, then run the id in that spec. Get a new spec for every paid run, because an id cannot be used again. If a tool id is unknown, call `request({browse: "<what you need>"})`.
-- **URLs**: these sellers are outside the EverVerb catalog. `--yes` records that the owner agreed, so ask one time before the first URL call: name the sellers, the price of each call and the total.
+- **URLs**: the calls above go straight to the seller. `--yes` records that the owner agreed, so ask one time before the first URL call: name the sellers, the price of each call and the total.
 - If the owner says no, or EverVerb is not installed, do the same work with web search and your page reader.
 
 ## Set the price

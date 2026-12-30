@@ -14,17 +14,6 @@ Few firms publish prices at this level. Give the simple type the position price,
 - **Who pays**: the client, an insurer, or a public plan with a fixed rate.
 - **New or returning client.**
 
-## Size of the competitor
-
-Larger firms can charge more for the same work. Look up the size of each seller with an hourly rate, for $0.002 each:
-
-```sh
-eververb pay https://api.getanyapi.com/v1/run/company_identify.crustdata_v3 \
-  -d '{"companyDomain":"example.com"}' --max-price 0.01 --yes --print-body
-```
-
-The result is at `data.body.output`. `employeeRange` and `foundedYear` are there for many firms with a LinkedIn page. A firm that is not found is still charged, and is often small, but do not write that as a fact. Add a size column to the competitor table. If at least 5 sellers are in the owner's size range, show their middle price beside the middle of all sellers, and tell the owner which one the new rate is closer to. Do not change the price by size alone. Do not use this for cleaning, grooming or other trades: the data is often missing or wrong.
-
 ## Family law
 
 | Split | Usual types | Why the hours change |
