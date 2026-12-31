@@ -53,3 +53,25 @@ action.
 Reviewed only the supplied post and all nine captured comments.
 Posting status is unknown; check before replying.
 ```
+
+# Price Scout
+
+For service businesses that customers come to, such as a law firm, an accountant, a clinic or a salon: ask what you should charge. Price Scout finds the businesses near you on the map, reads the prices that they publish, and gives you one price for each service with the links behind it.
+
+[![View the Price Scout skill](https://img.shields.io/badge/Agent%20Skill-View%20SKILL.md-24292f?logo=github)](skills/price-scout/SKILL.md)
+
+1. **Set up EverVerb** (optional, for the paid lookups). Paste this into Claude Code: `Install EverVerb from eververb.com`
+2. **Install Price Scout** from your project directory.
+
+   ```sh
+   npx skills add BackTrackCo/tenjin-skills \
+     --skill price-scout -a claude-code
+   ```
+
+3. **Try it** in a fresh session.
+
+   > I run a small accounting firm in downtown Toronto. I charge $1,100 for a company tax return with statements, and it takes my staff 6 hours at $40 an hour. What should I be charging?
+
+You can also give it a table, pasted or as a CSV or spreadsheet, with a row for each type of customer and what you charge now. It can split broad rows into the types that change the work, such as children, property or urgency. You get the same rows back with the local middle price, a new price and the change in income.
+
+In our tests, one answer used $0.05 to $0.10 of paid lookups, plus small EverVerb routing fees. Without EverVerb, it uses your agent's own web search, which is slower and gives no distances. Give your street address or postal code to compare with sellers near you. The address goes only to the map search. Your name, costs and customer list stay out of all searches.
