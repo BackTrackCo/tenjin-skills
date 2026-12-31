@@ -24,8 +24,6 @@ Few businesses publish prices for each type. Keep the average of the new rows at
 
 If the owner names an age group, use what comes with it: a pension, support and adult children after a long marriage, or parenting and a mortgage for a younger family.
 
-**Check the hourly rates** against court decisions about legal costs, which give each lawyer's rate and years, and say if it is reasonable. Add a `--market` search such as "family court costs decision Ontario 2026 lawyer clerk hourly rate reasonable". If a recent decision calls such a rate too high, use the highest rate that a recent decision accepted for that kind of worker, and say so.
-
 ## Accounting and bookkeeping
 
 | Split | Usual types |

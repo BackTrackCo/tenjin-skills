@@ -20,7 +20,7 @@ from urllib.parse import urljoin, urlparse
 
 ANY, EXA = "https://api.getanyapi.com/v1/run/", "https://api.exa.ai/search"
 MAP_USD, PDF_USD, EXA_USD = 0.0012, 0.0017, 0.004
-KEEP, MOST = 400, 45  # characters for each seller, and sellers, in one row
+KEEP = 8000  # characters for each seller
 AGENT = "price-scout/1.0 (reads public price pages)"
 SHARED = ("facebook.", "instagram.", "yelp.", "google.", "linktr.ee", "linkedin.", "tiktok.", "maps.app", "booksy.", "square.site")
 PRICE_LINK = re.compile(r"(?i)pric|fees|(?<![a-z])fee(?![a-z])|rates|(?<![a-z])rate(?![a-z])|cost|tarif|uninsured|charge|packag|tuition")
@@ -181,16 +181,17 @@ def fetch_text(url):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--near", action="append", default=[], help="the owner's address first, then other areas")
-    p.add_argument("--query", action="append", default=[], help="what a customer types in a map search")
-    p.add_argument("--market", action="append", default=[], help="a web search for prices, with the place in it")
-    p.add_argument("--row", action="append", default=[], help="for each row of the owner: the words that sellers use for it (a|b)")
+    p.add_argument("--near", action="append", default=[], help="the exact address first, then the two neighbourhoods next to it")
+    p.add_argument("--query", action="append", default=[], help="four to six names for the trade and its services, as a customer types them in a map")
+    p.add_argument("--market", action="append", default=[], help="a web search for prices, with the place in it: one for each row that brings in the most money")
+    p.add_argument("--row", action="append", default=[], help="one for each row of the owner: the words that sellers use for it (a|b), not words for the whole trade")
     p.add_argument("--percent", action="store_true", help="read also prices such as 2.5%% or one month's rent")
-    p.add_argument("--max-spend", type=float, default=0.10, help="US dollars for this run")
+    p.add_argument("--max-spend", type=float, help="US dollars for this run (0.08, or 0.02 with only --market)")
     p.add_argument("--out", help="name of the files (nearby, or more with only --market)")
     a = p.parse_args()
     if bool(a.near) != bool(a.query) or not (a.near or a.market):
         p.error("give --near and --query, or only --market for one more web search")
+    a.max_spend = (0.08 if a.near else 0.02) if a.max_spend is None else a.max_spend
     a.out = a.out or ("nearby" if a.near else "more")
     if a.percent:
         lines.price = SHARE
@@ -273,21 +274,16 @@ def main():
             sellers[host(url)]["lines"] += found
     ranked = sorted(sellers.items(), key=lambda x: (x[1]["km"] is None, x[1]["km"] or 0))
     with open(a.out + ".txt", "w", encoding="utf-8") as f:
-        for row in a.row or ["."]:
-            f.write(f"\n## {row}\n")
-            shown = 0
-            for site, s in ranked:
-                seen, page, size = set(), "", 0
-                for url, part in (x for u, body in s["lines"] for x in lines(u, body, re.compile("(?i)" + row))):
-                    if part[40:110] in seen or size >= KEEP or shown >= MOST:
-                        continue
-                    if not seen:
-                        street = (s.get("address") or "").split(",")[0]
-                        f.write(f"### {s['where']}" + (f" ({street})" if street else "") + f" | {s['name']}" + (f" | rating {s['rating']} ({s['reviews']})" if s.get("rating") else "") + "\n")
-                    seen.add(part[40:110])
-                    f.write((f"  {url}\n" if url != page else "") + f"  - {part[:KEEP]}\n")
-                    page, size = url, size + len(part)
-                shown += bool(seen)
+        for site, s in ranked:
+            seen, page, size = set(), "", 0
+            street = (s.get("address") or "").split(",")[0]
+            f.write(f"### {s['where']}" + (f" ({street})" if street else "") + f" | {s['name']}" + (f" | rating {s['rating']} ({s['reviews']})" if s.get("rating") else "") + "\n")
+            for url, part in s["lines"]:
+                if part[40:110] in seen or size >= KEEP:
+                    continue
+                seen.add(part[40:110])
+                f.write((f"  {url}\n" if url != page else "") + f"  - {part[:KEEP]}\n")
+                page, size = url, size + len(part)
         rest = [s for s in order if s["other"] and not s["lines"]]
         f.write("\n## Amounts with none of your words near them. Some are real price lists\n" if rest else "")
         for s in rest:
